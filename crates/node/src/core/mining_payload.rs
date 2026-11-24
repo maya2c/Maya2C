@@ -2,7 +2,7 @@
 //! claim carry.
 //!
 //! Carries only what the miner chose: the kind of work, the epoch and the
-//! nonce. The payee is the transaction's sender, derived from the keys that
+//! nonces. The payee is the transaction's sender, derived from the keys that
 //! signed it, and the anchor and target come from committed state, so nothing a
 //! miner writes can name a different payee or an easier target.
 
@@ -50,36 +50,78 @@ impl WorkKind {
     }
 }
 
-/// One proof-of-work share.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A batch of proof-of-work shares under one signature (MINE-03, ADR-044
+/// amendment 2026-11-24), or, with no nonces, a claim of the sender's credit
+/// for a closed epoch.
+///
+/// One PQ signature covers every nonce, so the bytes a share costs on chain
+/// are its 8-byte nonce plus a fixed overhead split across the batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MiningShare {
     /// The kind of work. [`WorkKind::DagPow`] is the only one.
     pub kind: WorkKind,
-    /// The epoch the work was done for. Refused in any other epoch.
+    /// The epoch the work was done for, or, for a claim, the closed epoch
+    /// whose credit is claimed.
     pub epoch: u64,
-    /// The nonce whose DAG digest meets the share target.
-    pub nonce: u64,
+    /// The nonces whose DAG digests meet the share target, strictly
+    /// ascending, so a batch has one encoding and cannot name a nonce twice.
+    /// Empty: a claim.
+    pub nonces: Vec<u64>,
 }
 
 impl MiningShare {
-    /// Appends the fixed-width encoding: kind, epoch, nonce.
+    /// One share: the common case, and what a miner with one find sends.
+    #[must_use]
+    pub fn single(epoch: u64, nonce: u64) -> Self {
+        Self {
+            kind: WorkKind::DagPow,
+            epoch,
+            nonces: vec![nonce],
+        }
+    }
+
+    /// Appends the encoding: kind, epoch, nonce count (u32), nonces.
     pub fn encode_into(&self, buf: &mut Vec<u8>) {
         buf.push(self.kind.to_byte());
         buf.extend_from_slice(&self.epoch.to_le_bytes());
-        buf.extend_from_slice(&self.nonce.to_le_bytes());
+        // A decoded batch fits the 4 MiB frame, so its count fits u32.
+        let count = u32::try_from(self.nonces.len()).unwrap_or(u32::MAX);
+        buf.extend_from_slice(&count.to_le_bytes());
+        for nonce in &self.nonces {
+            buf.extend_from_slice(&nonce.to_le_bytes());
+        }
     }
 
-    /// Decodes a share.
+    /// Decodes a batch.
     ///
     /// # Errors
     ///
-    /// [`NodeError::Decode`] if the section is truncated or the kind byte
-    /// names no [`WorkKind`].
+    /// [`NodeError::Decode`] if the section is truncated, the kind byte names
+    /// no [`WorkKind`], the count claims more nonces than the bytes left, or
+    /// the nonces are not strictly ascending.
     pub fn decode(reader: &mut ByteReader<'_>) -> Result<Self> {
+        let kind = WorkKind::decode(reader)?;
+        let epoch = reader.read_u64()?;
+        let count = usize::try_from(reader.read_u32()?)
+            .map_err(|_| NodeError::Decode("share count".into()))?;
+        // Checked before allocating: a count is only as good as its bytes.
+        if count.saturating_mul(8) > reader.remaining() {
+            return Err(NodeError::Decode("share count exceeds the payload".into()));
+        }
+        let mut nonces = Vec::with_capacity(count);
+        for _ in 0..count {
+            let nonce = reader.read_u64()?;
+            if nonces.last().is_some_and(|&last| nonce <= last) {
+                return Err(NodeError::Decode(
+                    "share nonces must be strictly ascending".into(),
+                ));
+            }
+            nonces.push(nonce);
+        }
         Ok(Self {
-            kind: WorkKind::decode(reader)?,
-            epoch: reader.read_u64()?,
-            nonce: reader.read_u64()?,
+            kind,
+            epoch,
+            nonces,
         })
     }
 }
