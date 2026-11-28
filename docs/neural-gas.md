@@ -65,7 +65,13 @@ faster and falls slower. For every weight file:
 3. **Speed.** A rise is at most twice EIP-1559's; a fall at most EIP-1559's.
 4. **Floor.** Never below `floor`.
 
-The Kani proof `the_neural_rule_never_leaves_the_envelope` covers every input.
+The Kani harness `the_neural_rule_never_leaves_the_envelope` states all four
+for every input, but it has **no verdict yet**: until 2026-11-29 it had no
+unwind bound and CBMC never finished unrolling the 512-bit division (nightly
+run 46176326114). It now carries `#[kani::unwind(513)]` and runs in
+`kani-heavy.yml`. Until that workflow reports it proved, the envelope rests on
+the unit tests in `crates/fee-market/src/rule.rs`: a grid of sizes, fees and
+gains, with `u64::MAX` among the sizes and gains. A grid, not a proof.
 
 What this gives up: the network cannot cut the fee faster than EIP-1559 when
 demand collapses, and a rival producer who wants fees *higher* can steer them up
