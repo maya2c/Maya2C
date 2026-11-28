@@ -551,15 +551,18 @@ so one address spelled `ab…`, `0xAB…` and `AB…` was three operators there 
   payout address the registrant chooses (the table above said so for option (c), and it still
   holds): such a party is as many operators here as for the weight cap. Its seats cost
   `min_self_bond` each and join at the STK-23 rate, and the patient halt of the table above (a
-  third of the seats after four epochs from a seven-seat genesis) is unchanged. Closing it
-  needs an identity the registrant cannot multiply, which no rule here has.
+  third of the seats after four epochs from a seven-seat genesis) is unchanged. *Corrected
+  2026-11-29 (below): unchanged only where every honest operator runs one validator; where
+  honest operators run several, rule (c) counts each once and the attack needs fewer bonds.*
+  Closing it needs an identity the registrant cannot multiply, which no rule here has.
 - **The price for one-operator networks.** A committee whose validators share an operator has
   one seat, which every quorum needs (`a_single_operator_committee_stops_without_its_seat_holder`).
   The stagenet generator (`infra/stagenet/gen.sh`) and the attacknet controller's lab genesis
   (`bins/attacknet-controller/src/lab.rs`) bond every validator from one address and are
   stake-weighted, and `xtask attacknet` does the same when run weighted: under this rule each
   has one seat, and stopping its first validator stops the network. They are not changed
-  here.
+  here. *Superseded 2026-11-29: the seat floor gives such a committee its first four voters
+  as seats (`a_single_operator_committee_goes_on_without_one_validator`).*
 
 ### The 2026-11-28 commit this amendment replaces in part
 
@@ -621,3 +624,171 @@ gives in the same test, so each states the failure it guards against:
   `an_operator_the_node_cannot_decode_is_refused`;
 - vectors: CON-20 cases now carry each member's seat (35 cases), STK-24 has 8, in
   `spec/tests/consensus.json`, replayed by `consensus_conformance.rs` and `verify.ts`.
+
+## Amendment 2026-11-29: the seat floor, and what rule (c) costs (dual-quorum review of `1cc9e157`)
+
+The adversarial review of `1cc9e157` raised three findings. Each was checked against the code
+and reproduced as a test before anything changed. Two were bugs that rule (c) brought in. The
+third is a claim of the 2026-11-28 amendment that was true only in one case.
+
+### Finding 1 (high): four validators of one operator admitted three newcomers at once
+
+STK-23's `seated` had become a count of operators, and the refill term `MIN_COMMITTEE − seated`
+changed unit with it. A committee whose eligible members shared fewer than four operators
+therefore admitted `4 − operators` newcomers at one boundary, however many validators it held.
+Take four validators of one operator, the shape `cargo xtask localnet`, `bft-devnet` and the
+stagenet bond. Add three minimum-bond registrations under fresh addresses that never come
+online. On `1cc9e157` the first boundary gave `7 members, 4 seats, 1 honest, seat quorum 3`
+(`a_committee_of_one_operator_admits_one_newcomer_and_goes_on_without_it`, red:
+`epoch 0: 3 absent newcomers`). On an equal-weight chain the same three are three of seven
+validators, past `f` = 2. Either way nothing after that boundary is finalized, so the boundary
+that would jail them never comes.
+
+### Finding 2 (high): the floors count validators, and the dual quorum counts seats
+
+S-033's keep (STK-11), the STK-13 exit hold and the STK-14 tombstone hold all count eligible
+validators. With one seat per operator, ordinary exits and downtime jailing took a valid
+committee to four or more validators but one to three seats, so `f_n` = 0: the state S-033 was
+written to prevent. Measured on `1cc9e157` against seven operators, one of them running four of
+ten validators:
+- six whole-bond exits all start and leave `left: 1, right: 4`, one seat where four were
+  expected (`whole_bond_exits_down_to_one_operator_still_leave_four_seats`, red);
+- jailing at most `f_n` per epoch (so every boundary is still reached) at mainnet bonds gives
+  the trace `[(7, 5, 8), (5, 4, 7), (4, 3, 6)]` (seats before, seats after, members after) and
+  fails at `3 seats of 6 members` (`downtime_jailing_never_leaves_fewer_than_four_seats`, red).
+  A first version of that probe at 10,000 bonds passed on the old code. The validators jailed
+  first came back after their two-epoch term before the third boundary. At mainnet bonds,
+  exactly `min_self_bond`, the downtime slash leaves a jailed validator ineligible for good.
+
+### The fix: the seat floor (STK-24)
+
+While fewer than `MIN_COMMITTEE` = 4 voters hold seats, further voters do: every operator's
+second voter in committee order, then every one's third, and so on, until four hold seats or
+every voter does (`maya_staking::operator_seats`, its reference in `maya-spec-ref` and
+`verify.ts`). With `N` = 1 a committee then holds `max(operators, min(4, voters))` seats.
+- **Four eligible validators are four seats.** Every floor that counts validators (S-033,
+  CON-07) now keeps one seat fault, and the three voters beside a held tombstone (STK-14) are
+  three seats.
+- **STK-23's one argument counts the right units again.** `seat_count` of the staying members is
+  `max(operators, min(4, members))`. So `entry_limit` refills by members below four (the CON-07
+  unit), admits one newcomer from four members while fewer than seven operators remain, and
+  `max(1, ⌊f_n(operators) ÷ 2⌋)` from seven operators. The review's proposed
+  `entry_limit(seats, members)` gives the same numbers. One newcomer that never comes online is
+  then within `f_n` of every committee of four or more eligible validators.
+- **From four operators up the floor adds nothing.** Rule (c) holds exactly there, and every test
+  and vector of the 2026-11-28 amendment with four or more operators is unchanged.
+- **Single-operator networks** (stagenet, attacknet: one operator, seven validators) hold
+  their first four voters as seats and go on with one of them offline.
+- **Equal-weight chains** are unchanged in the engine, where every member holds a seat.
+  STK-23 counts their seats the same way since 2026-11-28. That admits no more newcomers than
+  counting validators did, and fewer where operators run several validators: forty validators of
+  four operators admit one newcomer per boundary, where counted per validator they admitted six.
+  Making that exact would need the staking crate to know the chain's weighting, a change to the
+  staking record. Equal-weight chains carry no value (`genesis-check`), so the slower growth stays.
+
+**Why round by round, not the heaviest voters first.** Mainnet bonds are exactly
+`min_self_bond`, so committee order then follows validator ids, and an id is a hash a
+registrant can grind. Seating the next voters in committee order would give every extra seat to
+whoever ground the lowest ids: in a committee of two operators, three validators of one
+address with ground ids would hold three of the four seats. Round by round, no operator holds
+a third seat while another operator's second voter holds none.
+
+**Not built:**
+- *Every floor counted in operators* (the review's first suggestion). It keeps rule (c) pure,
+  but the staking crate cannot tell a weighted chain from an equal-weight one, so exits on
+  small equal-weight test networks would wait for nothing. It also does nothing for a genesis
+  of fewer than four operators: the stagenet would still be one seat, halted by one fresh
+  registration that never comes online.
+- *Every voter a seat while fewer than four operators hold voters* (the review's simpler
+  alternative). It has the same liveness, but an operator with many validators then holds as
+  many seats. It also makes STK-23's argument unsafe: three operators of ten validators each
+  would count thirty seats and admit four newcomers into a committee that then counts seven
+  seats, `f_n` = 2.
+
+**What the floor costs (for Eric):**
+1. Below four operators an operator's second voter takes a floor seat, so two validators
+   under one address can hold two of the four seats and stop finality by going dark: the
+   two-boundary residual of STK-23, now also open to one address in that regime. Rule (c)
+   alone left such a committee `f_n` = 0, where any one seat stopped it.
+2. In a committee of two operators where one has a single voter and the other three or more,
+   the other holds three of the four seats, a seat quorum. With two thirds of the weight (STK-16's cap does not bind below
+   five operators) it finalizes alone, which one seat per operator never allowed (vector
+   `seats-floor-two-operators-one-with-a-single-voter`).
+3. S-033 counts validators, so an attacker holding many validators satisfies the floor while
+   honest operators are jailed, at most `f_n` per boundary while the chain still finalizes,
+   down to fewer than four operators, where items 1 and 2 apply. Under rule (c) alone the same
+   path ended at `f_n` = 0. Counting S-033's floor in operators as well would close it; that is
+   an option below, not built.
+
+### Finding 3 (medium): rule (c) makes the fresh-address patient attack cheaper
+
+Rule (c) counts an honest operator once however many validators it runs. An attacker that names
+a fresh address per validator still holds one seat per validator. So wherever honest operators
+run more than one validator, the patient attack (seats kept online until they pass `f_n`, then
+dark) needs fewer bonds. Measured (`honest_operators_running_several_validators_make_the_patient_attack_cheaper`):
+seven honest operators with three validators each are seven seats, and the attacker passes `f_n`
+after four boundaries with four minimum bonds (`4 of 11 seats`). Counted per validator the same
+committee is 21 seats: STK-23 gives the attacker `15 of 36` after four boundaries, and no fewer
+than 11 bonds can pass `f_n`. The 2026-11-28 amendment's "the patient halt … is unchanged" holds
+only where every honest operator runs one validator. It is corrected above, in DECISIONS.md and
+in STK-24. Rule (c) does not close review findings 1 and 2 of 2026-11-25 for an attacker that
+uses fresh addresses, and no document here says it does. Operator spoofing is no other route:
+the node registers with the signed sender as operator (`staking_exec.rs`), so fresh addresses
+are the only way to multiply seats, at `min_self_bond` each and the STK-23 rate.
+
+**Options for Eric (none built):**
+
+| Option | What it changes | What it costs |
+|---|---|---|
+| per-operator cap `N` > 1 | an honest operator running several validators keeps up to `N` seats, so the fresh-address attack needs more bonds; a flood under one address stays bounded at `N` | `N` = 1 was chosen so one operator never holds more than the one seat fault of a five-seat committee; `N` = 2 gives that up |
+| a seat price: a seat bond above `min_self_bond`, or a stake floor at election | each fresh-address seat costs more | economics; a floor that moves with `W` lets a heavy party push small honest seats out (option (b) of the 2026-11-25 table) |
+| newcomer probation: no seat (and optionally weight 0) in a validator's first committee epoch | STK-23's never-online guarantee at every committee size, since an absent newcomer is jailed before it ever holds a seat | a new consensus rule; a newcomer's first epoch adds no fault tolerance |
+| S-033's floor counted in operators too | downtime jailing cannot take a committee below four operators, which closes cost 3 above | down validators the floor keeps stay seated and unpaid |
+| keep the seat floor or drop it | dropping it restores rule (c) exactly below four operators | findings 1 and 2 come back: `f_n` = 0 below four operators, a permanent halt for one absent newcomer |
+
+### Evidence (2026-11-29)
+
+Red first, on the `1cc9e157` sources with the new tests (`cargo test -p maya-staking --test
+committee_entry --test committee_exits -- --nocapture`, then `--no-fail-fast --test
+committee_exits`):
+- `committee_entry`: `FAILED. 11 passed; 1 failed`, with
+  `seat floor, one operator: epoch 0: 7 members, 4 seats, 1 honest, seat quorum 3` and
+  `epoch 0: 3 absent newcomers`;
+- `committee_exits`: `FAILED. 6 passed; 2 failed`, with `left: 1` / `right: 4` and
+  `epoch 2: 3 seats of 6 members (trace [(7, 5, 8), (5, 4, 7), (4, 3, 6)])`.
+
+Green with the seat floor (`cargo test -p maya-staking --no-fail-fast`): `ok. 11 passed` (lib),
+`ok. 12 passed` (`committee_entry`), `ok. 8 passed` (`committee_exits`), `ok. 6 passed`,
+`ok. 14 passed`. Measured: `seat floor, one operator: epoch 0: 5 members, 4 seats, 3 honest,
+seat quorum 3`. Jailing: `[(7, 5, 8), (5, 4, 7), (4, 4, 6), (4, 4, 5), (4, 4, 4), …]`. Patient
+attack: `per operator 4 of 11 seats after 4 epochs; per validator 15 of 36 after 4 epochs, at
+least 11 bonds`.
+
+Tests:
+- `crates/staking/src/seats.rs`: `the_seat_floor_seats_further_voters_until_four_hold_seats`,
+  and `the_seat_floor_on_every_small_committee`, which checks every committee of up to six
+  members over up to four operators, with one and two seats per operator, against the count
+  `max(rule (c), min(4, voters))` and the round order;
+- `crates/staking/tests/committee_entry.rs` and `committee_exits.rs`: the four tests named
+  above;
+- `crates/node/src/state/committee_votes.rs`: `a_committee_of_one_operator_holds_four_seats`
+  (was `a_committee_of_one_operator_has_one_seat`) and
+  `an_absent_newcomer_beside_one_operator_cannot_stop_a_quorum`;
+- `crates/node/tests/bft_staking_tests.rs`, with the node's capped weights and the engine's
+  quorum checked before every boundary: `absent_newcomers_beside_one_operator_never_stop_a_quorum`,
+  `exits_down_to_one_operator_leave_a_live_committee`,
+  `downtime_jailing_leaves_a_committee_that_survives_one_seat_offline`. On real chains:
+  `absent_cheap_seats_join_one_per_epoch_beside_a_one_operator_equal_weight_genesis` and
+  `…_weighted_genesis` (new; the absent seats now register from three funded fresh addresses
+  in all four variants), and `a_single_operator_committee_goes_on_without_one_validator` (was
+  `a_single_operator_committee_stops_without_its_seat_holder`);
+- `crates/dag-bft/src/vertex.rs`: `a_single_operator_committee_has_one_seat` is now
+  `one_seat_of_four_voters_is_in_every_quorum_and_every_support`, the same engine arithmetic
+  over a seat subset the node no longer freezes for four voters;
+- vectors: STK-24 has 15 cases (seven for the floor), CON-20's two one-seat cases are renamed
+  `quorum-one-seat-of-four-voters-*`. `spec-vectors` changed only `consensus.json` and
+  `-- --check` exits 0. `node spec/verifier-ts/verify.ts` gives `"consensus":50` cases,
+  `0 mismatches`; with its floor mutated to 1 it gives `7 mismatches`.
+
+Consensus-visible: the seats frozen in `k:cmw` change for every committee whose voters span
+fewer than four operators. This is part of the same re-freeze.
