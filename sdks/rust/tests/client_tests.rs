@@ -1,9 +1,10 @@
-//! The client against a mock gateway: a std TcpListener that answers from a
+//! The client against a mock gateway: a `std` `TcpListener` that answers from a
 //! closure, so each test sees every request and can count them. No mock crate
 //! is added to the lock.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -120,7 +121,7 @@ fn answer(mut stream: TcpStream, handler: &dyn Fn(&Req) -> Canned) {
         canned.body.len()
     );
     for (k, v) in &canned.headers {
-        out.push_str(&format!("{k}: {v}\r\n"));
+        write!(out, "{k}: {v}\r\n").unwrap();
     }
     out.push_str("\r\n");
     out.push_str(&canned.body);
@@ -339,23 +340,30 @@ fn a_slow_gateway_hits_the_client_timeout() {
     assert!(matches!(client.health(), Err(Error::Timeout)));
 }
 
-/// A loopback port that nothing listens on and nothing else can take, for as
-/// long as the value lives.
+/// A loopback port no other socket can take while the value lives, and on
+/// which no request is ever answered.
 ///
 /// Binding port 0 and dropping the listener frees the port, and a mock
 /// gateway in a parallel test can then be given the same one: the nightly
 /// coverage run of 2026-11-27 got `Ok(Health { status: "ok" })` from the
-/// unreachable-gateway test. The local port of a connected socket stays in
-/// use instead, so the OS gives it to no other bind, in this process or any
-/// other, and since nobody listens there a connect to it is refused. The
-/// listener only keeps that connection open; it never accepts it.
-struct RefusingPort {
+/// unreachable-gateway test.
+///
+/// Off Windows the port is the local end of a connected socket: in use, so
+/// no other bind is given it, in this process or any other, and not
+/// listening, so a connect to it is refused at once. The listener only keeps
+/// that connection open. Windows lets a later bind share the local port of an
+/// outbound connection (the bind test below failed that way on this
+/// project's Windows host, 2026-11-29), so there the port is a listener that
+/// never accepts: the connect lands in its backlog and the request times out.
+struct UnreachablePort {
     port: u16,
     _listener: TcpListener,
+    #[cfg(not(windows))]
     _holder: TcpStream,
 }
 
-impl RefusingPort {
+impl UnreachablePort {
+    #[cfg(not(windows))]
     fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let holder = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -366,33 +374,38 @@ impl RefusingPort {
             _holder: holder,
         }
     }
+
+    #[cfg(windows)]
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        Self {
+            port,
+            _listener: listener,
+        }
+    }
 }
 
 #[test]
-fn a_refusing_port_cannot_be_bound_while_it_is_held() {
-    // The guarantee the test below rests on: nothing can listen on the port.
-    let closed = RefusingPort::new();
-    assert!(TcpListener::bind(("127.0.0.1", closed.port)).is_err());
+fn an_unreachable_port_cannot_be_bound_while_it_is_held() {
+    // The guarantee the test below rests on: no mock gateway can get the port.
+    let unreachable = UnreachablePort::new();
+    assert!(TcpListener::bind(("127.0.0.1", unreachable.port)).is_err());
 }
 
 #[test]
 fn an_unreachable_gateway_is_a_network_error() {
-    let closed = RefusingPort::new();
+    let unreachable = UnreachablePort::new();
     let client = Client::with_timeout(
-        &format!("http://127.0.0.1:{}", closed.port),
+        &format!("http://127.0.0.1:{}", unreachable.port),
         Duration::from_secs(2),
     )
     .unwrap();
     let result = client.health();
-    // Linux and macOS refuse a closed loopback port at once. Windows retries
-    // the connect after the reset, and on this project's Windows host that
-    // outlasted the 2 s client timeout, so there a timeout is the same
-    // "unreachable". Port 1 is no substitute: on Windows it also times out.
+    // Refused where the port can be held closed; on Windows, a connect that is
+    // never answered (see `UnreachablePort`). Each platform has one outcome.
     if cfg!(windows) {
-        assert!(
-            matches!(result, Err(Error::Network(_) | Error::Timeout)),
-            "got {result:?}"
-        );
+        assert!(matches!(result, Err(Error::Timeout)), "got {result:?}");
     } else {
         assert!(matches!(result, Err(Error::Network(_))), "got {result:?}");
     }

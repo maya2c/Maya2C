@@ -139,6 +139,8 @@ fn a_single_point_line_is_drawn_not_dropped() {
 }
 
 #[test]
+// Exact: whole-second gaps converted from integers, so `==` is the claim.
+#[allow(clippy::float_cmp)]
 fn block_time_is_the_gap_to_each_parent_oldest_first() {
     // Newest first, as the store returns them: heights 3, 2, 1 at 30s, 15s, 0s.
     let blocks = vec![block(3, 30, 0), block(2, 15, 0), block(1, 0, 0)];
@@ -154,6 +156,7 @@ fn block_time_is_the_gap_to_each_parent_oldest_first() {
 }
 
 #[test]
+#[allow(clippy::float_cmp)] // exact: a clamp to zero, not a computed value
 fn a_clock_running_backwards_is_clamped_to_zero_gap() {
     // Timestamps are miner-supplied and only loosely ordered.
     let series = block_time_series(&[block(2, 5, 0), block(1, 10, 0)]);

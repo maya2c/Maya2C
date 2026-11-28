@@ -457,7 +457,7 @@ pub async fn fetch_network(url: &str) -> Result<Option<Network>> {
 async fn mining(State(state): State<AppState>) -> Result<Response> {
     let stats = gather_stats(&state.store).await?;
     let series = gather_hashrate(&state.store).await?;
-    Ok(html(ui::mining_page(stats, series)))
+    Ok(html(ui::mining_page(&stats, &series)))
 }
 
 /// The validator set, live from the node: a stale committee would be shown as

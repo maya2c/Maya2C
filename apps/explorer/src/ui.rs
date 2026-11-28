@@ -211,6 +211,8 @@ pub fn BlockTimeChart(
 
 /// Transactions per recent block, as bars.
 #[component]
+// Leptos component props are owned; the macro builds them by value.
+#[allow(clippy::needless_pass_by_value)]
 pub fn TxCountChart(
     /// Recent blocks, newest first.
     blocks: Vec<IndexedBlock>,
@@ -635,7 +637,7 @@ pub fn validators_page(
 /// The series is `HashratePoint`s from the same estimator the dashboard uses,
 /// so the two pages cannot disagree about the current rate.
 #[must_use]
-pub fn mining_page(stats: NetworkStats, series: Vec<HashratePoint>) -> String {
+pub fn mining_page(stats: &NetworkStats, series: &[HashratePoint]) -> String {
     let samples: Vec<chart::Sample> = series
         .iter()
         .map(|point| chart::Sample {
