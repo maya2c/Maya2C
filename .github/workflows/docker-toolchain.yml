@@ -1,20 +1,30 @@
-# The toolchain stage of the two production Dockerfiles, built for real.
+# The first two stages of the production Dockerfiles, built for real.
 #
 # Since 2026-11-29 the images start from a digest-pinned Alpine plus a
 # checksum-verified rustup-init with no default toolchain, and install exactly
 # what rust-toolchain.toml names (owner directive: nightly only, never a
 # stable download). Nothing else in CI builds these files, so this is where a
 # wrong checksum, a moved rustup URL or a toolchain file rustup cannot satisfy
-# on musl turns red. It builds the `toolchain` stage only: a few minutes, from
-# a context holding rust-toolchain.toml alone. The full node image (RocksDB's
-# C++ under a static musl link) is not built here; that is 45 to 90 metered
-# minutes and stays a manual `docker compose build`.
+# on musl turns red.
+#
+# It builds up to the `sources` stage: the toolchain, then the whole workspace
+# copied in and `cargo metadata --locked` run over it. That compiles nothing,
+# and fails when the Dockerfile does not copy a workspace member or Cargo.lock
+# disagrees with the manifests. Both images failed that way, unseen, from
+# 2026-09-20 (pool) and 2026-09-26 (node) until 2026-11-29, because this job
+# used to build the toolchain stage alone. The full image (RocksDB's C++ under
+# a static musl link) is not built here; that is 45 to 90 metered minutes and
+# stays a manual `docker compose build`.
 name: docker-toolchain
 
 on:
   push:
     branches: [master]
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/config.toml"
+      - ".dockerignore"
       - "infra/docker/Dockerfile"
       - "infra/docker/Dockerfile.pool"
       - "rust-toolchain.toml"
@@ -22,6 +32,10 @@ on:
   pull_request:
     branches: [master]
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/config.toml"
+      - ".dockerignore"
       - "infra/docker/Dockerfile"
       - "infra/docker/Dockerfile.pool"
       - "rust-toolchain.toml"
@@ -37,7 +51,7 @@ permissions:
 
 jobs:
   toolchain-stage:
-    name: toolchain stage / ${{ matrix.dockerfile }}
+    name: toolchain and sources / ${{ matrix.dockerfile }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -51,11 +65,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the toolchain stage
-        run: |
-          ctx=$(mktemp -d)
-          cp rust-toolchain.toml "$ctx/"
-          docker build --target toolchain -t maya-toolchain:ci -f "$DOCKERFILE" "$ctx"
+      # The repository root is the context, as in docker-compose.yml.
+      - name: Build the toolchain and sources stages
+        run: docker build --target sources -t maya-toolchain:ci -f "$DOCKERFILE" .
 
       # The image must hold the pin and nothing else: no stable, no second
       # nightly. The pin is read from the file, as the Dockerfile reads it.

@@ -378,6 +378,25 @@ jobs:
           check advisories bans licenses sources
 
   # ---------------------------------------------------------------------------
+  # The pinned cargo-deny is not left to age. Dependabot used to move it by
+  # bumping cargo-deny-action; nothing bumps a version in a shell script. Only
+  # on the schedule and by hand: the answer depends on upstream's releases, not
+  # on the change under review. Fails once a newer release is 30 days old.
+  cargo-deny-pin:
+    name: cargo-deny pin is current
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compare the pin with cargo-deny's releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check_cargo_deny_pin.sh
+
+  # ---------------------------------------------------------------------------
   # Report-only. Each Tauri app and the nested fuzz/ and offsec-sandbox/
   # workspaces are their own workspaces, so the root `deny` job never reads
   # their Cargo.lock files; this checks advisories over each one.

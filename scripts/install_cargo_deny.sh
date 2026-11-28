@@ -15,6 +15,8 @@
 # so the policy verdict does not change with this script. The checksum is the
 # one the release publishes beside the archive; bump VERSION and SHA256
 # together, from the release page, never from a fresh download.
+# scripts/check_cargo_deny_pin.sh (security-audit.yml, scheduled) fails once a
+# newer release has been out 30 days, because nothing else bumps this pin.
 set -euo pipefail
 
 VERSION=0.22.0

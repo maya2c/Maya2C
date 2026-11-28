@@ -8,15 +8,22 @@
 # both means every pool fix rebuilds and re-tags the node image, and an operator
 # reading `image: maya:v3` cannot tell which of the two changed.
 #
-# The build stages mirror `Dockerfile` exactly — same musl target, same static
-# C++ link, same fallback — because both binaries link the same RocksDB.
+# The build stages mirror `Dockerfile` exactly — same toolchain stage, same
+# whole-workspace sources stage, same musl target, same static C++ link, same
+# fallback — because both binaries link the same RocksDB. The build context is
+# the repository root.
 
 # ---------------------------------------------------------------------------
 # Stage 0: toolchain — the same stage as `Dockerfile`; the reasons are there.
 # ---------------------------------------------------------------------------
-# Until 2026-11-29 this was `FROM rust:1-alpine` and, unlike `Dockerfile`, it
-# never copied rust-toolchain.toml, so the pool binary was the one thing in
-# the tree built by a floating stable compiler. It now builds with the pin.
+# Until 2026-11-29 this was `FROM rust:1-alpine` and never copied
+# rust-toolchain.toml. It could not build the pool either way: its stub stage
+# copied 11 of the workspace's member manifests, left out `crates/node` and
+# `crates/address` (path dependencies of maya-pool-service), and copied a root
+# `src/` that the move into crates/ and bins/ (8d0ff94e, 2026-09-20) removed.
+# So no pool image could be built after that move, which landed three hours
+# after rust-toolchain.toml (522a071c). The stable-compiler risk was real only
+# for images built before the pin existed.
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS toolchain
 
 ENV RUSTUP_HOME=/usr/local/rustup \
@@ -45,9 +52,34 @@ COPY rust-toolchain.toml ./
 RUN rustup toolchain install && rustc --version && cargo --version
 
 # ---------------------------------------------------------------------------
-# Stage 1: build
+# Stage 1: sources — the same stage as `Dockerfile`, and the same list.
 # ---------------------------------------------------------------------------
-FROM toolchain AS builder
+# The whole workspace, because cargo loads every member manifest even to build
+# one binary, and maya-pool-service depends on the node itself. A stub-source
+# cache layer would save the RocksDB rebuild on a pool-only change, but it
+# needs a hand-kept list of manifests and stub files, and that list is what
+# went stale here. If the two files' lists drift, docker-toolchain.yml's
+# `cargo metadata` stage fails for the one that lost a member.
+FROM toolchain AS sources
+
+WORKDIR /build
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY .cargo/config.toml .cargo/config.toml
+COPY crates crates
+COPY bins bins
+COPY apps apps
+COPY econ econ
+COPY hal hal
+COPY sdks sdks
+COPY sim sim
+COPY xtask xtask
+
+RUN cargo metadata --locked --format-version 1 > /dev/null
+
+# ---------------------------------------------------------------------------
+# Stage 2: build
+# ---------------------------------------------------------------------------
+FROM sources AS builder
 
 RUN apk add --no-cache \
         build-base \
@@ -58,60 +90,9 @@ RUN apk add --no-cache \
 
 ENV LIBCLANG_PATH=/usr/lib
 ENV RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static-libstdc++ -C link-arg=-static-libgcc"
+ENV CARGO_BUILD_JOBS=0
 
-WORKDIR /build
-
-# --- dependency cache layer ------------------------------------------------
-# Every workspace member's manifest, because cargo resolves the whole workspace
-# even when building one binary. Stub sources let the RocksDB C++ build — the
-# expensive part — land in a layer that pool code changes do not invalidate.
-COPY Cargo.toml Cargo.lock ./
-COPY bins/l1-wallet/Cargo.toml bins/l1-wallet/Cargo.toml
-COPY crates/l2-flash/Cargo.toml crates/l2-flash/Cargo.toml
-COPY crates/vm/Cargo.toml crates/vm/Cargo.toml
-COPY apps/explorer/Cargo.toml apps/explorer/Cargo.toml
-COPY apps/wallet-gui/core/Cargo.toml apps/wallet-gui/core/Cargo.toml
-COPY crates/zk-stark/Cargo.toml crates/zk-stark/Cargo.toml
-COPY crates/crypto-pq/Cargo.toml crates/crypto-pq/Cargo.toml
-COPY crates/ledger-math/Cargo.toml crates/ledger-math/Cargo.toml
-COPY hal/cuda-miner/Cargo.toml hal/cuda-miner/Cargo.toml
-COPY hal/cuda-miner/build.rs hal/cuda-miner/build.rs
-COPY crates/stratum-v2/Cargo.toml crates/stratum-v2/Cargo.toml
-COPY bins/pool-service/Cargo.toml bins/pool-service/Cargo.toml
-
-RUN mkdir -p src/bin bins/l1-wallet/src crates/l2-flash/src crates/vm/src apps/explorer/src \
-             apps/wallet-gui/core/src crates/zk-stark/src crates/crypto-pq/src crates/ledger-math/src \
-             hal/cuda-miner/src crates/stratum-v2/src bins/pool-service/src/bin \
-    && for stub in src/lib.rs bins/l1-wallet/src/lib.rs crates/l2-flash/src/lib.rs \
-                   crates/vm/src/lib.rs apps/explorer/src/lib.rs apps/wallet-gui/core/src/lib.rs \
-                   crates/zk-stark/src/lib.rs crates/crypto-pq/src/lib.rs \
-                   crates/ledger-math/src/lib.rs hal/cuda-miner/src/lib.rs \
-                   crates/stratum-v2/src/lib.rs bins/pool-service/src/lib.rs; do \
-           touch "$stub"; \
-       done \
-    && for stub in bins/l1-wallet/src/main.rs apps/explorer/src/main.rs \
-                   bins/pool-service/src/bin/pool.rs; do \
-           echo 'fn main() {}' > "$stub"; \
-       done \
-    && cargo build --release -p maya-pool-service --bin pool \
-    # Remove the stub artifacts, or cargo reuses them instead of the real code.
-    && rm -rf src bins/l1-wallet/src crates/stratum-v2/src bins/pool-service/src crates/ledger-math/src \
-              target/release/pool \
-              target/release/deps/custom_l1_node* \
-              target/release/deps/maya_pool_service* \
-              target/release/deps/maya_stratum_v2* \
-              target/release/deps/maya_ledger_math* \
-              target/release/deps/l1_wallet* \
-              target/release/deps/pool-*
-
-# --- real build ------------------------------------------------------------
-COPY src src
-COPY bins/l1-wallet/src bins/l1-wallet/src
-COPY crates/ledger-math/src crates/ledger-math/src
-COPY crates/stratum-v2/src crates/stratum-v2/src
-COPY bins/pool-service/src bins/pool-service/src
-
-RUN cargo build --release -p maya-pool-service --bin pool \
+RUN cargo build --release --locked -p maya-pool-service --bin pool \
     && strip target/release/pool
 
 # Fail the build rather than ship a binary that will not start in the runtime
@@ -121,9 +102,9 @@ RUN if ldd target/release/pool 2>&1 | grep -q "libstdc++"; then \
     fi
 
 # ---------------------------------------------------------------------------
-# Stage 2: runtime
+# Stage 3: runtime — the digest-pinned Alpine of stage 0, as in `Dockerfile`.
 # ---------------------------------------------------------------------------
-FROM alpine:3 AS runtime
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 
 RUN apk add --no-cache ca-certificates \
     && addgroup -S pool \

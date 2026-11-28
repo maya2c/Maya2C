@@ -36,15 +36,30 @@ Owner directive, 2026-11-29: **nightly only, never download stable**
 
 - CI jobs install the pin with `dtolnay/rust-toolchain` and `toolchain:` set
   to the same channel. `cargo xtask toolchain-check`, in the always-run
-  `reality ledger` job, fails if any workflow, Dockerfile, compose or
-  devcontainer file, script or nested toolchain file selects anything else:
-  stable, a version number, another nightly, a `rust:` image, or an action
-  that brings its own Rust (`EmbarkStudios/cargo-deny-action`; the cargo-deny
-  jobs use `scripts/install_cargo_deny.sh` instead).
+  `reality ledger` job, fails if any workflow, action, Dockerfile, compose or
+  devcontainer file, script, `build.rs`, Makefile, `package.json`,
+  `.cargo/config.toml`, site install step or nested toolchain file selects
+  anything else: stable, a version number, another nightly, a `rust` image, a
+  distribution's `cargo`/`rustc` package, rustup-init without
+  `--default-toolchain`, a `$variable` or `${{ }}` expression whose value the
+  file does not state, or a GitHub action nobody has read for the Rust it
+  installs (`REVIEWED_ACTIONS` in `xtask/src/toolchain_check.rs`; the
+  cargo-deny jobs use `scripts/install_cargo_deny.sh`, not
+  `EmbarkStudios/cargo-deny-action`, whose image is `FROM rust:1.85`). It
+  joins `\` continuations and folded YAML before reading a command. It does
+  not read Markdown, so a guide's install block is checked by review.
 - The production Dockerfiles start from a digest-pinned Alpine, verify
   `rustup-init` by SHA-256, run it with `--default-toolchain none`, and then
   `rustup toolchain install` with no argument, which installs exactly what
-  `rust-toolchain.toml` names. `docker-toolchain.yml` builds that stage.
+  `rust-toolchain.toml` names. `docker-toolchain.yml` builds that stage and
+  the next, which copies the workspace and runs `cargo metadata --locked`.
+- Installing rustup by hand: `--default-toolchain none` (`sh -s -- -y
+  --default-toolchain none`, or winget with `--override "-y
+  --default-toolchain none"`), then `rustup toolchain install` in the clone.
+  Without it rustup-init installs stable.
+- The cargo-deny pin in `scripts/install_cargo_deny.sh` is not bumped by
+  Dependabot. `scripts/check_cargo_deny_pin.sh` (security-audit, scheduled)
+  fails once a newer release has been out 30 days.
 - `rust-version = "1.88"` in `Cargo.toml` is a declaration. Nothing compiles
   with 1.88. Clippy's `incompatible_msrv` lint, on by default in the `clippy`
   job, reads it and flags standard-library APIs stabilised after 1.88. It

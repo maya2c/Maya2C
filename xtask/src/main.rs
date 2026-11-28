@@ -211,8 +211,9 @@ cargo xtask <command>
                         [--out <dir>].
   md-links              Fail if a relative link in a tracked Markdown file names
                         a file that does not exist (issue #530).
-  toolchain-check       Fail if a workflow, Dockerfile, compose, devcontainer,
-                        script or nested toolchain file installs or selects a
+  toolchain-check       Fail if a workflow, action, Dockerfile, compose or
+                        devcontainer file, script, build.rs, package manager
+                        call or nested toolchain file installs or selects a
                         Rust toolchain other than rust-toolchain.toml's nightly.
   claims-check          Fail if a public surface calls a feature \"first\",
                         \"only\" or \"unprecedented\" without citing a completed

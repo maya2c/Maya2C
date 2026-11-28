@@ -71,10 +71,14 @@ ships. Do not download a Hub from anywhere else.
 <Tabs>
 <TabItem label="Windows">
 
-Install the Rust toolchain from [rustup.rs](https://rustup.rs), then in
-PowerShell, from the source tree:
+Install [rustup](https://rustup.rs) with no toolchain of its own (its default
+is stable; this tree builds with the nightly its `rust-toolchain.toml` pins),
+then in PowerShell, from the source tree:
 
 ```powershell
+winget install --id Rustlang.Rustup -e --override "-y --default-toolchain none"
+# Open a new PowerShell window here, so rustup is on PATH, then:
+rustup toolchain install
 cargo build --release -p maya2c-gpu-miner --features gpu
 .\target\release\maya2c-gpu-miner.exe --list
 ```
@@ -84,10 +88,14 @@ Without a GPU, drop `--features gpu`. The binary then mines on CPU threads alone
 </TabItem>
 <TabItem label="Linux">
 
-Install Rust with [rustup](https://rustup.rs), and the Vulkan loader and your
-GPU driver. Then, from the source tree:
+Install the Vulkan loader and your GPU driver, and [rustup](https://rustup.rs)
+with no toolchain of its own (its default is stable; this tree builds with the
+nightly its `rust-toolchain.toml` pins). Then, from the source tree:
 
 ```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+. "$HOME/.cargo/env"
+rustup toolchain install
 cargo build --release -p maya2c-gpu-miner --features gpu
 ./target/release/maya2c-gpu-miner --list
 ```

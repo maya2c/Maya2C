@@ -2,8 +2,14 @@
 #
 # Multi-stage build for custom-l1-node.
 #
-# Stage 1 compiles against musl on Alpine; stage 2 is a minimal Alpine runtime
-# holding only the binaries and a non-root user.
+# Stage 0 installs the pinned nightly, stage 1 copies the workspace and checks
+# its manifests, stage 2 compiles against musl on Alpine, and stage 3 is a
+# minimal Alpine runtime holding only the binaries and a non-root user. The
+# build context is the repository root (`.dockerignore` there keeps `target/`
+# and `.git` out of it).
+#
+# A devnet image: it builds the default features, not the production build
+# (see stage 2).
 #
 # ## On "static"
 #
@@ -63,9 +69,44 @@ COPY rust-toolchain.toml ./
 RUN rustup toolchain install && rustc --version && cargo --version
 
 # ---------------------------------------------------------------------------
-# Stage 1: build
+# Stage 1: sources
 # ---------------------------------------------------------------------------
-FROM toolchain AS builder
+# The whole workspace. There is no shorter way: this is a virtual workspace and
+# cargo loads every manifest named in `members` before it will plan a build of
+# any one of them. The stub-source trick this file used before 2026-09-20
+# depended on the binaries being `[[bin]]` targets of a root package, which
+# they no longer are.
+#
+# One COPY per top-level directory that holds a member. `econ` was missing from
+# 2026-09-26 (9cdbd681 made it a member) to 2026-11-29, so no image could be
+# built in that time: cargo stopped at "failed to load manifest for workspace
+# member /build/econ". The `cargo metadata` below is what catches the next one.
+FROM toolchain AS sources
+
+WORKDIR /build
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY .cargo/config.toml .cargo/config.toml
+COPY crates crates
+COPY bins bins
+COPY apps apps
+COPY econ econ
+COPY hal hal
+COPY sdks sdks
+COPY sim sim
+COPY xtask xtask
+
+# Loads every member manifest and checks Cargo.lock against them, compiling
+# nothing: a member this file does not copy, or a lock the sources disagree
+# with, fails here in seconds rather than after the C++ build. It also fetches
+# the crates into this layer, which the build below reuses.
+# docker-toolchain.yml builds this stage on every pull request that touches
+# the workspace's manifests.
+RUN cargo metadata --locked --format-version 1 > /dev/null
+
+# ---------------------------------------------------------------------------
+# Stage 2: build
+# ---------------------------------------------------------------------------
+FROM sources AS builder
 
 # build-base   : gcc/g++/make, and the static libstdc++.a we link against
 # clang-dev    : libclang, required by bindgen inside librocksdb-sys
@@ -84,33 +125,17 @@ ENV LIBCLANG_PATH=/usr/lib
 # Static C++ runtime, so the result does not need libstdc++ at runtime.
 ENV RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static-libstdc++ -C link-arg=-static-libgcc"
 
-WORKDIR /build
-
-# --- dependency cache layer ------------------------------------------------
-# RocksDB alone is several minutes of C++ compilation. Building it against stub
-# sources first means editing node code does not rebuild the whole dependency
-# tree.
-# The whole workspace's manifests, so cargo can resolve without the sources.
-# There is no shorter way: this is a virtual workspace and cargo needs every
-# manifest named in `members` to exist before it will plan a build. The
-# stub-source trick this file used before 2026-09-20 depended on the binaries
-# being `[[bin]]` targets of a root package, which they no longer are.
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY .cargo/config.toml .cargo/config.toml
-COPY crates crates
-COPY bins bins
-COPY apps apps
-COPY hal hal
-COPY sdks sdks
-COPY sim sim
-COPY xtask xtask
-
 # `.cargo/config.toml` pins `jobs = 4` for a 32 GB developer machine whose
 # commit limit a wider build exhausts. A build container should use what it
 # has.
 ENV CARGO_BUILD_JOBS=0
 
-RUN cargo build --release         --bin maya2c-node --bin maya2c-genesis --bin maya2c-peerid     && strip target/release/maya2c-node              target/release/maya2c-genesis              target/release/maya2c-peerid
+# The default features: a devnet node. The mainnet binary is built with
+# `--no-default-features --features production` (`cargo xtask release-check`),
+# and this file does not build it. `--locked`, so the image builds the
+# dependency versions in Cargo.lock and not whatever resolves that day.
+RUN cargo build --release --locked --bin maya2c-node --bin maya2c-genesis --bin maya2c-peerid \
+    && strip target/release/maya2c-node target/release/maya2c-genesis target/release/maya2c-peerid
 
 # Fail the build rather than ship a binary that will not start in the runtime
 # stage, where no C++ runtime is installed.
@@ -119,9 +144,12 @@ RUN if ldd target/release/maya2c-node 2>&1 | grep -q "libstdc++"; then \
     fi
 
 # ---------------------------------------------------------------------------
-# Stage 2: runtime
+# Stage 3: runtime
 # ---------------------------------------------------------------------------
-FROM alpine:3 AS runtime
+# The same digest-pinned Alpine as the toolchain stage. This is the image that
+# ships, so "a tag can be re-pointed, a digest cannot" applies here most of
+# all; it was the floating `alpine:3` until 2026-11-29.
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 
 # ca-certificates for any future outbound TLS; busybox already supplies the
 # wget used by the compose healthcheck.

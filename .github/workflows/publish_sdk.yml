@@ -164,7 +164,8 @@ jobs:
       - name: Build wheels
         uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
         with:
-          package-dir: sdk-ffi
+          # The crate moved to sdks/ on 2026-09-20; `sdk-ffi` named nothing.
+          package-dir: sdks/sdk-ffi
         env:
           # 3.9 is the floor declared in pyproject.toml. PyPy is excluded: the
           # extension is a cdylib loaded through ctypes by uniffi, and PyPy's
