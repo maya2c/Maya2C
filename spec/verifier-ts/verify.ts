@@ -346,8 +346,12 @@ function mining(): number {
 // n - f_n of the seats, n counting the members that hold a seat; validity
 // f_W + 1 and f_n + 1. STK-24 from spec/06-staking.md: walking the committee
 // in order, a member holds a seat when its weight is positive and fewer than
-// max_per_operator earlier members of its operator hold one. Only these cases
+// max_per_operator earlier members of its operator hold one; then the seat
+// floor seats further voters until four hold seats or every voter does: each
+// operator's next voter in committee order, round by round. Only these cases
 // are replayed here; the other consensus.json cases are checked by the node.
+const SEAT_FLOOR = 4;
+
 function consensus(): number {
   const doc = load("consensus.json");
   let replayed = 0;
@@ -355,13 +359,21 @@ function consensus(): number {
     if (c.fn === "operator_seats") {
       replayed++;
       const max = Number(c.max_per_operator);
-      const held = new Map<string, number>();
-      const seats = (c.operators as string[]).map((op, i) => {
-        const count = held.get(op) ?? 0;
-        const seat = bigOf(c.weights[i]) > 0n && count < max;
-        if (seat) held.set(op, count + 1);
-        return seat;
-      });
+      const ops = c.operators as string[];
+      const voter = (i: number) => bigOf(c.weights[i]) > 0n;
+      // How many voters of a member's own operator come before it.
+      const place = ops.map((op, i) => ops.slice(0, i).filter((o, j) => o === op && voter(j)).length);
+      const seats = ops.map((_, i) => voter(i) && place[i] < max);
+      let seated = seats.filter((s) => s).length;
+      for (let round = max; seated < SEAT_FLOOR; round++) {
+        const at = ops.map((_, i) => i).filter((i) => voter(i) && place[i] === round);
+        if (at.length === 0) break;
+        for (const i of at) {
+          if (seated === SEAT_FLOOR) break;
+          seats[i] = true;
+          seated++;
+        }
+      }
       check(JSON.stringify(seats) === JSON.stringify(c.expect.seats), `${c.id}: seats`);
       continue;
     }

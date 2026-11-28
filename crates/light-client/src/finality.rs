@@ -4,9 +4,10 @@
 //! it ([`custom_l1_node::consensus::bft::attest::Checkpoint`]). This client
 //! holds one trusted committee and checks each checkpoint against it with the
 //! node's own verifier. The quorum rule (n − f heads, and on a weighted chain
-//! W − f of the stake and n − f of the seats, one seat per operator: the dual
-//! quorum of ADR-040's 2026-11-24 amendment and STK-24) is therefore not
-//! reimplemented here.
+//! W − f of the stake and n − f of the seats the epoch's record names, one
+//! per operator and filled to four where fewer operators hold voters: the
+//! dual quorum of ADR-040's 2026-11-24 amendment and STK-24) is therefore
+//! not reimplemented here.
 //!
 //! # Committee rotation
 //!

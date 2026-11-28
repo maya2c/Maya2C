@@ -94,8 +94,16 @@ only. Validators of one operator that never come online are one absent seat,
 and cheap validators added under a few capped addresses add no seat. A party
 that registers each validator under a new address is as many operators, so
 this rule does not stop it; the entry rate below and the minimum bond price
-those seats. A network whose validators all bond from one address has one
-seat, and stops when that validator does.
+those seats. Where honest operators run several validators each, such a
+party needs fewer of those seats than it would if every validator counted.
+
+**At least four seats** (STK-24, the seat floor). Where fewer than four
+operators hold voters, further validators hold seats in turn, each
+operator's next one first, until four do. Four validators are always four
+seats, so a committee at the four-validator floor still survives one seat
+offline, and a network whose validators all bond from one address goes on
+without any one of them. Below four operators this lets one operator hold
+more than one seat.
 
 **Seats join at a bounded rate** (STK-23). At most half of a committee's
 seat-fault budget, and at least one, may join per epoch. A seat that never

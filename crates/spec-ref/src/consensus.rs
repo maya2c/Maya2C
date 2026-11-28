@@ -422,23 +422,42 @@ pub fn dual_validity(weights: &[u64], seats: &[bool], signers: &[u16]) -> Result
 /// STK-24: the most seats one operator holds.
 pub const MAX_SEATS_PER_OPERATOR: usize = 1;
 
+/// STK-24: the seat floor, `MIN_COMMITTEE` of the staking rules. While fewer
+/// members than this hold seats, further voters do.
+pub const SEAT_FLOOR: usize = 4;
+
 /// STK-24: which members hold a seat. Walking the committee in order, a
 /// member holds one when its weight is positive and fewer than
-/// `max_per_operator` earlier members with the same operator hold one.
+/// `max_per_operator` earlier members with the same operator hold one. Then
+/// the seat floor: while fewer than [`SEAT_FLOOR`] members hold seats, the
+/// voters without one are seated in order of how many voters of their own
+/// operator precede them, ties in committee order, until `SEAT_FLOOR` hold
+/// seats or none is left.
 #[must_use]
 pub fn operator_seats(
     operators: &[[u8; 32]],
     weights: &[u64],
     max_per_operator: usize,
 ) -> Vec<bool> {
-    let mut seats = Vec::with_capacity(operators.len());
-    for (i, operator) in operators.iter().enumerate() {
-        let earlier = operators[..i]
+    // Voters of member `i`'s own operator that come before it.
+    let place = |i: usize| {
+        operators[..i]
             .iter()
-            .zip(&seats)
-            .filter(|(o, seat)| *o == operator && **seat)
-            .count();
-        seats.push(weights[i] > 0 && earlier < max_per_operator);
+            .zip(weights)
+            .filter(|(o, w)| **o == operators[i] && **w > 0)
+            .count()
+    };
+    let mut seats: Vec<bool> = (0..operators.len())
+        .map(|i| weights[i] > 0 && place(i) < max_per_operator)
+        .collect();
+    let seated = seats.iter().filter(|s| **s).count();
+    let mut unseated: Vec<(usize, usize)> = (0..operators.len())
+        .filter(|i| weights[*i] > 0 && !seats[*i])
+        .map(|i| (place(i), i))
+        .collect();
+    unseated.sort_unstable();
+    for (_, i) in unseated.into_iter().take(SEAT_FLOOR.saturating_sub(seated)) {
+        seats[i] = true;
     }
     seats
 }

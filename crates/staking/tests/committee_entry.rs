@@ -16,8 +16,8 @@
 use std::collections::BTreeMap;
 
 use maya_staking::{
-    Amount, MAX_SEATS_PER_OPERATOR, MIN_COMMITTEE, Params, Participation, Staking, entry_limit,
-    seat_count,
+    Amount, MAX_SEATS_PER_OPERATOR, MIN_COMMITTEE, Params, Participation, Staking, Status,
+    entry_limit, operator_seats, seat_count,
 };
 
 fn a(n: u64) -> Amount {
@@ -38,6 +38,30 @@ fn account(n: u8) -> [u8; 32] {
 /// Seats the dual quorum tolerates being faulty: ⌊(n − 1) ÷ 3⌋.
 fn seat_faults(n: usize) -> usize {
     n.saturating_sub(1) / 3
+}
+
+/// Which members of the committee hold a seat, as the node freezes them for
+/// a stake-weighted epoch (`CommitteeVotes::of_committee`): in committee
+/// order, every member but a held tombstone being a voter (STK-22).
+fn seats_of(s: &Staking) -> Vec<bool> {
+    let members = s.active.iter().map(|v| {
+        let record = &s.validators[v];
+        (record.operator, record.status != Status::Tombstoned)
+    });
+    operator_seats(members, MAX_SEATS_PER_OPERATOR)
+}
+
+/// `(seats, seats held by members `mine` accepts)` of the committee.
+fn seats_held(s: &Staking, mine: impl Fn(&[u8; 32]) -> bool) -> (usize, usize) {
+    let seats = seats_of(s);
+    let n = seats.iter().filter(|seat| **seat).count();
+    let held = s
+        .active
+        .iter()
+        .zip(&seats)
+        .filter(|(v, seat)| **seat && mine(v))
+        .count();
+    (n, held)
 }
 
 /// `n` validators at 10,000 each, seated as a genesis committee.
@@ -190,6 +214,50 @@ fn validators_of_one_operator_count_as_one_seat_for_the_entry_limit() {
     assert_eq!(entered, 1);
 }
 
+/// Dual-quorum review 2026-11-29, finding 1: a committee whose four
+/// validators share one operator (the `xtask localnet` and stagenet shape).
+/// Counted one seat per operator with no floor it was one seat, so
+/// `entry_limit(1)` = 3 let three minimum-bond registrations under fresh
+/// addresses in at one boundary: seven members, four seats, one of them
+/// honest, against a seat quorum of three, and nothing after that boundary
+/// could be finalized, so the boundary that would jail them never came. The
+/// seat floor (STK-24) makes four voters four seats: one newcomer joins per
+/// boundary, the three honest seats are a quorum without it, and the next
+/// boundary jails it.
+#[test]
+fn a_committee_of_one_operator_admits_one_newcomer_and_goes_on_without_it() {
+    let mut s = Staking::new(Params::DEVNET).unwrap();
+    for i in 1..=4 {
+        s.register(account(1), id(i), a(10_000), 0).unwrap();
+    }
+    s.active = (1..=4).map(id).collect();
+    for i in 20..23 {
+        s.register(account(i), id(i), a(1_000), 0).unwrap();
+    }
+    let honest = |v: &[u8; 32]| v[0] <= 4;
+    for epoch in 0..6 {
+        epoch_where(&mut s, honest);
+        let entered = s.active.iter().filter(|v| !honest(v)).count();
+        let (n, honest_seats) = seats_held(&s, honest);
+        println!(
+            "seat floor, one operator: epoch {epoch}: {} members, {n} seats, {honest_seats} honest, seat quorum {}",
+            s.active.len(),
+            n - seat_faults(n)
+        );
+        assert!(entered <= 1, "epoch {epoch}: {entered} absent newcomers");
+        assert!(
+            honest_seats >= n - seat_faults(n),
+            "epoch {epoch}: {honest_seats} honest seats of {n} are no quorum without the absent"
+        );
+    }
+    for i in 20..23 {
+        assert!(
+            s.validators[&id(i)].self_bond < a(1_000),
+            "newcomer {i} was never jailed"
+        );
+    }
+}
+
 #[test]
 fn a_committee_below_the_floor_refills_past_the_limit() {
     // Seven seated; five are jailed in one boundary (eligible stand-ins
@@ -290,4 +358,60 @@ fn a_patient_attacker_under_one_address_holds_one_seat() {
         8,
         "seven honest seats and the attacker's one"
     );
+}
+
+/// Dual-quorum review 2026-11-29, finding 3, measured: STK-24 counts an
+/// honest operator once, but an attacker that names a fresh address per
+/// validator still holds one seat per validator, so wherever honest
+/// operators run several validators the patient attack gets cheaper. Seven
+/// honest operators with three validators each are seven seats, and the
+/// attacker passes `f_n` after four boundaries with four minimum bonds (4 of
+/// 11 seats). Counted one seat per validator (the rule before STK-24) the
+/// same committee is 21 seats: STK-23's arithmetic gives the attacker 15 of
+/// 36 after four boundaries, and no fewer than 11 bonds pass `f_n`.
+#[test]
+fn honest_operators_running_several_validators_make_the_patient_attack_cheaper() {
+    let mut s = Staking::new(Params::DEVNET).unwrap();
+    let mut honest = Vec::new();
+    for operator in 1..=7u8 {
+        for k in 0..3u8 {
+            let n = operator * 3 + k;
+            s.register(account(operator), id(n), a(10_000), 0).unwrap();
+            honest.push(id(n));
+        }
+    }
+    s.active.clone_from(&honest);
+    for i in 100..160 {
+        s.register(account(i), id(i), a(1_000), 0).unwrap();
+    }
+    let attacker = |v: &[u8; 32]| v[0] >= 100;
+    let mut epochs = 0;
+    let (n, held) = loop {
+        epoch_where(&mut s, |_| true);
+        epochs += 1;
+        let (n, held) = seats_held(&s, attacker);
+        if held > seat_faults(n) {
+            break (n, held);
+        }
+        assert!(epochs < 50, "the attacker never passed f_n");
+    };
+    // The same committee counted one seat per validator: STK-23 admits
+    // `entry_limit` of the seated count each boundary.
+    let mut per_validator = (0, 0usize);
+    while per_validator.1 <= seat_faults(honest.len() + per_validator.1) {
+        per_validator.1 += entry_limit(honest.len() + per_validator.1);
+        per_validator.0 += 1;
+    }
+    let least = (1..=honest.len())
+        .find(|k| *k > seat_faults(honest.len() + k))
+        .unwrap();
+    println!(
+        "patient attack measured: per operator {held} of {n} seats after {epochs} epochs; per validator {} of {} after {} epochs, at least {least} bonds",
+        per_validator.1,
+        honest.len() + per_validator.1,
+        per_validator.0
+    );
+    assert_eq!((epochs, held, n), (4, 4, 11));
+    assert_eq!(per_validator, (4, 15));
+    assert_eq!(least, 11);
 }

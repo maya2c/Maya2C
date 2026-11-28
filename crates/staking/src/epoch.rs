@@ -10,7 +10,11 @@ use crate::seats::{MAX_SEATS_PER_OPERATOR, seat_count};
 use crate::types::{Address, Effect, StakeError, Staking, Status, ValidatorId};
 
 /// Fewest eligible validators downtime jailing may leave: four seats is the
-/// smallest committee that survives one fault (n = 3f + 1, f = 1).
+/// smallest committee that survives one fault (n = 3f + 1, f = 1). The
+/// floors count validators (S-033, CON-07); the seat floor (STK-24,
+/// [`crate::operator_seats`]) makes four voters four seats however few
+/// operators they share, so a floor of four validators is a floor of four
+/// seats.
 pub const MIN_COMMITTEE: usize = 4;
 
 /// Most tombstoned validators the floor may hold in one committee (CON-07):
@@ -26,11 +30,15 @@ pub const MAX_HELD_TOMBSTONES: usize = (MIN_COMMITTEE - 1) / 3;
 /// budget `⌊⌊(seated − 1) ÷ 3⌋ ÷ 2⌋`, at least one so the committee can
 /// grow, and enough to refill it to [`MIN_COMMITTEE`].
 ///
-/// `seated` counts seats as the seat measure does (STK-24), at most
+/// `seated` counts seats as the seat measure does (STK-24): at most
 /// [`crate::MAX_SEATS_PER_OPERATOR`] per operator, because the faults the
-/// dual quorum tolerates are counted in those seats: an operator running
+/// dual quorum tolerates are counted in those seats (an operator running
 /// twenty validators gives one seat and one seat fault's worth of room, not
-/// twenty.
+/// twenty), and at least `min(MIN_COMMITTEE, members)` by the seat floor.
+/// So the refill term counts members: four validators of one operator are
+/// four seats and admit one newcomer, where one seat would have admitted
+/// three (dual-quorum review 2026-11-29, finding 1). The growth term counts
+/// operators.
 ///
 /// Under the dual quorum (CON-20) a third of the seats stops finality, and a
 /// chain with no commits reaches no epoch boundary to jail them. Entering at
@@ -166,8 +174,9 @@ impl Staking {
     ///
     /// STK-23: of validators not in the ending committee, at most
     /// [`entry_limit`] join, the highest stakes first. Its argument is the
-    /// seats (STK-24) that the ending committee's still-eligible members
-    /// hold, whatever their rank, capped at `max_validators`. The limit never
+    /// seats (STK-24, seat floor included) that the ending committee's
+    /// still-eligible members hold, whatever their rank, capped at
+    /// `max_validators`. The limit never
     /// skips a member of the ending committee; a newcomer it admits can still
     /// outrank one out of a full committee. A chain with no committee yet
     /// seats the top `max_validators` at once.
