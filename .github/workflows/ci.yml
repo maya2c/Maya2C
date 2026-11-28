@@ -282,13 +282,18 @@ jobs:
       # branch can pass. It is visible in every local `cargo clippy`, and
       # `nightly.yml` ratchets it so the number cannot grow unnoticed.
       #
-      # `unwrap_used` is allowed here because the step above already covers the
-      # code where it matters.
+      # `unwrap_used` is NOT allowed here. `[workspace.lints]` denies it, and a
+      # test scope opts out with `#![allow(clippy::unwrap_used, ...)]`. The
+      # nightly ratchet (scripts/lint_debt.sh) runs this same target set under
+      # that deny, so a test file merged without the opt-out passed this step
+      # and then stopped the ratchet with a compile error before it could
+      # count: #632 (xtask/src/stamp.rs) did, and nightly 46139956572 failed on
+      # it. Allowing it here hid that for two weeks; the PR gate now holds the
+      # line the ratchet needs.
       - name: Everything else must be clean
         run: |
           cargo clippy --profile ci --workspace --all-targets -- \
             -A clippy::pedantic \
-            -A clippy::unwrap_used \
             -D warnings
 
   # ---------------------------------------------------------------------
