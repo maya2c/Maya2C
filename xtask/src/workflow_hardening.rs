@@ -197,7 +197,9 @@ mod tests {
             "an empty advisory matrix would pass silently"
         );
         let scan = code(SECURITY_AUDIT, "  tauri-advisories:");
-        assert!(scan.contains("manifest: ${{ fromJSON(needs.tauri-manifests.outputs.manifests) }}"));
+        assert!(
+            scan.contains("manifest: ${{ fromJSON(needs.tauri-manifests.outputs.manifests) }}")
+        );
         assert!(scan.contains("command: check advisories"));
         // The staleness check and the advisory scan must walk the same set.
         assert!(code(SECURITY_AUDIT, "  nested-lockfiles:").contains(TRACKED_NESTED_LOCKS));
