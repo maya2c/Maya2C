@@ -14,6 +14,7 @@ use crate::consensus::{Chain, InsertOutcome};
 use crate::core::{Block, ChainTag};
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
+use crate::state::committee_votes::CommitteeVotes;
 use crate::state_pruner::snapshot::TrustedBlock;
 
 use super::attest::Checkpoint;
@@ -125,9 +126,9 @@ impl Position {
 /// committee is refused. To cross a membership change, [`fetch`] stops at the
 /// final checkpoint of this node's own epoch: the boundary block below it
 /// writes the next committee into state, and the next call trusts that
-/// one. Call again until nothing is imported. `weights` are that
-/// committee's voting weights on a stake-weighted chain (ADR-040 part 2),
-/// `None` where every member counts one.
+/// one. Call again until nothing is imported. `votes` are that
+/// committee's weights and seats on a stake-weighted chain (ADR-040 part 2,
+/// STK-24), `None` where every member counts one by each measure.
 ///
 /// # Errors
 ///
@@ -136,9 +137,9 @@ pub fn catch_up(
     chain: &mut Chain,
     source: &impl CheckpointSource,
     committee: &[VerifyingKey],
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
 ) -> Result<u64> {
-    let blocks = fetch(Position::of(chain), source, committee, weights)?;
+    let blocks = fetch(Position::of(chain), source, committee, votes)?;
     import(chain, blocks).map(|report| report.applied)
 }
 
@@ -150,7 +151,7 @@ fn own_epoch_final(
     from: Position,
     source: &impl CheckpointSource,
     committee: &[VerifyingKey],
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
 ) -> Result<Checkpoint> {
     let Some(own) = source.checkpoint_of(from.epoch)? else {
         return Err(NodeError::Network(format!(
@@ -165,7 +166,7 @@ fn own_epoch_final(
             from.epoch, own.epoch
         )));
     }
-    own.verify(&from.tag, committee, weights)?;
+    own.verify(&from.tag, committee, votes)?;
     if own.height <= from.height {
         return Err(NodeError::Network(format!(
             "stuck at the end of epoch {}: the peer's final checkpoint of it is at height {},              not past this node's {}; try another peer",
@@ -187,7 +188,7 @@ pub fn fetch(
     from: Position,
     source: &impl CheckpointSource,
     committee: &[VerifyingKey],
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
 ) -> Result<Vec<Block>> {
     let Some(newest) = source.checkpoint()? else {
         return Ok(Vec::new());
@@ -198,11 +199,11 @@ pub fn fetch(
     // checkpoint (it imported the boundary block, but the new committee has
     // signed nothing yet): there is nothing it can check, so nothing to import.
     let checkpoint = match newest.epoch.cmp(&from.epoch) {
-        core::cmp::Ordering::Greater => own_epoch_final(from, source, committee, weights)?,
+        core::cmp::Ordering::Greater => own_epoch_final(from, source, committee, votes)?,
         core::cmp::Ordering::Equal => newest,
         core::cmp::Ordering::Less => return Ok(Vec::new()),
     };
-    checkpoint.verify(&from.tag, committee, weights)?;
+    checkpoint.verify(&from.tag, committee, votes)?;
     // A verified checkpoint whose block this source does not hold yet (it is
     // behind the checkpoint it serves) is not a failure: there is nothing it can
     // serve from its own chain, so nothing to import from it yet. Returning the
@@ -340,20 +341,20 @@ pub fn fetch_anchored(
     from: Position,
     source: &impl CheckpointSource,
     committee: &[VerifyingKey],
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
     anchor: Anchor,
 ) -> Result<Vec<Block>> {
     match anchor {
-        Anchor::Unanchored => fetch(from, source, committee, weights),
+        Anchor::Unanchored => fetch(from, source, committee, votes),
         Anchor::Checked(trusted) if from.height < trusted.height => {
-            let blocks = fetch(from, source, committee, weights)?;
+            let blocks = fetch(from, source, committee, votes)?;
             check_trusted(from, &blocks, trusted)?;
             Ok(blocks)
         }
         // At or past the trusted height: a batch that crossed it was checked
         // then, and a block at or below the tip at start-up is checked by the
         // node's own start-up rule (`rejoin::check_against_tip`).
-        Anchor::Checked(_) => fetch(from, source, committee, weights),
+        Anchor::Checked(_) => fetch(from, source, committee, votes),
         Anchor::Stale(trusted) if from.height < trusted.height => {
             check_gap(from.height, trusted.height)?;
             fetch_linked(
@@ -367,15 +368,18 @@ pub fn fetch_anchored(
         }
         // Past the trusted block the blocks just linked have written the
         // current committee into state, so the committee rule applies again.
-        Anchor::Stale(_) => fetch(from, source, committee, weights),
+        Anchor::Stale(_) => fetch(from, source, committee, votes),
     }
 }
 
 /// Most blocks a stale node may link across below its trusted block. Why: the
 /// whole gap is buffered before the trusted id can be compared, so the cap
 /// bounds the memory a hostile peer can make a stale node hold. 50,000 blocks
-/// is about 8.7 days at the 15 s target. A gap past it means the operator
-/// picked a trusted block far above the tip.
+/// is about 13.9 hours at one block a second (it was sized as 8.7 days at the
+/// 15 s target). Kept, not rescaled, in the 2026-11-15 rescale: it is
+/// node-local, `MAX_LINKED_GAP_BYTES` is the binding bound for non-empty
+/// blocks, and a node offline longer restores with `--bootstrap-from`. A gap
+/// past it means the operator picked a trusted block far above the tip.
 /// Shortcut: the cap counts blocks, not bytes, and the bytes per block are not
 /// bounded here. Upgrade: a byte cap once the encoded block size limit is a
 /// named constant this path can read.

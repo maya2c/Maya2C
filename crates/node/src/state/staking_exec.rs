@@ -19,16 +19,16 @@ use crate::consensus::bft::{Envelope, unseal};
 use crate::core::block::BlockHeader;
 use crate::core::codec::MAX_RECORD_BYTES;
 use crate::core::staking_payload::StakingAction;
-use crate::crypto::validator_keys::PUBLIC_KEY_LEN;
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
 use crate::state::account::Address;
+use crate::state::committee_votes::CommitteeVotes;
 use crate::state::context::BlockContext;
 use crate::state::db::{Overlay, StateDB};
 use crate::state::shielded::FEE_SINK;
 use crate::state::staking::{
     STATE_KEY, StakingRecord, committee_record, committee_weights_record, decode_committee,
-    decode_weights, encode_committee, encode_weights, key_record, stake_weights, validator_id,
+    encode_committee, key_record, validator_id,
 };
 
 /// Most anchor slots one block may account for. A gap this long means the
@@ -69,15 +69,16 @@ impl StateDB {
             .transpose()
     }
 
-    /// The voting weights of `epoch`'s committee, committee order, or `None`
-    /// on a chain without stake weighting (ADR-040 part 2).
+    /// The votes of `epoch`'s committee, each member's weight and seat in
+    /// committee order, or `None` on a chain without stake weighting
+    /// (ADR-040 part 2), where every member has weight 1 and a seat.
     ///
     /// # Errors
     ///
-    /// A storage failure, or a weights record that does not decode.
-    pub fn committee_weights(&self, epoch: u64) -> Result<Option<Vec<u64>>> {
+    /// A storage failure, or a votes record that does not decode.
+    pub fn committee_votes(&self, epoch: u64) -> Result<Option<CommitteeVotes>> {
         self.raw_get(&committee_weights_record(epoch))?
-            .map(|bytes| decode_weights(&bytes))
+            .map(|bytes| CommitteeVotes::decode(&bytes))
             .transpose()
     }
 
@@ -106,11 +107,7 @@ impl StateDB {
                 let bytes = self.raw_get(&key_record(id))?.ok_or_else(|| {
                     NodeError::Storage(format!("no key for validator {}", hex::encode(id)))
                 })?;
-                let array: [u8; PUBLIC_KEY_LEN] = bytes
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| NodeError::Decode("validator key length".to_string()))?;
-                VerifyingKey::from_bytes(&array)
+                VerifyingKey::from_bytes(&crate::state::staking::decode_key_value(&bytes)?)
             })
             .collect()
     }
@@ -190,7 +187,10 @@ impl StateDB {
                 let verifying = VerifyingKey::from_bytes(key)?;
                 verifying.verify(&StakingAction::possession_message(sender), possession)?;
                 let id = validator_id(key.as_slice());
-                registered = Some((key_record(&id), key.to_vec()));
+                registered = Some((
+                    key_record(&id),
+                    crate::state::staking::encode_key_value(key),
+                ));
                 s.register(*sender, id, to_amount(*bond), *commission_bps)
                     .map_err(stake_err)?
             }
@@ -381,10 +381,10 @@ impl StateDB {
             Some(encode_committee(&record.staking.active)),
         );
         // Stake-weighted chains (ADR-040 part 2) freeze the new committee's
-        // stakes here, once, so every node votes with the same weights for
-        // the whole epoch whatever bonds change inside it. A chain whose
-        // genesis did not ask for weights never has the record and never
-        // gains it.
+        // weights and seats here, once, so every node votes with the same
+        // weights and counts the same seats (STK-24) for the whole epoch
+        // whatever bonds change inside it. A chain whose genesis did not ask
+        // for weights never has the record and never gains it.
         let weighted = match epoch.checked_sub(1) {
             Some(prev) => self
                 .record(overlay, &committee_weights_record(prev))?
@@ -394,10 +394,9 @@ impl StateDB {
         if weighted {
             overlay.records.insert(
                 committee_weights_record(epoch),
-                Some(encode_weights(&stake_weights(
-                    &record.staking,
-                    &record.staking.active,
-                ))),
+                Some(
+                    CommitteeVotes::of_committee(&record.staking, &record.staking.active).encode(),
+                ),
             );
         }
         // Evidence is admissible for the unbonding period (STK-21: epochs

@@ -23,6 +23,7 @@ use custom_l1_node::genesis::BftGenesis;
 use custom_l1_node::metrics::Metrics;
 use custom_l1_node::network::{Mempool, NodeHandle};
 use custom_l1_node::rpc::bootstrap::RpcBootstrapSource;
+use custom_l1_node::state::committee_votes::CommitteeVotes;
 use maya_dag_bft::Params;
 use tokio::sync::broadcast::error::RecvError;
 use zeroize::Zeroizing;
@@ -160,7 +161,7 @@ fn replay_certificates(
 ) -> Result<(BftDriver, Step), Box<dyn Error>> {
     use custom_l1_node::consensus::bft::certsync::CertSource as _;
     let source = RpcBootstrapSource::new(url, tokio::runtime::Handle::current())?;
-    let (epoch, (keys, weights), tag) = {
+    let (epoch, (keys, votes), tag) = {
         let c = lock_chain(chain);
         let (epoch, keys) = certsync::head_epoch(&c, setup)?;
         (
@@ -181,7 +182,7 @@ fn replay_certificates(
             &source,
             epoch,
             &keys,
-            weights.as_deref(),
+            votes.as_deref(),
             &dir,
             certsync::PAGE,
             tag,
@@ -332,22 +333,22 @@ pub(super) fn open(
 async fn catch_up_once(
     url: &str,
     chain: &Arc<Mutex<Chain>>,
-    fallback: (&Arc<[VerifyingKey]>, Option<&Arc<[u64]>>),
+    fallback: (&Arc<[VerifyingKey]>, Option<&Arc<CommitteeVotes>>),
     anchor: Anchor,
 ) -> Result<catchup::Imported, Box<dyn Error>> {
     // Position and committee under one lock: read apart, a boundary block
     // imported between them pairs an epoch with the wrong committee, the
     // S-011 symptom for a tick (pre-audit S-024). `fallback` is for a chain
     // without staking.
-    let (from, committee, weights) = {
+    let (from, committee, votes) = {
         let c = lock_chain(chain);
-        let (committee, weights) = BftDriver::staked_committee(&c)?
+        let (committee, votes) = BftDriver::staked_committee(&c)?
             .unwrap_or_else(|| (Arc::clone(fallback.0), fallback.1.cloned()));
-        (Position::of(&c), committee, weights)
+        (Position::of(&c), committee, votes)
     };
     let source = RpcBootstrapSource::new(url, tokio::runtime::Handle::current())?;
     let blocks = tokio::task::spawn_blocking(move || {
-        catchup::fetch_anchored(from, &source, &committee, weights.as_deref(), anchor)
+        catchup::fetch_anchored(from, &source, &committee, votes.as_deref(), anchor)
     })
     .await??;
     if blocks.is_empty() {
@@ -559,8 +560,8 @@ pub(super) async fn catch_up(
     // after which the next committee is the one in state.
     let mut imported = 0;
     loop {
-        let (committee, weights) = (driver.committee(), driver.weights());
-        let round = catch_up_once(url, chain, (&committee, weights.as_ref()), anchor).await?;
+        let (committee, votes) = (driver.committee(), driver.votes());
+        let round = catch_up_once(url, chain, (&committee, votes.as_ref()), anchor).await?;
         if round.applied == 0 && round.already_held > 0 {
             // Nothing new in this batch: the blocks are already held, so the
             // loop ends and the next poll will ask again.

@@ -1,8 +1,9 @@
 //! The production node against `spec/tests/consensus.json`: retargeting
 //! (CON-5), the work check (CON-6), fork choice by cumulative work (CON-7),
-//! the prune horizon (CON-8) and the verification path for v7/v8 frames
-//! (TX-4). The vectors come from `crates/spec-ref`, which shares no code with
-//! the node; any disagreement fails with the case id.
+//! the prune horizon (CON-8), the verification path for v7/v8 frames
+//! (TX-4), the dual quorum (CON-20) and the seats per operator it counts
+//! (STK-24). The vectors come from `crates/spec-ref`, which shares no code
+//! with the node; any disagreement fails with the case id.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -272,13 +273,19 @@ fn check(case: &Value) {
                 .iter()
                 .map(num)
                 .collect();
+            let seats: Vec<bool> = case["seats"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{id}: a CON-20 case names its seats"))
+                .iter()
+                .map(|v| v.as_bool().unwrap())
+                .collect();
             let signers: Vec<u16> = case["signers"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|v| u16::try_from(v.as_u64().unwrap()).unwrap())
                 .collect();
-            let Some(committee) = maya_dag_bft::Committee::weighted(weights) else {
+            let Some(committee) = maya_dag_bft::Committee::seated(weights, seats) else {
                 assert_eq!(expect["error"], "NoCommittee", "{id}: refused committee");
                 return;
             };
@@ -300,6 +307,35 @@ fn check(case: &Value) {
                     "{id}"
                 );
                 assert_eq!(seats.to_string(), expect["seats"].as_str().unwrap(), "{id}");
+            }
+        }
+        // STK-24 against the function the node freezes every epoch's seats
+        // with (`CommitteeVotes::of_committee`).
+        "operator_seats" => {
+            let operators: Vec<[u8; 32]> = case["operators"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(bytes32)
+                .collect();
+            let voters: Vec<bool> = case["weights"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| num(w) > 0)
+                .collect();
+            assert_eq!(operators.len(), voters.len(), "{id}");
+            let max = usize::try_from(num(&case["max_per_operator"])).unwrap();
+            let seats = maya_staking::operator_seats(operators.into_iter().zip(voters), max);
+            let want: Vec<bool> = expect["seats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_bool().unwrap())
+                .collect();
+            assert_eq!(seats, want, "{id}");
+            if case["chain_value"].as_bool() == Some(true) {
+                assert_eq!(max, maya_staking::MAX_SEATS_PER_OPERATOR, "{id}");
             }
         }
         other => panic!("{id}: unknown fn {other}"),

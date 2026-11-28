@@ -18,6 +18,8 @@ pub mod balance_changes;
 pub mod blocks;
 pub mod channel;
 pub mod commitments;
+/// A stake-weighted committee's frozen weights and seats (CON-20, STK-24).
+pub mod committee_votes;
 pub mod context;
 pub mod contracts;
 pub mod council;

@@ -11,11 +11,13 @@ use std::collections::BTreeMap;
 use custom_l1_node::consensus::bft::attest::{Attestation, Checkpoint};
 use custom_l1_node::core::{BlockHeader, ChainTag};
 use custom_l1_node::crypto::validator_keys::{SigningKey, VerifyingKey, signing_key_from_seed};
+use custom_l1_node::state::committee_votes::CommitteeVotes;
 use custom_l1_node::state::merkle::{account_leaf, merkle_path, merkle_root, verify_path};
 use custom_l1_node::state::proof::StateLayer;
+use custom_l1_node::state::staking::encode_key_value;
 use custom_l1_node::state::staking::{
     STATE_KEY, committee_record, committee_weights_record, decode_committee, encode_committee,
-    encode_weights, key_record, validator_id,
+    key_record, validator_id,
 };
 use custom_l1_node::state::{Account, Address, StateDB};
 use maya_light_client::LightClientError;
@@ -41,13 +43,19 @@ fn policy() -> TrustPolicy {
     TrustPolicy::new(WINDOW, UNBONDING).unwrap()
 }
 
+/// An anchor whose committee, on a weighted chain, has one validator per
+/// operator, so every voter holds a seat.
 fn anchor(committee: Vec<VerifyingKey>, weights: Option<Vec<u64>>) -> TrustAnchor {
+    anchor_with(committee, weights.map(CommitteeVotes::every_voter_seated))
+}
+
+fn anchor_with(committee: Vec<VerifyingKey>, votes: Option<CommitteeVotes>) -> TrustAnchor {
     TrustAnchor {
         epoch: 0,
         height: 0,
         block: [0; 32],
         committee,
-        weights,
+        votes,
     }
 }
 
@@ -321,15 +329,26 @@ impl Node {
     }
 
     /// What the node writes when `epoch` begins: its committee, its keys and,
-    /// on a weighted chain, its weights (`staking_exec.rs`, epoch boundary).
+    /// on a weighted chain, its votes (`staking_exec.rs`, epoch boundary),
+    /// here with one validator per operator, so every voter holds a seat.
     fn commit_epoch(&mut self, epoch: u64, keys: &[VerifyingKey], weights: Option<&[u64]>) {
+        let votes = weights.map(|w| CommitteeVotes::every_voter_seated(w.to_vec()));
+        self.commit_epoch_with(epoch, keys, votes.as_ref());
+    }
+
+    fn commit_epoch_with(
+        &mut self,
+        epoch: u64,
+        keys: &[VerifyingKey],
+        votes: Option<&CommitteeVotes>,
+    ) {
         let ids: Vec<[u8; 32]> = keys.iter().map(|k| validator_id(&k.to_bytes())).collect();
         self.put(committee_record(epoch), encode_committee(&ids));
         for (id, key) in ids.iter().zip(keys) {
-            self.put(key_record(id), key.to_bytes().to_vec());
+            self.put(key_record(id), encode_key_value(&key.to_bytes()));
         }
-        if let Some(w) = weights {
-            self.put(committee_weights_record(epoch), encode_weights(w));
+        if let Some(v) = votes {
+            self.put(committee_weights_record(epoch), v.encode());
         }
     }
 
@@ -365,17 +384,17 @@ impl Node {
             .expect("account");
         let accounts_root = verify_path(&account_leaf(&ACCOUNT, &proof.account), &proof.path);
         let ids = decode_committee(&self.records[&committee_record(next)]).expect("ids");
-        let weights_key = committee_weights_record(next);
+        let votes_key = committee_weights_record(next);
         EpochHandoff {
             checkpoint,
             header,
             accounts_root,
             layers: proof.layers,
             committee: self.prove(&committee_record(next)),
-            weights: self
+            votes: self
                 .records
-                .contains_key(&weights_key)
-                .then(|| self.prove(&weights_key)),
+                .contains_key(&votes_key)
+                .then(|| self.prove(&votes_key)),
             keys: ids.iter().map(|id| self.prove(&key_record(id))).collect(),
         }
     }
@@ -465,7 +484,7 @@ fn a_key_that_does_not_hash_to_its_validator_id_is_refused() {
     node.commit_epoch(1, &keys1, None);
     // The record under member 0's id now holds member 1's key.
     let id0 = validator_id(&keys1[0].to_bytes());
-    node.put(key_record(&id0), keys1[1].to_bytes().to_vec());
+    node.put(key_record(&id0), encode_key_value(&keys1[1].to_bytes()));
     let h1 = node.header(10);
     let cp1 = checkpoint(&signing0, &CHAIN, 0, 10, h1.id(), &[0, 1, 2]);
     let ho1 = node.handoff(h1, cp1, 1);
@@ -537,8 +556,8 @@ fn a_weighted_chain_refuses_a_handoff_that_drops_its_weights() {
     let h1 = node.header(10);
     let cp1 = checkpoint(&signing0, &CHAIN, 0, 10, h1.id(), &[0, 1, 2, 3]);
     let mut ho1 = node.handoff(h1, cp1, 1);
-    assert!(ho1.weights.is_some(), "the node wrote weights for epoch 1");
-    ho1.weights = None;
+    assert!(ho1.votes.is_some(), "the node wrote votes for epoch 1");
+    ho1.votes = None;
 
     let weights0 = vec![1, 1, 1, 10];
     let mut client = FinalityClient::new(CHAIN, policy(), anchor(keys0, Some(weights0))).unwrap();
@@ -561,5 +580,65 @@ fn a_weighted_chain_rotates_with_the_weights_the_node_committed() {
     let mut client =
         FinalityClient::new(CHAIN, policy(), anchor(keys0, Some(vec![1, 1, 1, 10]))).unwrap();
     client.advance(&ho1, 10).unwrap();
-    assert_eq!(client.weights(), Some(&[2, 2, 2, 2, 2][..]));
+    assert_eq!(
+        client.votes().map(CommitteeVotes::weights),
+        Some(&[2, 2, 2, 2, 2][..])
+    );
+}
+
+/// STK-24 through a rotation: the next committee's record seats one
+/// validator of the operator that runs members 4, 5 and 6. A checkpoint that
+/// has the weight but only three of the five seats is refused, though counted
+/// per validator it had five of seven; one with four seats is accepted.
+#[test]
+fn a_rotated_committee_counts_the_seats_its_record_names() {
+    let (signing0, keys0) = members(1..=4);
+    let (signing1, keys1) = members(11..=17);
+    let mut node = Node::new();
+    let seats = vec![true, true, true, true, true, false, false];
+    let votes = CommitteeVotes::new(vec![10; 7], seats).unwrap();
+    node.commit_epoch_with(1, &keys1, Some(&votes));
+    let h1 = node.header(10);
+    let cp1 = checkpoint(&signing0, &CHAIN, 0, 10, h1.id(), &[0, 1, 2, 3]);
+    let ho1 = node.handoff(h1, cp1, 1);
+    let mut client =
+        FinalityClient::new(CHAIN, policy(), anchor(keys0, Some(vec![1, 1, 1, 1]))).unwrap();
+    client.advance(&ho1, 10).unwrap();
+    assert_eq!(client.votes(), Some(&votes));
+
+    let h = header([7; 32], 20);
+    let one_operator = checkpoint(&signing1, &CHAIN, 1, 20, h.id(), &[2, 3, 4, 5, 6]);
+    assert!(matches!(
+        client.accept_checkpoint(&one_operator, &h, 20),
+        Err(LightClientError::CheckpointRejected(_))
+    ));
+    let four_seats = checkpoint(&signing1, &CHAIN, 1, 20, h.id(), &[0, 1, 2, 3, 5]);
+    client.accept_checkpoint(&four_seats, &h, 20).unwrap();
+    assert_eq!(client.height(), 20);
+}
+
+/// Votes the engine would refuse (voters, none of them seated) are refused at
+/// the rotation and in an anchor, never adopted and found out later.
+#[test]
+fn votes_with_no_seat_are_refused_at_the_rotation_and_in_an_anchor() {
+    let (signing0, keys0) = members(1..=4);
+    let (_, keys1) = members(11..=15);
+    let mut node = Node::new();
+    let unseated = CommitteeVotes::new(vec![2; 5], vec![false; 5]).unwrap();
+    node.commit_epoch_with(1, &keys1, Some(&unseated));
+    let h1 = node.header(10);
+    let cp1 = checkpoint(&signing0, &CHAIN, 0, 10, h1.id(), &[0, 1, 2, 3]);
+    let ho1 = node.handoff(h1, cp1, 1);
+    let mut client =
+        FinalityClient::new(CHAIN, policy(), anchor(keys0.clone(), Some(vec![1; 4]))).unwrap();
+    assert!(matches!(
+        client.advance(&ho1, 10),
+        Err(LightClientError::RotationRejected(_))
+    ));
+    assert_eq!(client.epoch(), 0);
+    let refused = CommitteeVotes::new(vec![1; 4], vec![false; 4]).unwrap();
+    assert!(matches!(
+        FinalityClient::new(CHAIN, policy(), anchor_with(keys0, Some(refused))),
+        Err(LightClientError::TrustConfig(_))
+    ));
 }

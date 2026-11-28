@@ -416,12 +416,33 @@ fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
         )),
         Some(_) => {}
     }
-    let mut per_operator: BTreeMap<&str, u128> = BTreeMap::new();
+    // Operators as the node reads them, so one address spelled two ways is
+    // one operator for the 20% cap here as it is on the chain.
+    let mut per_operator: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+    let mut operators = Vec::new();
     let mut total: u128 = 0;
     for b in &g.bft.staking.bonds {
-        let entry = per_operator.entry(b.operator.as_str()).or_default();
+        let Some(operator) = operator_identity(&b.operator) else {
+            out.push(format!(
+                "operator {}… is not a 32-byte hex address",
+                b.operator.chars().take(12).collect::<String>()
+            ));
+            continue;
+        };
+        operators.push(operator);
+        let entry = per_operator.entry(operator).or_default();
         *entry = entry.saturating_add(b.bond);
         total = total.saturating_add(b.bond);
+    }
+    // STK-24: the dual quorum counts at most MAX_SEATS_PER_OPERATOR seats per
+    // operator, so the seven validators are seven seats only when no
+    // operator runs more than its seats' worth of them.
+    let seats = maya_staking::seat_count(operators, maya_staking::MAX_SEATS_PER_OPERATOR);
+    if seats < MIN_VALIDATORS {
+        out.push(format!(
+            "{seats} seats (at most {} per operator, STK-24), need at least {MIN_VALIDATORS}",
+            maya_staking::MAX_SEATS_PER_OPERATOR
+        ));
     }
     if total == 0 {
         out.push("no stake bonded".to_string());
@@ -432,7 +453,7 @@ fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
         if bps > MAX_SHARE_BPS {
             out.push(format!(
                 "operator {}… holds {}.{:02}% of stake, cap is {}%",
-                &operator[..operator.len().min(12)],
+                &hex::encode(operator)[..12],
                 bps / 100,
                 bps % 100,
                 MAX_SHARE_BPS / 100
@@ -440,6 +461,14 @@ fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
         }
     }
     Ok(out)
+}
+
+/// A bond's operator as the node decodes it (`genesis::decode_address`):
+/// every leading `0x` dropped, hex in either case, exactly 32 bytes. `None`
+/// for anything the node would refuse.
+fn operator_identity(operator: &str) -> Option<[u8; 32]> {
+    let bytes = hex::decode(operator.trim_start_matches("0x")).ok()?;
+    <[u8; 32]>::try_from(bytes.as_slice()).ok()
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -496,13 +525,30 @@ mod tests {
     /// The minimum self-bond every fixture bonds: mainnet bonds are exactly it.
     const FLOOR: &str = "1000000000000000000000000000";
 
+    /// An operator label as a 32-byte address: a fixture label (16 characters
+    /// at most) is padded with zeros on the right, so its first characters
+    /// still name it in messages; anything longer is written exactly as given,
+    /// so a test can spell an address any way it likes.
+    fn address_of(label: &str) -> String {
+        if label.len() <= 16 {
+            format!("{label:0<64}")
+        } else {
+            label.to_string()
+        }
+    }
+
     /// Each seat bonds the floor; the value in `bonds` only names the operator's
     /// seats, since a bond above the floor is refused on its own.
     fn genesis(difficulty: u32, weighted: bool, bonds: &[(&str, u128)]) -> String {
         let validators = vec!["\"k\""; bonds.len()].join(",");
         let bonds = bonds
             .iter()
-            .map(|(o, _)| format!("{{\"operator\":\"{o}\",\"bond\":\"{FLOOR}\"}}"))
+            .map(|(o, _)| {
+                format!(
+                    "{{\"operator\":\"{}\",\"bond\":\"{FLOOR}\"}}",
+                    address_of(o)
+                )
+            })
             .collect::<Vec<_>>()
             .join(",");
         let reserve = allocation(&mining_reserve_address(), RESERVE);
@@ -606,6 +652,60 @@ mod tests {
         bonds.push(("aaaaaaaaaaaaaaaa", 300)); // same operator, second validator
         let found = check(&genesis(20, true, &bonds)).unwrap();
         assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+    }
+
+    /// The node reads an operator as decoded bytes (`decode_address`), so
+    /// one address in three spellings is one operator on the chain. Counted
+    /// per string, each held a ninth of the stake and passed the cap.
+    #[test]
+    fn one_operator_spelled_three_ways_is_one_operator() {
+        let lower = "ab".repeat(32);
+        let prefixed_upper = format!("0x{}", lower.to_uppercase());
+        let upper = lower.to_uppercase();
+        let mut bonds = EVEN.to_vec();
+        for spelling in [&lower, &prefixed_upper, &upper] {
+            bonds.push((spelling.as_str(), 100));
+        }
+        let found = check(&genesis(20, true, &bonds)).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("operator abababababab") && p.contains("cap is 20%")),
+            "{found:?}"
+        );
+        assert!(
+            !found.iter().any(|p| p.contains("seats")),
+            "eight operators are eight seats: {found:?}"
+        );
+    }
+
+    /// STK-24: ten validators under five operators, each at exactly the 20%
+    /// cap, are five seats. Counted per validator they were ten and passed.
+    #[test]
+    fn ten_validators_of_five_operators_are_five_seats() {
+        let five = ["a1", "b2", "c3", "d4", "e5"];
+        let bonds: Vec<(&str, u128)> = five.iter().chain(five.iter()).map(|o| (*o, 100)).collect();
+        let found = check(&genesis(20, true, &bonds)).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("5 seats"), "{found:?}");
+    }
+
+    #[test]
+    fn an_operator_the_node_cannot_decode_is_refused() {
+        let mut bonds = EVEN.to_vec();
+        let short = "ab".repeat(31);
+        let not_hex = "zz".repeat(32);
+        bonds.push((short.as_str(), 100));
+        bonds.push((not_hex.as_str(), 100));
+        // Every leading 0x is dropped, as the node's decoder drops it.
+        let doubled = format!("0x0x{}", "cd".repeat(32));
+        bonds.push((doubled.as_str(), 100));
+        let found = check(&genesis(20, true, &bonds)).unwrap();
+        let refused = found
+            .iter()
+            .filter(|p| p.contains("not a 32-byte hex address"))
+            .count();
+        assert_eq!(refused, 2, "{found:?}");
     }
 
     #[test]

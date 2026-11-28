@@ -3,18 +3,19 @@
 //! The node finalises a block when a quorum of its epoch's committee attests
 //! it ([`custom_l1_node::consensus::bft::attest::Checkpoint`]). This client
 //! holds one trusted committee and checks each checkpoint against it with the
-//! node's own verifier. The quorum rule (n − f heads, and W − f stake as
-//! well on a weighted chain: the dual quorum of ADR-040's 2026-11-24
-//! amendment) is therefore not reimplemented here.
+//! node's own verifier. The quorum rule (n − f heads, and on a weighted chain
+//! W − f of the stake and n − f of the seats, one seat per operator: the dual
+//! quorum of ADR-040's 2026-11-24 amendment and STK-24) is therefore not
+//! reimplemented here.
 //!
 //! # Committee rotation
 //!
 //! At the end of epoch `E` the node writes the epoch `E + 1` committee into its
 //! staking layer. An [`EpochHandoff`] carries a checkpoint of epoch `E`, its
-//! header, and proofs that the committee, weights and keys sit under that
-//! header's state root. The checkpoint is verified under the committee the
-//! client already trusts, so a committee is believed only because the previous
-//! quorum signed the block that commits to it.
+//! header, and proofs that the committee, its votes (weights and seats) and
+//! its keys sit under that header's state root. The checkpoint is verified
+//! under the committee the client already trusts, so a committee is believed
+//! only because the previous quorum signed the block that commits to it.
 //!
 //! # Trusted period
 //!
@@ -28,11 +29,11 @@ use std::fmt::Display;
 
 use custom_l1_node::consensus::bft::attest::Checkpoint;
 use custom_l1_node::core::{BlockHeader, ChainTag};
-use custom_l1_node::crypto::validator_keys::{PUBLIC_KEY_LEN, VerifyingKey};
+use custom_l1_node::crypto::validator_keys::VerifyingKey;
+use custom_l1_node::state::committee_votes::CommitteeVotes;
 use custom_l1_node::state::proof::LayerDigest;
 use custom_l1_node::state::staking::{
-    committee_record, committee_weights_record, decode_committee, decode_weights, key_record,
-    validator_id,
+    committee_record, committee_weights_record, decode_committee, key_record, validator_id,
 };
 
 use crate::error::{LightClientError, Result};
@@ -86,9 +87,11 @@ pub struct TrustAnchor {
     pub block: [u8; 32],
     /// The committee's keys, in committee order.
     pub committee: Vec<VerifyingKey>,
-    /// Stake weights in committee order, on a weighted chain (ADR-040 part 2).
-    /// Fixed for the client's life: a handoff that drops them is refused.
-    pub weights: Option<Vec<u64>>,
+    /// The committee's votes on a weighted chain (ADR-040 part 2): each
+    /// member's weight and seat (CON-20, STK-24), as the chain's
+    /// `k:cmw:<epoch>` record holds them. Fixed for the client's life: a
+    /// handoff that drops them is refused.
+    pub votes: Option<CommitteeVotes>,
 }
 
 /// The evidence that moves a client from epoch `E` to `E + 1`.
@@ -104,8 +107,9 @@ pub struct EpochHandoff {
     pub layers: Vec<LayerDigest>,
     /// The `k:cmt:<E+1>` record: the next committee's ids in order.
     pub committee: RecordProof,
-    /// The `k:cmw:<E+1>` record. Present exactly on a weighted chain.
-    pub weights: Option<RecordProof>,
+    /// The `k:cmw:<E+1>` record, the next committee's weights and seats.
+    /// Present exactly on a weighted chain.
+    pub votes: Option<RecordProof>,
     /// One `k:key:<id>` record per member, in committee order.
     pub keys: Vec<RecordProof>,
 }
@@ -119,7 +123,7 @@ pub struct FinalityClient {
     height: u64,
     block: [u8; 32],
     committee: Vec<VerifyingKey>,
-    weights: Option<Vec<u64>>,
+    votes: Option<CommitteeVotes>,
 }
 
 impl FinalityClient {
@@ -127,18 +131,20 @@ impl FinalityClient {
     ///
     /// # Errors
     ///
-    /// [`LightClientError::TrustConfig`] for an empty committee, or weights
-    /// that do not match it in length.
+    /// [`LightClientError::TrustConfig`] for an empty committee, or votes
+    /// that do not match it in length or that the engine would refuse (no
+    /// weight, or voters without a seat).
     pub fn new(chain: ChainTag, policy: TrustPolicy, anchor: TrustAnchor) -> Result<Self> {
         if anchor.committee.is_empty() {
             return Err(config("the anchor committee is empty"));
         }
-        if anchor
-            .weights
-            .as_ref()
-            .is_some_and(|w| w.len() != anchor.committee.len())
-        {
-            return Err(config("the anchor weights do not match its committee"));
+        if let Some(votes) = &anchor.votes {
+            if votes.len() != anchor.committee.len() {
+                return Err(config("the anchor votes do not match its committee"));
+            }
+            votes
+                .committee()
+                .map_err(|_| config("the anchor votes are not a committee the engine counts"))?;
         }
         Ok(Self {
             chain,
@@ -147,7 +153,7 @@ impl FinalityClient {
             height: anchor.height,
             block: anchor.block,
             committee: anchor.committee,
-            weights: anchor.weights,
+            votes: anchor.votes,
         })
     }
 
@@ -175,10 +181,11 @@ impl FinalityClient {
         &self.committee
     }
 
-    /// The trusted committee's stake weights, on a weighted chain.
+    /// The trusted committee's votes (weights and seats), on a weighted
+    /// chain.
     #[must_use]
-    pub fn weights(&self) -> Option<&[u64]> {
-        self.weights.as_deref()
+    pub fn votes(&self) -> Option<&CommitteeVotes> {
+        self.votes.as_ref()
     }
 
     /// Accepts a checkpoint of the trusted epoch, moving the height forward.
@@ -218,12 +225,12 @@ impl FinalityClient {
             .epoch
             .checked_add(1)
             .ok_or_else(|| rotation("epoch number overflows"))?;
-        let (committee, weights) = self.next_committee(handoff, next)?;
+        let (committee, votes) = self.next_committee(handoff, next)?;
         self.epoch = next;
         self.height = handoff.checkpoint.height;
         self.block = handoff.checkpoint.block;
         self.committee = committee;
-        self.weights = weights;
+        self.votes = votes;
         Ok(())
     }
 
@@ -262,7 +269,7 @@ impl FinalityClient {
             });
         }
         checkpoint
-            .verify(&self.chain, &self.committee, self.weights.as_deref())
+            .verify(&self.chain, &self.committee, self.votes.as_ref())
             .map_err(|e| LightClientError::CheckpointRejected(e.to_string()))
     }
 
@@ -271,23 +278,23 @@ impl FinalityClient {
         &self,
         handoff: &EpochHandoff,
         next: u64,
-    ) -> Result<(Vec<VerifyingKey>, Option<Vec<u64>>)> {
+    ) -> Result<(Vec<VerifyingKey>, Option<CommitteeVotes>)> {
         if handoff.committee.key != committee_record(next) {
             return Err(rotation(format!(
                 "the committee record is not epoch {next}'s"
             )));
         }
-        if handoff.weights.is_some() != self.weights.is_some() {
+        if handoff.votes.is_some() != self.votes.is_some() {
             return Err(rotation("weighting differs from the genesis committee"));
         }
 
         let mut proofs: Vec<&RecordProof> = vec![&handoff.committee];
         proofs.extend(handoff.keys.iter());
-        if let Some(weights) = &handoff.weights {
-            if weights.key != committee_weights_record(next) {
-                return Err(rotation("the weights record is not the next epoch's"));
+        if let Some(votes) = &handoff.votes {
+            if votes.key != committee_weights_record(next) {
+                return Err(rotation("the votes record is not the next epoch's"));
             }
-            proofs.push(weights);
+            proofs.push(votes);
         }
         verify_records(
             &handoff.header.state_root,
@@ -310,17 +317,20 @@ impl FinalityClient {
             .map(|(id, record)| member_key(id, record))
             .collect::<Result<Vec<_>>>()?;
 
-        let weights = match &handoff.weights {
+        let votes = match &handoff.votes {
             None => None,
             Some(record) => {
-                let weights = decode_weights(&record.value).map_err(rotation_from)?;
-                if weights.len() != committee.len() {
-                    return Err(rotation("the weights do not match the committee"));
+                let votes = CommitteeVotes::decode(&record.value).map_err(rotation_from)?;
+                if votes.len() != committee.len() {
+                    return Err(rotation("the votes do not match the committee"));
                 }
-                Some(weights)
+                // A committee the engine would refuse could never sign a
+                // checkpoint the client accepts: refuse it now, loudly.
+                votes.committee().map_err(rotation_from)?;
+                Some(votes)
             }
         };
-        Ok((committee, weights))
+        Ok((committee, votes))
     }
 }
 
@@ -329,14 +339,13 @@ fn member_key(id: &[u8; 32], record: &RecordProof) -> Result<VerifyingKey> {
     if record.key != key_record(id) {
         return Err(rotation("a key record is out of committee order"));
     }
-    if validator_id(&record.value) != *id {
+    // `suite ‖ key` (NEW-2): the suite must be a validator suite, and the id
+    // is the hash of the key bytes.
+    let bytes = custom_l1_node::state::staking::decode_key_value(&record.value)
+        .map_err(|_| rotation("a key record is not a validator suite and key"))?;
+    if validator_id(&bytes) != *id {
         return Err(rotation("a key does not hash to its validator id"));
     }
-    let bytes: [u8; PUBLIC_KEY_LEN] = record
-        .value
-        .as_slice()
-        .try_into()
-        .map_err(|_| rotation("a key record has the wrong length"))?;
     VerifyingKey::from_bytes(&bytes).map_err(rotation_from)
 }
 

@@ -15,6 +15,7 @@
 //! | double-sign: slash, tombstone forever | [`Staking::slash_double_sign`] |
 //! | downtime: slash, jail | [`Staking::end_epoch`] with [`Participation`] |
 //! | committee floor: exits and tombstones wait for a replacement | [`Staking::unbond`], [`Staking::end_epoch`] |
+//! | seats per operator in the dual quorum's seat measure (STK-24) | [`operator_seats`], [`MAX_SEATS_PER_OPERATOR`] |
 //! | epoch rewards, pro rata, commission first | [`Staking::end_epoch`] |
 //! | Nakamoto coefficient, Gini | [`concentration`] |
 //!
@@ -36,6 +37,7 @@ mod concentration;
 mod epoch;
 mod ops;
 mod params;
+mod seats;
 mod types;
 
 #[cfg(kani)]
@@ -46,6 +48,7 @@ pub use maya_amount::Amount;
 pub use concentration::{Concentration, concentration};
 pub use epoch::{EpochOutcome, MAX_HELD_TOMBSTONES, MIN_COMMITTEE, Participation, entry_limit};
 pub use params::Params;
+pub use seats::{MAX_SEATS_PER_OPERATOR, operator_seats, seat_count};
 pub use types::{
     Address, Effect, Stake, StakeError, Staking, Status, Unbonding, ValidatorId, ValidatorRecord,
 };

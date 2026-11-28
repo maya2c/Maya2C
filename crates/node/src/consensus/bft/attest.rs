@@ -20,6 +20,7 @@ use maya_dag_bft::Committee;
 use crate::core::ChainTag;
 use crate::crypto::validator_keys::{SIGNATURE_LENGTH, SigningKey, VerifyingKey};
 use crate::error::{NodeError, Result};
+use crate::state::committee_votes::CommitteeVotes;
 
 /// Domain of the bytes an attestation signs, distinct from every vertex,
 /// vote and transaction domain so no signature can be replayed as another.
@@ -182,26 +183,27 @@ pub struct Checkpoint {
 }
 
 impl Checkpoint {
-    /// Checks that a quorum of distinct `committee` members signed it, the
-    /// quorum counted in `weights` (one per member, committee order) on a
-    /// stake-weighted chain (ADR-040 part 2) as well as in heads, or in heads
-    /// alone where `weights` is `None`. There is no default: a caller that forgets the weights would
-    /// count cheap seats as equals. A catching-up node imports blocks on this
-    /// quorum alone, so on a weighted chain it must be stake, or cheap
-    /// seats could attest a chain of their own making.
+    /// Checks that a quorum of distinct `committee` members signed it: on a
+    /// stake-weighted chain (ADR-040 part 2) the dual quorum over `votes`,
+    /// the epoch's frozen weights and seats (CON-20, STK-24), and with equal
+    /// weights and a seat each where `votes` is `None`. There is no default:
+    /// a caller that forgets the votes would count cheap seats as equals. A
+    /// catching-up node imports blocks on this quorum alone, so on a weighted
+    /// chain it must be stake and seats, or cheap seats could attest a chain
+    /// of their own making.
     ///
     /// # Errors
     ///
-    /// [`NodeError::Decode`] if fewer than a quorum signed or the weights do
+    /// [`NodeError::Decode`] if fewer than a quorum signed or the votes do
     /// not match the committee, or as [`Attestation::verify`] for any one
     /// signature.
     pub fn verify(
         &self,
         chain: &ChainTag,
         committee: &[VerifyingKey],
-        weights: Option<&[u64]>,
+        votes: Option<&CommitteeVotes>,
     ) -> Result<()> {
-        if !has_quorum(self.signatures.keys().copied(), committee.len(), weights)? {
+        if !has_quorum(self.signatures.keys().copied(), committee.len(), votes)? {
             return Err(NodeError::Decode(format!(
                 "checkpoint at height {} is signed by {} member(s), short of a quorum",
                 self.height,
@@ -223,26 +225,26 @@ impl Checkpoint {
 }
 
 /// Whether `signers` form a quorum of a committee of `size`: n − f heads
-/// (ADR-039), and also W − f stake when `weights` is given (ADR-040 part 2
-/// and its dual-quorum amendment 2026-11-24). The engine's own rule, so a
-/// checkpoint and a certificate can never disagree about what a quorum is.
+/// (ADR-039) where `votes` is `None`, else W − f of the frozen weights and
+/// n − f of the frozen seats (ADR-040 part 2, its dual-quorum amendment
+/// 2026-11-24, STK-24). The engine's own rule, so a checkpoint and a
+/// certificate can never disagree about what a quorum is.
 fn has_quorum(
     signers: impl IntoIterator<Item = u16>,
     size: usize,
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
 ) -> Result<bool> {
-    let committee = match weights {
-        Some(w) if w.len() == size => Committee::weighted(w.to_vec()),
+    let committee = match votes {
+        Some(v) if v.len() == size => v.committee()?,
         Some(_) => {
             return Err(NodeError::Decode(
-                "committee weights do not match the committee".to_string(),
+                "committee votes do not match the committee".to_string(),
             ));
         }
-        None => u16::try_from(size).ok().map(Committee::new),
-    }
-    .ok_or_else(|| {
-        NodeError::Decode("committee larger than u16 or carrying no weight".to_string())
-    })?;
+        None => u16::try_from(size)
+            .map(Committee::new)
+            .map_err(|_| NodeError::Decode("committee larger than u16".to_string()))?,
+    };
     Ok(committee.is_quorum(signers))
 }
 
@@ -362,7 +364,7 @@ impl Collector {
     }
 
     /// Adds a verified-on-entry attestation from `committee` (the epoch's),
-    /// the quorum counted in `weights` on a stake-weighted chain, else heads.
+    /// the quorum counted over `votes` on a stake-weighted chain, else heads.
     ///
     /// # Errors
     ///
@@ -373,7 +375,7 @@ impl Collector {
         attestation: Attestation,
         chain: &ChainTag,
         committee: &[VerifyingKey],
-        weights: Option<&[u64]>,
+        votes: Option<&CommitteeVotes>,
     ) -> Result<Collected> {
         if self
             .newest
@@ -400,7 +402,7 @@ impl Collector {
         let key = (attestation.epoch, attestation.height, attestation.block);
         let set = self.pending.entry(key).or_default();
         set.insert(attestation.validator, attestation.signature);
-        if !has_quorum(set.keys().copied(), committee.len(), weights)? {
+        if !has_quorum(set.keys().copied(), committee.len(), votes)? {
             return Ok(Collected::Counted);
         }
         let checkpoint = Checkpoint {
@@ -604,10 +606,11 @@ mod tests {
         // STK-22 with CON-20: [9000, 5000, 3000, 0], member 3 a held
         // tombstone. {0, 1} and {0, 2} each clear W − f by weight and share
         // only member 0, so weight alone would let member 0 finalize two
-        // blocks at one height. Counted over voters, every checkpoint needs
-        // all three, with or without the tombstone's signature.
+        // blocks at one height. Counted over seats (the tombstone holds
+        // none), every checkpoint needs all three voters, with or without the
+        // tombstone's signature.
         let (signing, committee) = keys(4);
-        let weights = [9_000, 5_000, 3_000, 0];
+        let votes = CommitteeVotes::every_voter_seated(vec![9_000, 5_000, 3_000, 0]);
         for (signers, block) in [([0u16, 1, 3], 1u8), ([0, 2, 3], 2)] {
             let forged = Checkpoint {
                 epoch: 0,
@@ -619,7 +622,7 @@ mod tests {
                     .collect(),
             };
             assert!(
-                forged.verify(&CHAIN, &committee, Some(&weights)).is_err(),
+                forged.verify(&CHAIN, &committee, Some(&votes)).is_err(),
                 "{signers:?} finalized block {block}"
             );
         }
@@ -631,7 +634,7 @@ mod tests {
                 .map(|v| (v, attest(&signing, v, 5, 1).signature))
                 .collect(),
         };
-        all.verify(&CHAIN, &committee, Some(&weights)).unwrap();
+        all.verify(&CHAIN, &committee, Some(&votes)).unwrap();
     }
 
     #[test]
@@ -641,16 +644,15 @@ mod tests {
         // Its four signatures are a stake quorum and short of the seven
         // seats a quorum needs, so no checkpoint forms and none verifies.
         let (signing, committee) = keys(10);
-        let weights = [200, 200, 200, 200, 34, 33, 33, 33, 33, 34];
+        let votes =
+            CommitteeVotes::every_voter_seated(vec![200, 200, 200, 200, 34, 33, 33, 33, 33, 34]);
         let mut collector = Collector::default();
         let mut four = BTreeMap::new();
         for v in 0..4 {
             let a = attest(&signing, v, 5, 1);
             four.insert(v, a.signature.clone());
             assert!(matches!(
-                collector
-                    .add(a, &CHAIN, &committee, Some(&weights))
-                    .unwrap(),
+                collector.add(a, &CHAIN, &committee, Some(&votes)).unwrap(),
                 Collected::Counted
             ));
         }
@@ -661,17 +663,12 @@ mod tests {
             block: [1; 32],
             signatures: four,
         };
-        assert!(forged.verify(&CHAIN, &committee, Some(&weights)).is_err());
+        assert!(forged.verify(&CHAIN, &committee, Some(&votes)).is_err());
         // Normal finality: three more seats complete both thresholds.
         let mut made = None;
         for v in 4..7 {
             if let Collected::Checkpoint(c) = collector
-                .add(
-                    attest(&signing, v, 5, 1),
-                    &CHAIN,
-                    &committee,
-                    Some(&weights),
-                )
+                .add(attest(&signing, v, 5, 1), &CHAIN, &committee, Some(&votes))
                 .unwrap()
             {
                 made = Some(c);
@@ -679,7 +676,44 @@ mod tests {
         }
         let c = made.expect("seven seats with the stake are a quorum");
         assert_eq!(c.signatures.len(), 7);
-        c.verify(&CHAIN, &committee, Some(&weights)).unwrap();
+        c.verify(&CHAIN, &committee, Some(&votes)).unwrap();
+    }
+
+    /// STK-24 on the checkpoint path: the same 80% party also registered
+    /// eleven cheap validators under its four operators. Counted per
+    /// validator they gave it 15 of 21 seats and a checkpoint of its own;
+    /// counted per operator (the record's seats) it holds 4 of 10.
+    #[test]
+    fn cheap_validators_under_the_partys_operators_never_make_its_checkpoint() {
+        let (signing, committee) = keys(21);
+        let mut weights = vec![200, 200, 200, 200, 34, 33, 33, 33, 33, 34];
+        weights.extend([1; 11]);
+        let seats: Vec<bool> = (0..21).map(|i| i < 10).collect();
+        let votes = CommitteeVotes::new(weights.clone(), seats).unwrap();
+        let party: Vec<u16> = (0..4).chain(10..21).collect();
+        let forged = Checkpoint {
+            epoch: 0,
+            height: 5,
+            block: [1; 32],
+            signatures: party
+                .iter()
+                .map(|v| (*v, attest(&signing, *v, 5, 1).signature))
+                .collect(),
+        };
+        let per_validator = CommitteeVotes::every_voter_seated(weights);
+        forged
+            .verify(&CHAIN, &committee, Some(&per_validator))
+            .expect("the attack the seat rule closes");
+        assert!(forged.verify(&CHAIN, &committee, Some(&votes)).is_err());
+        let mut collector = Collector::default();
+        for v in &party {
+            let a = attest(&signing, *v, 5, 1);
+            assert!(matches!(
+                collector.add(a, &CHAIN, &committee, Some(&votes)).unwrap(),
+                Collected::Counted
+            ));
+        }
+        assert!(collector.newest().is_none());
     }
 
     #[test]
@@ -689,7 +723,8 @@ mod tests {
         // 13,000 stake is not, so a catching-up node on a weighted chain
         // refuses the checkpoint the cheap seats sign.
         let (signing, committee) = keys(4);
-        let weights = [1_000, 1_000, 1_000, 10_000];
+        let weights = vec![1_000, 1_000, 1_000, 10_000];
+        let votes = CommitteeVotes::every_voter_seated(weights.clone());
         let mut heads = Collector::default();
         let mut stake = Collector::default();
         let mut made = None;
@@ -701,29 +736,25 @@ mod tests {
                 made = Some(c);
             }
             assert!(matches!(
-                stake.add(a, &CHAIN, &committee, Some(&weights)).unwrap(),
+                stake.add(a, &CHAIN, &committee, Some(&votes)).unwrap(),
                 Collected::Counted
             ));
         }
         let c = made.expect("three of four heads are a quorum");
         c.verify(&CHAIN, &committee, None).unwrap();
-        assert!(c.verify(&CHAIN, &committee, Some(&weights)).is_err());
+        assert!(c.verify(&CHAIN, &committee, Some(&votes)).is_err());
         assert!(stake.newest().is_none());
         // The heavy validator completes the stake quorum.
         let Collected::Checkpoint(w) = stake
-            .add(
-                attest(&signing, 3, 5, 1),
-                &CHAIN,
-                &committee,
-                Some(&weights),
-            )
+            .add(attest(&signing, 3, 5, 1), &CHAIN, &committee, Some(&votes))
             .unwrap()
         else {
             panic!("the stake majority completes a quorum");
         };
-        w.verify(&CHAIN, &committee, Some(&weights)).unwrap();
-        // Weights of the wrong length are an error, never a silent head count.
-        assert!(w.verify(&CHAIN, &committee, Some(&weights[..3])).is_err());
+        w.verify(&CHAIN, &committee, Some(&votes)).unwrap();
+        // Votes of the wrong length are an error, never a silent head count.
+        let short = CommitteeVotes::every_voter_seated(weights[..3].to_vec());
+        assert!(w.verify(&CHAIN, &committee, Some(&short)).is_err());
     }
 
     #[test]

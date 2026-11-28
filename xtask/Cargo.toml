@@ -15,6 +15,9 @@ toml.workspace = true
 serde_json.workspace = true
 # The coin's decimals (ADR-068): the genesis floors are in whole-coin multiples of it.
 maya-amount = { path = "../crates/amount" }
+# genesis-check counts seats with the chain's own seat rule (STK-24) rather than
+# a restatement that could drift. no_std, and its only dependency is maya-amount.
+maya-staking = { path = "../crates/staking" }
 # verify-release, site-integrity and hub_bundle (the release miner pin) hash with sha2/hex.
 # Site integrity (`site_integrity.rs`): `regex` and `base64` are already in the
 # lock through other crates; `hex` and `sha2` are workspace dependencies.

@@ -176,7 +176,8 @@ not give that with unequal stakes: on `[9000, 5000, 3000, 0]`, `W − f` is 11,3
 seat threshold refuses both, with or without the tombstone's signature
 (`unequal_stakes_beside_a_held_seat_need_every_voter`). The proven equivocator's signature
 never completes a certificate, an attestation checkpoint or a catch-up quorum (all three
-build `Committee::weighted` from the same frozen weights). Weights are frozen at the
+build their committee from the same frozen record; since 2026-11-28 that record carries the
+seats too, `Committee::seated`). Weights are frozen at the
 boundary, so in the epoch of the offence the tombstone keeps the weight it was frozen
 with; it has weight 0 from the first epoch it is held. It keeps its leader slots: an
 anchor it proposes commits only on voters' weight, and an anchor it withholds costs one
@@ -191,7 +192,10 @@ one held: the count rule needs `3 − ⌊(3 − 1)/3⌋ = 3` voters. With equal 
 rule already requires all three; with unequal stakes it does not, and the count rule is what
 makes every quorum all three voters. That is why this amendment is built on the dual quorum
 (#707 stacked on #706) and not merged ahead of it. `tally`, `count_faults`, `count_quorum`,
-`count_validity` and the head-count floor `min_quorum_size` all count voters only.
+`count_validity` and the head-count floor `min_quorum_size` all count voters only. Since
+seat rule (c) (Eric 2026-11-28, STK-24, ADR-040 amendment of that date) the count is over
+seats, at most one per operator, and only a voter holds one: the held tombstone still counts
+for nothing, and its operator's seat, if that operator has another voter, passes to it.
 
 **Liveness: that of three voters.** The held seat keeps `n = 4` seats, and the count is
 three voters with `f_n = 0`; by weight, three equal voters need `2w + 1`, all three. So the
