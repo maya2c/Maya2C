@@ -650,6 +650,8 @@ pub fn mining_page(stats: &NetworkStats, series: &[HashratePoint]) -> String {
         })
         .collect();
     let svg = chart::line_chart(&samples, "Estimated hashrate");
+    // The view's children must be 'static: copy the two numbers out of the borrow.
+    let (hashrate, block_time) = (stats.hashrate, stats.average_block_time);
     render(view! {
         <Shell title="Mining".to_string()>
             <h1>"Mining"</h1>
@@ -657,15 +659,15 @@ pub fn mining_page(stats: &NetworkStats, series: &[HashratePoint]) -> String {
             <section class="tiles">
                 <div class="tile">
                     <span class="label">"Hashrate"</span>
-                    <span class="value">{format_hashrate(stats.hashrate)}</span>
+                    <span class="value">{format_hashrate(hashrate)}</span>
                 </div>
                 <div class="tile">
                     <span class="label">"Blocks / min"</span>
-                    <span class="value">{blocks_per_minute(stats.average_block_time)}</span>
+                    <span class="value">{blocks_per_minute(block_time)}</span>
                 </div>
                 <div class="tile">
                     <span class="label">"Avg block time"</span>
-                    <span class="value">{format!("{:.1}s", stats.average_block_time)}</span>
+                    <span class="value">{format!("{block_time:.1}s")}</span>
                 </div>
             </section>
             <section class="panel">
