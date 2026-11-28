@@ -68,7 +68,9 @@ impl CommitteeVotes {
     /// The votes of `active`, in committee order, as `staking` stands: the
     /// capped stake weights (STK-16, STK-22), then the seats (STK-24): the
     /// first [`MAX_SEATS_PER_OPERATOR`] voters of each operator, in committee
-    /// order, hold its seats.
+    /// order, hold its seats, and where that makes fewer than four the seat
+    /// floor seats further voters until four do or every voter does
+    /// ([`operator_seats`]).
     #[must_use]
     pub fn of_committee(staking: &Staking, active: &[[u8; 32]]) -> Self {
         let weights = stake_weights(staking, active);
@@ -223,21 +225,43 @@ mod tests {
         assert!(c.is_quorum(0..4), "the four honest operators go on");
     }
 
-    /// A single-operator committee (a test net, a stagenet) has one seat.
+    /// A single-operator committee (a test net, a stagenet): one seat by
+    /// rule (c) alone, four with the seat floor (dual-quorum review
+    /// 2026-11-29), so it survives one validator offline.
     #[test]
-    fn a_committee_of_one_operator_has_one_seat() {
+    fn a_committee_of_one_operator_holds_four_seats() {
+        let members: Vec<(u8, u8, u64)> = (1..=7).map(|i| (i, 0x42, 10_000)).collect();
+        let (s, active) = staking_with(&members);
+        let votes = CommitteeVotes::of_committee(&s, &active);
+        assert_eq!(votes.seats(), [true, true, true, true, false, false, false]);
+        let c = votes.committee().unwrap();
+        assert_eq!((c.seats(), c.count_quorum()), (4, 3));
+        assert!(c.is_quorum(1..7), "one seat holder offline");
+        assert!(c.weight_of(2..7) >= c.quorum());
+        assert!(!c.is_quorum(2..7), "two seat holders offline");
+    }
+
+    /// Dual-quorum review 2026-11-29, finding 1, on the chain's own state:
+    /// one operator's four validators and a newcomer under a fresh address
+    /// that never comes online. Without the seat floor they were two seats
+    /// (`f_n` = 0) and the absent newcomer stopped every quorum; with it the
+    /// operator holds three of four and the four go on without it.
+    #[test]
+    fn an_absent_newcomer_beside_one_operator_cannot_stop_a_quorum() {
         let (s, active) = staking_with(&[
             (1, 0x42, 10_000),
             (2, 0x42, 10_000),
             (3, 0x42, 10_000),
             (4, 0x42, 10_000),
+            (5, 0xEE, 1_000),
         ]);
         let votes = CommitteeVotes::of_committee(&s, &active);
-        assert_eq!(votes.seats(), [true, false, false, false]);
+        assert_eq!(votes.seats(), [true, true, true, false, true]);
         let c = votes.committee().unwrap();
-        assert!(c.weight_of([1, 2, 3]) >= c.quorum());
-        assert!(!c.is_quorum([1, 2, 3]), "a weight quorum without the seat");
-        assert!(c.is_quorum([0, 1, 2]));
+        assert!(
+            c.is_quorum([0, 1, 2, 3]),
+            "the four go on without the newcomer"
+        );
     }
 
     /// STK-22 with STK-24: a held tombstone has weight 0 and so no seat, and

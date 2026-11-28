@@ -905,16 +905,18 @@ fn quorum_cases() -> Vec<Value> {
             &six_of_nine,
             &[0, 1, 2],
         ),
-        // A committee of one operator has one seat: every quorum needs it.
+        // One seat among four voters: every quorum needs it. (STK-24's seat
+        // floor no longer gives four voters one seat; CON-20 counts any
+        // seat subset this way.)
         seated(
-            "quorum-single-operator-without-its-seat-short",
+            "quorum-one-seat-of-four-voters-without-it-short",
             "quorum",
             &[5; 4],
             &[true, false, false, false],
             &[1, 2, 3],
         ),
         seated(
-            "quorum-single-operator-with-its-seat",
+            "quorum-one-seat-of-four-voters-with-it",
             "quorum",
             &[5; 4],
             &[true, false, false, false],
@@ -940,24 +942,28 @@ fn quorum_cases() -> Vec<Value> {
 
 /// STK-24: the seats a committee's members hold, from their operators (the
 /// 32-byte addresses the weight cap groups by) and their weights, at most
-/// `max_per_operator` per operator. `chain_value` marks the cases at the
-/// chain's own maximum, `MAX_SEATS_PER_OPERATOR` = 1.
+/// `max_per_operator` per operator, then filled to the seat floor of four.
+/// `chain_value` marks the cases at the chain's own maximum,
+/// `MAX_SEATS_PER_OPERATOR` = 1.
+fn seat_case(id: &str, operators: &[u8], weights: &[u64], max: usize) -> Value {
+    let addresses: Vec<[u8; 32]> = operators.iter().map(|n| [*n; 32]).collect();
+    let seats = consensus::operator_seats(&addresses, weights, max);
+    json!({
+        "id": id,
+        "rules": ["STK-24"],
+        "fn": "operator_seats",
+        "operators": operators.iter().map(|n| hex(&[*n; 32])).collect::<Vec<_>>(),
+        "weights": weights.iter().map(u64::to_string).collect::<Vec<_>>(),
+        "max_per_operator": max.to_string(),
+        "chain_value": max == consensus::MAX_SEATS_PER_OPERATOR,
+        "expect": {"result": "ok", "seats": seats}
+    })
+}
+
+/// STK-24 from four operators up, where the seat floor adds nothing, and
+/// the cases where fewer voters exist than it would seat.
 fn seat_cases() -> Vec<Value> {
-    let op = |n: u8| hex(&[n; 32]);
-    let case = |id: &str, operators: &[u8], weights: &[u64], max: usize| {
-        let addresses: Vec<[u8; 32]> = operators.iter().map(|n| [*n; 32]).collect();
-        let seats = consensus::operator_seats(&addresses, weights, max);
-        json!({
-            "id": id,
-            "rules": ["STK-24"],
-            "fn": "operator_seats",
-            "operators": operators.iter().map(|n| op(*n)).collect::<Vec<_>>(),
-            "weights": weights.iter().map(u64::to_string).collect::<Vec<_>>(),
-            "max_per_operator": max.to_string(),
-            "chain_value": max == consensus::MAX_SEATS_PER_OPERATOR,
-            "expect": {"result": "ok", "seats": seats}
-        })
-    };
+    let case = seat_case;
     let one = consensus::MAX_SEATS_PER_OPERATOR;
     vec![
         case(
@@ -974,8 +980,8 @@ fn seat_cases() -> Vec<Value> {
         ),
         case(
             "seats-committee-order-not-weight-decides",
-            &[1, 2, 1, 2],
-            &[1, 9, 9, 1],
+            &[1, 2, 1, 2, 3, 4],
+            &[1, 9, 9, 1, 5, 5],
             one,
         ),
         case(
@@ -990,18 +996,69 @@ fn seat_cases() -> Vec<Value> {
             &[5, 5, 0],
             one,
         ),
-        case(
-            "seats-a-single-operator-committee-has-one",
-            &[4, 4, 4, 4],
-            &[5; 4],
-            one,
-        ),
-        case("seats-two-per-operator", &[1, 1, 1, 2], &[5; 4], 2),
+        case("seats-two-per-operator", &[1, 1, 1, 2, 3], &[5; 5], 2),
         case(
             "seats-a-cap-larger-than-the-set-seats-every-voter",
             &[1, 1, 1, 2, 2],
             &[5, 5, 0, 5, 5],
             10,
+        ),
+    ]
+}
+
+/// STK-24's seat floor (dual-quorum review 2026-11-29): fewer than four
+/// operators would leave fewer than four seats and `f_n` = 0.
+fn seat_floor_cases() -> Vec<Value> {
+    let case = seat_case;
+    let one = consensus::MAX_SEATS_PER_OPERATOR;
+    vec![
+        case(
+            "seats-floor-a-single-operator-committee-holds-four",
+            &[4, 4, 4, 4],
+            &[5; 4],
+            one,
+        ),
+        case(
+            "seats-floor-seats-the-first-four-voters-of-one-operator",
+            &[4; 7],
+            &[5; 7],
+            one,
+        ),
+        case(
+            "seats-floor-second-voters-before-third-then-committee-order",
+            &[1, 2, 1, 1, 2],
+            &[5; 5],
+            one,
+        ),
+        case(
+            "seats-floor-never-seats-a-tombstone",
+            &[1, 1, 1, 1, 1],
+            &[5, 0, 5, 5, 5],
+            one,
+        ),
+        case(
+            "seats-floor-fewer-than-four-voters-are-all-seated",
+            &[1, 1, 2, 3],
+            &[5, 5, 5, 0],
+            one,
+        ),
+        case(
+            "seats-floor-adds-nothing-from-four-operators",
+            &[1, 2, 3, 4, 1, 1],
+            &[5; 6],
+            one,
+        ),
+        case(
+            "seats-floor-two-operators-one-with-a-single-voter",
+            &[1, 2, 2, 2],
+            &[9, 5, 5, 5],
+            one,
+        ),
+        case(
+            "seats-floor-after-two-per-operator",
+            &[1, 1, 1, 2],
+            &[5; 4],
+            2,
         ),
     ]
 }
@@ -1020,6 +1077,7 @@ fn consensus_vectors() -> Value {
         decode_fair_cases(),
         quorum_cases(),
         seat_cases(),
+        seat_floor_cases(),
     ]
     .into_iter()
     .flatten()

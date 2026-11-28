@@ -21,7 +21,8 @@ pub type ValidatorId = u16;
 ///
 /// A seat is a fixed member, never "any member of its operator": the node
 /// names the seats once per epoch (STK-24, at most one per operator, Eric
-/// 2026-11-28 rule (c)) and every count here is a sum over that one subset.
+/// 2026-11-28 rule (c), filled to four by the seat floor) and every count
+/// here is a sum over that one subset.
 /// That is what keeps two quorums overlapping in more than `f_n` seats. A
 /// count that let any of an operator's validators stand in for its seat
 /// would let two quorums use two different validators of one honest
@@ -711,10 +712,12 @@ mod tests {
         assert!(c.is_validity([0, 1, 2]));
     }
 
-    /// A committee whose validators all share one operator has one seat:
-    /// every quorum and every anchor's support must include it.
+    /// One seat among four voters: every quorum and every anchor's support
+    /// must include it. The node no longer freezes such votes (STK-24's seat
+    /// floor seats four voters of one operator), but any seat subset counts
+    /// this way, and this was the single-operator committee before the floor.
     #[test]
-    fn a_single_operator_committee_has_one_seat() {
+    fn one_seat_of_four_voters_is_in_every_quorum_and_every_support() {
         let c = Committee::seated(vec![5; 4], vec![true, false, false, false]).expect("4");
         assert_eq!((c.seats(), c.count_faults(), c.count_quorum()), (1, 0, 1));
         assert!(c.weight_of(1..4) >= c.quorum());

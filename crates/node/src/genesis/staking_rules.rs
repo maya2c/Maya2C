@@ -125,8 +125,10 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis) -> Result<()> {
     }
     // STK-24: a stake-weighted chain counts seats per operator, so its
     // seven are seven seats. Seven validators under fewer operators survive
-    // fewer faults by seat, whatever their number. Operators are compared as
-    // decoded addresses, so spelling one address two ways is one operator.
+    // fewer faults by seat, whatever their number; the seat floor fills a
+    // committee to four seats, never to seven, so this needs seven
+    // operators. Operators are compared as decoded addresses, so spelling
+    // one address two ways is one operator.
     if let Some(staking) = &bft.staking
         && staking.stake_weighted
     {

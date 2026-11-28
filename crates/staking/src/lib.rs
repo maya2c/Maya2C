@@ -15,7 +15,7 @@
 //! | double-sign: slash, tombstone forever | [`Staking::slash_double_sign`] |
 //! | downtime: slash, jail | [`Staking::end_epoch`] with [`Participation`] |
 //! | committee floor: exits and tombstones wait for a replacement | [`Staking::unbond`], [`Staking::end_epoch`] |
-//! | seats per operator in the dual quorum's seat measure (STK-24) | [`operator_seats`], [`MAX_SEATS_PER_OPERATOR`] |
+//! | seats per operator in the dual quorum's seat measure, filled to four (STK-24) | [`operator_seats`], [`MAX_SEATS_PER_OPERATOR`] |
 //! | epoch rewards, pro rata, commission first | [`Staking::end_epoch`] |
 //! | Nakamoto coefficient, Gini | [`concentration`] |
 //!

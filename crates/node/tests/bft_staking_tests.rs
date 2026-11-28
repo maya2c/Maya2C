@@ -585,11 +585,49 @@ fn incident_rehearsal_a_stolen_key_is_detected_slashed_and_replaced() {
     );
 }
 
+/// The funded account absent seat `k` registers from. Each is its own
+/// operator: the attacker STK-23 is for names a fresh address per seat, and
+/// seats under one address would be one seat on a weighted chain (STK-24).
+fn registrant(k: usize) -> HybridSigningKey {
+    signing_key_from_seed(&[0x60 + u8::try_from(k).unwrap(); 32]).unwrap()
+}
+
+/// A genesis of `bonds` that also funds the three `registrant`s.
+fn genesis_funding_registrants(
+    stake_weighted: bool,
+    bonds: &[(usize, String, u64)],
+) -> GenesisConfig {
+    let mut config = genesis_of(stake_weighted, bonds);
+    config.allocations.extend((0..3).map(|k| Allocation {
+        address: hex::encode(registrant(k).address()),
+        balance: primitive_types::U256::from(10_000),
+    }));
+    config
+}
+
+/// Validator `i` registered with `bond` by `from`, as its first transaction.
+fn register_from(from: &HybridSigningKey, i: usize, bond: u64) -> Transaction {
+    let key = validator_key(i);
+    let possession = key
+        .sign(&StakingAction::possession_message(&from.address()))
+        .unwrap();
+    let mut tx = Transaction::new(vec![], vec![], 0);
+    tx.kind = TxKind::Staking(Box::new(StakingAction::Register {
+        key: Box::new(key.verifying_key().to_bytes()),
+        bond: primitive_types::U256::from(bond),
+        commission_bps: 0,
+        possession: Box::new(possession),
+    }));
+    tx.sign(from, &common::test_chain()).unwrap();
+    tx
+}
+
 /// Registers seats that never come online: the committee-capture attack of
-/// ADR-039. Keys 5, 6 and 7 belong to no running node.
+/// ADR-039. Keys 5, 6 and 7 belong to no running node, and each registers
+/// from its own funded address.
 fn register_absent_seats(mesh: &mut Mesh) {
-    for (nonce, i) in (5..8).enumerate() {
-        mesh.submit(&register(i, 1_000, u64::try_from(nonce).unwrap()));
+    for (k, i) in (5..8).enumerate() {
+        mesh.submit(&register_from(&registrant(k), i, 1_000));
     }
 }
 
@@ -599,8 +637,27 @@ fn register_absent_seats(mesh: &mut Mesh) {
 /// needs, so the chain halts before the boundary that would jail them, on a
 /// stake-weighted chain as on an equal-weight one. With it one joins per
 /// epoch, is jailed at the next boundary, and the chain goes on throughout.
-fn absent_seats_join_one_per_epoch_and_the_chain_goes_on(stake_weighted: bool) {
-    let mut mesh = Mesh::with(stake_weighted);
+///
+/// `one_operator`: every genesis validator bonds from one address, as
+/// `cargo xtask localnet`, `bft-devnet` and the stagenet do (dual-quorum
+/// review 2026-11-29, finding 1). Counted one seat per operator with no
+/// floor that committee was one seat, `entry_limit(1)` = 3 let all three in
+/// at the first boundary, and the chain halted on both weightings; the seat
+/// floor keeps its four validators four seats.
+fn absent_seats_join_one_per_epoch_and_the_chain_goes_on(stake_weighted: bool, one_operator: bool) {
+    let shared = hex::encode(operator().address());
+    let bonds: Vec<(usize, String, u64)> = (0..GENESIS_VALIDATORS)
+        .map(|i| {
+            let operator = if one_operator {
+                shared.clone()
+            } else {
+                genesis_operator(i)
+            };
+            (i, operator, 10_000)
+        })
+        .collect();
+    let nodes: Vec<usize> = (0..NODES).collect();
+    let mut mesh = Mesh::running(&genesis_funding_registrants(stake_weighted, &bonds), &nodes);
     register_absent_seats(&mut mesh);
     let keys: Vec<[u8; 32]> = (5..8)
         .map(|i| validator_id(&validator_key(i).verifying_key().to_bytes()))
@@ -611,6 +668,24 @@ fn absent_seats_join_one_per_epoch_and_the_chain_goes_on(stake_weighted: bool) {
         assert!(mesh.all_in_epoch(epoch), "no boundary into epoch {epoch}");
         assert_eq!(mesh.committee(0).len(), 5, "epoch {epoch}");
         assert_eq!(absent(&mesh), 1, "epoch {epoch}: one absent seat joined");
+        if stake_weighted {
+            // The seats frozen for the running epoch leave the four answering
+            // validators a seat quorum without the absent one.
+            let state = mesh.members[0].chain.state();
+            let now = mesh.members[0].driver.epoch();
+            let ids = state.committee_ids(now).unwrap().unwrap();
+            let votes = state.committee_votes(now).unwrap().unwrap();
+            let n = votes.seats().iter().filter(|s| **s).count();
+            let answering = ids
+                .iter()
+                .zip(votes.seats())
+                .filter(|(id, seat)| **seat && !keys.contains(id))
+                .count();
+            assert!(
+                answering >= n - (n - 1) / 3,
+                "epoch {epoch}: {answering} answering seats of {n}"
+            );
+        }
         let h = mesh.members[0].chain.height();
         mesh.run_until(|m| m.members.iter().all(|x| x.chain.height() >= h + 3));
         assert!(
@@ -625,14 +700,26 @@ fn absent_seats_join_one_per_epoch_and_the_chain_goes_on(stake_weighted: bool) {
 fn absent_cheap_seats_join_one_per_epoch_so_an_equal_weight_chain_goes_on() {
     // Was `absent_cheap_seats_halt_a_one_seat_one_vote_chain`: the halt
     // ADR-039 described, closed for both weightings by STK-23.
-    absent_seats_join_one_per_epoch_and_the_chain_goes_on(false);
+    absent_seats_join_one_per_epoch_and_the_chain_goes_on(false, false);
 }
 
 #[test]
 fn absent_cheap_seats_join_one_per_epoch_so_a_weighted_chain_goes_on() {
     // Was `absent_cheap_seats_past_a_third_of_the_seats_halt_a_weighted_chain_too`,
     // which asserted the halt (dual-quorum review 2026-11-25, issue 1).
-    absent_seats_join_one_per_epoch_and_the_chain_goes_on(true);
+    absent_seats_join_one_per_epoch_and_the_chain_goes_on(true, false);
+}
+
+#[test]
+fn absent_cheap_seats_join_one_per_epoch_beside_a_one_operator_equal_weight_genesis() {
+    // The `cargo xtask localnet` and `bft-devnet` shape.
+    absent_seats_join_one_per_epoch_and_the_chain_goes_on(false, true);
+}
+
+#[test]
+fn absent_cheap_seats_join_one_per_epoch_beside_a_one_operator_weighted_genesis() {
+    // The stagenet shape.
+    absent_seats_join_one_per_epoch_and_the_chain_goes_on(true, true);
 }
 
 #[test]
@@ -1228,12 +1315,13 @@ fn cheap_validators_under_capped_operators_cannot_finalize_alone() {
 }
 
 /// A committee whose validators all bond from one operator (the stagenet's
-/// and attacknet's shape) has one seat: the first validator. Every quorum
-/// needs it, so with it offline the other three, all the rest of the weight,
-/// finalize nothing. Counted per validator they were three of four seats and
-/// went on. This is the price of seat rule (c) for a single-operator network.
+/// and attacknet's shape). Rule (c) alone gave it one seat, the first
+/// validator, and with that one offline the other three, all the rest of the
+/// weight, finalized nothing. The seat floor (STK-24, dual-quorum review
+/// 2026-11-29) seats its four voters, so it goes on without any one of them,
+/// as it did counted per validator.
 #[test]
-fn a_single_operator_committee_stops_without_its_seat_holder() {
+fn a_single_operator_committee_goes_on_without_one_validator() {
     let one = genesis_operator(0);
     let bonds: Vec<(usize, String, u64)> = (0..4).map(|i| (i, one.clone(), 10_000)).collect();
     let config = genesis_of(true, &bonds);
@@ -1244,22 +1332,156 @@ fn a_single_operator_committee_stops_without_its_seat_holder() {
         .committee_votes(0)
         .unwrap()
         .unwrap();
-    assert_eq!(votes.seats(), [true, false, false, false]);
+    assert_eq!(votes.seats(), [true; 4]);
     let rest: [maya_dag_bft::ValidatorId; 3] = [1, 2, 3];
+    assert!(votes.committee().unwrap().is_quorum(rest));
+    mesh.run_until(|m| m.members.iter().all(|x| x.chain.height() >= 3));
     assert!(
-        CommitteeVotes::every_voter_seated(votes.weights().to_vec())
-            .committee()
-            .unwrap()
-            .is_quorum(rest)
+        mesh.members.iter().all(|x| x.chain.height() >= 3),
+        "three of one operator's four validators stopped without the fourth"
     );
-    assert!(!votes.committee().unwrap().is_quorum(rest));
-    for _ in 0..200 {
-        mesh.now += 250;
-        mesh.tick();
-        mesh.pump(3_000);
+    mesh.agree();
+}
+
+/// One epoch of `s` in which the members `online` accepts lead and commit
+/// all their slots and the others miss theirs, after checking that the
+/// online members are a quorum of the votes the node freezes for the epoch
+/// (weights and seats, CON-20): an epoch they cannot finalize never reaches
+/// its boundary.
+fn finalized_epoch(s: &mut maya_staking::Staking, online: impl Fn(&[u8; 32]) -> bool, what: &str) {
+    let committee = CommitteeVotes::of_committee(s, &s.active)
+        .committee()
+        .unwrap();
+    let up: Vec<maya_dag_bft::ValidatorId> = (0..committee.size())
+        .filter(|i| online(&s.active[usize::from(*i)]))
+        .collect();
+    assert!(
+        committee.is_quorum(up),
+        "{what}: the members online are no quorum, so the boundary is never reached"
+    );
+    let authored = s
+        .active
+        .iter()
+        .map(|v| (*v, if online(v) { 10 } else { 0 }))
+        .collect();
+    let expected = s.active.iter().map(|v| (*v, 10)).collect();
+    s.end_epoch(
+        &maya_staking::Participation {
+            rounds: 10,
+            expected,
+            authored,
+        },
+        maya_staking::Amount::ZERO,
+    )
+    .unwrap();
+}
+
+/// Whether the committee `s` froze still has a quorum with any one of its
+/// seated members offline: the one fault S-033's floor exists to keep.
+fn survives_any_one_seat_offline(s: &maya_staking::Staking) -> bool {
+    let votes = CommitteeVotes::of_committee(s, &s.active);
+    let committee = votes.committee().unwrap();
+    (0..committee.size())
+        .filter(|i| votes.seats()[usize::from(*i)])
+        .all(|out| committee.is_quorum((0..committee.size()).filter(|i| *i != out)))
+}
+
+/// Dual-quorum review 2026-11-29, finding 1, with the node's weights and the
+/// engine's quorum: four validators of one operator and three minimum-bond
+/// newcomers under fresh addresses that never come online. Without the seat
+/// floor all three entered at the first boundary and the four were one seat
+/// of four, no quorum: the halt was permanent.
+#[test]
+fn absent_newcomers_beside_one_operator_never_stop_a_quorum() {
+    use maya_staking::{Amount, Params, Staking};
+    let key = |n: u8| [n; 32];
+    let payout = |n: u8| [0xD0 ^ n; 32];
+    let mut s = Staking::new(Params::DEVNET).unwrap();
+    for n in 1..=4 {
+        s.register(payout(1), key(n), Amount::from_u64(10_000), 0)
+            .unwrap();
+    }
+    s.active = (1..=4).map(key).collect();
+    for n in 20..23 {
+        s.register(payout(n), key(n), Amount::from_u64(1_000), 0)
+            .unwrap();
+    }
+    for epoch in 0..5 {
+        finalized_epoch(&mut s, |v| v[0] <= 4, &format!("epoch {epoch}"));
     }
     assert!(
-        mesh.members.iter().all(|m| m.chain.height() == 0),
-        "a quorum formed without the operator's one seat"
+        (20..23).all(|n| s.validators[&key(n)].self_bond < Amount::from_u64(1_000)),
+        "every absent newcomer was jailed and slashed"
     );
+}
+
+/// Finding 2, by exits: seven operators, one running four of ten validators.
+/// The six others leave with their whole bonds (the floor keeps four
+/// validators, so every exit starts), then three absent newcomers register
+/// under fresh addresses. Without the seat floor the four left were one seat
+/// and the newcomers stopped every quorum.
+#[test]
+fn exits_down_to_one_operator_leave_a_live_committee() {
+    use maya_staking::{Amount, Params, Staking};
+    let key = |n: u8| [n; 32];
+    let payout = |n: u8| [0xD0 ^ n; 32];
+    let mut s = Staking::new(Params::DEVNET).unwrap();
+    for n in 1..=10 {
+        let operator = if n <= 4 { payout(1) } else { payout(n) };
+        s.register(operator, key(n), Amount::from_u64(10_000), 0)
+            .unwrap();
+    }
+    s.active = (1..=10).map(key).collect();
+    for n in 5..=10 {
+        s.unbond(payout(n), key(n), Amount::from_u64(10_000))
+            .unwrap();
+    }
+    finalized_epoch(&mut s, |_| true, "the epoch of the exits");
+    assert_eq!(s.active.len(), 4);
+    assert!(survives_any_one_seat_offline(&s), "four of one operator");
+    for n in 20..23 {
+        s.register(payout(n), key(n), Amount::from_u64(1_000), 0)
+            .unwrap();
+    }
+    for epoch in 0..5 {
+        finalized_epoch(&mut s, |v| v[0] <= 4, &format!("epoch {epoch}"));
+    }
+}
+
+/// Finding 2, by downtime, at mainnet bonds (exactly `min_self_bond`, so a
+/// downtime slash leaves a jailed validator ineligible for good): each epoch
+/// as many seated single-validator operators go offline as the seats
+/// tolerate, so every boundary is reached, and S-033 jails them while four
+/// validators stay eligible. Without the seat floor that left six members
+/// on three seats, `f_n` = 0, halted for good by any one more failure.
+#[test]
+fn downtime_jailing_leaves_a_committee_that_survives_one_seat_offline() {
+    use maya_staking::{Params, Staking};
+    let key = |n: u8| [n; 32];
+    let payout = |n: u8| [0xD0 ^ n; 32];
+    let mut s = Staking::new(Params::DEVNET).unwrap();
+    for n in 1..=10 {
+        let operator = if n <= 4 { payout(1) } else { payout(n) };
+        s.register(operator, key(n), Params::DEVNET.min_self_bond, 0)
+            .unwrap();
+    }
+    s.active = (1..=10).map(key).collect();
+    for epoch in 0..8 {
+        let votes = CommitteeVotes::of_committee(&s, &s.active);
+        let n = votes.seats().iter().filter(|seat| **seat).count();
+        let absent: Vec<[u8; 32]> = s
+            .active
+            .iter()
+            .zip(votes.seats())
+            .filter(|(v, seat)| **seat && v[0] >= 5)
+            .map(|(v, _)| *v)
+            .take((n - 1) / 3)
+            .collect();
+        finalized_epoch(&mut s, |v| !absent.contains(v), &format!("epoch {epoch}"));
+        assert!(
+            survives_any_one_seat_offline(&s),
+            "epoch {epoch}: {} members, and one more seat offline halts them",
+            s.active.len()
+        );
+    }
 }
