@@ -44,6 +44,37 @@ test("the real catalog and competitors pages parse", () => {
   assert.equal(checkout?.section, "B");
 });
 
+/** (section letter, id, wave) for every entry in the committed ROADMAP.md, written by `cargo xtask devlog roadmap`. */
+function roadmapEntries(md: string): { section: string; id: string; wave: string }[] {
+  const out: { section: string; id: string; wave: string }[] = [];
+  let wave = "";
+  let section = "";
+  for (const line of md.split(/\r?\n/)) {
+    const w = /^## (W\d) \(/.exec(line);
+    if (w) { wave = w[1]; section = ""; continue; }
+    const s = /^\*\*([A-Z])\. /.exec(line);
+    if (s) { section = s[1]; continue; }
+    const e = /^- `([^`]+)` /.exec(line);
+    if (e) {
+      assert.ok(wave && section, `ROADMAP.md entry ${e[1]} outside a wave or section`);
+      out.push({ section, id: e[1], wave });
+    }
+  }
+  return out;
+}
+
+// The two readers of CATALOG.md must agree on the rows both cover. Sections
+// J to N reached the catalog (#437) the day after the page's parser (#419);
+// ROADMAP.md showed them, the page did not, and nothing compared the two.
+test("the page and ROADMAP.md schedule the same A-F entries in the same waves", () => {
+  const key = (e: { id: string; wave: string }) => `${e.id} ${e.wave}`;
+  const page = loadEcosystem().entries.map(key).sort();
+  const all = roadmapEntries(doc("ROADMAP.md"));
+  const roadmap = all.filter((e) => e.section <= "F").map(key).sort();
+  assert.deepEqual(page, roadmap);
+  assert.ok(all.some((e) => e.section > "F"), "ROADMAP.md lost the research sections J to N");
+});
+
 test("a status note in the Wave cell names the file, line, row and expected form", () => {
   const broken = withRow("merchant-checkout", (r) => r.replace(/\| W1 \|$/, "| W1. **Built:** `apps/checkout` |"));
   const line = lineOf(broken, "merchant-checkout");

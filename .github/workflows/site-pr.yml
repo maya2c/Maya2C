@@ -13,11 +13,14 @@
 # step with site.yml's build job when that job changes.
 name: site-pr
 
+# Every pull request, no `paths:` filter, for two reasons. The build reads more
+# than docs/: docs/architecture-vision.md embeds an image from logo-assets/, and
+# ingest.mjs fails the build when it is missing, so a path list misses inputs.
+# And a required check must report on every pull request: with a workflow-level
+# filter a PR outside it never reports, and the merge waits forever. The job is
+# under a minute (27 s in run 46160338563), so the filter saved nothing.
 on:
   pull_request:
-    # site.yml's push paths: ingest.mjs copies docs/*.md into the site, and the
-    # health and progress pages read the ledger and the status files.
-    paths: ["docs/**", ".github/workflows/site.yml", ".github/workflows/site-pr.yml", "features.toml", "PROGRESS.md", "BACKLOG.md", "STATE.md", "reports/**"]
 
 permissions:
   contents: read
@@ -28,6 +31,9 @@ concurrency:
 
 jobs:
   build:
+    # The check name branch protection would require: unique across workflows,
+    # where a bare `build` is not.
+    name: site build (PR)
     runs-on: ubuntu-latest
     permissions:
       contents: read

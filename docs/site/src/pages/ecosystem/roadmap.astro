@@ -11,11 +11,12 @@ import { loadEcosystem } from "../../data/ecosystem";
 const eco = loadEcosystem();
 ---
 
-<StarlightPage frontmatter={{ title: "Ecosystem roadmap", description: "Every planned Maya2C app and service by wave, the horizon ideas behind them, and how the chain compares with others, generated from the ecosystem catalog.", template: "splash" }}>
+<StarlightPage frontmatter={{ title: "Ecosystem roadmap", description: "The planned Maya2C apps and services by wave, the horizon ideas behind them, and how the chain compares with others, generated from sections A to F and I of the ecosystem catalog.", template: "splash" }}>
   <div class="intro not-content">
     <p class="lede">
       What we plan to build, in order. This is a staging list, not a status claim: what is built is in
-      <code>features.toml</code>. Every entry comes from the catalog at build time, so the page follows the docs.
+      <code>features.toml</code>. The entries come from the catalog's app sections (A to F) at build time, so the page
+      follows the docs. The research sections (J to N) are scheduled in the full <a href={eco.links.roadmap}>ROADMAP.md</a>.
     </p>
   </div>
   <RoadmapTimeline />

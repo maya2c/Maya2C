@@ -80,7 +80,7 @@ export interface Ecosystem {
   horizon: Horizon[];
   matrix: Matrix;
   closures: Closure[];
-  links: { catalog: string; competitors: string };
+  links: { catalog: string; competitors: string; roadmap: string };
 }
 
 /** A table row and its 1-based line in the source document, for error messages. */
@@ -170,8 +170,8 @@ function expectHeader(t: Table, want: string[], file: string, where: string): vo
 
 /**
  * A Wave cell holds one wave id and nothing else. The roadmap page groups by
- * it, and `cargo xtask devlog roadmap` (ROADMAP.md) skips a row whose cell is
- * anything longer, so a note here would hide the entry there without a word.
+ * it, and `cargo xtask devlog roadmap` (ROADMAP.md) refuses a row whose cell
+ * is anything longer. Until 2026-11-29 it skipped such a row without a word.
  */
 function asWave(value: string, where: string, hint = ""): Wave {
   if ((WAVES as readonly string[]).includes(value)) return value as Wave;
@@ -179,7 +179,7 @@ function asWave(value: string, where: string, hint = ""): Wave {
 }
 
 const WAVE_HINT =
-  ' (the bare id, per "Cell format in sections A to F" in CATALOG.md; a status note goes in the "What, for whom" cell)';
+  ' (the bare id, per "Cell format" in CATALOG.md; a status note goes in the "What, for whom" cell)';
 
 function asId(value: string, where: string): string {
   // Lower-case, digits, hyphens and dots: "sdks-1.0" is a real id.
@@ -187,7 +187,11 @@ function asId(value: string, where: string): string {
   throw new Error(`${where}: id "${value}" is not a lower-case slug (a-z, 0-9, "." and "-", starting with a letter or digit)`);
 }
 
-/** Named sections A to I, from the `## X. Name` headings, with the parenthetical dropped. */
+/**
+ * Named sections A to I, from the `## X. Name` headings, with the parenthetical
+ * dropped. The page shows the app sections A to F and the horizon table I; the
+ * research sections J to N are scheduled in ROADMAP.md only, and the page says so.
+ */
 function sectionHeadings(md: string): { key: string; name: string }[] {
   return [...md.matchAll(/^## ([A-I])\. (.+)$/gm)].map((m) => ({
     key: m[1],
@@ -326,6 +330,10 @@ export function parseEcosystem(catalog: string, competitors: string): Ecosystem 
     horizon: parseHorizon(catalog, catalogFile),
     matrix: parseMatrix(competitors, competitorsFile),
     closures: parseClosures(competitors, competitorsFile, known),
-    links: { catalog: `${REPO_ECOSYSTEM}CATALOG.md`, competitors: `${REPO_ECOSYSTEM}COMPETITORS.md` },
+    links: {
+      catalog: `${REPO_ECOSYSTEM}CATALOG.md`,
+      competitors: `${REPO_ECOSYSTEM}COMPETITORS.md`,
+      roadmap: `${REPO_ECOSYSTEM}ROADMAP.md`,
+    },
   };
 }

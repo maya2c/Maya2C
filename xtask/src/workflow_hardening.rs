@@ -181,14 +181,35 @@ mod tests {
     /// may build and test the site, never publish it or hold a write token.
     #[test]
     fn site_pr_builds_the_site_without_publishing() {
-        assert!(block(SITE_PR, "on:").contains("pull_request:"));
+        let on = block(SITE_PR, "on:");
+        assert!(on.contains("pull_request:"));
+        // A required check has to report on every PR; a paths filter would
+        // leave PRs outside it waiting on a check that never runs.
+        assert!(!on.contains("paths"), "site-pr is path-filtered again");
+        // pull_request_target runs with the base repository's secrets.
+        assert!(!SITE_PR.contains("pull_request_target"));
+        // Against the job's code, not the file: the header comment also says
+        // `npm run build`, so deleting the step would still match the file.
+        let job = code(SITE_PR, "  build:");
+        assert!(
+            job.contains("name: site build (PR)"),
+            "the required check name changed"
+        );
         for step in [
             "npm ci --ignore-scripts",
             "persist-credentials: false",
-            "npm test",
-            "npm run build",
+            "run: npm test",
+            "run: npm run build",
         ] {
-            assert!(SITE_PR.contains(step), "site-pr lost `{step}`");
+            assert!(job.contains(step), "site-pr lost `{step}`");
+        }
+        for header in ["permissions:", "    permissions:"] {
+            let granted: Vec<String> = code(SITE_PR, header)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            assert_eq!(granted, ["contents: read"], "{header:?} grants more");
         }
         assert!(
             !SITE_PR.contains(": write"),
