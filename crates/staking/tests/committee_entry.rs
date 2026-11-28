@@ -6,12 +6,19 @@
 //! the seats stops finality whatever their stake, and a chain with no commits
 //! reaches no epoch boundary to jail them. Without the limit, four seats
 //! bonded at the minimum against a seven-seat genesis halt it for good.
+//!
+//! Seats are counted per operator (STK-24, one each), so most tests here give
+//! every validator its own payout address: that is the attacker the limit
+//! is for, since seats under one address are one seat whatever the limit.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
 
-use maya_staking::{Amount, MIN_COMMITTEE, Params, Participation, Staking, entry_limit};
+use maya_staking::{
+    Amount, MAX_SEATS_PER_OPERATOR, MIN_COMMITTEE, Params, Participation, Staking, entry_limit,
+    seat_count,
+};
 
 fn a(n: u64) -> Amount {
     Amount::from_u64(n)
@@ -22,7 +29,8 @@ fn id(n: u8) -> [u8; 32] {
 }
 
 /// A distinct payout address per validator: grouping by operator (the
-/// weight cap's grouping) would not tell these apart from honest strangers.
+/// weight cap's grouping and STK-24's) does not tell these apart from honest
+/// strangers.
 fn account(n: u8) -> [u8; 32] {
     [0xA0 ^ n; 32]
 }
@@ -99,45 +107,43 @@ fn the_entry_limit_keeps_half_the_seat_faults_for_honest_ones() {
     assert_eq!(entry_limit(100), 16);
     for n in MIN_COMMITTEE..=300 {
         let l = entry_limit(n);
-        if n < 7 {
-            // Below seven seats the budget is zero: no newcomer joins, so the
-            // seats of four honest validators cannot be outvoted by joiners.
-            assert_eq!(l, 0, "n = {n}: a newcomer joined below seven seats");
-            continue;
-        }
         assert!(l >= 1, "n = {n}: the committee could never grow");
         // `l` absent newcomers in a committee of `n + l` leave at least one
         // seat fault for an honest outage once n ≥ 7.
-        assert!(2 * l <= seat_faults(n + l), "n = {n}, l = {l}");
+        if n >= 7 {
+            assert!(2 * l <= seat_faults(n + l), "n = {n}, l = {l}");
+        }
     }
+    // Four to six seats: one newcomer, which the fault budget does not
+    // cover (f_n = 1 at five and six seats). Disclosed in STK-23.
+    assert_eq!([entry_limit(4), entry_limit(5), entry_limit(6)], [1, 1, 1]);
 }
 
+/// The residual of the `at least one` term, measured (STK-23 discloses it):
+/// two minimum-bond seats under fresh addresses, each serving through one
+/// boundary, hold two of six seats beside four honest ones, past `f_n` = 1.
+/// Without the term a committee of four to six could never grow and a jailed
+/// validator could never return (the 2026-11-28 version of this rule).
 #[test]
-fn four_honest_seats_with_two_attacker_seats_never_halt() {
-    // The review's path (issue 2): four honest seats are the smallest
-    // committee the floor allows, and two minimum-bond seats join. Before
-    // this rule one joined at the first boundary and the second a boundary
-    // later, so two of six seats went dark against f_n = 1 and the chain
-    // halted. Below seven seats nobody joins, so the honest four carry on.
+fn two_seats_that_serve_one_boundary_each_can_reach_past_a_third_of_six() {
     let mut s = genesis(4);
     for i in 20..22 {
         s.register(account(i), id(i), a(1_000), 0).unwrap();
     }
-    for epoch in 0..6 {
-        epoch_where(&mut s, |v| v[0] <= 4);
-        assert_eq!(s.active.len(), 4, "epoch {epoch}: a seat joined");
-        assert!(
-            s.active.iter().all(|v| v[0] <= 4),
-            "epoch {epoch}: an attacker seat entered"
-        );
-    }
+    epoch_where(&mut s, |_| true);
+    epoch_where(&mut s, |_| true);
+    let attacker = s.active.iter().filter(|v| v[0] >= 20).count();
+    assert_eq!((s.active.len(), attacker), (6, 2));
+    assert!(attacker > seat_faults(s.active.len()));
 }
 
 #[test]
-fn outranked_members_of_a_full_committee_are_not_skipped() {
-    // Issue 3: `seated` is the ending committee's members still eligible.
-    // Three waiting validators each outrank D, but four members are seated,
-    // so the limit is zero and the committee keeps A, B, C and D.
+fn seated_counts_the_ending_committee_whatever_its_rank() {
+    // `seated` is the ending committee's members still eligible. Three
+    // waiting validators each outrank all four of them; counted as "seated
+    // among the top max_validators" only A would be, the limit would be
+    // three and X, Y and Z would all enter. Counted as the code and STK-23
+    // say, four are seated, one newcomer enters, and it outranks D out.
     let params = Params {
         max_validators: 4,
         ..Params::DEVNET
@@ -151,10 +157,37 @@ fn outranked_members_of_a_full_committee_are_not_skipped() {
         s.register(account(i), id(i), a(50_000), 0).unwrap();
     }
     epoch_where(&mut s, |_| true);
-    let expected: Vec<_> = (1..=4).map(id).collect();
     let mut active = s.active.clone();
     active.sort_unstable();
-    assert_eq!(active, expected);
+    assert_eq!(active, [id(1), id(2), id(3), id(20)]);
+}
+
+/// STK-24 with STK-23: the limit counts seats, one per operator, because
+/// the faults the dual quorum tolerates are counted in seats. One operator
+/// running ten of thirteen validators gives four seats and room for one
+/// newcomer, not the two thirteen seats would allow: two newcomers that
+/// never come online would be two of six seats, past `f_n` = 1.
+#[test]
+fn validators_of_one_operator_count_as_one_seat_for_the_entry_limit() {
+    let mut s = Staking::new(Params::DEVNET).unwrap();
+    for i in 1..=10 {
+        s.register(account(1), id(i), a(10_000), 0).unwrap();
+    }
+    for i in 11..=13 {
+        s.register(account(i), id(i), a(10_000), 0).unwrap();
+    }
+    s.active = (1..=13).map(id).collect();
+    for i in 20..23 {
+        s.register(account(i), id(i), a(1_000), 0).unwrap();
+    }
+    epoch_where(&mut s, |v| v[0] <= 13);
+    let entered = s.active.iter().filter(|v| v[0] >= 20).count();
+    assert_eq!(
+        entered,
+        entry_limit(4),
+        "the newcomers admitted for 13 validators of 4 operators"
+    );
+    assert_eq!(entered, 1);
 }
 
 #[test]
@@ -234,5 +267,27 @@ fn a_patient_attacker_needs_several_epochs_of_service_to_hold_a_third() {
     assert!(
         epochs >= 4,
         "without the limit this is one epoch; with it, {epochs}"
+    );
+}
+
+/// STK-24: the same patient attacker under one payout address. Its
+/// validators keep joining at the STK-23 rate, but together they hold one
+/// seat, so going dark they are one seat fault however many are seated.
+#[test]
+fn a_patient_attacker_under_one_address_holds_one_seat() {
+    let mut s = genesis(7);
+    for i in 20..60 {
+        s.register(account(99), id(i), a(1_000), 0).unwrap();
+    }
+    for _ in 0..12 {
+        epoch_where(&mut s, |_| true);
+    }
+    let theirs = s.active.iter().filter(|v| v[0] >= 20).count();
+    assert_eq!(theirs, 12, "one joins per boundary: eight seats allow one");
+    let operators = s.active.iter().map(|v| s.validators[v].operator);
+    assert_eq!(
+        seat_count(operators, MAX_SEATS_PER_OPERATOR),
+        8,
+        "seven honest seats and the attacker's one"
     );
 }

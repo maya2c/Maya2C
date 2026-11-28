@@ -23,8 +23,9 @@ fn check(committee: &Committee, total: u128) -> Result<(), TestCaseError> {
     );
     prop_assert!(committee.validity() == f + 1);
     // The seat dimension of the dual quorum (ADR-040 amendment 2026-11-24),
-    // counted over voters: a zero-weight seat is none (third round 5).
-    let n = u128::from(committee.voters());
+    // counted over the members holding a seat (STK-24): a zero-weight member
+    // holds none (third round 5).
+    let n = u128::from(committee.seats());
     let (qc, fc) = (
         u128::from(committee.count_quorum()),
         u128::from(committee.count_faults()),
@@ -39,9 +40,12 @@ fn check(committee: &Committee, total: u128) -> Result<(), TestCaseError> {
         "honest seats cannot reach quorum: n={n} q={qc}"
     );
     prop_assert!(u128::from(committee.count_validity()) == fc + 1);
-    // Every member is a quorum together; the floor never exceeds the seats.
+    // Every member is a quorum together; the floor never exceeds the voters
+    // (with fewer seats than voters the weight alone can need more members
+    // than there are seats), and never falls below the seat quorum.
     prop_assert!(committee.is_quorum(0..committee.size()));
-    prop_assert!(u128::from(committee.min_quorum_size()) <= n);
+    prop_assert!(committee.min_quorum_size() <= committee.voters());
+    prop_assert!(committee.min_quorum_size() >= committee.count_quorum());
     Ok(())
 }
 
@@ -74,5 +78,25 @@ proptest! {
         prop_assert_eq!(committee.quorum(), without.quorum());
         prop_assert_eq!(committee.count_quorum(), without.count_quorum());
         prop_assert_eq!(committee.count_validity(), without.count_validity());
+    }
+
+    /// STK-24: seats on a subset of the voters (at most one per operator on
+    /// the chain; any non-empty subset here). The seat thresholds are those of
+    /// the seat holders alone, and the weight thresholds are unchanged.
+    #[test]
+    fn seat_subset_thresholds_are_safe_and_live(
+        members in prop::collection::vec((1u64..=1_000, any::<bool>()), 1..64),
+    ) {
+        let weights: Vec<u64> = members.iter().map(|(w, _)| *w).collect();
+        let mut seats: Vec<bool> = members.iter().map(|(_, s)| *s).collect();
+        seats[0] = true;
+        let total = weights.iter().map(|&w| u128::from(w)).sum();
+        let committee = Committee::seated(weights.clone(), seats.clone()).expect("a seated voter");
+        check(&committee, total)?;
+        let seated = u16::try_from(seats.iter().filter(|s| **s).count()).unwrap();
+        prop_assert_eq!(committee.seats(), seated);
+        prop_assert_eq!(committee.count_quorum(), Committee::new(seated).count_quorum());
+        let all = Committee::weighted(weights).expect("positive weights");
+        prop_assert_eq!(committee.quorum(), all.quorum());
     }
 }

@@ -22,12 +22,13 @@ use crate::core::staking_payload::StakingAction;
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
 use crate::state::account::Address;
+use crate::state::committee_votes::CommitteeVotes;
 use crate::state::context::BlockContext;
 use crate::state::db::{Overlay, StateDB};
 use crate::state::shielded::FEE_SINK;
 use crate::state::staking::{
     STATE_KEY, StakingRecord, committee_record, committee_weights_record, decode_committee,
-    decode_weights, encode_committee, encode_weights, key_record, stake_weights, validator_id,
+    encode_committee, key_record, validator_id,
 };
 
 /// Most anchor slots one block may account for. A gap this long means the
@@ -68,15 +69,16 @@ impl StateDB {
             .transpose()
     }
 
-    /// The voting weights of `epoch`'s committee, committee order, or `None`
-    /// on a chain without stake weighting (ADR-040 part 2).
+    /// The votes of `epoch`'s committee, each member's weight and seat in
+    /// committee order, or `None` on a chain without stake weighting
+    /// (ADR-040 part 2), where every member has weight 1 and a seat.
     ///
     /// # Errors
     ///
-    /// A storage failure, or a weights record that does not decode.
-    pub fn committee_weights(&self, epoch: u64) -> Result<Option<Vec<u64>>> {
+    /// A storage failure, or a votes record that does not decode.
+    pub fn committee_votes(&self, epoch: u64) -> Result<Option<CommitteeVotes>> {
         self.raw_get(&committee_weights_record(epoch))?
-            .map(|bytes| decode_weights(&bytes))
+            .map(|bytes| CommitteeVotes::decode(&bytes))
             .transpose()
     }
 
@@ -378,10 +380,10 @@ impl StateDB {
             Some(encode_committee(&record.staking.active)),
         );
         // Stake-weighted chains (ADR-040 part 2) freeze the new committee's
-        // stakes here, once, so every node votes with the same weights for
-        // the whole epoch whatever bonds change inside it. A chain whose
-        // genesis did not ask for weights never has the record and never
-        // gains it.
+        // weights and seats here, once, so every node votes with the same
+        // weights and counts the same seats (STK-24) for the whole epoch
+        // whatever bonds change inside it. A chain whose genesis did not ask
+        // for weights never has the record and never gains it.
         let weighted = match epoch.checked_sub(1) {
             Some(prev) => self
                 .record(overlay, &committee_weights_record(prev))?
@@ -391,10 +393,9 @@ impl StateDB {
         if weighted {
             overlay.records.insert(
                 committee_weights_record(epoch),
-                Some(encode_weights(&stake_weights(
-                    &record.staking,
-                    &record.staking.active,
-                ))),
+                Some(
+                    CommitteeVotes::of_committee(&record.staking, &record.staking.active).encode(),
+                ),
             );
         }
         // Evidence is admissible while the offender's funds can still be

@@ -8,57 +8,93 @@ pub type Digest = [u8; 32];
 /// A validator's index in the committee.
 pub type ValidatorId = u16;
 
-/// A fixed validator set for one epoch, with each member's voting weight.
+/// A fixed validator set for one epoch, with each member's voting weight
+/// and whether it holds a seat.
 ///
 /// Every threshold is dual (ADR-040 amendment 2026-11-24): it counts
-/// weight (ADR-040) *and* heads. A quorum is W − f of the weight and n − f
-/// of the members at once; validity is f + 1 of each. With equal weights —
-/// [`Committee::new`] — the two coincide and the thresholds are the classic
-/// ones. With stake as weight, a seat bought at the minimum bond carries
-/// next to no say, and stake spread over a few addresses carries no quorum
-/// without two thirds of the seats. The seats counted are *voters*, members
-/// of positive weight: a zero-weight member has no say by either measure.
+/// weight (ADR-040) *and* seats. A quorum is W − `f_W` of the weight and
+/// n − `f_n` of the seats at once; validity is f + 1 of each. With equal
+/// weights — [`Committee::new`] — the two coincide and the thresholds are
+/// the classic ones. With stake as weight, a seat bought at the minimum bond
+/// carries next to no say, and stake spread over a few addresses carries no
+/// quorum without two thirds of the seats.
+///
+/// A seat is a fixed member, never "any member of its operator": the node
+/// names the seats once per epoch (STK-24, at most one per operator, Eric
+/// 2026-11-28 rule (c)) and every count here is a sum over that one subset.
+/// That is what keeps two quorums overlapping in more than `f_n` seats. A
+/// count that let any of an operator's validators stand in for its seat
+/// would let two quorums use two different validators of one honest
+/// operator and share no honest member at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Committee {
     weights: Arc<[u64]>,
+    /// `seats[i]`: member `i` counts in the seat measure. Only a voter
+    /// (positive weight) holds one.
+    seats: Arc<[bool]>,
     total: u128,
-    /// Members of positive weight: the `n` of the count rule.
+    /// Members of positive weight.
     voters: u16,
-    /// Fewest members whose weight reaches a quorum.
+    /// Members holding a seat: the `n` of the count rule.
+    seated: u16,
+    /// Fewest members that can be a quorum.
     min_quorum_size: u16,
 }
 
 impl Committee {
-    /// A committee of `size` validators of equal weight. BFT needs at least
-    /// four (f ≥ 1); fewer is allowed for tests and tolerates no fault.
+    /// A committee of `size` validators of equal weight, each holding a
+    /// seat. BFT needs at least four (f ≥ 1); fewer is allowed for tests
+    /// and tolerates no fault.
     #[must_use]
     pub fn new(size: u16) -> Self {
-        Self::from_weights(vec![1; usize::from(size)].into())
+        let n = usize::from(size);
+        Self::from_parts(vec![1; n].into(), vec![true; n].into())
     }
 
-    /// A committee whose member `i` votes with `weights[i]`, or `None` for
-    /// more members than a `u16` validator id can name, or for members whose
-    /// weights are all zero (every set of signers would be a quorum). The
-    /// node must hand every peer the same weights (ADR-040 part 2).
+    /// A committee whose member `i` votes with `weights[i]` and where every
+    /// voter holds a seat, or `None` as [`Committee::seated`] refuses. This
+    /// is the seat rule of a committee with one validator per operator.
     ///
-    /// A zero weight is a seat with no say (Eric 2026-11-24 third round 5):
-    /// the member keeps its index and its leader slot, and counts for
-    /// neither the weight nor the seats of any threshold. That is how a
-    /// tombstone held by the committee floor sits.
+    /// A zero weight is a member with no say (Eric 2026-11-24 third round
+    /// 5): it keeps its index and its leader slot, and counts for neither
+    /// the weight nor the seats of any threshold. That is how a tombstone
+    /// held by the committee floor sits.
     #[must_use]
     pub fn weighted(weights: Vec<u64>) -> Option<Self> {
-        u16::try_from(weights.len()).ok()?;
-        if !weights.is_empty() && weights.iter().all(|w| *w == 0) {
-            return None;
-        }
-        Some(Self::from_weights(weights.into()))
+        let seats = weights.iter().map(|w| *w > 0).collect();
+        Self::seated(weights, seats)
     }
 
-    fn from_weights(weights: Arc<[u64]>) -> Self {
+    /// A committee whose member `i` votes with `weights[i]` and counts in
+    /// the seat measure only where `seats[i]` (STK-24). The node must hand
+    /// every peer the same weights and seats (ADR-040 part 2); they are
+    /// frozen together at the epoch boundary.
+    ///
+    /// `None` for more members than a `u16` validator id can name, for
+    /// `seats` of another length, for a seat on a member of weight zero,
+    /// for weights that are all zero, and for voters none of which holds a
+    /// seat: each would make some threshold vacuous, so every set of
+    /// signers would carry it.
+    #[must_use]
+    pub fn seated(weights: Vec<u64>, seats: Vec<bool>) -> Option<Self> {
+        u16::try_from(weights.len()).ok()?;
+        let any_voter = weights.iter().any(|w| *w > 0);
+        let refused = seats.len() != weights.len()
+            || weights.iter().zip(&seats).any(|(w, s)| *s && *w == 0)
+            || (!weights.is_empty() && !any_voter)
+            || (any_voter && !seats.contains(&true));
+        if refused {
+            return None;
+        }
+        Some(Self::from_parts(weights.into(), seats.into()))
+    }
+
+    fn from_parts(weights: Arc<[u64]>, seats: Arc<[bool]>) -> Self {
         let total: u128 = weights.iter().map(|w| u128::from(*w)).sum();
         let quorum = total - total.saturating_sub(1) / 3;
-        let seats = weights.iter().filter(|w| **w > 0).count();
-        let count_quorum = seats - seats.saturating_sub(1) / 3;
+        let voters = weights.iter().filter(|w| **w > 0).count();
+        let seated = seats.iter().filter(|s| **s).count();
+        let count_quorum = seated - seated.saturating_sub(1) / 3;
         let mut heaviest: Vec<u64> = weights.to_vec();
         heaviest.sort_unstable_by(|a, b| b.cmp(a));
         let mut reached = 0u128;
@@ -70,44 +106,67 @@ impl Committee {
                 short
             })
             .count();
+        // Each count is at most the member count, which the constructors
+        // bound by u16::MAX.
         Self {
             weights,
+            seats,
             total,
-            // At most the member count, which `weighted` bounds by u16::MAX.
-            voters: u16::try_from(seats).unwrap_or(u16::MAX),
+            voters: u16::try_from(voters).unwrap_or(u16::MAX),
+            seated: u16::try_from(seated).unwrap_or(u16::MAX),
             min_quorum_size: u16::try_from(needed.max(count_quorum)).unwrap_or(u16::MAX),
         }
     }
 
     /// Fewest members that can be a quorum: the larger of the seat quorum
-    /// n − f and the fewest members whose weight reaches W − f, the heaviest
-    /// first. A head-count floor any quorum's member list must clear,
-    /// checkable before anyone knows who the members are. Equal weights:
-    /// n − f.
+    /// n − `f_n` and the fewest members whose weight reaches W − `f_W`, the
+    /// heaviest first. A head-count floor any quorum's member list must
+    /// clear, checkable before anyone knows who the members are. Equal
+    /// weights: n − f.
     #[must_use]
     pub fn min_quorum_size(&self) -> u16 {
         self.min_quorum_size
     }
 
-    /// Members with a positive weight: the `n` of the count rule. A
-    /// zero-weight seat (a tombstone the committee floor holds, Eric
-    /// 2026-11-24 third round 5) is not a voter.
+    /// Members with a positive weight. A zero-weight member (a tombstone
+    /// the committee floor holds, Eric 2026-11-24 third round 5) is not a
+    /// voter. Every seat is a voter's; a voter holds no seat when its
+    /// operator's seats went to earlier members (STK-24).
     #[must_use]
     pub fn voters(&self) -> u16 {
         self.voters
     }
 
-    /// Distinct voters among `members`; zero-weight seats, strangers and
+    /// Distinct voters among `members`; zero-weight members, strangers and
     /// repeats are not counted.
     pub fn voters_in(&self, members: impl IntoIterator<Item = ValidatorId>) -> u16 {
-        // At most `size()`, which `weighted` bounds by u16::MAX.
-        u16::try_from(self.tally(members).1).unwrap_or(u16::MAX)
+        // At most `size()`, which the constructors bound by u16::MAX.
+        u16::try_from(self.tally(members).voters).unwrap_or(u16::MAX)
+    }
+
+    /// Members holding a seat: the `n` of the count rule (CON-20).
+    #[must_use]
+    pub fn seats(&self) -> u16 {
+        self.seated
+    }
+
+    /// Distinct seat holders among `members`; strangers and repeats are not
+    /// counted.
+    pub fn seats_in(&self, members: impl IntoIterator<Item = ValidatorId>) -> u16 {
+        // At most `size()`, which the constructors bound by u16::MAX.
+        u16::try_from(self.tally(members).seats).unwrap_or(u16::MAX)
+    }
+
+    /// Whether member `id` holds a seat; false for a non-member.
+    #[must_use]
+    pub fn holds_seat(&self, id: ValidatorId) -> bool {
+        self.seats.get(usize::from(id)).copied().unwrap_or(false)
     }
 
     /// Number of validators.
     #[must_use]
     pub fn size(&self) -> u16 {
-        // `weighted` refuses more than u16::MAX members.
+        // The constructors refuse more than u16::MAX members.
         u16::try_from(self.weights.len()).unwrap_or(u16::MAX)
     }
 
@@ -119,22 +178,29 @@ impl Committee {
 
     /// Total weight of `members`, each counted once however often it appears.
     pub fn weight_of(&self, members: impl IntoIterator<Item = ValidatorId>) -> u128 {
-        self.tally(members).0
+        self.tally(members).weight
     }
 
-    /// Weight and number of distinct voters among `members`; strangers,
-    /// repeats and zero-weight seats count for nothing in either.
-    fn tally(&self, members: impl IntoIterator<Item = ValidatorId>) -> (u128, usize) {
+    /// Weight, distinct voters and distinct seat holders among `members`.
+    /// Strangers, repeats and zero-weight members count for nothing in any
+    /// of them, and a voter without a seat counts for its weight only.
+    fn tally(&self, members: impl IntoIterator<Item = ValidatorId>) -> Tally {
         let mut seen = vec![false; self.weights.len()];
-        members
-            .into_iter()
-            .filter(|m| {
-                self.weight(*m) > 0
-                    && seen
-                        .get_mut(usize::from(*m))
-                        .is_some_and(|s| !std::mem::replace(s, true))
-            })
-            .fold((0, 0), |(w, n), m| (w + u128::from(self.weight(m)), n + 1))
+        let mut tally = Tally::default();
+        for m in members {
+            let i = usize::from(m);
+            let w = self.weight(m);
+            let first = w > 0 && seen.get_mut(i).is_some_and(|s| !std::mem::replace(s, true));
+            if !first {
+                continue;
+            }
+            tally.weight += u128::from(w);
+            tally.voters += 1;
+            if self.holds_seat(m) {
+                tally.seats += 1;
+            }
+        }
+        tally
     }
 
     /// Weight the committee tolerates being faulty: the largest f with
@@ -163,40 +229,41 @@ impl Committee {
         self.faults() + 1
     }
 
-    /// Seats the committee tolerates being faulty: the largest f with
-    /// n ≥ 3f + 1, counted in voters whatever their positive weight.
+    /// Seats the committee tolerates being faulty: the largest `f_n` with
+    /// n ≥ `3f_n` + 1, counted in seats whatever their positive weight.
     #[must_use]
     pub fn count_faults(&self) -> u16 {
-        self.voters.saturating_sub(1) / 3
+        self.seated.saturating_sub(1) / 3
     }
 
-    /// n − f: members a quorum needs besides its weight.
+    /// n − `f_n`: seats a quorum needs besides its weight.
     #[must_use]
     pub fn count_quorum(&self) -> u16 {
-        self.voters - self.count_faults()
+        self.seated - self.count_faults()
     }
 
-    /// f + 1 by members: seats an anchor's support needs besides its weight.
+    /// `f_n` + 1: seats an anchor's support needs besides its weight.
     #[must_use]
     pub fn count_validity(&self) -> u16 {
         self.count_faults() + 1
     }
 
-    /// Whether `members` carry a quorum: W − f of the weight *and* n − f of
-    /// the seats. Two such sets share more than f weight and more than f
-    /// seats, so they share an honest member if the faulty side holds at
-    /// most f by either measure (ADR-040 amendment 2026-11-24).
+    /// Whether `members` carry a quorum: W − `f_W` of the weight *and* n − `f_n`
+    /// of the seats. Two such sets share more than `f_W` weight and more than
+    /// `f_n` seats, so they share an honest member if the faulty side holds at
+    /// most `f_W` of the weight or at most `f_n` of the seats (ADR-040 amendment
+    /// 2026-11-24).
     pub fn is_quorum(&self, members: impl IntoIterator<Item = ValidatorId>) -> bool {
-        let (weight, seats) = self.tally(members);
-        weight >= self.quorum() && seats >= usize::from(self.count_quorum())
+        let t = self.tally(members);
+        t.weight >= self.quorum() && t.seats >= usize::from(self.count_quorum())
     }
 
     /// Whether `members` carry validity, the support that commits an
-    /// anchor: f + 1 of the weight *and* f + 1 of the seats, so some of it
-    /// is honest under either bound.
+    /// anchor: `f_W` + 1 of the weight *and* `f_n` + 1 of the seats, so some of
+    /// it is honest under either bound.
     pub fn is_validity(&self, members: impl IntoIterator<Item = ValidatorId>) -> bool {
-        let (weight, seats) = self.tally(members);
-        weight >= self.validity() && seats >= usize::from(self.count_validity())
+        let t = self.tally(members);
+        t.weight >= self.validity() && t.seats >= usize::from(self.count_validity())
     }
 
     /// Anchor author for an even `round`: round-robin over members, so every
@@ -211,6 +278,14 @@ impl Committee {
         }
         u16::try_from((round / 2) % size).ok()
     }
+}
+
+/// What a set of members carries, each member counted once.
+#[derive(Clone, Copy, Debug, Default)]
+struct Tally {
+    weight: u128,
+    voters: usize,
+    seats: usize,
 }
 
 /// One opaque transaction as the engine carries it. The engine never parses
@@ -561,6 +636,164 @@ mod tests {
             Committee::weighted(Vec::new()).is_some(),
             "empty stays as it was"
         );
+    }
+
+    /// STK-24 (Eric 2026-11-28, rule (c)): four honest operators online and
+    /// one operator with three minimum-bond validators that never come
+    /// online. Counted one seat per validator the absent three are three of
+    /// seven seats, past `f_n` = 2, and the chain stops for good. Counted one
+    /// seat per operator they are one of five, within `f_n` = 1.
+    #[test]
+    fn absent_validators_of_one_operator_are_one_absent_seat() {
+        let weights = vec![10_000, 10_000, 10_000, 10_000, 1_000, 1_000, 1_000];
+        let per_validator = Committee::weighted(weights.clone()).expect("7");
+        assert!(!per_validator.is_quorum(0..4), "the halt rule (c) closes");
+        let seats = vec![true, true, true, true, true, false, false];
+        let c = Committee::seated(weights, seats).expect("7");
+        assert_eq!((c.size(), c.voters(), c.seats()), (7, 7, 5));
+        assert_eq!((c.count_faults(), c.count_quorum()), (1, 4));
+        assert!(c.is_quorum(0..4), "the four honest operators go on");
+        assert_eq!(c.seats_in(0..7), 5);
+        assert_eq!(c.voters_in(4..7), 3);
+        assert_eq!(c.seats_in(4..7), 1, "one operator, one seat");
+    }
+
+    /// The split-stake case with cheap seats added (dual-quorum review
+    /// 2026-11-25, issue 2), when the seats are registered under the
+    /// attacker's own capped operators: they add weight to those operators
+    /// but no seat, so the attacker stays at four seats of ten.
+    #[test]
+    fn cheap_validators_under_capped_operators_add_no_seat() {
+        // Members 0-3: the attacker's operators at the cap. 4-9: honest.
+        // 10-20: eleven cheap validators under the attacker's operators.
+        let mut weights = vec![200, 200, 200, 200, 34, 33, 33, 33, 33, 34];
+        weights.extend([1; 11]);
+        let attacker: Vec<ValidatorId> = (0..4).chain(10..21).collect();
+        let per_validator = Committee::weighted(weights.clone()).expect("21");
+        assert!(
+            per_validator.is_quorum(attacker.iter().copied()),
+            "counted per validator the cheap seats finalize for the attacker"
+        );
+        let seats: Vec<bool> = (0..21).map(|i| i < 10).collect();
+        let c = Committee::seated(weights, seats).expect("21");
+        assert_eq!((c.seats(), c.count_quorum()), (10, 7));
+        assert!(c.weight_of(attacker.iter().copied()) >= c.quorum());
+        assert_eq!(c.seats_in(attacker.iter().copied()), 4);
+        assert!(!c.is_quorum(attacker.iter().copied()));
+        assert!(c.is_quorum(0..7), "three honest seats with it make one");
+    }
+
+    /// Exactly two thirds is short by one in both measures: W = 9 needs 7,
+    /// and six seats need 5 (n − `f_n` with `f_n` = 1), not 4.
+    #[test]
+    fn exactly_two_thirds_of_either_measure_is_short_by_one() {
+        let weights = vec![1; 9];
+        let seats: Vec<bool> = (0..9).map(|i| i % 3 != 2).collect(); // 6 seats
+        let c = Committee::seated(weights, seats).expect("9");
+        assert_eq!((c.quorum(), c.seats(), c.count_quorum()), (7, 6, 5));
+        // Members 2, 5 and 8 hold no seat.
+        let four_seats_weight_seven: [ValidatorId; 7] = [0, 1, 3, 4, 2, 5, 8];
+        assert_eq!(c.seats_in(four_seats_weight_seven), 4);
+        assert!(
+            !c.is_quorum(four_seats_weight_seven),
+            "two thirds of the seats"
+        );
+        let five_seats_weight_six: [ValidatorId; 6] = [0, 1, 3, 4, 6, 2];
+        assert_eq!(c.weight_of(five_seats_weight_six), 6);
+        assert!(
+            !c.is_quorum(five_seats_weight_six),
+            "two thirds of the weight"
+        );
+        assert!(c.is_quorum([0, 1, 3, 4, 6, 2, 5]), "one more of each");
+        // Validity: f_W + 1 = 3 and f_n + 1 = 2.
+        assert!(!c.is_validity([2, 5, 8]), "weight without seats");
+        assert!(!c.is_validity([0, 2, 5]), "the weight and one seat");
+        assert!(c.is_validity([0, 1, 2]));
+    }
+
+    /// A committee whose validators all share one operator has one seat:
+    /// every quorum and every anchor's support must include it.
+    #[test]
+    fn a_single_operator_committee_has_one_seat() {
+        let c = Committee::seated(vec![5; 4], vec![true, false, false, false]).expect("4");
+        assert_eq!((c.seats(), c.count_faults(), c.count_quorum()), (1, 0, 1));
+        assert!(c.weight_of(1..4) >= c.quorum());
+        assert!(!c.is_quorum(1..4), "the weight without the seat");
+        assert!(c.is_quorum(0..3));
+        assert!(!c.is_validity([1, 2]), "support without the seat");
+        assert!(c.is_validity([0, 1]));
+        assert_eq!(c.min_quorum_size(), 3, "the weight still needs three");
+    }
+
+    #[test]
+    fn seated_refuses_what_would_make_a_threshold_vacuous() {
+        assert!(
+            Committee::seated(vec![5, 5], vec![true]).is_none(),
+            "lengths"
+        );
+        assert!(
+            Committee::seated(vec![5, 0], vec![true, true]).is_none(),
+            "a seat with no weight"
+        );
+        assert!(Committee::seated(vec![0, 0], vec![false, false]).is_none());
+        assert!(
+            Committee::seated(vec![5, 5], vec![false, false]).is_none(),
+            "voters without a seat: every set would carry the seat measure"
+        );
+        assert!(Committee::seated(Vec::new(), Vec::new()).is_some());
+        let n = usize::from(u16::MAX) + 1;
+        assert!(Committee::seated(vec![1; n], vec![true; n]).is_none());
+    }
+
+    #[test]
+    fn every_voter_seated_is_the_weighted_committee() {
+        let weights = vec![9_000, 5_000, 3_000, 0, 7];
+        let seats = weights.iter().map(|w| *w > 0).collect();
+        assert_eq!(
+            Committee::seated(weights.clone(), seats),
+            Committee::weighted(weights)
+        );
+        let equal = Committee::new(5);
+        assert_eq!((equal.voters(), equal.seats()), (5, 5));
+        assert!(equal.holds_seat(4) && !equal.holds_seat(5));
+    }
+
+    /// The intersection argument over a fixed seat subset, at every size
+    /// up to 64 and with seats on a pseudo-random subset of the voters: two
+    /// quorums share more than `f_n` seats and more than `f_W` weight, and the
+    /// honest side alone reaches both thresholds.
+    #[test]
+    fn quorums_over_a_seat_subset_overlap_in_more_than_the_faulty_seats() {
+        let mut seed: u64 = 0x5EA7;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            seed >> 33
+        };
+        for n in 1..=64usize {
+            let weights: Vec<u64> = (0..n).map(|_| next() % 1_000 + 1).collect();
+            let mut seats: Vec<bool> = (0..n).map(|_| next() % 3 != 0).collect();
+            seats[0] = true;
+            let c = Committee::seated(weights, seats).expect("64 members at most");
+            let (s, f, q) = (
+                u32::from(c.seats()),
+                u32::from(c.count_faults()),
+                u32::from(c.count_quorum()),
+            );
+            assert!(s > 3 * f, "n = {n}");
+            assert!(
+                2 * q > s + f,
+                "n = {n}: two quorums may share only faulty seats"
+            );
+            assert!(
+                q <= s - f,
+                "n = {n}: the honest seats cannot reach a quorum"
+            );
+            assert!(u32::from(c.min_quorum_size()) >= q, "n = {n}");
+            assert!(
+                2 * c.quorum() > c.weight_of(0..c.size()) + c.faults(),
+                "n = {n}"
+            );
+        }
     }
 
     #[test]

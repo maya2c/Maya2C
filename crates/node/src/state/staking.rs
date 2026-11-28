@@ -41,9 +41,10 @@ pub const STATE_KEY: &[u8] = b"k:state";
 
 const KEY_PREFIX: &[u8] = b"k:key:";
 const COMMITTEE_PREFIX: &[u8] = b"k:cmt:";
-/// Stake-weighted committees (ADR-040 part 2): each member's stake, frozen
-/// at the epoch boundary. Present only on a chain whose genesis asked for
-/// it, so a chain without it keeps the state root it always had.
+/// Stake-weighted committees (ADR-040 part 2): each member's weight and seat
+/// ([`CommitteeVotes`](crate::state::committee_votes::CommitteeVotes)),
+/// frozen at the epoch boundary. Present only on a chain whose genesis asked
+/// for it, so a chain without it keeps the state root it always had.
 const WEIGHTS_PREFIX: &[u8] = b"k:cmw:";
 
 /// The staking state plus what the node counts between epoch boundaries.
@@ -104,33 +105,23 @@ pub fn committee_record(epoch: u64) -> Vec<u8> {
     [COMMITTEE_PREFIX, &epoch.to_be_bytes()].concat()
 }
 
-/// `k:cmw:<epoch>`: the committee's voting weights, in committee order.
+/// `k:cmw:<epoch>`: the committee's votes, each member's weight and seat in
+/// committee order
+/// ([`CommitteeVotes`](crate::state::committee_votes::CommitteeVotes)).
 #[must_use]
 pub fn committee_weights_record(epoch: u64) -> Vec<u8> {
     [WEIGHTS_PREFIX, &epoch.to_be_bytes()].concat()
 }
 
-/// Encodes voting weights (one `u64` per member, committee order).
-#[must_use]
-pub fn encode_weights(weights: &[u64]) -> Vec<u8> {
-    let mut out = (weights.len() as u64).to_le_bytes().to_vec();
-    for w in weights {
-        out.extend_from_slice(&w.to_le_bytes());
-    }
-    out
-}
-
-/// Decodes voting weights.
-///
-/// # Errors
-///
-/// [`NodeError::Decode`] on malformed bytes.
-pub fn decode_weights(bytes: &[u8]) -> Result<Vec<u64>> {
-    let mut r = ByteReader::new(bytes);
-    let n = r.read_collection_len(8)?;
-    let weights = (0..n).map(|_| r.read_u64()).collect::<Result<Vec<_>>>()?;
-    r.finish()?;
-    Ok(weights)
+/// Each member's operator, committee order: the `operator` address of its
+/// record, the identity both the weight cap (STK-16) and the seat rule
+/// (STK-24) group by. A member without a record (never the case for a
+/// member the staking state elected) stands for itself.
+pub(crate) fn committee_operators(staking: &Staking, active: &[[u8; 32]]) -> Vec<[u8; 32]> {
+    active
+        .iter()
+        .map(|id| staking.validators.get(id).map_or(*id, |v| v.operator))
+        .collect()
 }
 
 /// Each member's total stake (self bond plus delegations), committee order:
@@ -142,9 +133,9 @@ pub fn decode_weights(bytes: &[u8]) -> Result<Vec<u64>> {
 /// member's share to within 2^-63 of the largest stake. While every stake fits
 /// a `u64` the shift is zero and the weights are the stakes, exactly as before.
 /// A member with any stake keeps a weight of at least one, except a
-/// tombstone the committee floor holds in its seat, whose weight is zero
-/// (STK-22, Eric 2026-11-24 third round): the seat counts for the floor,
-/// never for a quorum.
+/// tombstone the committee floor holds in its place, whose weight is zero
+/// (STK-22, Eric 2026-11-24 third round): it keeps the floor's four members
+/// and has no say in any quorum, by weight or by seat.
 ///
 /// CON-06 (Eric 2026-11-24): no operator holds more than
 /// [`MAX_OPERATOR_WEIGHT_BPS`](crate::state::weight_cap::MAX_OPERATOR_WEIGHT_BPS)
@@ -153,10 +144,7 @@ pub fn decode_weights(bytes: &[u8]) -> Result<Vec<u64>> {
 /// are paid on stake (`maya-staking`), never on these weights.
 #[must_use]
 pub fn stake_weights(staking: &maya_staking::Staking, active: &[[u8; 32]]) -> Vec<u64> {
-    let operators: Vec<[u8; 32]> = active
-        .iter()
-        .map(|id| staking.validators.get(id).map_or(*id, |v| v.operator))
-        .collect();
+    let operators = committee_operators(staking, active);
     crate::state::weight_cap::cap_operator_weights(&uncapped_weights(staking, active), &operators)
 }
 
@@ -168,7 +156,7 @@ fn uncapped_weights(staking: &maya_staking::Staking, active: &[[u8; 32]]) -> Vec
             .filter(|v| tombstones_vote || v.status != Status::Tombstoned)
             .map_or(Amount::ZERO, ValidatorRecord::total)
     };
-    // STK-22: a tombstone the floor holds in its seat votes with weight zero.
+    // STK-22: a tombstone the floor holds in its place votes with weight zero.
     let mut stakes: Vec<Amount> = active.iter().map(|id| stake(id, false)).collect();
     // Unless nobody else is left: a zero total would make any set a quorum,
     // so a committee of tombstones alone runs on its stakes (ADR-028 keeps a

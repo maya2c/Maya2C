@@ -343,32 +343,61 @@ function mining(): number {
 
 // --------------------------------------------------------------- consensus
 // CON-20 from spec/05-consensus.md: a quorum needs W - f_W of the weight AND
-// n - f_n of the seats; validity f_W + 1 and f_n + 1. Only these cases are
-// replayed here; the other consensus.json cases are checked by the node.
+// n - f_n of the seats, n counting the members that hold a seat; validity
+// f_W + 1 and f_n + 1. STK-24 from spec/06-staking.md: walking the committee
+// in order, a member holds a seat when its weight is positive and fewer than
+// max_per_operator earlier members of its operator hold one. Only these cases
+// are replayed here; the other consensus.json cases are checked by the node.
 function consensus(): number {
   const doc = load("consensus.json");
   let replayed = 0;
   for (const c of doc.cases) {
+    if (c.fn === "operator_seats") {
+      replayed++;
+      const max = Number(c.max_per_operator);
+      const held = new Map<string, number>();
+      const seats = (c.operators as string[]).map((op, i) => {
+        const count = held.get(op) ?? 0;
+        const seat = bigOf(c.weights[i]) > 0n && count < max;
+        if (seat) held.set(op, count + 1);
+        return seat;
+      });
+      check(JSON.stringify(seats) === JSON.stringify(c.expect.seats), `${c.id}: seats`);
+      continue;
+    }
     if (c.fn !== "quorum" && c.fn !== "validity") continue;
     replayed++;
-    // A member of weight 0 holds a seat but is no voter: it adds to neither
-    // measure, and a committee of zero weights is refused.
+    // A member of weight 0 is no voter and holds no seat; a voter without a
+    // seat adds its weight only. A committee with no weight, a seat on a
+    // zero-weight member, or voters none of which is seated is refused.
     const weights: bigint[] = c.weights.map((w: string) => bigOf(w));
-    if (weights.length > 0 && weights.every((w) => w === 0n)) {
-      check(c.expect.error === "NoCommittee", `${c.id}: zero-weight committee not refused`);
+    const seated: boolean[] = c.seats;
+    const anyVoter = weights.some((w) => w > 0n);
+    const refused =
+      seated.length !== weights.length ||
+      weights.some((w, i) => seated[i] && w === 0n) ||
+      (weights.length > 0 && !anyVoter) ||
+      (anyVoter && !seated.some((s) => s));
+    if (refused) {
+      check(c.expect.error === "NoCommittee", `${c.id}: refused committee not refused`);
       continue;
     }
     const total = weights.reduce((a, b) => a + b, 0n);
-    const n = BigInt(weights.filter((w) => w > 0n).length);
+    const n = BigInt(seated.filter((s) => s).length);
     const fw = total === 0n ? 0n : (total - 1n) / 3n;
     const fn = n === 0n ? 0n : (n - 1n) / 3n;
     const [needW, needN] = c.fn === "quorum" ? [total - fw, n - fn] : [fw + 1n, fn + 1n];
     const seen = new Set<number>();
     let w = 0n;
-    for (const s of c.signers as number[]) {
-      if (s < weights.length && weights[s] > 0n && !seen.has(s)) (seen.add(s), (w += weights[s]));
+    let s = 0n;
+    for (const m of c.signers as number[]) {
+      if (m < weights.length && weights[m] > 0n && !seen.has(m)) {
+        seen.add(m);
+        w += weights[m];
+        if (seated[m]) s += 1n;
+      }
     }
-    const met = w >= needW && BigInt(seen.size) >= needN;
+    const met = w >= needW && s >= needN;
     check(met === (c.expect.result === "ok"), `${c.id}: ${c.fn} ${met ? "met" : "not met"}`);
     if (met) check(bigOf(c.expect.weight) === needW && bigOf(c.expect.seats) === needN, `${c.id}: thresholds`);
   }

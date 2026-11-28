@@ -1059,7 +1059,10 @@ impl GenesisConfig {
         // Genesis bonds are eligible for epoch 0's rewards, not pending.
         state.pending_self.clear();
         state.pending_delegations.clear();
-        let weights = crate::state::staking::stake_weights(&state, &active);
+        // Epoch 0's weights and seats (STK-16, STK-24), frozen like every
+        // later epoch's: the seats follow the bonds' decoded operators, so two
+        // spellings of one address are one operator.
+        let votes = crate::state::committee_votes::CommitteeVotes::of_committee(&state, &active);
         let record = StakingRecord {
             staking: state,
             epoch_blocks: staking.epoch_blocks,
@@ -1072,7 +1075,7 @@ impl GenesisConfig {
         if staking.stake_weighted {
             records.insert(
                 crate::state::staking::committee_weights_record(0),
-                crate::state::staking::encode_weights(&weights),
+                votes.encode(),
             );
         }
         Ok(records)

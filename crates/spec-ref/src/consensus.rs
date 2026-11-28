@@ -1,4 +1,5 @@
-//! `spec/05-consensus.md` CON-5 to CON-8 and CON-20, and `spec/02-transactions.md` TX-4.
+//! `spec/05-consensus.md` CON-5 to CON-8 and CON-20, `spec/06-staking.md`
+//! STK-24 (the seats CON-20 counts), and `spec/02-transactions.md` TX-4.
 //!
 //! 256-bit arithmetic is written out here on four little-endian `u64` limbs,
 //! slowly and plainly, rather than borrowed from the node's `U256`.
@@ -328,32 +329,34 @@ pub fn decode_fair(entries: &[(u16, u64, u64)], committee: u64, budget: u64) -> 
 
 /// CON-20: the weight and the seats `signers` carry. Each member counts
 /// once and a non-member not at all; a member of weight 0 adds nothing to
-/// either (it holds a seat but is not a voter).
-fn carried(weights: &[u64], signers: &[u16]) -> (u128, u128) {
+/// either, and a voter without a seat adds its weight only.
+fn carried(weights: &[u64], seats: &[bool], signers: &[u16]) -> (u128, u128) {
     let mut seen = vec![false; weights.len()];
-    let (mut weight, mut seats) = (0u128, 0u128);
+    let (mut weight, mut seated) = (0u128, 0u128);
     for &s in signers {
         let i = usize::from(s);
         if i < weights.len() && !seen[i] && weights[i] > 0 {
             seen[i] = true;
             weight += u128::from(weights[i]);
-            seats += 1;
+            if seats[i] {
+                seated += 1;
+            }
         }
     }
-    (weight, seats)
+    (weight, seated)
 }
 
-/// CON-20: `(W, n)`, the total weight and the members of positive weight.
-fn measures(weights: &[u64]) -> (u128, u128) {
+/// CON-20: `(W, n)`, the total weight and the members holding a seat.
+fn measures(weights: &[u64], seats: &[bool]) -> (u128, u128) {
     let total = weights.iter().map(|w| u128::from(*w)).sum();
-    let voters = weights.iter().filter(|w| **w > 0).count() as u128;
-    (total, voters)
+    let n = seats.iter().filter(|s| **s).count() as u128;
+    (total, n)
 }
 
 /// CON-20: `(W − f_W, n − f_n)`, the weight and the seats a quorum needs.
 #[must_use]
-pub fn quorum_thresholds(weights: &[u64]) -> (u128, u128) {
-    let (total, n) = measures(weights);
+pub fn quorum_thresholds(weights: &[u64], seats: &[bool]) -> (u128, u128) {
+    let (total, n) = measures(weights, seats);
     (
         total - total.saturating_sub(1) / 3,
         n - n.saturating_sub(1) / 3,
@@ -362,29 +365,35 @@ pub fn quorum_thresholds(weights: &[u64]) -> (u128, u128) {
 
 /// CON-20: `(f_W + 1, f_n + 1)`, the weight and the seats validity needs.
 #[must_use]
-pub fn validity_thresholds(weights: &[u64]) -> (u128, u128) {
-    let (total, n) = measures(weights);
+pub fn validity_thresholds(weights: &[u64], seats: &[bool]) -> (u128, u128) {
+    let (total, n) = measures(weights, seats);
     (total.saturating_sub(1) / 3 + 1, n.saturating_sub(1) / 3 + 1)
 }
 
-/// CON-20: a committee whose members all weigh 0 is refused.
-fn no_committee(weights: &[u64]) -> bool {
-    !weights.is_empty() && weights.iter().all(|w| *w == 0)
+/// CON-20: a committee is refused when its seats do not match its members,
+/// a seat sits on a member of weight 0, every weight is 0, or members of
+/// positive weight exist and none holds a seat.
+fn no_committee(weights: &[u64], seats: &[bool]) -> bool {
+    let any_voter = weights.iter().any(|w| *w > 0);
+    seats.len() != weights.len()
+        || weights.iter().zip(seats).any(|(w, s)| *s && *w == 0)
+        || (!weights.is_empty() && !any_voter)
+        || (any_voter && !seats.contains(&true))
 }
 
 /// CON-20: `signers` are a quorum only with both thresholds met.
 ///
 /// # Errors
 ///
-/// `"NoCommittee"` when every weight is 0; `"NoQuorum"` when either the
+/// `"NoCommittee"` for a refused committee; `"NoQuorum"` when either the
 /// weight or the seats fall short.
-pub fn dual_quorum(weights: &[u64], signers: &[u16]) -> Result<(), &'static str> {
-    if no_committee(weights) {
+pub fn dual_quorum(weights: &[u64], seats: &[bool], signers: &[u16]) -> Result<(), &'static str> {
+    if no_committee(weights, seats) {
         return Err("NoCommittee");
     }
-    let (weight, seats) = carried(weights, signers);
-    let (need_weight, need_seats) = quorum_thresholds(weights);
-    if weight >= need_weight && seats >= need_seats {
+    let (weight, seated) = carried(weights, seats, signers);
+    let (need_weight, need_seats) = quorum_thresholds(weights, seats);
+    if weight >= need_weight && seated >= need_seats {
         Ok(())
     } else {
         Err("NoQuorum")
@@ -395,17 +404,41 @@ pub fn dual_quorum(weights: &[u64], signers: &[u16]) -> Result<(), &'static str>
 ///
 /// # Errors
 ///
-/// `"NoCommittee"` when every weight is 0; `"NoValidity"` when either the
+/// `"NoCommittee"` for a refused committee; `"NoValidity"` when either the
 /// weight or the seats fall short.
-pub fn dual_validity(weights: &[u64], signers: &[u16]) -> Result<(), &'static str> {
-    if no_committee(weights) {
+pub fn dual_validity(weights: &[u64], seats: &[bool], signers: &[u16]) -> Result<(), &'static str> {
+    if no_committee(weights, seats) {
         return Err("NoCommittee");
     }
-    let (weight, seats) = carried(weights, signers);
-    let (need_weight, need_seats) = validity_thresholds(weights);
-    if weight >= need_weight && seats >= need_seats {
+    let (weight, seated) = carried(weights, seats, signers);
+    let (need_weight, need_seats) = validity_thresholds(weights, seats);
+    if weight >= need_weight && seated >= need_seats {
         Ok(())
     } else {
         Err("NoValidity")
     }
+}
+
+/// STK-24: the most seats one operator holds.
+pub const MAX_SEATS_PER_OPERATOR: usize = 1;
+
+/// STK-24: which members hold a seat. Walking the committee in order, a
+/// member holds one when its weight is positive and fewer than
+/// `max_per_operator` earlier members with the same operator hold one.
+#[must_use]
+pub fn operator_seats(
+    operators: &[[u8; 32]],
+    weights: &[u64],
+    max_per_operator: usize,
+) -> Vec<bool> {
+    let mut seats = Vec::with_capacity(operators.len());
+    for (i, operator) in operators.iter().enumerate() {
+        let earlier = operators[..i]
+            .iter()
+            .zip(&seats)
+            .filter(|(o, seat)| *o == operator && **seat)
+            .count();
+        seats.push(weights[i] > 0 && earlier < max_per_operator);
+    }
+    seats
 }

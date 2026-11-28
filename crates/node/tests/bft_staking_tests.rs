@@ -32,6 +32,7 @@ use custom_l1_node::genesis::{
     Allocation, BftGenesis, GenesisBond, GenesisConfig, MIN_VALUE_BEARING_VALIDATORS,
     StakingGenesis, StakingRules,
 };
+use custom_l1_node::state::committee_votes::CommitteeVotes;
 use custom_l1_node::state::db::StateDB;
 use custom_l1_node::state::staking::validator_id;
 use maya_dag_bft::{Authenticator, Message, Params, Vertex};
@@ -55,9 +56,26 @@ fn genesis() -> GenesisConfig {
     genesis_with(false)
 }
 
+/// The payout address genesis validator `i` bonds from. Each genesis
+/// validator is its own operator, so on a stake-weighted chain each holds its
+/// own seat (STK-24); registrations after genesis come from `operator()`.
+fn genesis_operator(i: usize) -> String {
+    hex::encode([0xB0 + u8::try_from(i).unwrap(); 32])
+}
+
 fn genesis_with(stake_weighted: bool) -> GenesisConfig {
-    let validators = (0..GENESIS_VALIDATORS)
-        .map(|i| hex::encode(validator_key(i).verifying_key().to_bytes()))
+    let bonds: Vec<(usize, String, u64)> = (0..GENESIS_VALIDATORS)
+        .map(|i| (i, genesis_operator(i), 10_000))
+        .collect();
+    genesis_of(stake_weighted, &bonds)
+}
+
+/// A genesis whose committee is `bonds`, in order: the validator key index,
+/// the operator exactly as the file spells it, and the bond.
+fn genesis_of(stake_weighted: bool, bonds: &[(usize, String, u64)]) -> GenesisConfig {
+    let validators = bonds
+        .iter()
+        .map(|(i, _, _)| hex::encode(validator_key(*i).verifying_key().to_bytes()))
         .collect();
     let op = hex::encode(operator().address());
     GenesisConfig {
@@ -85,10 +103,11 @@ fn genesis_with(stake_weighted: bool) -> GenesisConfig {
             mining: None,
             staking: Some(StakingGenesis {
                 epoch_blocks: EPOCH_BLOCKS,
-                bonds: (0..GENESIS_VALIDATORS)
-                    .map(|_| GenesisBond {
-                        operator: op.clone(),
-                        bond: primitive_types::U256::from(10_000),
+                bonds: bonds
+                    .iter()
+                    .map(|(_, operator, bond)| GenesisBond {
+                        operator: operator.clone(),
+                        bond: primitive_types::U256::from(*bond),
                         commission_bps: 0,
                     })
                     .collect(),
@@ -121,8 +140,15 @@ impl Mesh {
     }
 
     fn with(stake_weighted: bool) -> Self {
+        let keys: Vec<usize> = (0..NODES).collect();
+        Self::running(&genesis_with(stake_weighted), &keys)
+    }
+
+    /// One node per entry of `keys`, member `j` signing with
+    /// `validator_key(keys[j])`; a genesis validator whose key is not listed
+    /// never comes online.
+    fn running(config: &GenesisConfig, keys: &[usize]) -> Self {
         let root = TempDir::new().unwrap();
-        let config = genesis_with(stake_weighted);
         let committee: Arc<[VerifyingKey]> = config
             .bft
             .as_ref()
@@ -132,7 +158,7 @@ impl Mesh {
             .into();
         let mut members = Vec::new();
         let mut opening = Vec::new();
-        for i in 0..NODES {
+        for (i, key) in keys.iter().enumerate() {
             let state_dir: PathBuf = root.path().join(format!("state-{i}"));
             let state = Arc::new(StateDB::open(&state_dir).unwrap());
             config.seed_state(&state).unwrap();
@@ -145,7 +171,7 @@ impl Mesh {
             let setup = BftSetup {
                 epoch: 0,
                 committee: Arc::clone(&committee),
-                signer: Some(validator_key(i).into()),
+                signer: Some(validator_key(*key).into()),
                 // Paced, so one pump is about one round and an epoch boundary
                 // cannot be overshot by eight epochs between two assertions.
                 params: Params {
@@ -707,6 +733,38 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
         .unwrap()
         .rules = Some(StakingRules::DEVNET);
     mainnet.validate().expect("seven seats and written rules");
+
+    // STK-24: on a stake-weighted chain the seven are seven seats, at most one
+    // per operator. The three validators added above share `operator()`.
+    let mut weighted = mainnet.clone();
+    let staking = weighted.bft.as_mut().unwrap().staking.as_mut().unwrap();
+    staking.stake_weighted = true;
+    let err = weighted.validate().unwrap_err().to_string();
+    assert!(err.contains("hold 5"), "{err}");
+    // An operator spelled with `0x` and in upper case is still that operator.
+    let bonds = &mut weighted
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .bonds;
+    bonds[4].operator = format!("0x{}", genesis_operator(0).to_uppercase());
+    bonds[5].operator = genesis_operator(5);
+    bonds[6].operator = genesis_operator(6);
+    let err = weighted.validate().unwrap_err().to_string();
+    assert!(err.contains("hold 6"), "{err}");
+    weighted
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .bonds[4]
+        .operator = genesis_operator(4);
+    weighted.validate().expect("seven operators, seven seats");
     // A testnet keeps its four seats and its defaults.
     genesis().validate().expect("a testnet genesis");
 }
@@ -730,13 +788,13 @@ fn a_weighted_node_restarts_after_a_mid_epoch_tombstone_and_keeps_weights() {
     mesh.run_until(|m| !m.committee(0).contains(&offender));
     assert!(!mesh.committee(0).contains(&offender), "no tombstone");
     let epoch = mesh.members[0].driver.epoch();
-    let weights = mesh.members[0]
+    let votes = mesh.members[0]
         .chain
         .state()
-        .committee_weights(epoch)
+        .committee_votes(epoch)
         .unwrap()
-        .expect("weights for the running epoch");
-    assert_eq!(weights.len(), NODES, "weights frozen at the boundary");
+        .expect("votes for the running epoch");
+    assert_eq!(votes.len(), NODES, "votes frozen at the boundary");
 
     // A restart in the middle of that epoch.
     let setup = BftSetup {
@@ -750,8 +808,8 @@ fn a_weighted_node_restarts_after_a_mid_epoch_tombstone_and_keeps_weights() {
     let (driver, _) = BftDriver::open(&setup, &restart, &mut member.chain, mesh.now)
         .expect("a mid-epoch restart after a tombstone");
     assert_eq!(driver.epoch(), epoch);
-    assert_eq!(driver.committee().len(), weights.len());
-    assert_eq!(driver.weights().as_deref(), Some(weights.as_slice()));
+    assert_eq!(driver.committee().len(), votes.len());
+    assert_eq!(driver.votes().as_deref(), Some(&votes));
 
     // The weighting survives several boundaries, the tombstone's included.
     mesh.run_until(|m| m.all_in_epoch(epoch + 3));
@@ -760,8 +818,8 @@ fn a_weighted_node_restarts_after_a_mid_epoch_tombstone_and_keeps_weights() {
     let state = mesh.members[0].chain.state();
     let now = mesh.members[0].driver.epoch();
     let ids = state.committee_ids(now).unwrap().unwrap();
-    let weights = state.committee_weights(now).unwrap().unwrap();
-    assert_eq!(ids.len(), weights.len());
+    let votes = state.committee_votes(now).unwrap().unwrap();
+    assert_eq!(ids.len(), votes.len());
     assert!(!ids.contains(&offender));
 }
 
@@ -788,22 +846,23 @@ fn a_tombstone_held_by_the_floor_has_zero_weight_in_the_recorded_committee() {
     let state = mesh.members[0].chain.state();
     let epoch = mesh.members[0].driver.epoch();
     let ids = state.committee_ids(epoch).unwrap().unwrap();
-    let weights = state.committee_weights(epoch).unwrap().unwrap();
-    assert_eq!(ids.len(), weights.len());
+    let votes = state.committee_votes(epoch).unwrap().unwrap();
+    assert_eq!(ids.len(), votes.len());
     let held = ids
         .iter()
         .position(|id| *id == offender)
         .expect("the floor holds the tombstoned seat at four seats");
-    assert_eq!(weights[held], 0, "a held tombstone has no say");
-    for (i, w) in weights.iter().enumerate() {
+    assert_eq!(votes.weights()[held], 0, "a held tombstone has no say");
+    assert!(!votes.seats()[held], "and holds no seat (STK-24)");
+    for (i, (w, seat)) in votes.weights().iter().zip(votes.seats()).enumerate() {
         if i != held {
-            assert!(*w > 0, "voter {i} keeps a positive weight");
+            assert!(*w > 0 && *seat, "voter {i} keeps its weight and its seat");
         }
     }
-    // The quorum the engine computes from these weights: the three voters
+    // The quorum the engine computes from these votes: the three voters
     // together are one, and the held seat beside any two of them is not.
-    let committee = maya_dag_bft::Committee::weighted(weights.clone()).expect("a voter remains");
-    let voters: Vec<maya_dag_bft::ValidatorId> = (0..weights.len())
+    let committee = votes.committee().expect("a voter remains");
+    let voters: Vec<maya_dag_bft::ValidatorId> = (0..votes.len())
         .filter(|i| *i != held)
         .map(|i| i as maya_dag_bft::ValidatorId)
         .collect();
@@ -904,12 +963,12 @@ fn a_node_catches_up_by_checkpoints_across_a_boundary_that_shrinks_the_committee
         chain: &mesh.members[0].chain,
     };
     for _ in 0..8 {
-        let (committee, weights) = BftDriver::staked_committee(&sleeper).unwrap().unwrap();
+        let (committee, votes) = BftDriver::staked_committee(&sleeper).unwrap().unwrap();
         let n = custom_l1_node::consensus::bft::catchup::catch_up(
             &mut sleeper,
             &source,
             &committee,
-            weights.as_deref(),
+            votes.as_deref(),
         )
         .unwrap();
         if n == 0 {
@@ -996,8 +1055,9 @@ fn cheap_seats_added_to_capped_stake_reach_no_quorum_in_one_epoch() {
         )
         .unwrap();
         epochs += 1;
-        let weights = custom_l1_node::state::staking::stake_weights(&s, &s.active);
-        let committee = maya_dag_bft::Committee::weighted(weights).unwrap();
+        let committee = CommitteeVotes::of_committee(&s, &s.active)
+            .committee()
+            .unwrap();
         let theirs = (0..committee.size()).filter(|i| attacker(&s.active[usize::from(*i)]));
         if committee.is_quorum(theirs) {
             break epochs;
@@ -1011,5 +1071,179 @@ fn cheap_seats_added_to_capped_stake_reach_no_quorum_in_one_epoch() {
     assert!(
         quorum_after > 1,
         "one boundary of cheap seats gave an attacker-only quorum"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// STK-24 (Eric 2026-11-28, seat rule (c)): an operator holds one seat in the
+// dual quorum's seat measure however many validators it registers.
+// ---------------------------------------------------------------------------
+
+/// The key of every validator in `keys`, for matching committee ids.
+fn ids_of(keys: impl IntoIterator<Item = usize>) -> Vec<[u8; 32]> {
+    keys.into_iter()
+        .map(|i| validator_id(&validator_key(i).verifying_key().to_bytes()))
+        .collect()
+}
+
+/// The cheap-seat halt (dual-quorum review, high finding 1) at genesis, where
+/// STK-23 does not apply: four operators online at 10,000 each and three
+/// minimum-bond validators of one more operator that never come online. The
+/// file writes that operator's address three ways (lowercase, `0x` with upper
+/// case, upper case), and the node decodes one operator. Counted one seat per
+/// validator, the absent three are three of seven seats, past `f_n` = 2, and no
+/// block is ever finalized: the chain halts before the boundary that would
+/// jail them. Counted per operator they are one seat of five, within `f_n` = 1:
+/// the chain finalizes, and the boundary jails them.
+#[test]
+fn absent_validators_of_one_operator_cannot_halt_a_weighted_chain() {
+    let attacker = "ab".repeat(32);
+    let spellings = [
+        attacker.clone(),
+        format!("0x{}", attacker.to_uppercase()),
+        attacker.to_uppercase(),
+    ];
+    let mut bonds: Vec<(usize, String, u64)> =
+        (0..4).map(|i| (i, genesis_operator(i), 10_000)).collect();
+    for (key, spelling) in (5..8).zip(spellings) {
+        bonds.push((key, spelling, 1_000));
+    }
+    let mut mesh = Mesh::running(&genesis_of(true, &bonds), &[0, 1, 2, 3]);
+
+    let votes = mesh.members[0]
+        .chain
+        .state()
+        .committee_votes(0)
+        .unwrap()
+        .expect("a weighted genesis records its votes");
+    assert_eq!(
+        votes.seats(),
+        [true, true, true, true, true, false, false],
+        "one operator in three spellings holds one seat"
+    );
+    let online: [maya_dag_bft::ValidatorId; 4] = [0, 1, 2, 3];
+    let per_validator = CommitteeVotes::every_voter_seated(votes.weights().to_vec());
+    assert!(
+        !per_validator.committee().unwrap().is_quorum(online),
+        "counted per validator the four online operators are no quorum"
+    );
+    assert!(votes.committee().unwrap().is_quorum(online));
+
+    mesh.run_until(|m| m.members.iter().all(|x| x.chain.height() >= 3));
+    assert!(
+        mesh.members.iter().all(|x| x.chain.height() >= 3),
+        "three absent validators of one operator halted the chain"
+    );
+    // Two boundaries, so each absent validator has led a slot it missed
+    // before the one that jails it.
+    mesh.run_until(|m| m.all_in_epoch(2));
+    assert!(mesh.all_in_epoch(2), "no second epoch boundary reached");
+    let absent = ids_of(5..8);
+    assert!(
+        mesh.committee(0).iter().all(|v| !absent.contains(v)),
+        "the boundaries jail the absent validators"
+    );
+    mesh.agree();
+}
+
+/// The split-stake attack with cheap seats (dual-quorum review, high finding
+/// 2), run as a chain. The attacker holds stake on four operator addresses,
+/// each cut to the 20% cap (80% of the weight), and one more validator at the
+/// minimum bond under the first of them; the two honest operators are
+/// offline. Counted per validator the attacker's five are five of seven
+/// seats, a quorum by both measures, and it finalizes alone. Counted per
+/// operator they are four seats of six, one short of n − `f_n` = 5: nothing is
+/// finalized without an honest operator.
+#[test]
+fn cheap_validators_under_capped_operators_cannot_finalize_alone() {
+    let attacker_operator = |n: usize| hex::encode([0xA0 + u8::try_from(n).unwrap(); 32]);
+    let mut bonds: Vec<(usize, String, u64)> =
+        (0..4).map(|i| (i, attacker_operator(i), 100_000)).collect();
+    bonds.push((4, attacker_operator(0), 1_000));
+    bonds.push((5, genesis_operator(5), 1_000));
+    bonds.push((6, genesis_operator(6), 1_000));
+    let config = genesis_of(true, &bonds);
+    let mut mesh = Mesh::running(&config, &[0, 1, 2, 3, 4]);
+
+    let votes = mesh.members[0]
+        .chain
+        .state()
+        .committee_votes(0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        votes.seats(),
+        [true, true, true, true, false, true, true],
+        "the cheap validator shares its operator's seat"
+    );
+    let theirs: [maya_dag_bft::ValidatorId; 5] = [0, 1, 2, 3, 4];
+    let committee = votes.committee().unwrap();
+    assert!(
+        committee.weight_of(theirs) >= committee.quorum(),
+        "the attacker holds a weight quorum"
+    );
+    assert!(
+        CommitteeVotes::every_voter_seated(votes.weights().to_vec())
+            .committee()
+            .unwrap()
+            .is_quorum(theirs),
+        "counted per validator it is a quorum by both measures"
+    );
+    assert!(!committee.is_quorum(theirs));
+
+    for _ in 0..200 {
+        mesh.now += 250;
+        mesh.tick();
+        mesh.pump(3_000);
+    }
+    assert!(
+        mesh.members.iter().all(|m| m.chain.height() == 0),
+        "the attacker finalized without an honest operator"
+    );
+
+    // With the honest operators online the same committee finalizes.
+    let mut all = Mesh::running(&config, &[0, 1, 2, 3, 4, 5, 6]);
+    all.run_until(|m| m.members.iter().all(|x| x.chain.height() >= 3));
+    assert!(
+        all.members.iter().all(|x| x.chain.height() >= 3),
+        "the full committee stopped"
+    );
+    all.agree();
+}
+
+/// A committee whose validators all bond from one operator (the stagenet's
+/// and attacknet's shape) has one seat: the first validator. Every quorum
+/// needs it, so with it offline the other three, all the rest of the weight,
+/// finalize nothing. Counted per validator they were three of four seats and
+/// went on. This is the price of seat rule (c) for a single-operator network.
+#[test]
+fn a_single_operator_committee_stops_without_its_seat_holder() {
+    let one = genesis_operator(0);
+    let bonds: Vec<(usize, String, u64)> = (0..4).map(|i| (i, one.clone(), 10_000)).collect();
+    let config = genesis_of(true, &bonds);
+    let mut mesh = Mesh::running(&config, &[1, 2, 3]);
+    let votes = mesh.members[0]
+        .chain
+        .state()
+        .committee_votes(0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(votes.seats(), [true, false, false, false]);
+    let rest: [maya_dag_bft::ValidatorId; 3] = [1, 2, 3];
+    assert!(
+        CommitteeVotes::every_voter_seated(votes.weights().to_vec())
+            .committee()
+            .unwrap()
+            .is_quorum(rest)
+    );
+    assert!(!votes.committee().unwrap().is_quorum(rest));
+    for _ in 0..200 {
+        mesh.now += 250;
+        mesh.tick();
+        mesh.pump(3_000);
+    }
+    assert!(
+        mesh.members.iter().all(|m| m.chain.height() == 0),
+        "a quorum formed without the operator's one seat"
     );
 }
