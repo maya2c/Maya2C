@@ -12,9 +12,42 @@
 # C++ link, same fallback — because both binaries link the same RocksDB.
 
 # ---------------------------------------------------------------------------
+# Stage 0: toolchain — the same stage as `Dockerfile`; the reasons are there.
+# ---------------------------------------------------------------------------
+# Until 2026-11-29 this was `FROM rust:1-alpine` and, unlike `Dockerfile`, it
+# never copied rust-toolchain.toml, so the pool binary was the one thing in
+# the tree built by a floating stable compiler. It now builds with the pin.
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS toolchain
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+RUN set -eux; \
+    apk add --no-cache ca-certificates curl gcc musl-dev; \
+    rustup_version=1.29.3; \
+    case "$(apk --print-arch)" in \
+        x86_64)  host=x86_64-unknown-linux-musl; \
+                 sha=1552169aba2836777136ccff7a381e95c17233b5d8250cd5e10ae3cb971bfcfc ;; \
+        aarch64) host=aarch64-unknown-linux-musl; \
+                 sha=956deacdc27ab82ae7ac821d5d3e9e95e4795d476d17efe99743bb8531ca1031 ;; \
+        *) echo "no pinned rustup-init for $(apk --print-arch)" >&2; exit 1 ;; \
+    esac; \
+    curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${rustup_version}/${host}/rustup-init"; \
+    echo "${sha}  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal \
+        --default-toolchain none --default-host "$host"; \
+    rm /tmp/rustup-init
+
+WORKDIR /build
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install && rustc --version && cargo --version
+
+# ---------------------------------------------------------------------------
 # Stage 1: build
 # ---------------------------------------------------------------------------
-FROM rust:1-alpine AS builder
+FROM toolchain AS builder
 
 RUN apk add --no-cache \
         build-base \

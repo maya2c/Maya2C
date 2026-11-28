@@ -27,6 +27,36 @@ cargo machete                                   # unused-dependency *candidates*
 exists for invariant 2 rather than for any `use`. Check every hit against the
 invariants before removing it.
 
+## Toolchain: the dated nightly, nothing else
+
+`rust-toolchain.toml` pins one dated nightly (`channel = "nightly-2026-07-15"`
+at the time of writing; the file is the authority and says why it is nightly).
+Owner directive, 2026-11-29: **nightly only, never download stable**
+(DECISIONS.md). That holds for every place that installs a compiler:
+
+- CI jobs install the pin with `dtolnay/rust-toolchain` and `toolchain:` set
+  to the same channel. `cargo xtask toolchain-check`, in the always-run
+  `reality ledger` job, fails if any workflow, Dockerfile, compose or
+  devcontainer file, script or nested toolchain file selects anything else:
+  stable, a version number, another nightly, a `rust:` image, or an action
+  that brings its own Rust (`EmbarkStudios/cargo-deny-action`; the cargo-deny
+  jobs use `scripts/install_cargo_deny.sh` instead).
+- The production Dockerfiles start from a digest-pinned Alpine, verify
+  `rustup-init` by SHA-256, run it with `--default-toolchain none`, and then
+  `rustup toolchain install` with no argument, which installs exactly what
+  `rust-toolchain.toml` names. `docker-toolchain.yml` builds that stage.
+- `rust-version = "1.88"` in `Cargo.toml` is a declaration. Nothing compiles
+  with 1.88. Clippy's `incompatible_msrv` lint, on by default in the `clippy`
+  job, reads it and flags standard-library APIs stabilised after 1.88. It
+  does not catch newer language syntax or a dependency's own MSRV.
+- To move the pin: edit `rust-toolchain.toml` and
+  `hal/ebpf-net/programs/rust-toolchain.toml`, then every `toolchain:` and
+  `RUSTUP_TOOLCHAIN` value `toolchain-check` lists, in the same change.
+
+A GitHub-hosted runner image ships its own preinstalled stable toolchain.
+That one comes with the image and is not downloaded by any job, and nothing
+here can remove it. Inside the checkout, `rust-toolchain.toml` overrides it.
+
 **Disk is the standing hazard.** This volume has been filled to exactly zero
 bytes twice, and a full disk reports as `os error 112` or rustc `0xc0000409` —
 never as "out of space". Run `cargo xtask disk` *before* starting a long build,

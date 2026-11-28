@@ -17,11 +17,55 @@
 # larger image that is considerably more reliable.
 
 # ---------------------------------------------------------------------------
+# Stage 0: toolchain
+# ---------------------------------------------------------------------------
+# Not `FROM rust:*-alpine`: every official Rust image ships a stable toolchain,
+# and this tree builds with the dated nightly in rust-toolchain.toml only
+# (owner directive 2026-11-29). The old `rust:1-alpine` base floated, carried
+# a stable compiler that never built anything (rust-toolchain.toml is copied
+# into /build, so rustup fetched the pinned nightly on top of it), and moved
+# the Alpine/LLVM versions under the static link without anyone choosing to.
+#
+# Alpine 3.24 is what `rust:1-alpine` was built on when this changed
+# (2026-11-29), so the C++ side of the link sees the same versions. Pinned by
+# digest: a tag can be re-pointed, a digest cannot.
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS toolchain
+
+# rustup itself, with no default toolchain. The SHA-256 values are the ones
+# static.rust-lang.org publishes beside each rustup-init binary; the version
+# and both hashes move together, which is why they are not build arguments.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+RUN set -eux; \
+    apk add --no-cache ca-certificates curl gcc musl-dev; \
+    rustup_version=1.29.3; \
+    case "$(apk --print-arch)" in \
+        x86_64)  host=x86_64-unknown-linux-musl; \
+                 sha=1552169aba2836777136ccff7a381e95c17233b5d8250cd5e10ae3cb971bfcfc ;; \
+        aarch64) host=aarch64-unknown-linux-musl; \
+                 sha=956deacdc27ab82ae7ac821d5d3e9e95e4795d476d17efe99743bb8531ca1031 ;; \
+        *) echo "no pinned rustup-init for $(apk --print-arch)" >&2; exit 1 ;; \
+    esac; \
+    curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${rustup_version}/${host}/rustup-init"; \
+    echo "${sha}  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal \
+        --default-toolchain none --default-host "$host"; \
+    rm /tmp/rustup-init
+
+# The toolchain is whatever rust-toolchain.toml names, read from the file
+# rather than restated here, so moving the pin needs no edit to this file.
+# `rustup toolchain install` with no argument installs the file's toolchain.
+WORKDIR /build
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install && rustc --version && cargo --version
+
+# ---------------------------------------------------------------------------
 # Stage 1: build
 # ---------------------------------------------------------------------------
-# Pin to an exact patch version for a real deployment; `1-alpine` floats and
-# will silently change your build inputs.
-FROM rust:1-alpine AS builder
+FROM toolchain AS builder
 
 # build-base   : gcc/g++/make, and the static libstdc++.a we link against
 # clang-dev    : libclang, required by bindgen inside librocksdb-sys
