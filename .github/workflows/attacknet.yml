@@ -1,0 +1,110 @@
+# `cargo xtask attacknet` on standard GitHub-hosted runners: seven
+# maya2c-node validators as processes on one VM, attacked one way after
+# another (xtask/src/attacknet.rs lists the attacks and what must hold).
+#
+# Each variant gets its own runner, so the five run side by side instead of
+# one after another on the development PC. Same caveat as the PC runs, and a
+# stronger one: one operator, one machine, loopback links, and here a 4-vCPU
+# VM shared with other tenants carrying seven validators. A timing-sensitive
+# FAIL (a rejoin "not within" its bound) on a hosted runner needs a rerun
+# before it is read as a bug; a fork is a bug wherever it happens.
+#
+# Reports are uploaded, not committed: reports/attacknet/ holds the runs a
+# person chose to record.
+name: attacknet
+
+on:
+  schedule:
+    # Saturday 07:00 UTC, one round of every variant.
+    - cron: "0 7 * * 6"
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Rounds of the attack sequence per variant (1-10)"
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attacknet-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  attacknet:
+    name: attacknet ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    # Debug build of the node and wallet, then up to ten rounds.
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: equal-weight, args: "" }
+          - { variant: weighted, args: "--weighted" }
+          - { variant: netfault-latency, args: "--netfault latency" }
+          - { variant: netfault-loss, args: "--netfault loss" }
+          - { variant: beyond-retention, args: "--beyond-retention" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev llvm-dev libssl-dev pkg-config mold
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: attacknet
+      # attacknet builds maya2c-node and l1-wallet itself (debug, as on the
+      # PC); built here so the run step's time is the attack sequence.
+      - name: Build
+        run: cargo build -p maya2c-node -p l1-wallet
+      - name: attacknet ${{ matrix.variant }}
+        env:
+          ROUNDS: ${{ inputs.rounds || '1' }}
+          VARIANT_ARGS: ${{ matrix.args }}
+        run: |
+          [[ "$ROUNDS" =~ ^[0-9]+$ ]] && [ "$ROUNDS" -ge 1 ] && [ "$ROUNDS" -le 10 ] \
+            || { echo "::error::rounds must be 1-10, got '$ROUNDS'"; exit 1; }
+          mkdir -p attacknet-out
+          {
+            echo "### attacknet ${{ matrix.variant }}"
+            echo "- commit: $(git rev-parse HEAD)"
+            echo "- runner: ${RUNNER_ENVIRONMENT:-?} ${ImageOS:-?} ${ImageVersion:-?}; nproc $(nproc); $(lscpu | sed -n 's/^Model name:[[:space:]]*//p'); $(awk '/^MemTotal:/ { printf "%.1f GiB", $2 / 1048576 }' /proc/meminfo); $(uname -sr)"
+            echo "- command: \`cargo xtask attacknet $VARIANT_ARGS --rounds $ROUNDS\`"
+          } | tee attacknet-out/record.md >> "$GITHUB_STEP_SUMMARY"
+          # VARIANT_ARGS is split on purpose: it holds a flag and its value.
+          # shellcheck disable=SC2086
+          cargo xtask attacknet $VARIANT_ARGS --rounds "$ROUNDS" 2>&1 | tee attacknet-out/attacknet.log
+      # The dated report attacknet writes, and every node's log. Validator
+      # keys under target/attacknet are throwaway but stay on the runner.
+      - name: Collect report and node logs
+        if: always()
+        run: |
+          mkdir -p attacknet-out
+          git ls-files -o --exclude-standard -- reports/attacknet | xargs -r cp -t attacknet-out
+          [ -d target/attacknet ] && find target/attacknet -name '*.log' -exec cp --parents -t attacknet-out {} +
+          true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: attacknet-${{ matrix.variant }}
+          path: attacknet-out/
+          if-no-files-found: warn
+          retention-days: 30

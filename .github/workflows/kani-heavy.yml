@@ -15,6 +15,12 @@ on:
 permissions:
   contents: read
 
+# A dispatch while the scheduled run is proving queues behind it instead of
+# doubling up ten 5-hour runners; neither run is cancelled.
+concurrency:
+  group: kani-heavy-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -105,3 +111,14 @@ jobs:
       - name: Kani log on failure
         if: failure()
         run: tail -n 120 kani-out/kani.log
+
+      # The whole log and the time -v record, whatever the verdict: a
+      # five-hour proof's raw output should outlive the job page.
+      - name: Upload raw output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kani-heavy-${{ matrix.package }}-${{ matrix.harness }}
+          path: kani-out/
+          if-no-files-found: ignore
+          retention-days: 30

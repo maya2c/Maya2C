@@ -130,3 +130,31 @@ grep maya2c-node SHA256SUMS                             # from the release page
 ```
 
 The release archive hashes the `.tar.gz`, so compare against the binary inside it (`sha256sum maya2c-node`). `reproducible-build.yml` proves two builds agree on every lockfile or toolchain change and weekly. Windows and macOS binaries are not reproducible yet.
+
+## Heavy runs on GitHub-hosted runners
+
+Long benchmarks, fuzz campaigns, attack runs and the sweep run on standard
+GitHub-hosted runners (public repository: no per-minute charge) so they no
+longer hold the development PC. Each job uploads its raw output as an
+artifact; none commits anything. A figure or report copied into `reports/`
+is a person's commit, made after reading the run.
+
+| Was run on the PC | Workflow | When | Notes |
+|---|---|---|---|
+| `cargo bench` apply_pipeline + speedup, `bench-gate` | `nightly.yml` `bench-gate` | nightly | `--report-only` until a dedicated `BENCH_RUNNER` exists |
+| Every other `[[bench]]` (criterion and counting-allocator benches) | `benchmarks.yml` `criterion` | weekly, dispatch | one runner per bench |
+| `cargo xtask bench-tps`, `bench-finality` | `benchmarks.yml` `localnet` | weekly, dispatch | `--profile perf`; four validators on one VM |
+| `state_root_scaling` example | `benchmarks.yml` `state-root` | weekly, dispatch | |
+| `scripts/dudect.sh` | `benchmarks.yml` `dudect` | weekly, dispatch | shared host raises the noise floor |
+| Long fuzzing | `fuzz-campaign.yml` | weekly, dispatch | up to 320 min a target, fork mode; corpus uploaded |
+| `cargo xtask attacknet` (five variants) | `attacknet.yml` | weekly, dispatch | one runner per variant |
+| `cargo xtask proving` | `proving-segment.yml` | dispatch | **1-5 h segment only**; the 24 h run cannot move (6 h job limit, no resume) |
+| `cargo xtask sweep --clean` | `sweep.yml` | weekly, dispatch | Linux, dev profile without debug info |
+| Heavy Kani harnesses | `kani-heavy.yml` (already there) | nightly | raw log now uploaded |
+| Reproducible build | `reproducible-build.yml` (already there) | weekly, on change | |
+
+Every benchmark goes through `scripts/bench_run.sh`, which writes the commit,
+CPU model, `nproc`, RAM, disk, OS, kernel, toolchain and exact command above
+the raw output and in the job summary. On a GitHub-hosted runner it marks the
+figure as coming from a shared runner, not a dedicated bench machine: those
+figures are not a regression comparison, and none is a network figure.

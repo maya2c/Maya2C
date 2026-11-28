@@ -3392,7 +3392,7 @@ tier = "core"
 class = "REAL"
 status = "planned"
 tests = []
-note = "Master Prompt 12 §5. Gate and history format built and self-tested; the nightly job runs only on a fixed-spec runner named by BENCH_RUNNER, and none is registered, so it is not live."
+note = "Master Prompt 12 §5. Gate and history format built and self-tested. It enforces only on a fixed-spec runner named by BENCH_RUNNER, and none is registered, so it is not live; until then nightly.yml runs it on a GitHub-hosted runner with --report-only (prints regressions, never fails, records no history)."
 
 [[subsystem]]
 id = "remote-validator-signer"
