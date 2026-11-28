@@ -834,11 +834,27 @@ fn a_tombstone_held_by_the_floor_has_zero_weight_in_the_recorded_committee() {
     assert!(mesh.all_in_epoch(1), "no epoch boundary reached");
     let keys0: Arc<[VerifyingKey]> = genesis().bft.unwrap().verifying_keys().unwrap().into();
     let tag = ChainTag::from_genesis(mesh.members[0].chain.genesis());
-    mesh.submit(&staking_tx(double_proposal(3, &keys0, tag), 1));
+    // The funded operator's first transaction here, so nonce 0: sent with
+    // nonce 1 (as first written) the evidence never landed, nothing was
+    // tombstoned, and the check below read an ordinary member's weight.
+    mesh.submit(&staking_tx(double_proposal(3, &keys0, tag), 0));
     let offender = validator_id(&validator_key(3).verifying_key().to_bytes());
-    mesh.run_until(|m| m.all_in_epoch(2));
+    let retired = |m: &Mesh| {
+        m.members.iter().all(|x| {
+            x.chain
+                .state()
+                .committed_staking()
+                .unwrap()
+                .is_some_and(|r| r.staking.retired.contains(&offender))
+        })
+    };
+    mesh.run_until(retired);
+    assert!(retired(&mesh), "the evidence never landed");
+    // The weights that hold the tombstone are the next boundary's.
+    let landed = mesh.members[0].driver.epoch();
+    mesh.run_until(|m| m.all_in_epoch(landed + 1));
     assert!(
-        mesh.all_in_epoch(2),
+        mesh.all_in_epoch(landed + 1),
         "no epoch boundary after the tombstone"
     );
     mesh.agree();
