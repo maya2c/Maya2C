@@ -82,10 +82,20 @@ stake-weighted from a new genesis, and maya-testnet-1 stays on equal weights.
 
 **A quorum is two thirds of the stake and two thirds of the seats** (CON-20).
 On a stake-weighted chain a certificate or a finality checkpoint needs both
-`W − f` of the weight and `n − f` of the validators. So a party that spreads
+`W − f` of the weight and `n − f` of the seats. So a party that spreads
 its stake over a few addresses cannot finalize anything without two thirds
 of the seats, and seats bought without stake cannot finalize anything without
 two thirds of the stake. With equal weights the two numbers are the same.
+
+**One seat per operator** (STK-24). An operator, the address a validator
+bonds from, holds one seat however many validators it registers: its first
+validator in committee order holds it, and the rest vote with their stake
+only. Validators of one operator that never come online are one absent seat,
+and cheap validators added under a few capped addresses add no seat. A party
+that registers each validator under a new address is as many operators, so
+this rule does not stop it; the entry rate below and the minimum bond price
+those seats. A network whose validators all bond from one address has one
+seat, and stops when that validator does.
 
 **Seats join at a bounded rate** (STK-23). At most half of a committee's
 seat-fault budget, and at least one, may join per epoch. A seat that never
@@ -93,8 +103,8 @@ comes online is jailed and slashed at the next boundary before it can stop
 finality, and a party building up seats has to keep each one online through
 a boundary to count it. Each seat costs at least the minimum bond, and more
 than the smallest seated stake once the committee is full. A tombstoned
-validator held in its seat to keep four seats votes with zero weight and
-counts for nothing by either measure.
+validator held in its place to keep four members votes with zero weight,
+holds no seat and counts for nothing by either measure.
 
 | n | f | quorum n − f | shared members, worst case | safe? |
 |---|---|---|---|---|

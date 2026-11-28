@@ -371,8 +371,9 @@ genesis size, seven online at 10,000 and four registrations at the minimum that 
 `n` = 11, `n − f_n` = 8 and seven answering seats. Nothing is committed, so the epoch never
 ends, `punish_downtime` never jails them, the bonds are never slashed, and a `--trusted-block`
 restart keeps the same committee. At most `entry_limit(seated) = max(MIN_COMMITTEE − seated,
-⌊f_n(seated) ÷ 2⌋)` (no `max(1, …)` term since 2026-11-28: below seven seats nobody joins) validators that were not in the ending committee now join at a
-boundary (`maya_staking::entry_limit`, `Staking::next_committee`). From seven seats up the
+max(1, ⌊f_n(seated) ÷ 2⌋))` validators that were not in the ending committee now join at a
+boundary (`maya_staking::entry_limit`, `Staking::next_committee`; `seated` counts seats per
+operator since the 2026-11-28 amendment below). From seven seats up the
 newcomers of one epoch hold at most half of `f_n`, so absent ones cannot stop finality, and the
 boundary after their first epoch jails and slashes them while the next one joins. Both rows
 above that halted (equal weight and stake weighted, four online and three absent) now go on
@@ -487,3 +488,136 @@ one epoch), then green with the fix:
 Consensus-visible: certificates and checkpoints that were valid under weight alone may now be
 refused, and committee elections admit newcomers at the STK-23 rate. This is a re-freeze change
 and needs a re-genesis.
+
+## Amendment 2026-11-28: one seat per operator in the seat measure (seat rule (c), STK-24)
+
+Eric 2026-11-28 chose option (c) of the table above: in the seats leg an operator counts as at
+most `N` seats however many validators it registers, with the operator identity the 20% weight
+cap and `cargo xtask genesis-check` already use. A held tombstone votes with weight zero and
+counts as zero seats (third round 5).
+
+### The rule
+
+`N` = `maya_staking::MAX_SEATS_PER_OPERATOR` = 1, a compiled constant. No parameter machinery
+governs a consensus value of this kind (invariant 34 covers the upgrade schedule only), so a
+change is a re-freeze. One, because it is the only value under which one operator never holds
+more than the single seat fault of the smallest committee the floor keeps (four other operators
+and it: `n` = 5, `f_n` = 1), and because the seat measure then counts operators, the identity
+the weight measure caps: to stop finality a party needs more than a third of the operators as
+well as of the weight.
+
+At the boundary that elects a committee (and at genesis for epoch 0), walking the committee in
+committee order, a member holds a seat when its weight is positive and fewer than `N` earlier
+members with the same operator hold one (STK-24, `maya_staking::operator_seats`). The seats are
+frozen with the weights in `k:cmw:<epoch>` (`state::committee_votes::CommitteeVotes`: per
+member, eight bytes of weight and one of seat) and `Committee::seated` counts `n` over them
+(CON-20). The driver, certificate replay, finality checkpoints, catch-up and the light client
+all build their committee from that one record, so they count the same seats.
+
+**Why the seat is a fixed member.** The tempting reading, "an operator's signers count as
+`min(its validators among them, N)`", breaks the overlap the safety argument needs. Take honest
+operator H with validators h1 and h2, honest A and C, and a faulty, heavy B (weights 1, 1, 1, 1
+and 10; four operators, so the weight cap does not bind): `W` = 14 and `W − f_W` = 10, `n` = 4
+operators and `n − f_n` = 3. `{h1, a, b}` and `{h2, c, b}` both carry 12 of the weight and three
+operators, so both are quorums, and they share only b. B holds more than a third of the weight
+but one seat of four, within `f_n`, which is exactly the case the seat measure exists for, yet
+it gets two certificates for one slot. Counting over a fixed subset of members (h1 holds H's
+seat, h2 holds none) keeps the measure a sum over members, and the ADR-039 argument goes
+through unchanged: `|Q1 ∩ Q2 ∩ seats| ≥ 2(n − f_n) − n = n − 2f_n ≥ f_n + 1`. The price is
+liveness: an operator's seat is the one validator that holds it, not whichever of its
+validators is online.
+
+STK-23 counts its `seated` argument in the same seats, because the faults the dual quorum
+tolerates are counted there: one operator running ten of thirteen validators gives four seats
+and room for one newcomer, not the two thirteen seats would allow
+(`validators_of_one_operator_count_as_one_seat_for_the_entry_limit`). STK-17 and
+`genesis-check` refuse a mainnet genesis whose bonds hold fewer than seven seats, and both
+compare operators as decoded addresses: `genesis-check` grouped the 20% cap by the raw string,
+so one address spelled `ab…`, `0xAB…` and `AB…` was three operators there and one on the chain.
+
+### What it closes and what it does not
+
+- **Closed for a party that names one address.** Its absent minimum-bond validators are one
+  absent seat: four honest operators and three absent validators of a fifth go on (five seats,
+  `f_n` = 1) where they halted counted per validator (seven seats, three absent,
+  `absent_validators_of_one_operator_cannot_halt_a_weighted_chain`, at genesis, where STK-23
+  does not apply). Cheap validators added under the capped operators of a split-stake party add
+  no seat: four capped addresses with eleven cheap validators under them hold 4 of 10 seats, not
+  15 of 21 (`cheap_validators_under_capped_operators_add_no_seat`, and the five-node chain
+  `cheap_validators_under_capped_operators_cannot_finalize_alone`). Absent validators without
+  a seat still hold leader slots, so each costs an anchor timeout per turn until the boundary
+  jails it: the chain slows, it does not stop.
+- **Not closed for a party that names a fresh address per validator.** The operator is the
+  payout address the registrant chooses (the table above said so for option (c), and it still
+  holds): such a party is as many operators here as for the weight cap. Its seats cost
+  `min_self_bond` each and join at the STK-23 rate, and the patient halt of the table above (a
+  third of the seats after four epochs from a seven-seat genesis) is unchanged. Closing it
+  needs an identity the registrant cannot multiply, which no rule here has.
+- **The price for one-operator networks.** A committee whose validators share an operator has
+  one seat, which every quorum needs (`a_single_operator_committee_stops_without_its_seat_holder`).
+  The stagenet generator (`infra/stagenet/gen.sh`) and the attacknet controller's lab genesis
+  (`bins/attacknet-controller/src/lab.rs`) bond every validator from one address and are
+  stake-weighted, and `xtask attacknet` does the same when run weighted: under this rule each
+  has one seat, and stopping its first validator stops the network. They are not changed
+  here.
+
+### The 2026-11-28 commit this amendment replaces in part
+
+The commit `2b2496f2` (review fix round, written by an agent on the wrong model and held for
+this review) was checked line by line:
+
+- **Kept:** a held tombstone weighs 0 on the chain (`uncapped_weights`, with the all-zero
+  fallback), and `cap_operator_weights` counts only weight as an operator, so a zero member no
+  longer drags the water-filling level to 0 and flattens every voter (`[9000, 5000, 3000, 0]`
+  became `[1, 1, 1, 0]`; tests kept). The `seated` wording of STK-23 (members of the ending
+  committee whatever their rank) is kept, with its test rewritten for the rule in force.
+- **Reverted:** dropping the `max(1, …)` term of `entry_limit`. Without it no newcomer joins a
+  committee of four to six seats, ever: a seven-seat chain that jails one validator never
+  regrows, a jailed validator never returns (the commit changed
+  `a_validator_that_misses_its_rounds_is_slashed_and_sits_out` to assert exactly that), and,
+  with seats counted per operator, a chain of four to six operators could never admit another.
+  That trades a two-boundary halt by a patient attacker under fresh addresses for a permanent
+  freeze reached by ordinary outages, and nobody decided it. The two-boundary path is disclosed
+  in STK-23 instead (`two_seats_that_serve_one_boundary_each_can_reach_past_a_third_of_six`
+  measures it). For Eric: keep the growth term (this amendment) or accept the freeze.
+
+### Evidence (2026-11-28)
+
+Tests that pin the rule, with what the per-validator count (the rule before this amendment)
+gives in the same test, so each states the failure it guards against:
+
+- `crates/dag-bft/src/vertex.rs`: `absent_validators_of_one_operator_are_one_absent_seat`,
+  `cheap_validators_under_capped_operators_add_no_seat`,
+  `exactly_two_thirds_of_either_measure_is_short_by_one`,
+  `a_single_operator_committee_has_one_seat`,
+  `seated_refuses_what_would_make_a_threshold_vacuous`,
+  `every_voter_seated_is_the_weighted_committee`,
+  `quorums_over_a_seat_subset_overlap_in_more_than_the_faulty_seats`;
+  `crates/dag-bft/tests/property_tests.rs`: `seat_subset_thresholds_are_safe_and_live`;
+- `crates/staking/src/seats.rs`: `the_first_voters_of_an_operator_hold_its_seats_in_committee_order`,
+  `a_cap_larger_than_any_operator_seats_every_voter`,
+  `one_operator_is_one_seat_however_many_validators_it_runs`;
+  `crates/staking/tests/committee_entry.rs`:
+  `validators_of_one_operator_count_as_one_seat_for_the_entry_limit` (its body uses only the
+  old API; with `MAX_SEATS_PER_OPERATOR` mutated to `usize::MAX`, one seat per validator as
+  before, it fails),
+  `a_patient_attacker_under_one_address_holds_one_seat`,
+  `two_seats_that_serve_one_boundary_each_can_reach_past_a_third_of_six`,
+  `seated_counts_the_ending_committee_whatever_its_rank`;
+- `crates/node/src/state/committee_votes.rs`: the record's round trip and refusals, one seat
+  per operator from the chain's own state, a single-operator committee, a tombstone's seat
+  passing to its operator's next voter;
+- `crates/node/src/consensus/bft/attest.rs`:
+  `cheap_validators_under_the_partys_operators_never_make_its_checkpoint`;
+- `crates/light-client/tests/finality_tests.rs`: `a_rotated_committee_counts_the_seats_its_record_names`,
+  `votes_with_no_seat_are_refused_at_the_rotation_and_in_an_anchor`;
+- `crates/node/tests/bft_staking_tests.rs` (real chains):
+  `absent_validators_of_one_operator_cannot_halt_a_weighted_chain`,
+  `cheap_validators_under_capped_operators_cannot_finalize_alone`,
+  `a_single_operator_committee_stops_without_its_seat_holder`, and the seat checks added to
+  `the_loader_refuses_a_committee_outside_its_bounds`;
+- `xtask/src/genesis_check.rs`: `one_operator_spelled_three_ways_is_one_operator`,
+  `ten_validators_of_five_operators_are_five_seats`,
+  `an_operator_the_node_cannot_decode_is_refused`;
+- vectors: CON-20 cases now carry each member's seat (35 cases), STK-24 has 8, in
+  `spec/tests/consensus.json`, replayed by `consensus_conformance.rs` and `verify.ts`.

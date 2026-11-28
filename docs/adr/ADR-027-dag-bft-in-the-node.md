@@ -150,3 +150,8 @@ two thresholds are the same number, so an equal-weight committee behaves as befo
 counted are voters (members of positive weight), and committee elections admit at most
 STK-23's `entry_limit` newcomers per epoch so that seats which never come online are jailed
 before they can stop finality (review fixes 2026-11-25, in the same ADR-040 amendment).
+
+Since 2026-11-28 (seat rule (c), STK-24) a stake-weighted chain seats at most one validator
+per operator: the boundary freezes each member's weight and seat together in `k:cmw:<epoch>`,
+and every committee this node builds (driver, certificate replay, checkpoints, catch-up, the
+light client) counts the seats that record names (ADR-040 amendment 2026-11-28).
