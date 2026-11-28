@@ -7,6 +7,11 @@ const PUBLISH_SDK: &str = include_str!("../../.github/workflows/publish_sdk.yml"
 const RELEASE_BINARIES: &str = include_str!("../../.github/workflows/release-binaries.yml");
 const SITE_LINKS: &str = include_str!("../../.github/workflows/site-links.yml");
 const DEPENDABOT: &str = include_str!("../../.github/dependabot.yml");
+const SECURITY_AUDIT: &str = include_str!("../../.github/workflows/security-audit.yml");
+
+/// The command both nested-lockfile jobs derive their set from. A hand-written
+/// list here once covered 5 of 12 nested lockfiles and hid RUSTSEC-2026-0592.
+const TRACKED_NESTED_LOCKS: &str = "git ls-files '*Cargo.lock' | grep -v '^Cargo.lock$'";
 
 /// Directories holding a Cargo.lock or package-lock.json outside the root
 /// workspace and docs/site, each of which needs its own Dependabot entry.
@@ -174,6 +179,28 @@ mod tests {
     fn site_links_install_without_lifecycle_scripts() {
         assert!(SITE_LINKS.contains("npm ci --ignore-scripts"));
         assert!(SITE_LINKS.contains("persist-credentials: false"));
+    }
+
+    #[test]
+    fn every_nested_lockfile_gets_an_advisory_scan() {
+        let discover = code(SECURITY_AUDIT, "  tauri-manifests:");
+        assert!(
+            discover.contains(TRACKED_NESTED_LOCKS),
+            "advisory matrix is not built from every tracked nested Cargo.lock"
+        );
+        assert!(
+            !discover.contains("ls apps/"),
+            "advisory matrix is back to a hand-written directory list"
+        );
+        assert!(
+            discover.contains("exit 1"),
+            "an empty advisory matrix would pass silently"
+        );
+        let scan = code(SECURITY_AUDIT, "  tauri-advisories:");
+        assert!(scan.contains("manifest: ${{ fromJSON(needs.tauri-manifests.outputs.manifests) }}"));
+        assert!(scan.contains("command: check advisories"));
+        // The staleness check and the advisory scan must walk the same set.
+        assert!(code(SECURITY_AUDIT, "  nested-lockfiles:").contains(TRACKED_NESTED_LOCKS));
     }
 
     #[test]

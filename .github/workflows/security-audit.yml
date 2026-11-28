@@ -356,9 +356,13 @@ jobs:
           command: check advisories bans licenses sources
 
   # ---------------------------------------------------------------------------
-  # Report-only. Each Tauri app and the nested fuzz/ and offsec-sandbox/
-  # workspaces are their own workspaces, so the root `deny` job never reads
-  # their Cargo.lock files; this checks advisories over each one.
+  # Report-only. Every tracked Cargo.lock other than the root one belongs to its
+  # own workspace (the Tauri apps, their wasm UIs, contracts, firmware, fuzz/,
+  # offsec-sandbox/), so the root `deny` job never reads it; this checks
+  # advisories over each one. The set is the one nested-lockfiles walks,
+  # `git ls-files '*Cargo.lock'`, not a hand-written list: the earlier
+  # `ls apps/*/src-tauri ...` list covered 5 of 12, and url 2.5.8
+  # (RUSTSEC-2026-0592) sat unreported in apps/wallet-gui/ui and apps/dashboard.
   # GHSA-wrw7 (glib, via gtk-rs 0.18) is accepted in deny.tauri.toml with its
   # reason. Flip continue-on-error off once the open advisories are cleared.
   #
@@ -369,15 +373,26 @@ jobs:
   # Do not override RUSTUP_TOOLCHAIN to silence it — that would have a second,
   # older cargo read the manifests and lockfiles than the one the tree pins.
   tauri-manifests:
-    name: discover tauri manifests
+    name: discover nested manifests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       manifests: ${{ steps.find.outputs.manifests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # An empty matrix would skip every scan and still show green, so an
+      # empty list fails here instead.
       - id: find
-        run: echo "manifests=$(ls apps/*/src-tauri/Cargo.toml fuzz/Cargo.toml offsec-sandbox/Cargo.toml | jq -R -s -c 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
+        run: |
+          manifests=$(git ls-files '*Cargo.lock' | grep -v '^Cargo.lock$' \
+            | xargs -n1 dirname | sed 's|$|/Cargo.toml|' \
+            | jq -R -s -c 'split("\n")[:-1]')
+          echo "$manifests" | jq .
+          if [ "$manifests" = "[]" ]; then
+            echo "::error::no nested Cargo.lock found to scan"
+            exit 1
+          fi
+          echo "manifests=$manifests" >> "$GITHUB_OUTPUT"
 
   tauri-advisories:
     name: advisories / ${{ matrix.manifest }} (report-only)
