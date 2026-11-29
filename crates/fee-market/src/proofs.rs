@@ -53,17 +53,8 @@ fn a_split_conserves_every_unit() {
 /// 256-bit parent fee and floor, and every size, target and denominator below
 /// 2^32 (see [`any_u32_as_u64`]). Full-width `u64` inputs made the scale
 /// `target * denominator` a 128-bit divisor. The bounded form gave no verdict
-/// in about 27 min in WSL (2026-11-10), so it stays in kani-heavy.yml. That
-/// run had no unwind bound, so it measured CBMC unrolling, not solving.
-// 513: `Wide::long_div` runs at most 512 steps (one per bit of a 512-bit
-// dividend) and 513 unwinds it fully; every other loop on this path is
-// shorter (the longest is a byte-wise memcmp over at most 64 bytes). With no
-// bound CBMC cannot see that `bit_len() <= 512`, and unrolled long_div past
-// iteration 5,555 until the runner died (kani-heavy run 46159410839, job
-// 141023133956). Kani's unwinding assertions stay on, so a bound that is too
-// small fails the proof rather than passing it.
+/// in about 27 min in WSL (2026-11-10), so it stays in kani-heavy.yml.
 #[kani::proof]
-#[kani::unwind(513)]
 fn the_base_fee_respects_its_floor_and_its_step() {
     let parent = any_amount();
     let size = any_u32_as_u64();
@@ -84,11 +75,7 @@ fn the_base_fee_respects_its_floor_and_its_step() {
 /// (FEE-3 and FEE-6, ADR-076). Size, target and denominator are bounded to
 /// below 2^32 as in [`the_base_fee_respects_its_floor_and_its_step`]; the fee
 /// stays 256-bit.
-// 513, as for the_base_fee_respects_its_floor_and_its_step: unbounded, CBMC
-// reached long_div iteration 5,396 before the runner died (kani-heavy run
-// 46159410839, job 141023133951).
 #[kani::proof]
-#[kani::unwind(513)]
 fn a_rise_is_one_denominator_share_and_stops_at_the_ceiling() {
     let parent = any_amount();
     let size = any_u32_as_u64();
@@ -104,44 +91,8 @@ fn a_rise_is_one_denominator_share_and_stops_at_the_ceiling() {
     assert!(next <= MAX_BASE_FEE_PER_BYTE.max(parent).max(floor));
 }
 
-/// The neural rule's envelope, for every gain — and so for every weight file.
-///
-/// In kani-heavy.yml, not nightly: it runs `next_base_fee` itself (the work of
-/// the_base_fee_respects_its_floor_and_its_step, which is heavy) with
-/// full-width `u64` size, target and denominator, so the scale is a 128-bit
-/// symbolic divisor, plus the neural rule's own two `mul_div`s.
-// 513, as for the_base_fee_respects_its_floor_and_its_step: unbounded, CBMC
-// reached long_div iteration 5,545 and the runner died after 75 min (nightly
-// run 46176326114, job 141075765259).
-#[kani::proof]
-#[kani::unwind(513)]
-fn the_neural_rule_never_leaves_the_envelope() {
-    let parent = any_amount();
-    let size: u64 = kani::any();
-    let target: u64 = kani::any();
-    let denominator: u64 = kani::any();
-    let floor = any_amount();
-    let gain: u64 = kani::any();
-    kani::assume(target > 0 && denominator >= 8);
-    let next = crate::rule::neural_next_base_fee(parent, size, target, denominator, floor, gain);
-    let linear = next_base_fee(parent, size, target, denominator, floor);
-
-    // The producer's lever: no feature a producer writes prices below EIP-1559.
-    assert!(next >= linear);
-    assert!(next >= floor);
-    if size > target {
-        // Never falls under a full block; rises at most twice EIP-1559's rise.
-        assert!(next >= parent);
-        let linear_rise = linear.saturating_sub(parent);
-        let bound = core::cmp::max(linear_rise.saturating_add(linear_rise), Amount::from_u64(1));
-        assert!(next.saturating_sub(parent) <= bound || next == floor);
-    } else if size < target {
-        // Never rises under an empty one, except to meet the floor.
-        assert!(next <= core::cmp::max(parent, floor));
-    } else {
-        assert!(next == core::cmp::max(parent, floor));
-    }
-}
+// The neural rule's envelope proof moved to `crates/neural-fee/src/proofs.rs`
+// with the rule (2026-11-14, ADR-029 amendment).
 
 /// 256-bit add and subtract are exact inverses wherever they succeed, and
 /// fail exactly where the true result leaves 0..2^256. This is the carry and
