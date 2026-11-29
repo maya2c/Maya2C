@@ -209,16 +209,23 @@ the 2026-11-12 amendment's statement of fact: the byte now exists.
   see it. Same reasoning as `SuiteId` (invariant 29): a kind some nodes know
   and others do not is a fork, so there is no fallback.
 - **Extending the registry** is a code change, not a vote: a new variant in a
-  new binary, refused by the executor below the activation height of its own
-  `FeatureSet` bit, which only a scheduled upgrade sets (ADR-082). ADR-079's
+  new binary, refused by the executor *and by the mempool, and never relayed,*
+  below the activation height of its own `FeatureSet` bit, which only a
+  scheduled upgrade sets (ADR-082). The relay rule is not optional: a
+  genesis-binary node decodes the new byte as `NodeError::Decode`, which
+  `classify_transaction` scores as `Offence::MalformedFrame`, so a binary that
+  pools and relays the new kind early has its validators quarantined by every
+  older validator before the activation height (review of PR #570,
+  2026-11-29). ADR-079's
   `kind = 1` (verified compute) and ADR-129's `TxKind::ClaimCompute` remain
   alternatives; this byte makes the first possible without another format
   change, and decides neither. The share header (MINE-9) and the spent-share
   key (`seen_key(epoch, header, nonce)`) do not commit to the kind, so a new
   kind must use its own header domain and its own spent-key prefix, or the
-  same nonce could be paid once per kind. Both executors
-  (`apply_mining_share`, `claim_work`) destructure the kind irrefutably, so
-  adding a variant is a compile error at the place its gate belongs.
+  same nonce could be paid once per kind. `share_payable` (shared by
+  `apply_mining_share` and the mempool's `check_mining_share_state`) and
+  `claim_work` destructure the kind irrefutably, so adding a variant is a
+  compile error at the place its gate belongs, on both paths.
 - **`WORK_CLAIM_ADR_ACCEPTED = false`** (`crates/node/src/upgrade.rs`). While it
   is false, `FeatureSet::WORK_CLAIM` (bit 4) is outside
   `FeatureSet::IMPLEMENTED`, the same model as zkML under the ADR-082
@@ -228,9 +235,11 @@ the 2026-11-12 amendment's statement of fact: the byte now exists.
   `UpgradeRequired` at its activation height, and `features().work_claim`
   stays `u64::MAX`. Refusing the entry at the vote instead would split this
   binary from a later one that has the ADR, at the block carrying the vote
-  (review of PR #570). `Mempool::validate` refuses `TxKind::ClaimWork` with
-  `NodeError::WorkClaimInactive`, and the executor's refusal (above) is
-  unchanged. The flag is set to `true` only in the change that lands an
+  (review of PR #570). `Mempool::validate_with` refuses `TxKind::ClaimWork`
+  with `NodeError::WorkClaimInactive` below the schedule's
+  `features().work_claim`, the same height the executor refuses it below, so
+  the guard stays right when the flag flips; while the flag is false that
+  height is `u64::MAX`. The executor's refusal (above) is unchanged. The flag is set to `true` only in the change that lands an
   Accepted ADR binding a claim to a verified share.
 
 Tests: `crates/node/tests/payload_tests.rs`

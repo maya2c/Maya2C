@@ -14,9 +14,12 @@ use crate::error::{NodeError, Result};
 /// A closed enum, like `SuiteId` (invariant 29): an undefined byte is a decode
 /// error, never a fallback, because a kind some nodes know and others do not is
 /// a fork. A new kind is a new variant shipped in a binary, refused by the
-/// executor below the activation height of its own feature bit, which only a
-/// scheduled upgrade sets (ADR-082). Neither governance nor genesis can add
-/// one.
+/// executor *and by the mempool, and never relayed,* below the activation
+/// height of its own feature bit, which only a scheduled upgrade sets
+/// (ADR-082). A genesis-binary node decodes the new byte as
+/// [`NodeError::Decode`] and scores the relaying peer for a malformed frame,
+/// so relaying early gets the new binary's validators quarantined. Neither
+/// governance nor genesis can add one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum WorkKind {
