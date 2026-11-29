@@ -45,6 +45,16 @@ fn stake_err(e: maya_staking::StakeError) -> NodeError {
     NodeError::Network(format!("staking refused: {e:?}"))
 }
 
+/// STK-21 on the epoch the evidence frames name, refused as
+/// `report_double_sign` refuses it.
+fn admissible(staking: &maya_staking::Staking, offence_epoch: u64) -> Result<()> {
+    if staking.evidence_admissible(offence_epoch) {
+        Ok(())
+    } else {
+        Err(stake_err(maya_staking::StakeError::EvidenceOutsideWindow))
+    }
+}
+
 impl StateDB {
     /// The staking record through `overlay`, or `None` where staking is not
     /// configured.
@@ -207,7 +217,7 @@ impl StateDB {
                 .undelegate(*sender, *validator, to_amount(*amount))
                 .map_err(stake_err)?,
             StakingAction::ReportEquivocation { first, second } => {
-                let (id, epoch) = self.verify_equivocation(overlay, first, second)?;
+                let (id, epoch) = self.verify_equivocation(overlay, s, first, second)?;
                 s.report_double_sign(id, epoch).map_err(stake_err)?
             }
         };
@@ -233,9 +243,15 @@ impl StateDB {
     /// Checks two `Propose` frames, or two attestation frames (CON-05), are a
     /// real equivocation by a member of the
     /// committee of the epoch they name, and returns its id and that epoch.
+    ///
+    /// The evidence window (STK-21) is checked on the decoded frames' epoch
+    /// before any committee is read or signature verified: two ML-DSA-87
+    /// verifications are the expensive part, and evidence outside the window
+    /// is refused whatever its signatures say.
     fn verify_equivocation(
         &self,
         overlay: &Overlay,
+        staking: &maya_staking::Staking,
         first: &[u8],
         second: &[u8],
     ) -> Result<([u8; 32], u64)> {
@@ -243,7 +259,7 @@ impl StateDB {
         // (`attest::ATTEST_FRAME`), so the evidence names its own kind and no
         // pair can be read as the other kind.
         if first.first() == Some(&ATTEST_FRAME) || second.first() == Some(&ATTEST_FRAME) {
-            return self.verify_attestation_equivocation(overlay, first, second);
+            return self.verify_attestation_equivocation(overlay, staking, first, second);
         }
         let proposal = |frame: &[u8]| -> Result<(maya_dag_bft::Vertex, Vec<u8>)> {
             match Envelope::decode(frame)?.message {
@@ -253,6 +269,7 @@ impl StateDB {
         };
         let (a, sa) = proposal(first)?;
         let (b, sb) = proposal(second)?;
+        admissible(staking, a.epoch)?;
         let committee = self.evidence_committee(overlay, a.epoch)?;
         let keys: Arc<[VerifyingKey]> = self.validator_keys(&committee)?.into();
         let evidence = Equivocation {
@@ -277,6 +294,7 @@ impl StateDB {
     fn verify_attestation_equivocation(
         &self,
         overlay: &Overlay,
+        staking: &maya_staking::Staking,
         first: &[u8],
         second: &[u8],
     ) -> Result<([u8; 32], u64)> {
@@ -292,6 +310,7 @@ impl StateDB {
                 "attestations agree on the block".to_string(),
             ));
         }
+        admissible(staking, a.epoch)?;
         let committee = self.evidence_committee(overlay, a.epoch)?;
         let keys = self.validator_keys(&committee)?;
         let chain = self.get_chain_tag()?;

@@ -178,6 +178,8 @@ fn evidence_older_than_the_unbonding_period_is_refused() {
         StakeError::EvidenceOutsideWindow
     );
     assert_eq!(s, before, "a refusal changes nothing");
+    assert!(!s.evidence_admissible(offence), "age U");
+    assert!(s.evidence_admissible(offence + 1), "age U - 1");
     // The epoch after the offence is still inside its own window.
     let burned = s.report_double_sign(OFFENDER, offence + 1).unwrap();
     assert!(matches!(burned.as_slice(), [Effect::Burn(a)] if !a.is_zero()));
@@ -187,6 +189,7 @@ fn evidence_older_than_the_unbonding_period_is_refused() {
 fn evidence_naming_an_epoch_not_yet_reached_is_refused() {
     let mut s = registered();
     let next = s.epoch + 1;
+    assert!(!s.evidence_admissible(next));
     assert_eq!(
         s.report_double_sign(OFFENDER, next).unwrap_err(),
         StakeError::EvidenceOutsideWindow

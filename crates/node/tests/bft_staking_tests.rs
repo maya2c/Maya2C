@@ -252,6 +252,18 @@ impl Mesh {
         }
     }
 
+    /// Stops member `i` for good: it sends and receives nothing more, and
+    /// nothing it already queued is delivered.
+    fn go_offline(&mut self, i: usize) {
+        self.members.remove(i);
+        self.queue = self
+            .queue
+            .drain(..)
+            .filter(|(from, _)| *from != i)
+            .map(|(from, frame)| (if from > i { from - 1 } else { from }, frame))
+            .collect();
+    }
+
     fn all_in_epoch(&self, epoch: u64) -> bool {
         self.members.iter().all(|m| m.driver.epoch() >= epoch)
     }
@@ -566,6 +578,20 @@ fn evidence_reaches_an_unbonded_validator_until_the_unbonding_period_ends() {
         vec![maya_ledger_math::Amount::from_u64(5_000)],
         "the unbonding funds lost the double-sign share"
     );
+    // The same age by attestation (CON-05): validator 1's two epoch-0
+    // attestations, filed in epoch 1 = U − 1 epochs after them, land.
+    let witness = validator_id(&validator_key(1).verifying_key().to_bytes());
+    mesh.submit(&staking_tx(
+        double_attestation(&validator_key(1), 1, tag, 1, 2),
+        3,
+    ));
+    mesh.run_until(|m| retired(m, witness));
+    let record = staked(&mesh);
+    assert!(
+        record.retired.contains(&witness),
+        "attestation evidence of age U - 1 never landed"
+    );
+    assert_eq!(record.epoch, 1, "landed in the last epoch of the period");
 
     mesh.run_until(|m| m.all_in_epoch(2));
     assert!(mesh.all_in_epoch(2));
@@ -573,10 +599,24 @@ fn evidence_reaches_an_unbonded_validator_until_the_unbonding_period_ends() {
         unbonding(&mesh).is_empty(),
         "the rest was released at the boundary"
     );
-    mesh.submit(&staking_tx(double_proposal(2, &keys0, tag), 3));
+    // Age U = 2, by proposal and by attestation. A refused transaction is
+    // not included, so both carry the next nonce.
+    mesh.submit(&staking_tx(double_proposal(2, &keys0, tag), 4));
+    mesh.submit(&staking_tx(
+        double_attestation(&validator_key(2), 2, tag, 1, 2),
+        4,
+    ));
     let h = mesh.members[0].chain.height();
     mesh.run_until(|m| m.members.iter().all(|x| x.chain.height() >= h + 4));
-    assert!(staked(&mesh).epoch >= 2);
+    assert!(
+        mesh.members.iter().all(|x| x.chain.height() >= h + 4),
+        "the chain stopped, so the refusal below proves nothing"
+    );
+    assert_eq!(
+        staked(&mesh).epoch,
+        2,
+        "the evidence must have been offered at age U exactly"
+    );
     assert!(
         !retired(&mesh, bystander),
         "evidence older than the unbonding period slashed someone"
@@ -618,6 +658,36 @@ fn a_held_tombstone_votes_with_zero_weight_and_the_chain_runs_on() {
         "the three voters stopped carrying the chain"
     );
     mesh.agree();
+}
+
+/// STK-14 and STK-22, the price of the hold: with a held tombstone at weight
+/// zero the three voters are the whole quorum, so one of them offline stops
+/// the chain although the tombstone is online and signing. It stops until
+/// the voter returns, and a stopped chain lands no `Register` to replace it.
+#[test]
+fn one_voter_offline_beside_a_held_tombstone_halts_the_chain() {
+    let mut mesh = Mesh::with(true);
+    let keys0: Arc<[VerifyingKey]> = genesis().bft.unwrap().verifying_keys().unwrap().into();
+    let tag = ChainTag::from_genesis(mesh.members[0].chain.genesis());
+    let offender = validator_id(&validator_key(3).verifying_key().to_bytes());
+    mesh.submit(&staking_tx(double_proposal(3, &keys0, tag), 0));
+    mesh.run_until(|m| m.all_in_epoch(1));
+    assert!(mesh.all_in_epoch(1), "no epoch boundary reached");
+    let record = staked(&mesh);
+    assert!(record.retired.contains(&offender), "evidence never landed");
+    assert_eq!(
+        record.active.len(),
+        GENESIS_VALIDATORS,
+        "the floor holds four seats"
+    );
+    // Member 3, the tombstone, stays online; member 0, a voter, goes.
+    mesh.go_offline(0);
+    let h = mesh.members.iter().map(|m| m.chain.height()).max().unwrap();
+    mesh.run_until(|m| m.members.iter().any(|x| x.chain.height() >= h + 4));
+    assert!(
+        mesh.members.iter().all(|x| x.chain.height() < h + 4),
+        "two voters and a zero-weight tombstone carried the chain"
+    );
 }
 
 /// Incident-response rehearsal (Master Prompt 16 §5), timed in engine time.

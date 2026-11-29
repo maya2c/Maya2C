@@ -66,14 +66,16 @@ impl Claimed {
 /// recency rule measures against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stale {
-    /// The claimed head epoch is more than the window past this node's epoch.
+    /// The claimed head epoch is `window` epochs or more past this node's
+    /// epoch, where evidence for this node's epoch is no longer admissible.
     Epochs {
         local: u64,
         claimed: u64,
         window: u64,
     },
-    /// This node's tip is older than the window of time, and a source reports a
-    /// head more than the window of blocks past the tip.
+    /// This node's tip is older than the time window (`unbonding_epochs − 1`
+    /// epochs of blocks), and a source reports a head more than that many
+    /// blocks past the tip.
     Time {
         age_secs: u64,
         window_secs: u64,
@@ -144,9 +146,17 @@ pub(crate) fn time_old(local: Local, now: u64) -> bool {
     now.saturating_sub(local.tip_timestamp) > window_of(local)
 }
 
+/// Epochs a node may lag and still see all evidence for its own epoch:
+/// evidence of epoch `e` is admissible only through epoch
+/// `e + unbonding_epochs − 1` (STK-21), so the time and block windows are one
+/// epoch shorter than the unbonding period.
+fn fresh_epochs(local: Local) -> u64 {
+    local.unbonding_epochs.saturating_sub(1)
+}
+
 fn window_of(local: Local) -> u64 {
     window_secs(
-        local.unbonding_epochs,
+        fresh_epochs(local),
         local.epoch_blocks,
         local.block_interval,
     )
@@ -155,17 +165,21 @@ fn window_of(local: Local) -> u64 {
 /// Whether `local` is stale.
 ///
 /// Two triggers, both needing `claimed` (no source answered means not stale):
-/// the claimed head epoch is more than the window past this node's epoch; or
-/// the tip is older than the window of time AND the claimed head is more than
-/// the window of blocks past the tip. A time-old tip with no head beyond the
-/// window is not stale here. It is unconfirmed, and [`decide`] handles it.
+/// the claimed head epoch is `unbonding_epochs` (U) epochs or more past this
+/// node's epoch; or the tip is older than U − 1 epochs of time AND the claimed
+/// head is more than U − 1 epochs of blocks past the tip. Why U and not U + 1:
+/// evidence of epoch `e` is admissible at ages 0 ..= U − 1 only (STK-21), so
+/// a node U epochs behind can no longer have a double-sign in its own epoch
+/// proven, and must not catch up `Unanchored`. A time-old tip with no head
+/// beyond the window is not stale here. It is unconfirmed, and [`decide`]
+/// handles it.
 ///
-/// Boundaries are strict: exactly one window is not stale; one more is.
+/// Boundaries: U − 1 epochs behind is not stale; U epochs is.
 #[must_use]
 pub(crate) fn stale(local: Local, claimed: Option<Claimed>, now: u64) -> Option<Stale> {
     let head = claimed?;
     let window = local.unbonding_epochs;
-    if head.epoch.saturating_sub(local.epoch) > window {
+    if head.epoch.saturating_sub(local.epoch) >= window {
         return Some(Stale::Epochs {
             local: local.epoch,
             claimed: head.epoch,
@@ -173,7 +187,7 @@ pub(crate) fn stale(local: Local, claimed: Option<Claimed>, now: u64) -> Option<
         });
     }
     let window_secs = window_of(local);
-    let window_blocks = window.saturating_mul(local.epoch_blocks);
+    let window_blocks = fresh_epochs(local).saturating_mul(local.epoch_blocks);
     let age_secs = now.saturating_sub(local.tip_timestamp);
     (age_secs > window_secs && head.height.saturating_sub(local.height) > window_blocks).then_some(
         Stale::Time {
@@ -295,14 +309,14 @@ fn refusal(reason: Stale) -> String {
             claimed,
             window,
         } => format!(
-            "a source reports the head in epoch {claimed}, more than the {window}-epoch unbonding window past this node's epoch {local}"
+            "a source reports the head in epoch {claimed}, {window} epochs or more past this node's epoch {local}: evidence for epoch {local} is admissible for {window} epochs only (the unbonding period)"
         ),
         Stale::Time {
             age_secs,
             window_secs,
             claimed,
         } => format!(
-            "this node's last block is {age_secs} s old, past the {window_secs} s unbonding window, and a source reports a head in epoch {claimed} beyond the window"
+            "this node's last block is {age_secs} s old, past the {window_secs} s window (one epoch less than the unbonding period), and a source reports a head in epoch {claimed} beyond the window"
         ),
     };
     format!(
@@ -560,8 +574,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// Epoch 10 at height 1000, window 7 epochs of 100 blocks = 700 blocks, or
-    /// 10,500 s at 15 s. Tip at t=1e6.
+    /// Epoch 10 at height 1000, U = 7 epochs of 100 blocks. Stale from 7 epochs
+    /// behind; the time and block windows are U − 1 = 6 epochs, 600 blocks or
+    /// 9,000 s at 15 s (`WINDOW_SECS` is the full 7-epoch period). Tip at t=1e6.
     const LOCAL: Local = Local {
         height: 1_000,
         epoch: 10,
@@ -571,6 +586,8 @@ mod tests {
         block_interval: 15,
     };
     const WINDOW_SECS: u64 = 10_500;
+    const STALE_SECS: u64 = 9_000;
+    const STALE_BLOCKS: u64 = 600;
     const TRUSTED: TrustedBlock = TrustedBlock {
         height: 99,
         id: [7; 32],
@@ -592,17 +609,21 @@ mod tests {
     }
 
     #[test]
-    fn exactly_one_window_of_epochs_behind_is_not_stale() {
-        assert_eq!(stale(LOCAL, head(17, 1_000), LOCAL.tip_timestamp), None);
+    fn one_epoch_inside_the_window_of_epochs_is_not_stale() {
+        // Evidence of epoch 10 is admissible through epoch 16.
+        assert_eq!(stale(LOCAL, head(16, 1_000), LOCAL.tip_timestamp), None);
     }
 
     #[test]
-    fn one_epoch_past_the_window_is_stale_even_with_a_fresh_tip() {
+    fn exactly_one_window_of_epochs_behind_is_stale_even_with_a_fresh_tip() {
+        // Epoch 17 is the first in which evidence of epoch 10 is refused
+        // (STK-21: ages 0 ..= U − 1), so a node there must not catch up
+        // Unanchored.
         assert_eq!(
-            stale(LOCAL, head(18, 1_000), LOCAL.tip_timestamp),
+            stale(LOCAL, head(17, 1_000), LOCAL.tip_timestamp),
             Some(Stale::Epochs {
                 local: 10,
-                claimed: 18,
+                claimed: 17,
                 window: 7
             })
         );
@@ -674,9 +695,9 @@ mod tests {
 
     #[test]
     fn a_head_within_the_window_does_not_confirm_a_time_old_tip() {
-        // Head 700 blocks past the tip, the window is 700: not beyond it.
+        // Head 600 blocks past the tip, the window is 600: not beyond it.
         let now = old_now();
-        let within = head(10, LOCAL.height + 700);
+        let within = head(10, LOCAL.height + STALE_BLOCKS);
         assert_eq!(stale(LOCAL, within, now), None);
         assert!(decide(LOCAL, within, now, None, false).is_err());
         assert_eq!(unconfirmed_age(LOCAL, within, now), Some(WINDOW_SECS + 1));
@@ -686,7 +707,7 @@ mod tests {
     fn a_time_old_tip_with_a_head_beyond_the_window_is_refused_even_with_the_flag() {
         // Why: a confirmed stale node is refused whatever the operator's flag says.
         let now = old_now();
-        let ahead = head(10, LOCAL.height + 701);
+        let ahead = head(10, LOCAL.height + STALE_BLOCKS + 1);
         assert!(matches!(stale(LOCAL, ahead, now), Some(Stale::Time { .. })));
         let err = decide(LOCAL, ahead, now, None, false).unwrap_err();
         assert!(err.contains("--trusted-block HEIGHT:HEX"), "{err}");
@@ -698,7 +719,30 @@ mod tests {
     #[test]
     fn a_head_exactly_one_window_of_blocks_ahead_does_not_confirm() {
         let now = old_now();
-        assert_eq!(stale(LOCAL, head(10, LOCAL.height + 700), now), None);
+        assert_eq!(
+            stale(LOCAL, head(10, LOCAL.height + STALE_BLOCKS), now),
+            None
+        );
+    }
+
+    #[test]
+    fn the_time_trigger_is_one_epoch_shorter_than_the_unbonding_period() {
+        // A tip 6 epochs of time old with a head 601 blocks past it is stale:
+        // evidence of its epoch has at most one epoch left. Exactly 9,000 s
+        // is not yet past the window.
+        let ahead = head(10, LOCAL.height + STALE_BLOCKS + 1);
+        let at = LOCAL.tip_timestamp + STALE_SECS;
+        assert_eq!(stale(LOCAL, ahead, at), None);
+        assert!(!time_old(LOCAL, at));
+        assert_eq!(
+            stale(LOCAL, ahead, at + 1),
+            Some(Stale::Time {
+                age_secs: STALE_SECS + 1,
+                window_secs: STALE_SECS,
+                claimed: 10
+            })
+        );
+        assert!(time_old(LOCAL, at + 1));
     }
 
     #[test]
@@ -970,13 +1014,14 @@ mod tests {
 
     #[test]
     fn a_time_old_tip_with_a_faster_chain_is_stale_sooner() {
-        // Why: with 5 s blocks the window is 3,500 s. A tip 3,501 s old is then
-        // time-old, where the 15 s target would still call it fresh.
+        // Why: with 5 s blocks the window is 6 x 100 x 5 = 3,000 s. A tip
+        // 3,001 s old is then time-old, where the 15 s target would still call
+        // it fresh.
         let fast = Local {
             block_interval: 5,
             ..LOCAL
         };
-        let now = fast.tip_timestamp + 3_501;
+        let now = fast.tip_timestamp + 3_001;
         assert!(time_old(fast, now));
         assert!(!time_old(LOCAL, now));
     }

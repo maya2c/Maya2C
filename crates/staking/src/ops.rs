@@ -261,6 +261,11 @@ impl Staking {
     /// good. The node verifies the evidence (two valid signatures by the
     /// validator's key over conflicting digests) before calling this.
     ///
+    /// The inner step of [`Self::report_double_sign`]: it checks no evidence
+    /// window. The node applies evidence only through `report_double_sign`
+    /// (STK-21); this stays public for tests and the Kani proofs, which slash
+    /// in the current epoch, where the window always admits.
+    ///
     /// Slashes the self bond, every delegation to it, and every unbonding
     /// entry from it still in the delay window — leaving early does not
     /// escape evidence. Idempotent: a second report of an already tombstoned
@@ -313,10 +318,22 @@ impl Staking {
         id: ValidatorId,
         offence_epoch: u64,
     ) -> Result<Vec<Effect>, StakeError> {
-        match self.epoch.checked_sub(offence_epoch) {
-            Some(age) if age < self.params.unbonding_epochs => self.slash_double_sign(id),
-            _ => Err(StakeError::EvidenceOutsideWindow),
+        if self.evidence_admissible(offence_epoch) {
+            self.slash_double_sign(id)
+        } else {
+            Err(StakeError::EvidenceOutsideWindow)
         }
+    }
+
+    /// Whether evidence of an offence in `offence_epoch` is admissible now
+    /// (STK-21): `offence_epoch ≤ epoch` and `epoch − offence_epoch <
+    /// unbonding_epochs`. Cheap, so the node checks it on the frames' epoch
+    /// before verifying any signature.
+    #[must_use]
+    pub fn evidence_admissible(&self, offence_epoch: u64) -> bool {
+        self.epoch
+            .checked_sub(offence_epoch)
+            .is_some_and(|age| age < self.params.unbonding_epochs)
     }
 
     /// Takes `bps` of everything bonded to `id`, including unbonding funds.

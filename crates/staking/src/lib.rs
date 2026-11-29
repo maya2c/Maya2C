@@ -13,6 +13,7 @@
 //! | delegation, unbonding delay | [`Staking::delegate`], [`Staking::undelegate`] |
 //! | active set: top `max_validators` by total stake, ties by id | [`Staking::end_epoch`] |
 //! | double-sign: slash, tombstone forever | [`Staking::slash_double_sign`] |
+//! | double-sign evidence admissible at ages `0 ..= unbonding_epochs − 1` of the offence epoch (STK-21) | [`Staking::report_double_sign`], [`Staking::evidence_admissible`] |
 //! | downtime: slash, jail | [`Staking::end_epoch`] with [`Participation`] |
 //! | committee floor: exits and tombstones wait for a replacement | [`Staking::unbond`], [`Staking::end_epoch`] |
 //! | seats per operator in the dual quorum's seat measure, filled to four (STK-24) | [`operator_seats`], [`MAX_SEATS_PER_OPERATOR`] |
