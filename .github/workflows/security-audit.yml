@@ -405,7 +405,9 @@ jobs:
   # `ls apps/*/src-tauri ...` list covered 5 of 12, and url 2.5.8
   # (RUSTSEC-2026-0592) sat unreported in apps/wallet-gui/ui and apps/dashboard.
   # GHSA-wrw7 (glib, via gtk-rs 0.18) is accepted in deny.tauri.toml with its
-  # reason. Flip continue-on-error off once the open advisories are cleared.
+  # reason. A finding is reported as a warning annotation and leaves the check
+  # green: a red check that nobody is required to fix teaches readers to ignore
+  # red on master. Drop the `|| echo ::warning` to make it a gate.
   #
   # Both cargo-deny jobs log "override toolchain 'nightly-...-musl' is not
   # installed" near the top. That line is the action's `rustup show`, before
@@ -440,7 +442,6 @@ jobs:
     needs: tauri-manifests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -460,6 +461,7 @@ jobs:
         run: >-
           cargo-deny --log-level warn --manifest-path "$MANIFEST"
           --config deny.tauri.toml check advisories
+          || echo "::warning title=advisories (report-only)::open advisories in $MANIFEST; the error lines above name them"
 
   # ---------------------------------------------------------------------------
   # Fails red, but is not (yet) a required check: until "nested Cargo.lock up
@@ -501,13 +503,14 @@ jobs:
   # ---------------------------------------------------------------------------
   # Report-only. `cargo vet` is set up in supply-chain/ but has not yet been
   # made to block: 1,068 registry crates are exempted rather than audited, so a
-  # gate now would fail every pull request. Flip continue-on-error off once the
-  # exemptions are pruned and new crates are recorded in audits.toml.
+  # gate now would fail every pull request. Unaudited crates are reported as a
+  # warning annotation and leave the check green (see tauri-advisories). Drop
+  # the `|| echo ::warning` once the exemptions are pruned and new crates are
+  # recorded in audits.toml.
   vet:
     name: supply chain (cargo vet, report-only)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Pinned to the release the local supply-chain/ files were written with.
@@ -515,4 +518,6 @@ jobs:
         with:
           tool: cargo-vet@0.10.0
       - name: Check every dependency is audited or exempted
-        run: cargo vet
+        run: >-
+          cargo vet
+          || echo "::warning title=cargo vet (report-only)::unaudited crates; the 'cargo vet diff' lines above list them"
