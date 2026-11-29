@@ -44,7 +44,7 @@ use crate::network::sync::{
 
 /// Connections one peer may hold to this node. One carries everything; the
 /// second tolerates two nodes dialing each other at once.
-const MAX_CONNECTIONS_PER_PEER: u32 = 2;
+pub(crate) const MAX_CONNECTIONS_PER_PEER: u32 = 2;
 
 /// Established connections in total. Identities are free and sockets are not,
 /// so this — not peer scoring — is what bounds a flood of fresh identities.
