@@ -3,6 +3,7 @@
 
 pub mod behaviour;
 mod bus;
+pub mod dial_policy;
 pub mod evidence_tap;
 pub mod gossip_score;
 pub mod identity;
@@ -19,6 +20,7 @@ pub mod sync;
 pub mod topics;
 
 pub use behaviour::NodeBehaviour;
+pub use bus::{Frame, FrameCheck};
 pub use evidence_tap::EvidenceTap;
 pub use identity::{NODE_KEY_FILE, load_or_create as load_or_create_identity, peer_id_at};
 pub use mempool::{Mempool, TxHash};

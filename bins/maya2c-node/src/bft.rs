@@ -21,7 +21,7 @@ use custom_l1_node::core::block::decode_quantum;
 use custom_l1_node::crypto::validator_keys::{self as keys, VerifyingKey};
 use custom_l1_node::genesis::BftGenesis;
 use custom_l1_node::metrics::Metrics;
-use custom_l1_node::network::{Mempool, NodeHandle};
+use custom_l1_node::network::{FrameCheck, Mempool, NodeHandle};
 use custom_l1_node::rpc::bootstrap::RpcBootstrapSource;
 use maya_dag_bft::Params;
 use tokio::sync::broadcast::error::RecvError;
@@ -1028,21 +1028,25 @@ async fn act(
             }
         }
     }
-    // Ordered but not executed: no longer queued, still pooled, so the next
-    // feed proposes them again. Forgetting when they were first seen restarts
-    // their share grace, which is what spreads a nonce chain across rounds.
-    feed.forget(
-        &step
-            .dropped
-            .iter()
-            .map(custom_l1_node::Transaction::txid)
-            .collect::<Vec<_>>(),
-    );
-    if !step.included.is_empty() {
-        for pool in pools {
-            pool.remove_all(&step.included);
-        }
-        feed.forget(&step.included);
+    // Ordered but not executed: no longer queued. Those that can still
+    // execute stay pooled, so the next feed proposes them again. Forgetting
+    // when they were first seen restarts their share grace, which is what
+    // spreads a nonce chain across rounds.
+    let dropped = step
+        .dropped
+        .iter()
+        .map(custom_l1_node::Transaction::txid)
+        .collect::<Vec<_>>();
+    feed.forget(&dropped);
+    feed.forget(&step.included);
+    // Included entries leave the pools, then a dropped entry that can never
+    // execute (stale nonce, a run whose head is gone, a spent share) is
+    // removed rather than proposed again, fee-free, next round (independent
+    // audit CT-01). State reads only, no signature or proof of work, so it
+    // stays cheap on this task (`Mempool::settle_round`). The two pools are
+    // linked in `main`, so a run split across them is not taken for a gap.
+    for pool in pools {
+        pool.settle_round(&step.included, &dropped);
     }
     for id in &step.blocks {
         println!("bft: built block {}", hex::encode(&id[..8]));
@@ -1138,8 +1142,19 @@ pub(super) async fn bft_loop(
         let step = tokio::select! {
             event = events.recv() => match event {
                 Ok(frame) => {
+                    // Checked before the chain lock and settled at once: gossip
+                    // relays a frame only after this, so a forgery stops at the
+                    // first honest node (audit P2P-N1).
+                    let check = driver.check_frame(&frame.bytes);
+                    if let Err(error) = network.settle_frame(&frame, check).await {
+                        eprintln!("bft: could not settle a gossiped frame: {error}");
+                    }
+                    // The engine would refuse it, or ignore its epoch, anyway.
+                    if check != FrameCheck::Authentic {
+                        continue;
+                    }
                     let mut guard = lock_chain(&chain);
-                    driver.on_frame(&mut guard, now_ms(), &frame)
+                    driver.on_frame(&mut guard, now_ms(), &frame.bytes)
                 }
                 Err(RecvError::Lagged(lost)) => {
                     dropped.add(lost);
