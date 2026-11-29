@@ -164,8 +164,10 @@ impl Staking {
         let mut unpaid = Vec::new();
         let threshold = u128::from(self.params.downtime_threshold_bps);
         let until = self
-            .epoch
-            .checked_add(1 + self.params.jail_epochs)
+            .params
+            .jail_epochs
+            .checked_add(1)
+            .and_then(|term| self.epoch.checked_add(term))
             .ok_or(StakeError::Overflow)?;
         // (id, authored, expected) of every validator down this epoch.
         let mut down: Vec<(ValidatorId, u64, u64)> = Vec::new();

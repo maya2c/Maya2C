@@ -45,7 +45,7 @@ pub use maya_amount::Amount;
 
 pub use concentration::{Concentration, concentration};
 pub use epoch::{EpochOutcome, MAX_HELD_TOMBSTONES, MIN_COMMITTEE, Participation};
-pub use params::Params;
+pub use params::{MAX_JAIL_EPOCHS, MAX_UNBONDING_EPOCHS, Params};
 pub use types::{
     Address, Effect, Stake, StakeError, Staking, Status, Unbonding, ValidatorId, ValidatorRecord,
 };
