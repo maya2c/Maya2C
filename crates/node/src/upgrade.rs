@@ -10,11 +10,12 @@
 //! binary happens to be running.
 //!
 //! This binary implements the rules of versions up to
-//! [`SUPPORTED_PROTOCOL_VERSION`]. Asked to insert a block at a height where
-//! the schedule says a later version is in force, it refuses with
-//! [`NodeError::UpgradeRequired`] instead of validating that block under rules
-//! it does not have, which is how a lagging node would otherwise fork itself
-//! off silently.
+//! [`SUPPORTED_PROTOCOL_VERSION`] and the feature bits in
+//! [`FeatureSet::IMPLEMENTED`]. Asked to insert a block at a height where the
+//! schedule puts a later version, or an entry carrying a bit outside that set,
+//! in force, it refuses with [`NodeError::UpgradeRequired`] instead of
+//! validating that block under rules it does not have, which is how a lagging
+//! node would otherwise fork itself off silently.
 //!
 //! Version 1 is the protocol as specified in `spec/` v0.1.0. Version 2 is the
 //! first epoch whose binaries implement the dark-feature gates and the
@@ -87,8 +88,10 @@ impl FeatureSet {
 /// The activation height of each dark feature, as a schedule resolves it.
 ///
 /// `Copy`, so it can sit in every block context. Each field is the
-/// compiled-in "never" unless the schedule activates that feature at or below
-/// [`SUPPORTED_PROTOCOL_VERSION`].
+/// compiled-in "never" unless an entry this binary supports
+/// ([`ProtocolUpgrade::is_supported_by`]: version at or below
+/// [`SUPPORTED_PROTOCOL_VERSION`], no bit outside [`FeatureSet::IMPLEMENTED`])
+/// activates that feature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeatureActivations {
     /// Delivery-versus-payment swaps.
@@ -211,7 +214,7 @@ impl UpgradeSchedule {
     }
 
     /// The height each dark feature activates at: the earliest supported entry
-    /// (version at or below [`SUPPORTED_PROTOCOL_VERSION`], no unknown bits)
+    /// (version at or below [`SUPPORTED_PROTOCOL_VERSION`], no unimplemented bits)
     /// that switches it on. Any other entry contributes nothing, because this binary halts at that entry's
     /// height instead ([`Self::first_unsupported`]).
     #[must_use]
@@ -254,12 +257,13 @@ impl UpgradeSchedule {
             .find(|u| !u.is_supported_by(supported))
     }
 
-    /// Refuses `height` if the version in force there is newer than this
-    /// binary supports.
+    /// Refuses `height` if the first entry this binary does not support
+    /// ([`Self::first_unsupported`]: a newer version, or a bit outside
+    /// [`FeatureSet::IMPLEMENTED`]) is in force there.
     ///
     /// # Errors
     ///
-    /// [`NodeError::UpgradeRequired`] with the height the unsupported version
+    /// [`NodeError::UpgradeRequired`] with the height the unsupported entry
     /// activated at, so the message reads "upgrade required before height H".
     pub fn check(&self, height: u64) -> Result<()> {
         refuse_unsupported(self.first_unsupported(), height)

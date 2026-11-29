@@ -927,10 +927,10 @@ fn upgrade_reason(version: u32, supported: u32, unimplemented: u64) -> String {
             "protocol version {version} activates there and this binary supports up to version {supported}"
         ),
         (false, bits) => format!(
-            "protocol version {version} activates there with feature bits {bits:#x} this binary does not implement (unknown: upgrade required)"
+            "protocol version {version} activates there with feature bits {bits:#x} this binary does not implement"
         ),
         (true, bits) => format!(
-            "protocol version {version} activates there with feature bits {bits:#x}; this binary supports up to version {supported} and does not implement those bits (unknown: upgrade required)"
+            "protocol version {version} activates there with feature bits {bits:#x}; this binary supports up to version {supported} and does not implement those bits"
         ),
     }
 }

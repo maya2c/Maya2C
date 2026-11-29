@@ -157,9 +157,19 @@ behaviour is fixed for good. Once its chain's next height is the halt height H,
 the BFT driver (`consensus/bft/driver.rs`, `halt_reached`) stops feeding its
 engine. It proposes no vertex, casts no vote and signs no attestation for any
 height at or above H. It logs one line, `upgrade required before height H:
-protocol version V activates there and this binary supports up to version S;
-stopped proposing, voting and attesting`. After that, each tick and frame
-returns at once with nothing to send.
+<reason>; stopped proposing, voting and attesting`, where `<reason>` is one of
+(`crates/node/src/error.rs`, `upgrade_reason`):
+
+- `protocol version V activates there and this binary supports up to version S`
+  (the version alone is newer than this binary);
+- `protocol version V activates there with feature bits 0xB this binary does
+  not implement` (a supported version carrying a bit outside
+  `FeatureSet::IMPLEMENTED`: an undefined bit, or zkML);
+- `protocol version V activates there with feature bits 0xB; this binary
+  supports up to version S and does not implement those bits` (both).
+
+Alert on the prefix `upgrade required before height`, which every form shares.
+After that, each tick and frame returns at once with nothing to send.
 
 The check runs before an engine output is persisted or sent. Whatever the
 engine signed in memory in that step never leaves the process. DAG frames
