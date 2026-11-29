@@ -27,8 +27,9 @@ use custom_l1_node::core::dex_payload::{AssetRegistration, PoolCreation, SwapReq
 use custom_l1_node::core::governance_payload::StakeLock;
 use custom_l1_node::core::sealed_payload::{RevealShare, SealedEnvelope};
 use custom_l1_node::core::{
-    Block, BlockHeader, Transaction, TxKind, derive_envelope_id, envelope_aad,
+    Block, BlockHeader, Transaction, TxKind, TxOutput, derive_envelope_id, envelope_aad,
 };
+use custom_l1_node::state::fees::{FEE_COLLECTOR, FEE_KEY, FeeRecord};
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, generate_signing_key};
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
 use custom_l1_node::error::NodeError;
@@ -1128,4 +1129,138 @@ fn a_sealed_call_over_the_sealed_budget_is_refused_before_it_runs() {
     reveal.extend(fixture.shares(&honest_id, 5, 3, &honest_keepers));
     fixture.apply(reveal, 5).expect("the reveal block applies");
     assert!(wrote(&fixture, &ids[1]), "the honest sealed call must run");
+}
+
+// ---------------------------------------------------------------------------
+// a revealed swap's rank in a full batch (DEX-3)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_revealed_swap_evicts_the_cheapest_plaintext_intent_from_a_full_batch() {
+    // A pair's batch: `MAX_BATCH_INTENTS`, and one sender's share of it.
+    const BATCH: u64 = 256;
+    const SHARE: u64 = 16;
+    const SWAP_IN: u64 = 1_000;
+    const FEE: u64 = 50_000;
+    let maker = generate_signing_key().expect("key");
+    let victim = generate_signing_key().expect("key");
+    let flooders: Vec<HybridSigningKey> = (0..BATCH / SHARE)
+        .map(|_| generate_signing_key().expect("key"))
+        .collect();
+    let keepers = keepers(3);
+
+    let maker_address = maker.address();
+    let mut funded = vec![
+        (maker_address, 1_000_000_000u64),
+        (victim.address(), 200_000u64),
+    ];
+    funded.extend(flooders.iter().map(|key| (key.address(), 1_000_000u64)));
+    funded.extend(keepers.iter().map(|(key, _)| (key.address(), 1_000_000u64)));
+    let fixture = fixture(&funded);
+
+    let asset = derive_asset_id(&maker_address, 0, &symbol("USD"));
+    let pair = derive_pair_id(&NATIVE_ASSET, &asset, 30);
+    fixture
+        .apply(
+            vec![
+                signed(
+                    TxKind::RegisterAsset(AssetRegistration {
+                        symbol: symbol("USD"),
+                        total_supply: primitive_types::U256::from(4_000_000_000u64),
+                    }),
+                    0,
+                    &maker,
+                ),
+                signed(
+                    TxKind::CreatePool(PoolCreation {
+                        asset_a: NATIVE_ASSET,
+                        asset_b: asset,
+                        lp_fee_bps: 30,
+                        amount_a: primitive_types::U256::from(100_000_000u64),
+                        amount_b: primitive_types::U256::from(400_000_000u64),
+                    }),
+                    1,
+                    &maker,
+                ),
+            ],
+            1,
+        )
+        .expect("market");
+
+    let swap = |amount: u64| {
+        TxKind::Swap(SwapRequest {
+            pair,
+            direction: Direction::BaseToQuote.tag(),
+            amount_in: primitive_types::U256::from(amount),
+            min_out: primitive_types::U256::from(0),
+            deadline: 10,
+        })
+    };
+    let (envelope, id) = fixture.seal(&swap(20_000), &victim, 0, 4);
+    fixture.apply(vec![envelope], 2).expect("include");
+
+    // Fees on from here, so a plaintext intent's weight is the fee it paid.
+    let record = FeeRecord {
+        base_fee: maya_dex::Amount::from_u64(1),
+        min_base_fee: maya_dex::Amount::from_u64(1),
+        target_block_bytes: 1_000_000,
+        change_denominator: 8,
+    };
+    fixture
+        .db
+        .raw_put_for_test(FEE_KEY, &record.encode())
+        .expect("fees on");
+    let paying = |kind: TxKind, nonce: u64, key: &HybridSigningKey| {
+        let mut tx = Transaction::with_kind(kind, nonce);
+        tx.outputs = vec![TxOutput {
+            amount: primitive_types::U256::from(FEE),
+            recipient: FEE_COLLECTOR,
+        }];
+        tx.sign(key, &common::test_chain()).expect("sign");
+        tx
+    };
+
+    // The batch is full before the reveal runs, every plaintext intent paying
+    // a fee, so a reveal weighed as a zero-fee intent would be outbid.
+    let mut reveal = Vec::new();
+    for flooder in &flooders {
+        for nonce in 0..SHARE {
+            reveal.push(paying(swap(SWAP_IN), nonce, flooder));
+        }
+    }
+    let payload = maya_mev::SealedPayload::decode(&fixture.stored_ciphertext(&id, 4))
+        .expect("decode");
+    for (secret, (key, nonce)) in fixture.secrets.iter().zip(&keepers) {
+        let share = secret.decryption_share(&payload).expect("share");
+        reveal.push(paying(
+            TxKind::RevealShare(RevealShare {
+                envelope: id,
+                member: share.index,
+                share: share.share.to_bytes(),
+                proof: share.proof.encode(),
+            }),
+            *nonce,
+            key,
+        ));
+    }
+    let flood_before: u64 = flooders.iter().map(|f| fixture.balance(&f.address())).sum();
+    fixture.apply(reveal, 4).expect("reveal block");
+
+    let victim_out: u64 = fixture
+        .db
+        .asset_balance(&asset, &victim.address())
+        .expect("balance")
+        .try_into()
+        .expect("fits u64");
+    assert!(victim_out > 0, "the revealed swap took a place in the full batch");
+    let flood_spent = flood_before
+        - flooders
+            .iter()
+            .map(|f| fixture.balance(&f.address()))
+            .sum::<u64>();
+    assert_eq!(
+        flood_spent,
+        (BATCH - 1) * SWAP_IN + BATCH * FEE,
+        "exactly one plaintext intent was evicted, and its input refunded"
+    );
 }
