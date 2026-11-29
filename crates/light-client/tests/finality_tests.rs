@@ -13,6 +13,7 @@ use custom_l1_node::core::{BlockHeader, ChainTag};
 use custom_l1_node::crypto::validator_keys::{SigningKey, VerifyingKey, signing_key_from_seed};
 use custom_l1_node::state::merkle::{account_leaf, merkle_path, merkle_root, verify_path};
 use custom_l1_node::state::proof::StateLayer;
+use custom_l1_node::state::staking::encode_key_value;
 use custom_l1_node::state::staking::{
     STATE_KEY, committee_record, committee_weights_record, decode_committee, encode_committee,
     encode_weights, key_record, validator_id,
@@ -304,7 +305,7 @@ impl Node {
         let ids: Vec<[u8; 32]> = keys.iter().map(|k| validator_id(&k.to_bytes())).collect();
         self.put(committee_record(epoch), encode_committee(&ids));
         for (id, key) in ids.iter().zip(keys) {
-            self.put(key_record(id), key.to_bytes().to_vec());
+            self.put(key_record(id), encode_key_value(&key.to_bytes()));
         }
         if let Some(w) = weights {
             self.put(committee_weights_record(epoch), encode_weights(w));
@@ -443,7 +444,7 @@ fn a_key_that_does_not_hash_to_its_validator_id_is_refused() {
     node.commit_epoch(1, &keys1, None);
     // The record under member 0's id now holds member 1's key.
     let id0 = validator_id(&keys1[0].to_bytes());
-    node.put(key_record(&id0), keys1[1].to_bytes().to_vec());
+    node.put(key_record(&id0), encode_key_value(&keys1[1].to_bytes()));
     let h1 = node.header(10);
     let cp1 = checkpoint(&signing0, &CHAIN, 0, 10, h1.id(), &[0, 1, 2]);
     let ho1 = node.handoff(h1, cp1, 1);
@@ -463,6 +464,37 @@ fn a_handoff_whose_state_does_not_fold_to_the_header_root_is_refused() {
         client.advance(&ho1, 10),
         Err(LightClientError::RotationRejected(_))
     ));
+}
+
+/// `check_order` walks `LAYER_ORDER`; it listed `up:` before `sl:` while the
+/// node folds `sl:` first, so a handoff from a state holding both was refused.
+/// `sl:order-test` is not a key the chain writes (its one `sl:` key switches
+/// the accounts to a sparse tree, which has no account proof); it is here to
+/// put the layer in the fold.
+#[test]
+fn a_handoff_from_a_state_holding_stateless_and_upgrade_records_is_accepted() {
+    let (signing0, keys0) = members(1..=4);
+    let (_, keys1) = members(11..=15);
+    let mut node = Node::new();
+    node.commit_epoch(1, &keys1, None);
+    node.db
+        .raw_put_for_test(b"sl:order-test", b"x")
+        .expect("sl record");
+    node.db
+        .raw_put_for_test(b"up:order-test", b"x")
+        .expect("up record");
+    let h1 = node.header(10);
+    let cp1 = checkpoint(&signing0, &CHAIN, 0, 10, h1.id(), &[0, 1, 2]);
+    let ho1 = node.handoff(h1, cp1, 1);
+    let layers: Vec<StateLayer> = ho1.layers.iter().map(|d| d.layer).collect();
+    assert!(
+        layers.contains(&StateLayer::Stateless) && layers.contains(&StateLayer::UpgradeSchedule),
+        "the handoff must carry both layers: {layers:?}"
+    );
+
+    let mut client = FinalityClient::new(CHAIN, policy(), anchor(keys0, None)).unwrap();
+    client.advance(&ho1, 10).expect("the handoff is accepted");
+    assert_eq!(client.epoch(), 1);
 }
 
 #[test]

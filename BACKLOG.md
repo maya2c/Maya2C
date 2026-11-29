@@ -5,6 +5,91 @@ names its priority band (CLAUDE.md, Operating Protocol, "Choosing what to
 do next") and where it came from. Take from the top of the highest open
 band; move an item to PROGRESS.md when it starts.
 
+## P1 — genesis blockers from the ADR-142 review (PR #549, 2026-11-14)
+
+Open after PR #549 and blocking genesis. The first is an economics decision
+for Eric; the other two are engineering.
+
+- **G1 — a failing contract call is free and censors every call after it.**
+  A failing plaintext call is never included (STF-8): no fee, no nonce bump,
+  and the DAG-BFT driver keeps it pooled, so it is proposed again every block.
+  Since ADR-142 amendment 3 failed work has its own builder count, so one
+  call naming the cap no longer leaves the calls after it out
+  (`a_failing_call_at_the_cap_does_not_crowd_out_a_call_that_applies`). The
+  builder still stops trying contract work once applied and failed work reach
+  `2 × vm.max_block_gas + 1,536,000`: two failing calls at the cap, from two
+  funded senders, get there, every block, for nothing
+  (`failed_work_past_the_builder_budget_stops_contract_trials`). PR #549 also
+  limits selection to one failing trial per sender per block and counts calls
+  refused below their upfront price. Any finite budget leaves this lever,
+  because a call is only known to fail once it has run. **Fix: include a
+  failed contract call with its fee and a nonce bump (STF-8 change, Eric's
+  decision);** a pool eviction of transactions that failed in a committed
+  block helps but does not close it (the sender re-signs).
+- **G4 — the stack-overflow boundary belongs to each binary (re-freeze review R-6). A genesis blocker, Eric's decision.**
+  Where deep recursion overflows the 512 KiB guest stack depends on the
+  validator's binary, not only on its ISA. Measured with one recursion shape
+  on one CPU (ADR-142 amendment 6): the deepest completing depth is 10,915 in
+  an x86_64-pc-windows-msvc release build and 10,919 in an
+  x86_64-unknown-linux-gnu release build (10,901 and 10,909 in dev). A
+  contract call recursing to depth 10,916–10,919 applies on the Linux node and
+  fails on the Windows one: different state roots, and under DAG-BFT
+  different derived blocks (GAS-9). Any sender who can pay a fee can send it.
+  Not measured: aarch64 (CI's `vm-gas-aarch64` now prints its depth), and the
+  shipped `maya2c-node` binaries themselves (the figures are the maya-vm test
+  binary in each profile). No vector can pin a boundary; a 5,000-deep vector
+  pins gas short of every one seen.
+  Done in PR #549: Cranelift's ISA flags are no longer inferred from the host
+  CPU (`maya_vm::config` names the build's target), so one binary on two CPUs
+  compiles a contract alike. What holds only if operated so: **every validator
+  runs the same published release binary, one target triple.** "x86-64 only"
+  is not enough: Windows and Linux x86-64 are two binaries.
+  `release-binaries.yml` publishes five node binaries (x86-64 and aarch64
+  Linux, x86-64 Windows, two macOS), and a Windows PC validator beside Linux
+  hosts is the mixed case measured above. Nothing enforces one binary today.
+  Options:
+  (a) operate one binary: every genesis validator runs the
+  x86_64-unknown-linux-gnu release binary (a Windows PC under WSL2 or a VM),
+  written into the genesis runbook, with the other targets published as
+  non-validator builds until (b) lands;
+  (b) a deterministic call-depth bound: instrument each function's entry and
+  exits with a counter charged a per-function stack cost, limited far enough
+  below the native stack that no binary reaches its own limit first, so a call
+  that is too deep fails identically everywhere. Prior art: parity's
+  `wasm-instrument` stack limiter (formerly `pwasm-utils` `stack_height`),
+  which Substrate's contracts pallet applied to every module for this reason.
+  Needs a module rewriter in the VM (a new dependency, which is Eric's call,
+  or one hand-written beside the hand-written shape scan in `shape.rs`),
+  vectors, and re-measured compile prices; a hard fork if it lands after
+  genesis;
+  (c) consensus execution on the fixed-frame Pulley tier `crates/vm/src/tier.rs`
+  already builds: one bytecode for every host, about an order of magnitude
+  slower (`reports/05-vm.md`), so every ADR-142 price is re-calibrated, and
+  Pulley's fuel already differs from Cranelift's on Windows (the FINDING in
+  `crates/vm/tests/tier_differential_tests.rs`, re-seen 2026-11-22), which
+  must be understood first.
+- **G1b — producer time at the gas ceiling.** The two-cap builder budget puts
+  a producer's worst case at about 978 ms of priced work at the 300 M
+  `VM_GAS_CEILING` (816 ms at the 250 M default), at 1 ns/unit. Lower the
+  ceiling, or keep it and accept the margin: a governance-bound decision,
+  Eric's.
+- **G2 — the contracts layer of the state root is folded over all contract
+  state every block** (ROOT-5, `state/commitments.rs` `merged_contracts`). No
+  gas price bounds it: measured 533 ms at 400,000 entries (dev), reachable in
+  about ten blocks of cheap writes. Fix: make the layer incremental as
+  ADR-062a did for accounts (PR #540), or a hard ceiling on contract state.
+- **G3 — end-of-block bisection re-runs contract work** up to ~9 selections
+  and 32 builds per anchor (`consensus/bft/builder.rs`, ~12 G gas, ~12 s).
+  Fix: cache staged results per prefix, or charge each probe's contract work
+  against a per-anchor budget.
+- Not blockers, recorded with them: envelopes do not state their inner
+  call's `gas_limit`, so reveals share `sealed_gas_budget` in envelope-key
+  order and a seal is accepted without a gas check (state it in the outer
+  envelope and reserve it at admission); a contract's cold price is
+  recomputed by a scan at every cold call (store it at deployment); and the
+  timing tests are `#[ignore]`d, so only the shape bounds guard compile time
+  in CI.
+
 ## P1 — frozen-node findings (CATALOG §M research, 2026-11-10)
 
 Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
@@ -37,6 +122,21 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
 - **Light-client schedule source.** `LightClient::verify_block` takes the suite
   schedule from its caller. Verify it against a state proof of the `up:` records
   so a light client does not trust its caller for it (ADR-082).
+- **Pending validity parameters over RPC** (PR #575 review, after the freeze).
+  A passed change to a validity key waits 30 days in `g:pending:<tag>`, but
+  the parameter RPC reads only `g:params`, so off-chain parties see it only by
+  reading raw state. Add a read-only view: pending value plus activation height
+  per validity key (seven point reads). No consensus impact.
+- **End-to-end activation test for a DEX ceiling** (PR #575 review). The
+  CON-17 tests check the timing through the parameter table. Add one block-level
+  test that lowers `DexMaxOrdersPerBook` and places order N+1 at activation − 1
+  (accepted) and at activation (refused), so the `stage_block` order (readers
+  before `settle_governance` and `activate_parameters`) is pinned by a test,
+  not by a comment.
+- **Derive the duration pins from the round interval** once PR #500's
+  `CANONICAL_ROUND_INTERVAL_MS` is on master: the DAG epoch, work half-life,
+  policy day and rotation tests should compute their expected block counts
+  from it (e.g. 86,400,000 ms / (2 × 500)), so a block-rate change turns them red.
 
 ## P5 — 256-bit headroom (DECISIONS 2026-11-01, after launch, at an activation height)
 
@@ -47,6 +147,24 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   gives a manipulation-resistant price feed built into the chain.
 - **Packed state words:** balance (about 104 bits) + nonce + flags in one 256-bit leaf,
   for fewer reads and smaller proofs (ADR-062 territory).
+
+## P2 — pool entries that fail on their payload (review of #653, 2026-11-22, MEDIUM)
+
+- **Bound re-proposal of payload-failing entries (CT-01 residual).** #653
+  prunes stale, gapped and unaffordable entries after each BFT round.
+  `Mempool::still_executable` checks only state rules, so an entry that
+  passes them but always fails `stage_transaction` on its payload stays
+  pooled and is ordered, staged and dropped fee-free every round, up to
+  `MAX_PER_SENDER` per account (pre-existing; not a consensus result).
+  A plain per-entry strike counter is not safe: `Step.dropped`
+  (`release_unincluded`, `consensus/bft/driver.rs`) also holds entries the
+  builder left out for block room (ADR-072 first-fit), so under sustained
+  load it would evict valid transactions. Needed first: the builder reports
+  which own entries failed staging and which were left out for room; then
+  evict an entry after a small named number of staging failures while its
+  sender's committed nonce did not move, with a red-then-green test (a
+  `CancelOrder` of an unknown id). Touches the BFT driver output, so it is a
+  node change: post-genesis or the next re-freeze.
 
 ## P2 — found in the 2026-11-01 hardening wave (post-freeze)
 
@@ -65,6 +183,11 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   bound (#278).
 - **macOS Hub sidecar hash check** on the first tagged release that ships macOS.
 - **Kani `exact_out_never_undercharges`** stalls the nightly (ledger B40).
+- **Owner-only validator key file on Windows** (`[re-freeze]`, node path).
+  `bins/maya2c-node/src/validator_key.rs` `create_new` sets `0o600` on Unix
+  only; on Windows the file inherits its directory's ACL. Apply the same
+  owner-only `icacls` step as `bins/l1-wallet/src/keystore.rs`, with a test.
+  Found in review of #652 (2026-11-22).
 
 ## P1 — mainnet launch gates (docs/mainnet-v1-plan.md)
 
@@ -106,9 +229,9 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
 - **Key the kept block preview on wire hashes, not txids**
   (`crates/node/src/state/preview.rs`), so a multisig body re-encoded with
   other approvals cannot reuse a preview. Predates ADR-036. Source: same.
-- **Ceremony runbook checks the mainnet genesis id differs from every
+- [x] (`docs/runbooks/genesis-ceremony.md` step 7a, line 47) **Ceremony runbook checks the mainnet genesis id differs from every
   published testnet id** (gate 5). Source: same.
-- **htlc-watcher and pool-service fetch the genesis per transaction**;
+- [x] (`bins/htlc-watcher/src/rpc.rs:23`, `bins/pool-service/src/node.rs:44`) **htlc-watcher and pool-service fetch the genesis per transaction**;
   cache it once per connection, as the faucet does. Source: rust review,
   2026-10-03.
 
@@ -121,7 +244,7 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   Kademlia addresses unless the node itself is on that network, or stop the
   seed advertising them. Harmless, but it reads as broken. (maya2c-c9's
   real-PC join, 2026-10-13: testnet.3 bootstrap to ready in ~13 min.)
-- **Catch-up calls an already-held block "malformed".** v4's log (2026-10-13)
+- [x] (`crates/node/src/consensus/bft/catchup.rs:466` counts `Duplicate` as `already_held`) **Catch-up calls an already-held block "malformed".** v4's log (2026-10-13)
   has 1,975 lines `catch-up: malformed wire encoding: a block did not extend
   the tip: Duplicate {..}` while it follows attested blocks. `InsertOutcome::
   Duplicate` should be skipped quietly; logging it as malformed hides real
@@ -134,25 +257,41 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   ciphertext fields would halve every message and double the sticker limit,
   but it changes the chat wire format for the relay and every client: do it
   with a version byte, while users are few.
+- [ ] **Chat client session table is unbounded** (PR #638 review, 2026-11-21).
+  Each stranger handshake costs the sender one postage stamp, so a public
+  bot's memory grows with an attacker's hash rate. A fixed cap that refuses
+  when full (audit commit 1456ac17) would lock new contacts out for good, so
+  it was not taken. Wanted: LRU eviction by last activity, the evicted peer
+  re-handshaking on its next message, and a test that 4,096+N strangers
+  still let a known contact through.
+- [ ] **Chat size-aware postage** (ADR-149, not decided there). Price, or
+  shorten the retention of, large envelopes so holding a relay full for long
+  costs more; a wire and client change, within the 24-bit mint cap.
+- **Chat: re-handshake after a session eviction (APP-13 follow-up).** Past
+  `MAX_SESSIONS` (4,096) a session is evicted silently; a `Chat` from that
+  peer then fails with `NoSession` and the peer's outbox resends under the
+  dead session until expiry. Record evicted peers in a small bounded set,
+  surface them (or a distinct error) to the CLI and GUI, and re-open with a
+  fetched prekey bundle. Today recovery is manual.
 
 - **Measure line coverage of the core crates** with `cargo llvm-cov`
   (installed, 0.8.7; never run). M1 criterion 8. Source: EMPIRE.md.
-- **Property tests for fees, consensus and VM.** State has a seeded
+- [x] (`crates/{fee-market,dag-bft,vm}/tests/property_tests.rs`, proptest) **Property tests for fees, consensus and VM.** State has a seeded
   property test (`crates/node/tests/supply_property_tests.rs`); a search
   found none for `fee-market`, `dag-bft` or `vm`. First confirm by reading
   their test suites, then add seeded property tests. M1 criterion 5.
-- **Gap-register allowlist.** `cargo xtask gap-register` counts reviewed
+- [x] (`xtask/src/gap_register.rs:19,58`, `reviewed-guard:` marker; the tool is Rust in `xtask/`, command `gap-register`) **Gap-register allowlist.** `cargo xtask gap-register` counts reviewed
   guards as P0 (DECISIONS.md, 2026-09-28). Add a reviewed-guard marker so
   the count means open work. Port to Rust (`cargo xtask gaps`) at the same
   time: new tooling here is Rust.
 - **Re-check that every number in reports 12, 13, 14, 26** carries commit,
   hardware, OS and command (Production Standing Orders). M2.
-- **PROGRESS.md is stale in places**: "Phase B — physical layout — not
+- [x] (PROGRESS.md "Phase B" header now "done 2026-09-20", commit `8d0ff94e`; no `claude/task-0g86kl` text left in PROGRESS.md) **PROGRESS.md is stale in places**: "Phase B — physical layout — not
   started" although the tree already has `crates/ bins/ apps/ hal/`; the
   section header still names branch `claude/task-0g86kl`, which was merged
   and deleted. Reconcile against git history.
 
-- **`xtask sweep` should record a dirty tree.** The record names only
+- **`xtask sweep` should record a dirty tree.** Record part done (`xtask/src/sweep.rs:89-94`, `worktree_state` at `:290-317`); open: `status` printing the count is NOT VERIFIED. The record names only
   `git rev-parse HEAD`; the 2026-09-28 re-run ran with uncommitted fixes on
   top. Add `git status --porcelain` count to `Sweep`, and have `status`
   print it.
@@ -212,6 +351,12 @@ Eric 2026-10-29: build all of these after mainnet (each needs a dated `docs/prio
   chain-account identity (docs/prior-art/p2p-chat.md).
 
 ## P6 — deferred and frontier (untouched until their milestone)
+
+- **Neural gas trainer weight drift (PR #542 review, 2026-11-23).**
+  `cargo run -p maya-neural-gas-trainer -- --check` reports drift between the
+  committed weight file and the simulator, and did the same at `3735252d`,
+  before the model left the node. RESEARCH, not linked by the node; regenerate
+  the weights or fix the simulator before anyone proposes reviving the rule.
 
 - **Next evolution brief (Eric, 2026-10-30), after mainnet.** The full feature list is in
   [docs/master-prompts/next-evolution.md](docs/master-prompts/next-evolution.md): privacy by default,

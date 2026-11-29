@@ -20,6 +20,7 @@
 mod amount;
 mod bridge;
 mod camera;
+mod contacts;
 mod receive;
 mod screens;
 
@@ -57,6 +58,8 @@ pub enum Screen {
     Receive,
     /// A transfer was broadcast.
     Sent(receive::SentTransfer),
+    /// The address book.
+    Contacts,
 }
 
 /// Application state shared across screens.
@@ -122,6 +125,15 @@ impl AppState {
         self.error.set(None);
         self.notice.set(None);
     }
+
+    /// The connected node's genesis id, hex, or empty before it answers: the
+    /// core decides the address prefix from it, never from the node's name.
+    pub fn genesis(&self) -> String {
+        self.network
+            .get_untracked()
+            .map(|n| n.genesis)
+            .unwrap_or_default()
+    }
 }
 
 /// The application root.
@@ -155,11 +167,35 @@ fn App() -> impl IntoView {
     // A payment link arrives while the app runs; it is applied only on the
     // Wallet screen, so it never interrupts an unlock, backup or signing step.
     let poll_pending_pay = move || {
-        if !matches!(state.screen.get_untracked(), Screen::Wallet) {
+        // Borrowed, not cloned: the Backup screen holds the recovery phrase.
+        let (before_unlock, on_wallet) = state.screen.with_untracked(|screen| {
+            (
+                matches!(
+                    screen,
+                    Screen::Setup | Screen::Recover | Screen::Backup(_) | Screen::Unlock
+                ),
+                matches!(screen, Screen::Wallet),
+            )
+        });
+        // Before unlock there is no session to lose.
+        if before_unlock {
             return;
         }
         leptos::task::spawn_local(async move {
-            if let Ok(Some(request)) = bridge::take_pending_pay().await {
+            // The core locks an idle wallet on its own; follow it to Unlock
+            // from any screen rather than leave one whose actions are refused.
+            if let Ok(false) = bridge::is_unlocked().await {
+                state.accounts.set(Vec::new());
+                state.screen.set(Screen::Unlock);
+                state.inform("Locked after 5 minutes without use.");
+                return;
+            }
+            if !on_wallet {
+                return;
+            }
+            // A refused link (wrong network, expired) is dropped, as the OS
+            // handler drops a malformed one.
+            if let Ok(Some(request)) = bridge::take_pending_pay(&state.genesis()).await {
                 state.screen.set(Screen::Send(request));
             }
         });
@@ -221,6 +257,7 @@ fn App() -> impl IntoView {
                     }
                     Screen::Receive => view! { <receive::Receive/> }.into_any(),
                     Screen::Sent(sent) => view! { <receive::Sent sent=sent/> }.into_any(),
+                    Screen::Contacts => view! { <contacts::Contacts/> }.into_any(),
                 }}
             </main>
         </div>

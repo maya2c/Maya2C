@@ -6,7 +6,7 @@ use libp2p::Multiaddr;
 use crate::client::{Client, Frame, Received};
 use crate::identity::PrekeyBundle;
 use crate::net::{self, Request, Response};
-use crate::relay::fetch_bytes;
+use crate::relay::{MAX_POSTAGE_BITS, fetch_bytes};
 use crate::{Address, ChatError};
 
 async fn ask(relay: &Multiaddr, request: Request) -> Result<Response, ChatError> {
@@ -87,6 +87,11 @@ pub async fn flush(
     let Response::Postage(bits) = ask(relay, Request::Postage).await? else {
         return Err(unexpected("postage"));
     };
+    if bits > MAX_POSTAGE_BITS {
+        return Err(ChatError::Refused(
+            "the relay asked for more postage than a sender mints",
+        ));
+    }
     let mut results = Vec::with_capacity(due.len());
     for id in due {
         let outcome = attempt(client, relay, &id, bits, now).await;
@@ -147,13 +152,17 @@ pub async fn collect(
 ) -> Result<Vec<Result<Received, ChatError>>, ChatError> {
     let me = client.identity();
     let address = me.address();
+    let relay_id = net::peer_of(relay)
+        .ok_or_else(|| ChatError::Network("the relay address must end in /p2p/<peer id>".into()))?
+        .to_bytes();
     let Response::Challenge(nonce) = ask(relay, Request::Challenge(address)).await? else {
         return Err(unexpected("challenge"));
     };
     let request = Request::Fetch {
         address,
+        nonce,
         identity_key: me.public_key().to_vec(),
-        signature: me.sign(&fetch_bytes(&address, &nonce))?,
+        signature: me.sign(&fetch_bytes(&relay_id, &address, &nonce))?,
     };
     let Response::Envelopes(envelopes) = ask(relay, request).await? else {
         return Err(unexpected("fetch"));
@@ -162,7 +171,13 @@ pub async fn collect(
     for envelope in &envelopes {
         match client.open_frame(envelope, now) {
             Ok(Frame::Text(received)) => out.push(Ok(received)),
-            Ok(Frame::Receipt { .. }) => {}
+            // Payment frames wait in the client's inbox (Client::take_pay_frames).
+            Ok(
+                Frame::Receipt { .. }
+                | Frame::Pay { .. }
+                | Frame::Paid { .. }
+                | Frame::Binding { .. },
+            ) => {}
             Err(e) => out.push(Err(e)),
         }
     }
