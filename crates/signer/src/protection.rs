@@ -358,7 +358,11 @@ impl SlashingDb {
     ///
     /// # Errors
     ///
-    /// [`DbError::Format`] for a foreign format version or malformed entry.
+    /// [`DbError::Format`] for a foreign format version or malformed entry, and
+    /// [`Refusal::OutOfRange`] for an author outside the committee bound. Every
+    /// entry is checked before any is written, so a refused file imports
+    /// nothing: a partial import would leave later history missing on a
+    /// machine that may then start signing.
     pub fn import(&mut self, file: &Interchange, pubkey: &[u8]) -> Result<usize, DbError> {
         if file.metadata.interchange_format_version != FORMAT {
             return Err(DbError::Format(format!(
@@ -366,7 +370,7 @@ impl SlashingDb {
                 file.metadata.interchange_format_version
             )));
         }
-        let mut added = 0;
+        let mut parsed = Vec::new();
         for v in file.data.iter().filter(|v| v.pubkey == to_hex(pubkey)) {
             for (kind, list) in [
                 (Kind::Vertex, &v.signed_vertices),
@@ -385,18 +389,22 @@ impl SlashingDb {
                     if author >= MAX_AUTHORS {
                         return Err(Refusal::OutOfRange { round, author }.into());
                     }
-                    let record = Record {
+                    parsed.push(Record {
                         kind,
                         round,
                         author,
                         root: from_hex(&s.signing_root)?,
-                    };
-                    if !self.records.contains(&(round, author, kind, record.root)) {
-                        self.persist(record)?;
-                        self.remember(record);
-                        added += 1;
-                    }
+                    });
                 }
+            }
+        }
+        let mut added = 0;
+        for record in parsed {
+            let key = (record.round, record.author, record.kind, record.root);
+            if !self.records.contains(&key) {
+                self.persist(record)?;
+                self.remember(record);
+                added += 1;
             }
         }
         Ok(added)

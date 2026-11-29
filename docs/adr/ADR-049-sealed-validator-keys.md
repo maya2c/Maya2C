@@ -118,7 +118,9 @@ Pre-approved by Eric on 2026-11-17 into re-freeze bundle 3 (PR #596).
   is not refused as an existing keystore.
 - **Slashing-protection database.** Compaction opens the new file's append
   handle before the rename; import refuses an author at or above
-  `MAX_AUTHORS`, as signing does.
+  `MAX_AUTHORS`, as signing does. Import checks every entry before it writes
+  any, so a refused file leaves the database unchanged rather than half
+  imported (`a_refused_import_writes_nothing`).
 
 Tests: `crates/signer/tests/hardening_tests.rs`, and
 `init_refuses_a_passphrase_file_others_can_read` in

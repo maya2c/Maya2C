@@ -353,6 +353,50 @@ fn a_registry_refuses_a_vrf_key_no_proof_can_verify_under() {
     ));
 }
 
+#[test]
+fn a_registry_refuses_a_non_canonical_encoding_of_a_usable_key() {
+    // `unusable_vrf_key` is also small order, so it would be refused without
+    // the canonical check. Here the canonical form of the same point (y, sign)
+    // is accepted, so the refusal of `y + p` can only come from CRY-5's
+    // canonical-encoding rule.
+    let honest: Vec<OracleAuthority> = (0..3u8)
+        .map(|index| OracleAuthority {
+            address: [index; 32],
+            vrf_key: VrfSecretKey::from_seed([index + 1; 32]).public_key(),
+        })
+        .collect();
+    let with_key = |bytes: [u8; 32]| {
+        let mut authorities = honest.clone();
+        authorities[1].vrf_key = VrfPublicKey::new(VrfScheme::Ed25519Sha512Tai, bytes);
+        OracleRegistry::new(authorities, 2, 0)
+    };
+
+    let mut checked = 0;
+    for y in 2u8..19 {
+        for sign in [0x00, 0x80] {
+            let mut canonical = [0u8; 32];
+            canonical[0] = y;
+            canonical[31] = sign;
+            if with_key(canonical).is_err() {
+                continue; // not a point, or small order: proves nothing here
+            }
+            // p = 2^255 - 19, so y + p is `[0xED + y, 0xFF, .., 0x7F | sign]`.
+            let mut non_canonical = [0xFF; 32];
+            non_canonical[0] = 0xED + y;
+            non_canonical[31] = 0x7F | sign;
+            assert!(
+                matches!(
+                    with_key(non_canonical),
+                    Err(NodeError::InvalidOracleRegistry { reason }) if reason.contains("VRF key")
+                ),
+                "non-canonical encoding of y = {y}, sign {sign:#x} was installed"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no usable canonical key found, so nothing was tested");
+}
+
 // ---------------------------------------------------------------------------
 // beacon
 // ---------------------------------------------------------------------------

@@ -151,6 +151,45 @@ fn import_refuses_an_author_outside_the_committee() {
 }
 
 #[test]
+fn a_refused_import_writes_nothing() {
+    // A valid vertex before the bad entry and a valid vote after it. Written as
+    // it went, the import left the vertex on disk and dropped the vote; an
+    // operator whose script ignored the exit code then served with half a
+    // history.
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("protection.db");
+    let mut db = SlashingDb::open(&path).unwrap();
+    let pubkey = [7u8; 32];
+    let entry = |round: &str, author: &str| Signed {
+        round: round.into(),
+        author: author.into(),
+        signing_root: "11".repeat(32),
+    };
+    let file = Interchange {
+        metadata: Metadata {
+            interchange_format_version: FORMAT.into(),
+        },
+        data: vec![ValidatorData {
+            pubkey: "07".repeat(32),
+            signed_vertices: vec![entry("3", "0"), entry("5", "1024")],
+            signed_votes: vec![entry("6", "1")],
+        }],
+    };
+    assert!(matches!(
+        db.import(&file, &pubkey),
+        Err(DbError::Refused(Refusal::OutOfRange { .. }))
+    ));
+    drop(db);
+
+    let db = SlashingDb::open(&path).unwrap();
+    let exported = db.export(&pubkey);
+    assert!(
+        exported.data[0].signed_vertices.is_empty() && exported.data[0].signed_votes.is_empty(),
+        "a refused import left records behind: {exported:?}"
+    );
+}
+
+#[test]
 fn a_compacted_database_keeps_records_written_after_compaction() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("protection.db");
