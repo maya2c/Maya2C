@@ -153,8 +153,9 @@ Flags are those of `bins/l1-wallet/src/main.rs`: `--keystore` (default
 ## The predicate
 
 Let $\mathcal{L}$ be the ledger state and $\sigma = (\sigma_{\text{ML}}, \sigma_{\text{SLH}})$
-the signature pair over $m = \mathrm{TX\_DOMAIN} \,\|\, c \,\|\, \mathrm{body}$,
-where $c$ is the chain tag. A transaction $\tau$ is applicable to $\mathcal{L}$
+the signature pair over $m = \mathrm{TX\_DOMAIN} \,\|\, c \,\|\, v \,\|\, s \,\|\, \mathrm{body}$,
+where $c$ is the chain tag, $v$ the wire version and $s$ the suite
+(`0x30` for versions 5 and 6; TX-6, ADR-143). A transaction $\tau$ is applicable to $\mathcal{L}$
 exactly when
 
 $$

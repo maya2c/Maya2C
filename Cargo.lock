@@ -6518,10 +6518,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "maya-neural-fee"
+version = "0.1.0"
+dependencies = [
+ "maya-amount",
+ "maya-fee-market",
+ "proptest",
+]
+
+[[package]]
 name = "maya-neural-gas-trainer"
 version = "0.1.0"
 dependencies = [
  "maya-fee-market",
+ "maya-neural-fee",
 ]
 
 [[package]]
@@ -7018,6 +7028,21 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "maya2c-audit"
+version = "0.1.0"
+dependencies = [
+ "clap 4.6.7",
+ "hex",
+ "maya-amount",
+ "maya-ledger-math",
+ "maya-spec-ref",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -3,10 +3,13 @@
 //!
 //! - Every signed message is `domain ‖ chain_tag ‖ wire_version ‖ suite ‖ body`
 //!   (TX-6), so a signature made for one version can never be read as one
-//!   made for another — including the one case where version alone tells two
-//!   frames apart: an untagged hybrid transfer (v5) and the same key in a
-//!   suite-`0x30` envelope (v7).
-//! - The high nibble of the header's version byte is a hash id (CON-14):
+//!   made for another. `every_signed_message_names_its_wire_version_and_suite`
+//!   is the test that fails without TX-6. The two cross-version tests below
+//!   (a v5 transfer against a v7 suite-`0x30` envelope with the same key) are
+//!   regression pins: domain separation (`tx.v5` against `tx.suite.v3`) and
+//!   v7's `suite ‖ pk_len` prefix already refuse them, so they pass with or
+//!   without the header.
+//! - The high nibble of the header's version byte is a hash id (CON-16):
 //!   0 is BLAKE3, and every other value is refused at decode.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -87,7 +90,8 @@ fn every_signed_message_names_its_wire_version_and_suite() {
 #[test]
 fn a_v5_signature_is_refused_when_presented_as_a_v7_0x30_envelope() {
     // Same key, same suite (0x30 is the node hybrid byte for byte), same
-    // outputs and nonce: only the wire version differs.
+    // outputs and nonce. A regression pin: the domains and v7's body layout
+    // also differ, so this holds with or without TX-6.
     let key = signing_key_from_seed(&[42; 32]).expect("key");
     let mut v5 = Transaction::new(Vec::new(), outputs(), 3);
     v5.sign(&key, &CHAIN).expect("sign");
