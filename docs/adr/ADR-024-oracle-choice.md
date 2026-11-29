@@ -75,6 +75,14 @@ Tests: `a_public_key_with_a_non_canonical_encoding_is_refused`,
 `a_proof_with_a_non_canonical_gamma_is_refused` and
 `a_gamma_of_the_identity_with_the_sign_bit_set_is_refused` in
 `crates/vrf/tests/encoding_tests.rs`;
-`a_registry_refuses_a_vrf_key_no_proof_can_verify_under` and
+`a_registry_refuses_a_vrf_key_no_proof_can_verify_under`,
+`a_registry_refuses_a_non_canonical_encoding_of_a_usable_key` and
 `a_rotation_to_a_vrf_key_no_proof_can_verify_under_is_refused` in
 `crates/node/tests/oracle_tests.rs`.
+
+The install-time check is exactly that predicate. It does not detect a
+canonical large-order key nobody can prove under: a mixed-order point (prime
+order plus a torsion component), or a valid point from a one-digit typo in
+`oracle.authorities`. Such a key still installs, and its slots take the
+fallback. A torsion-free or proof-of-possession check would be a further
+validity rule and is not part of this amendment.

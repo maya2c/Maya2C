@@ -75,8 +75,10 @@ impl OracleRegistry {
     /// # Errors
     ///
     /// Returns [`NodeError::InvalidOracleRegistry`] if the set is too small or
-    /// too large, holds a duplicate address or a VRF key no proof can verify
-    /// under, or carries a threshold that is not a strict majority.
+    /// too large, holds a duplicate address or a VRF key that is not a point,
+    /// not its canonical encoding, or of small order (spec CRY-5), or carries a
+    /// threshold that is not a strict majority. A canonical large-order key is
+    /// accepted whether or not anyone holds its secret.
     pub fn new(mut authorities: Vec<OracleAuthority>, quorum: u8, epoch: u64) -> Result<Self> {
         if authorities.len() < MIN_AUTHORITIES {
             return Err(NodeError::InvalidOracleRegistry {
@@ -105,10 +107,10 @@ impl OracleRegistry {
             });
         }
 
-        // A key no proof can verify under (not a point, not its canonical
-        // encoding, or small order: spec CRY-5) would leave that authority's
-        // beacon slots always on the fallback. Refused here, so genesis and
-        // rotation cannot install one.
+        // A key that is not a point, not its canonical encoding, or of small
+        // order (spec CRY-5) would leave that authority's beacon slots always
+        // on the fallback. Refused here, so genesis and rotation cannot install
+        // one. A typo'd but valid point is not detectable here.
         for authority in &authorities {
             authority
                 .vrf_key
