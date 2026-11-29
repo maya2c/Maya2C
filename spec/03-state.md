@@ -38,6 +38,9 @@ order, and the first rule that fails is the result:
   `g:due:<height u64 BE><proposal id>` (empty value, under the governance
   layer): `propose` writes keys at `voting_closes + 1` and `executable_from`,
   at most 64 per height, and the pass consumes every key at or below its
-  height in proposal-identifier order (ADR-082 amendment 2026-11-13). No
+  height in proposal-identifier order (ADR-082 amendment 2026-11-13).
+  `cancel_proposal` deletes both of a proposal's keys, and a proposal that
+  settles at its vote close has its `executable_from` key deleted, so neither
+  holds a slot of the cap. No
   vector populates the governance layer, so the vectors are unchanged.
 - The sparse accounts tree (stateless mode, dark) has no vectors.

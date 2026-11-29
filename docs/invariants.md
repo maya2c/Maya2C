@@ -266,9 +266,13 @@ phase that did it.
     as `vault::MAX_DELAY_BLOCKS + agility::MIN_MIGRATION_WINDOW`
     (1,000,000 + 2,592,000) so a vault withdrawal a sunset announcement starts can
     finish before the sunset height (ADR-082).
-    Every lead and window here is counted in blocks at one block per second, so
-    a `maya-mainnet` genesis must set `bft.round_interval_ms` to
-    `CANONICAL_ROUND_INTERVAL_MS` (500; an anchor every two rounds):
+    Every lead and window here is counted in blocks and sized at one block per
+    second, so a `maya-mainnet` genesis must set `bft.round_interval_ms` to
+    `CANONICAL_ROUND_INTERVAL_MS` (500; an anchor every two rounds). The pin
+    bounds the *idle* cadence only: a validator whose mempool holds a full batch
+    skips the minimum interval, so under sustained load blocks come faster and a
+    block-counted window is shorter in wall-clock time than its nominal figure
+    (no loaded rate is measured: MISSING; owner decision G42). The pin:
     `GenesisConfig::validate` refuses anything else
     (`a_value_bearing_genesis_refuses_a_round_interval_off_the_canonical_rate`),
     and so does `cargo xtask genesis-check`.

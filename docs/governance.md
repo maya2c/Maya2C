@@ -252,7 +252,9 @@ for each, `g:due:<height BE><id>`, and the pass reads the keys at or below its
 height, deletes them, and settles those proposals in identifier order. A
 height holds at most `MAX_PROPOSALS_DUE_PER_HEIGHT` keys; a proposal that would
 overflow one is refused and its author picks another voting period or
-timelock. Before this (re-freeze, PR #500) the pass read every proposal ever
+timelock. A cancelled proposal gives both its keys back, and one settled at its
+vote close gives back its `executable_from` key, so a slot is never held after
+the deposit has returned. Before this (re-freeze, PR #500) the pass read every proposal ever
 opened, settled ones included, on every block (ADR-082 amendment).
 
 ---

@@ -213,6 +213,11 @@ pub const MIN_ANCHOR_TIMEOUT_MS: u64 = 500;
 /// The round interval a value-bearing chain must use: one block per second
 /// (an anchor every two 500 ms rounds). The governance and migration windows
 /// are counted in blocks and sized for this rate (block-time fix A).
+///
+/// It is a floor on the *idle* cadence, not a rate guarantee: a validator
+/// holding a full batch skips the interval (`dag-bft` `validator.rs`), so under
+/// sustained load blocks come faster and block-counted windows run shorter in
+/// wall-clock time (G42).
 pub const CANONICAL_ROUND_INTERVAL_MS: u64 = 500;
 
 /// A chain id containing this (case and spaces ignored) carries value. The same
@@ -732,7 +737,7 @@ impl GenesisConfig {
             if value_bearing && bft.round_interval_ms != CANONICAL_ROUND_INTERVAL_MS {
                 return Err(NodeError::Decode(format!(
                     "bft.round_interval_ms must be {CANONICAL_ROUND_INTERVAL_MS} on {} \
-                     (got {}): the governance windows assume one block per second",
+                     (got {}): the governance windows are sized for one block per second when idle",
                     self.chain_id, bft.round_interval_ms
                 )));
             }

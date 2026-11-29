@@ -88,6 +88,11 @@ fn the_pass_reads_no_proposal_that_is_not_due() {
         None,
         "its index key is consumed"
     );
+    assert_eq!(
+        overlay.records[&due_key(due.schedule.executable_from, &id_of(1))],
+        None,
+        "a proposal settled at its vote close gives back its execution-height slot"
+    );
 
     assert!(
         run(&db, closes, true).0.is_err(),
@@ -212,6 +217,57 @@ fn the_indexed_pass_matches_the_full_scan() {
             assert_eq!(effects(&old), effects(&new), "height {height}");
             settled += effects(&new).0.len();
         }
+    }
+    assert!(settled > 0, "the random sets must exercise some transition");
+}
+
+/// The same comparison run the way a chain runs: one height after another,
+/// each pass on top of everything the earlier heights staged, with the index
+/// keys written by the production `due_heights` for proposals opened in
+/// `Voting`, as `propose` leaves them. A transition the two keys miss would
+/// leave a proposal unsettled here while the full scan settles it.
+#[test]
+fn the_indexed_pass_matches_the_full_scan_height_by_height() {
+    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
+    let mut settled = 0_usize;
+    for _ in 0..20 {
+        let (db, _dir) = open();
+        let totals = Totals {
+            locked: U256::from(1_500),
+            work: WorkRecord {
+                credit: 0,
+                last_height: 0,
+            },
+        };
+        db.raw_put(TOTALS_KEY, &totals.encode()).unwrap();
+        for index in 0..30 {
+            let mut record = random_record(&mut rng);
+            record.proposal.state = ProposalState::Voting;
+            record.deposit = U256::from(1 + rng.below(5));
+            let id = id_of(2_000 + index);
+            db.raw_put(&proposal_key(&id), &record.encode()).unwrap();
+            for height in crate::state::governance_exec::due_heights(&record.proposal) {
+                db.raw_put(&due_key(height, &id), &[]).unwrap();
+            }
+        }
+        let mut old = Overlay::default();
+        let mut new = Overlay::default();
+        for height in 0..=300 {
+            let context = BlockContext::at_height(height);
+            let old_result = db.settle_governance_full_scan(&mut old, context);
+            let new_result = db.settle_governance(&mut new, context);
+            assert_eq!(
+                format!("{old_result:?}"),
+                format!("{new_result:?}"),
+                "height {height}"
+            );
+            assert_eq!(effects(&old), effects(&new), "height {height}");
+        }
+        settled += effects(&new).0.len();
+        assert!(
+            db.merged_records(&new, DUE_PREFIX).unwrap().is_empty(),
+            "every index key is consumed or released once every window has passed"
+        );
     }
     assert!(settled > 0, "the random sets must exercise some transition");
 }

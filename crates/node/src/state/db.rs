@@ -863,9 +863,11 @@ impl StateDB {
 
     /// [`Self::merged_records`] limited to keys below `end`.
     ///
-    /// Reads only the keys it returns (plus one), so the cost is the size of
-    /// the answer rather than of the prefix: what an ordered index such as
-    /// governance's due list (`g:due:`) needs.
+    /// Returns only the live keys below `end`, so the decoding cost is the size
+    /// of the answer rather than of the prefix: what an ordered index such as
+    /// governance's due list (`g:due:`) needs. The iterator still steps over
+    /// the tombstones of keys already deleted under the prefix until RocksDB
+    /// compacts them, so the read is not strictly bounded by the answer.
     ///
     /// # Errors
     ///

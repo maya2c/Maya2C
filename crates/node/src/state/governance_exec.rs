@@ -46,8 +46,8 @@ use crate::governance::record::{
 };
 use crate::governance::work::{WorkRecord, narrow_work};
 use crate::governance::{
-    DUE_PREFIX, PARAMETERS_KEY, PROPOSAL_PREFIX, TOTALS_KEY, ballot_key, derive_proposal_id, due_height_prefix,
-    due_key, lock_key, pending_parameter_key, proposal_key, work_key,
+    DUE_PREFIX, PARAMETERS_KEY, PROPOSAL_PREFIX, TOTALS_KEY, ballot_key, derive_proposal_id,
+    due_height_prefix, due_key, lock_key, pending_parameter_key, proposal_key, work_key,
 };
 use crate::state::account::Address;
 use crate::state::context::BlockContext;
@@ -608,7 +608,12 @@ impl StateDB {
     }
 
     /// Deletes the settlement-index keys of `proposal` due above `height`.
-    fn release_due_keys_after(overlay: &mut Overlay, id: &[u8; 32], proposal: &Proposal, height: u64) {
+    fn release_due_keys_after(
+        overlay: &mut Overlay,
+        id: &[u8; 32],
+        proposal: &Proposal,
+        height: u64,
+    ) {
         for due in due_heights(proposal) {
             if due > height {
                 Self::delete_record(overlay, due_key(due, id));

@@ -205,6 +205,37 @@ fn a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal() {
     );
 }
 
+/// The horizon is checked at proposal from `executable_from`, the height the
+/// execution re-check runs at. Measured from `expires_after`, as the lead is,
+/// an activation in between would be admitted, lock its voters' stake through
+/// the vote and timelock, and then always expire at execution.
+#[test]
+fn an_activation_past_the_horizon_from_the_execution_height_is_refused_at_proposal() {
+    use maya_governance::limits::MAX_SCHEDULE_HORIZON_BLOCKS;
+    let f = fixture();
+    let last = EXECUTABLE + MAX_SCHEDULE_HORIZON_BLOCKS;
+    assert!(
+        last + 1 <= EXPIRES_AFTER + MAX_SCHEDULE_HORIZON_BLOCKS,
+        "inside the horizon measured from expires_after"
+    );
+    let far = upgrade(SUPPORTED_PROTOCOL_VERSION, last + 1, FeatureSet::DVP);
+    let refused = f.propose(far);
+    assert!(
+        matches!(&refused, Err(NodeError::Governance { reason }) if reason.contains("horizon")),
+        "one block past the horizon from executable_from, got {refused:?}"
+    );
+
+    let id = f
+        .propose(upgrade(SUPPORTED_PROTOCOL_VERSION, last, FeatureSet::DVP))
+        .expect("exactly at the horizon from executable_from");
+    f.pass(id);
+    assert_eq!(
+        f.db.effective_schedule().unwrap().features().dvp,
+        last,
+        "what the proposal admitted, execution writes"
+    );
+}
+
 #[test]
 fn a_version_this_binary_lacks_halts_at_the_height_the_committed_entry_names() {
     let f = fixture();
