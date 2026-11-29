@@ -170,66 +170,14 @@ Waves W1 to W3 exist to close them. The per-chain comparison, with sources
 and each trailing cell mapped to a row here, is in
 [COMPETITORS.md](COMPETITORS.md).
 
-## H. The long journey (vision; Eric 2026-11-10)
-
-The chain is the first step toward an operating system and an ecosystem
-for a civilization far larger than ours. Eric's framing is "type VII". These
-are directions, not plans: none starts before W4, and each needs research
-and an ADR first.
-
-| id | Direction | Builds on | Gate |
-|---|---|---|---|
-| maya-os | A Rust operating system whose user identity is the post-quantum chain identity, and whose packages are reproducibly built and signed | `crates/build-guard`, ADR-080 provenance | research, ADR |
-| attested-hardware | Boot and device attestation that a node or wallet can prove | `hal/`, `crates/tiers` | TEE invariant first (CLAUDE.md) |
-| compute-fabric | One market for CPU, GPU and later other compute, verified per job | ADR-079 | ADR-079 phases |
-| long-archive | Records that outlive their media (DNA and optical archival research) | dna-quaternary-archival-engine (planned) | research |
-| interplanetary | Delay-tolerant links and timing across light-minutes | ccsds-delay-tolerant-networking-bpv7 (planned) | invariant 9 (heights, never timestamps) reconciliation |
-| self-governing-evolution | Pre-shipped code turned on by vote, never code loaded from state | ADR-078 (Omega), ADR-082 | ADR-078 acceptance; invariant 13 (no governance value is a program) |
-
-## I. Horizon ideas from science fiction (Eric 2026-11-10)
-
-Films have shown things that later became real. Each idea below starts from
-a need such a film points at, not from the gadget. **Rung** says how far it
-is today: R0 = buildable with what exists now, R1 = needs engineering we do
-not have yet, R2 = needs a research result. **Every row is unverified for
-novelty**: before any "others don't have this" wording it needs a dated
-`docs/prior-art/` search. Some already have known prior art, noted where we
-know it.
-
-| id | Need (inspired by) | Rung | Builds on | Known prior art / gate |
-|---|---|---|---|---|
-| time-capsule | Messages and payments that open at a future height, sealed until then (time-travel films) | R0 | timelock encryption, block heights (invariant 9) | [prior art](../prior-art/time-capsule.md): drand tlock; differentiator = chain-committed release height, PQ sealing is research |
-| digital-will | Assets and messages that pass to heirs if the owner stops signing (many dramas) | R0 | inheritance (B), smart account | [prior art](../prior-art/digital-will.md): Webacy, Safe/Argent recovery; legal wording open |
-| babel-chat | Real-time translation inside end-to-end encrypted chat, on the device (the universal translator of space operas) | R1 | chat, on-device-assistant | [prior art](../prior-art/babel-chat.md): on-device models; data-leaves-device statement |
-| personal-agent | An AI aide that runs errands with hard spending limits and asks before large acts (the household AI of superhero films) | R0 | agent-wallets, mcp-server | [prior art](../prior-art/personal-agent.md): Coinbase Agentic Wallets; ADR (limits, kill switch) still to write |
-| human-or-machine | Proving a person is a person without biometrics on chain (the replicant test) | R1 | personhood | [prior art](../prior-art/human-or-machine.md): privacy red team |
-| avatar-passport | One identity and owned items across virtual worlds and games (VR films) | R1 | identity-app, rwa | [prior art](../prior-art/avatar-passport.md): interop standards survey |
-| fabrication-rights | Licensed, traceable files for 3D printers and future fabricators (the replicator) | R0 | notary, rwa, render-market | [prior art](../prior-art/fabrication-rights.md): two US patents; provenance only, never lock-in |
-| health-vault | Medical records the patient owns and grants per visit (the medical bays of space films) | R1 | genetics-vault, identity-app | [prior art](../prior-art/health-vault.md): health-data law per country |
-| foundation-archive | Civilisation's knowledge kept verifiable for centuries (the galactic encyclopedia) | R1 | long-archive, research-records, `crates/da` | [prior art](../prior-art/foundation-archive.md): archival formats; long-term hash migration via the suite registry |
-| light-lag-ledger | Payments between planets minutes apart, settled when links return (space operas) | R2 | interplanetary, `crates/l2-flash` | [prior art](../prior-art/light-lag-ledger.md): invariant 9; DTN research |
-| mind-link-safety | Consent and logging for brain-computer interfaces (neural-link films) | R2 | `hal/bci-sim` (SIM) | [prior art](../prior-art/mind-link-safety.md): SIM only; never on a production path (Standing Order 3) |
-| swarm-coordination | Many robots or drones agreeing on tasks without a central controller (swarm films) | R1 | `hal/swarm`, dag-bft research | [prior art](../prior-art/swarm-coordination.md): civil uses only |
-| city-mesh | Phones keep messaging and paying when the network goes down (disaster films) | R1 | mesh-network, light client | [prior art](../prior-art/city-mesh.md): spectrum rules |
-| energy-credits | Measured, verifiable energy sharing between neighbours (solar-punk futures) | R1 | `hal/energy`, iot-anchor | [prior art](../prior-art/energy-credits.md): metering law |
-| quantum-ready-keys | Keys that rotate to new algorithms with no user action (the quantum threat in thrillers) | R0 | suite registry, smart account | [prior art](../prior-art/quantum-ready-keys.md): Algorand Falcon, XRPL RegularKey; silent-rotation UX unbuilt |
-| guardian-ai | A defence AI that watches the network and proposes fixes but can never act alone (the rogue-AI warnings) | R0 | sentinel-ai, ADR-077 | [prior art](../prior-art/guardian-ai.md): Forta, Hypernative; ADR-077 consensus boundary |
-| truth-stamps | Proving a photo or video is original and unedited since capture (deepfake thrillers) | R1 | notary, attested-hardware | [prior art](../prior-art/truth-stamps.md): C2PA exists; differentiator would be PQ signing at capture |
-| emergency-identity | A portable, recoverable identity for people who lost their papers (refugee films) | R1 | `crates/identity`, `crates/smart-account/src/recovery.rs` | [prior art](../prior-art/emergency-identity.md): ID2020, Sovrin/Indy, UNHCR/WFP Building Blocks; no biometric on chain; gate: GDPR and UNHCR data-protection review |
-| autonomous-vehicle-payments | Vehicles pay tolls and charging inside limits they cannot exceed (self-driving films) | R1 | `crates/smart-account/src/policy.rs`, `hal/swarm` | [prior art](../prior-art/autonomous-vehicle-payments.md): IOTA/Bosch/MOBI and JLR concepts, no production found; gate: safety certification |
-| space-debris-registry | One public registry of objects in orbit with owners and manoeuvre history (orbital-clutter films) | R2 | `crates/rwa`, `crates/da` | [prior art](../prior-art/space-debris-registry.md): UN register, LeoLabs, academic proposal; a mirror of state records only; gate: Outer Space Treaty and orbital data sources |
-| seed-vault-attestation | Proof that a crop seed sample is held, viable and genetically distinct (seed vaults in survival films) | R1 | `crates/da`, `crates/archive` | [prior art](../prior-art/seed-vault-attestation.md): Svalbard (no chain), arXiv 2501.15962 PoC; attests lab records, not viability; gate: lab certification and Nagoya/ITPGRFA DSI |
-| aid-tracing | Disaster-relief funds traced to recipients, with allow-lists and limits (relief-convoy films) | R1 | `crates/smart-account/src/policy.rs`, `crates/rwa` | [prior art](../prior-art/aid-tracing.md): WFP/UNHCR Building Blocks (permissioned Ethereum); gate: NGO, legal and recipient-privacy review |
-
-The list is open: new ideas are added as rows here, each with its need, its
-rung and a prior-art check, and they wait their wave like everything else.
-
 ## J. Trust you can verify (research 2026-11-10)
 
 Each row turns a statement the foundation makes today into a check anyone can
 run. *Builds on* names paths verified in the tree on 2026-11-10. *Differs*
 lists only differences backed by repo facts; prior art is in the research notes linked
-after the table. Rungs and waves as in sections I and Waves. **Independence is not
+after the table. **Rung** says how far a row is today: R0 = buildable with
+what exists now, R1 = needs engineering we do not have yet, R2 = needs a
+research result. Waves as defined in the Waves section. **Independence is not
 claimed by any row**: until a party other than the foundation runs the
 rebuilder, replayer, witness or monitor, these are tools that let others
 check, not checks others have made.
@@ -249,7 +197,7 @@ check, not checks others have made.
 | witnessed-checkpoints | A light client can tell if it is shown a split view | Serve `AccountProof` and `up:` schedule proofs over RPC (closes ADR-082 M2); independent witnesses cosign `get_checkpoint` outputs after consistency checks; light clients require k cosignatures | `crates/light-client`, `get_checkpoint`, ADR-082 M2, BACKLOG entry | Addresses the eclipse case `state_pruner/snapshot.rs` names with signed witnesses instead of peer sampling | R1 | W2 | M | No for witnesses; RPC is a node change |
 
 Rejected: "nodes refuse unknown binaries" — a binary that checks its own hash proves
-nothing when tampered with; needs `attested-hardware` (H) first. Deferred to its ADR:
+nothing when tampered with; needs hardware attestation (the TEE invariant, CLAUDE.md) first. Deferred to its ADR:
 k-of-n threshold release signing (ADR-080 follow-up), meaningful only once the k key
 holders are different people.
 
@@ -267,7 +215,7 @@ node tx type. No simulate/dry-run RPC (`crates/node/src/rpc/mod.rs:9-24`).
 compares raw bytes `[..2]` and `[30..]` — that matches hex display, not Bech32m, whose last 6
 characters are the checksum; a poisoner grinding the visible Bech32m head and tail gets no
 `LookAlikeRecipient` warning. Rows already in the catalog are not repeated (wallet-v2, inheritance,
-digital-will, agent-wallets, personal-agent, names, recurring-payments).
+agent-wallets, names, recurring-payments).
 
 | id | What, for whom | Builds on | Gate | Size | Wave | Rung |
 |---|---|---|---|---|---|---|

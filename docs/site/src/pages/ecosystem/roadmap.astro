@@ -1,17 +1,16 @@
 ---
-// Ecosystem roadmap: the catalog by wave, the horizon ideas, and the comparison.
+// Ecosystem roadmap: the catalog by wave, and the comparison.
 // Everything is read from docs/ecosystem at build time (src/data/ecosystem.ts).
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import RoadmapTimeline from "../../components/RoadmapTimeline.astro";
 import RoadmapWaves from "../../components/RoadmapWaves.astro";
-import RoadmapHorizon from "../../components/RoadmapHorizon.astro";
 import RoadmapCompare from "../../components/RoadmapCompare.astro";
 import { loadEcosystem } from "../../data/ecosystem";
 
 const eco = loadEcosystem();
 ---
 
-<StarlightPage frontmatter={{ title: "Ecosystem roadmap", description: "The planned Maya2C apps and services by wave, the horizon ideas behind them, and how the chain compares with others, generated from sections A to F and I of the ecosystem catalog.", template: "splash" }}>
+<StarlightPage frontmatter={{ title: "Ecosystem roadmap", description: "The planned Maya2C apps and services by wave, and how the chain compares with others, generated from sections A to F of the ecosystem catalog.", template: "splash" }}>
   <div class="intro not-content">
     <p class="lede">
       What we plan to build, in order. This is a staging list, not a status claim: what is built is in
@@ -21,7 +20,6 @@ const eco = loadEcosystem();
   </div>
   <RoadmapTimeline />
   <RoadmapWaves eco={eco} />
-  <RoadmapHorizon eco={eco} />
   <RoadmapCompare eco={eco} />
 </StarlightPage>
 

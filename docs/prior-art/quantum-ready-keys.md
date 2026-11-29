@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-10 (web search; sources cited below).
 
-Feature: CATALOG §I row `quantum-ready-keys` ([docs/ecosystem/CATALOG.md](../ecosystem/CATALOG.md)). Partly built (suite registry, hybrid signatures, key rotation in smart accounts). "No user action" rotation is not built. R0.
+Feature: `features.toml` `signature-suite-registry` (`crates/crypto-pq/src/suite/`) and `smart-account` (`crates/smart-account`). Partly built (suite registry, hybrid signatures, key rotation in smart accounts). "No user action" rotation is not built.
 
 **Queries:** "Algorand Falcon account key rotation post-quantum 2026"; "Ethereum post-quantum account abstraction migration EIP-7932 signature agility"; "ethereum.org roadmap quantum resistance signature agility account abstraction 2029".
 

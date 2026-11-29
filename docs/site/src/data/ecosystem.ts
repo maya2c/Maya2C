@@ -28,8 +28,6 @@ export const WAVES = ["W0", "W1", "W2", "W3", "W4"] as const;
 export type Wave = (typeof WAVES)[number];
 export const VERDICTS = ["Lead", "Par", "Trail", "n/a"] as const;
 export type Verdict = (typeof VERDICTS)[number];
-export const RUNGS = ["R0", "R1", "R2"] as const;
-export type Rung = (typeof RUNGS)[number];
 export type Size = "S" | "M" | "L";
 /** open: the gate says "none". decision: an owner call. review: an ADR, review or audit. */
 export type GateKind = "open" | "decision" | "review";
@@ -44,19 +42,6 @@ export interface Entry {
   gateKind: GateKind;
   size: Size;
   wave: Wave;
-}
-
-export interface Horizon {
-  id: string;
-  need: string;
-  rung: Rung;
-  builds: string;
-  /** Plain-text note from the doc's last column, links removed. */
-  note: string;
-  /** Link to the prior-art record, when the doc links one. */
-  priorArt: string | null;
-  /** True when the doc says the prior-art search has not been run. */
-  searchPending: boolean;
 }
 
 export interface Matrix {
@@ -77,7 +62,6 @@ export interface Ecosystem {
   waves: { id: Wave; when: string; rule: string }[];
   sections: { key: string; name: string }[];
   entries: Entry[];
-  horizon: Horizon[];
   matrix: Matrix;
   closures: Closure[];
   links: { catalog: string; competitors: string; roadmap: string };
@@ -95,7 +79,6 @@ const CHAIN_NAMES: Record<string, string> = {
 };
 
 const ENTRY_HEADER = ["id", "What, for whom", "Builds on", "Gate", "Size", "Wave"];
-const HORIZON_HEADER = ["id", "Need (inspired by)", "Rung", "Builds on", "Known prior art / gate"];
 
 /** Markdown inline syntax to plain text: links keep their label. */
 export function plain(text: string): string {
@@ -188,12 +171,12 @@ function asId(value: string, where: string): string {
 }
 
 /**
- * Named sections A to I, from the `## X. Name` headings, with the parenthetical
- * dropped. The page shows the app sections A to F and the horizon table I; the
- * research sections J to N are scheduled in ROADMAP.md only, and the page says so.
+ * Named sections A to G, from the `## X. Name` headings, with the parenthetical
+ * dropped. The page shows the app sections A to F; the research sections J to N
+ * are scheduled in ROADMAP.md only, and the page says so.
  */
 function sectionHeadings(md: string): { key: string; name: string }[] {
-  return [...md.matchAll(/^## ([A-I])\. (.+)$/gm)].map((m) => ({
+  return [...md.matchAll(/^## ([A-G])\. (.+)$/gm)].map((m) => ({
     key: m[1],
     name: plain(m[2]).replace(/\s*\(.*\)$/, ""),
   }));
@@ -202,8 +185,7 @@ function sectionHeadings(md: string): { key: string; name: string }[] {
 function parseEntries(md: string, file: string, sections: { key: string; name: string }[]): Entry[] {
   const out: Entry[] = [];
   const seen = new Map<string, number>();
-  // A to F are the wave-scheduled tables. G is a fact list and H has no wave
-  // column; I is the horizon table, parsed separately.
+  // A to F are the wave-scheduled tables. G is a fact list with no wave column.
   for (const { key, name } of sections.filter((s) => s.key <= "F")) {
     const t = tableUnder(md, new RegExp(`^## ${key}\\. `), file);
     expectHeader(t, ENTRY_HEADER, file, `section ${key}`);
@@ -244,27 +226,6 @@ function parseWaves(md: string, file: string): Ecosystem["waves"] {
     when: plain(when),
     rule: plain(rule),
   }));
-}
-
-function parseHorizon(md: string, file: string): Horizon[] {
-  const t = tableUnder(md, /^## I\. /, file);
-  expectHeader(t, HORIZON_HEADER, file, "section I");
-  return t.rows.map(({ line, cells: [id, need, rung, builds, prior] }) => {
-    const where = `${at(file, line)}: section I, row ${id}`;
-    if (!(RUNGS as readonly string[]).includes(rung)) {
-      throw new Error(`${where}: Rung cell is "${rung}", expected exactly one of ${RUNGS.join(", ")}`);
-    }
-    const link = /\]\((\.\.\/prior-art\/[^)\s]+)\)/.exec(prior);
-    return {
-      id: asId(id, where),
-      need: plain(need),
-      rung: rung as Rung,
-      builds: plain(builds),
-      note: plain(prior),
-      priorArt: link ? new URL(link[1], REPO_ECOSYSTEM).href : null,
-      searchPending: /not yet searched/i.test(prior),
-    };
-  });
 }
 
 function parseMatrix(md: string, file: string): Matrix {
@@ -327,7 +288,6 @@ export function parseEcosystem(catalog: string, competitors: string): Ecosystem 
     waves: parseWaves(catalog, catalogFile),
     sections: sections.filter((s) => s.key <= "F"),
     entries,
-    horizon: parseHorizon(catalog, catalogFile),
     matrix: parseMatrix(competitors, competitorsFile),
     closures: parseClosures(competitors, competitorsFile, known),
     links: {

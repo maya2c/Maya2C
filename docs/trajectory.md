@@ -1,6 +1,6 @@
 # Master System Trajectory
 
-The order in which the build sessions go, as prompts 1–160, grouped into
+The order in which the build sessions go, as prompts 1–155, grouped into
 domains. This file is the *plan*. It is not a statement of what the tree
 contains. For that, read the status table in [CLAUDE.md](../CLAUDE.md) and
 [architecture-vision.md](architecture-vision.md), which tag every component
@@ -11,7 +11,7 @@ Recorded 2026-09-13.
 
 ## Progress
 
-- **Completed:** through Prompt ~48 of 160. Prompt 48 was elastic shard
+- **Completed:** through Prompt ~48 of 155. Prompt 48 was elastic shard
   auto-scaling over `blockgraph` (2026-09-14), reconciled as a per-node map —
   see [blockgraph.md](blockgraph.md#elastic-shards).
 - **Next:** Prompt 49.
@@ -32,7 +32,6 @@ Recorded 2026-09-13.
 | 9 | 141–145 | Day-2 Autonomy & Ecosystem | Continuous LibAFL fuzzing, WASM runtime hot-swapping, validator staking/slashing, polyglot SDKs, self-healing agentic SRE |
 | 10 | 146–150 | Terminal Execution Suite | Automated cargo cleanup, deployment secret vault generators, automated Terraform triggers, live RPC smoke testing |
 | 11 | 151–155 | Institutional & Orbital Scale | Quantum-safe AMM, RWA ZK-KYC compliance, developer grant engines, genesis admin key burning, satellite relays |
-| 12 | 156–160 | Theoretical Horizon | Interstellar light-cone consensus, Dyson photonic compute, AI self-mutation engines, 1,000-year quartz archival, total autonomous handover |
 
 ## Where the plan and the tree disagree
 
@@ -54,10 +53,8 @@ would touch it writes any code, not afterwards.
 4. **Collisions with invariants.**
    - WASM runtime hot-swapping (domain 9) against invariant 13: no governed
      value is a program.
-   - AI self-mutation (domain 12) against invariants 12 and 13.
-   - Satellite relays (domain 11) and light-cone consensus (domain 12) against
-     invariant 9, the same collision already listed for relativistic clock
-     sync.
+   - Satellite relays (domain 11) against invariant 9, the same collision
+     already listed for relativistic clock sync.
 5. **Neural gas estimation, taken out of order.** Built 2026-09-14 while the
    trajectory stood at Prompt 48. Its brief collided with invariant 20 (float
    inference in consensus), invariant 13 (weights as a governable program) and
