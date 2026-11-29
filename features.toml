@@ -3226,7 +3226,7 @@ domain = "Consensus and execution"
 paths = "`crates/history-compactor`"
 tier = "core"
 class = "RESEARCH"
-status = "working"
+status = "verified"
 tests = ["crate:maya-history-compactor", "crates/history-compactor/tests/compaction_tests.rs"]
 note = "Master Prompt 3 §6, accumulator half only. 1M blocks fold in 0.31 s; pruned node holds 7 peaks (224 B); max proof 818 B (reports/03-state.md). Not a validity proof: recursive STARK folding is not started."
 
@@ -3347,9 +3347,9 @@ domain = "Consensus and execution"
 paths = "`crates/state-sync`"
 tier = "core"
 class = "RESEARCH"
-status = "working"
+status = "verified"
 tests = ["crates/state-sync/tests/sync_tests.rs"]
-note = "Master Prompt 14 §2. Liars banned, every record imported once; 100M-account run in reports/14-scale.md."
+note = "Master Prompt 14 §2. Liars banned, every record imported once; 100M-account run in reports/14-scale.md. Red-team tests (wrong-index chunk, sibling added/dropped/moved, interior-node second preimage, unsolicited/duplicate/post-ban replies) were mutation-checked: dropping the index check or the chunk domain tag fails them."
 
 
 [[subsystem]]
@@ -3887,3 +3887,14 @@ class = "REAL"
 status = "stub"
 tests = ["crate:attacknet-controller"]
 note = "Scaffold. Process kill (by data dir, zero matches is an error) and start are real; every other fault returns a not-implemented error since 2026-11-10 (before that, many logged Ok without acting). Its scenario verdicts and reports/attacknet/runs/ are not evidence; use cargo xtask attacknet."
+
+[[subsystem]]
+id = "pq-peer-auth"
+name = "Post-quantum peer authentication"
+domain = "Kernel, networking and transport"
+paths = "`crates/crypto-pq/src/peer_auth.rs`"
+tier = "core"
+class = "RESEARCH"
+status = "working"
+tests = ["crate:maya-crypto-pq"]
+note = "ADR-152. Static ML-KEM-1024 identity per node, mutual implicit authentication by encapsulation plus key confirmation, pinned or trust-on-first-use. Sans-IO core tested in memory (round trip, impersonator without the decapsulation key, pin mismatch, tampered ciphertext, relayed binding). Not wired into the libp2p upgrade stack: the swarm does not use it yet."
