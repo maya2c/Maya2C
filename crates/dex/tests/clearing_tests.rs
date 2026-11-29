@@ -445,3 +445,122 @@ fn more_routes_than_the_ceiling_are_refused() {
         Some(maya_dex::error::DexError::WorkLimitReached)
     );
 }
+
+// ---------------------------------------------------------------------------
+// the route passes' work bound
+// ---------------------------------------------------------------------------
+
+/// A pool at the lowest usable spot (one quote unit per `PRICE_SCALE` base),
+/// which `ensure_priced` accepts. Every base-to-quote batch against it prices
+/// to zero, so the shrink loop drops one seller per round.
+const E: PairId = [0xE0; 32];
+
+fn edge_pool() -> Pool {
+    Pool::empty(FEES)
+        .add_liquidity(Amount::from_u128(10u128.pow(27)), a(1_000))
+        .expect("seed")
+        .pool
+}
+
+/// `count` distinct base-to-quote sellers, none of whose ids is a route's.
+fn edge_sellers(count: usize) -> Vec<SwapIntent> {
+    (0..count)
+        .map(|index| {
+            let mut id = [0xEE; 32];
+            id[..8].copy_from_slice(&(index as u64).to_le_bytes());
+            SwapIntent {
+                id,
+                trader: id,
+                direction: Direction::BaseToQuote,
+                amount_in: a(10u64.pow(18) + index as u64),
+                min_out: a(1),
+            }
+        })
+        .collect()
+}
+
+/// What a batch that drops one intent per round costs, from `count` down.
+fn full_cascade(count: usize) -> u64 {
+    (1..=count).map(maya_dex::batch::round_cost).sum()
+}
+
+#[test]
+fn a_batch_at_the_price_edge_cascades_one_intent_per_round() {
+    let intents = edge_sellers(maya_dex::batch::MAX_BATCH_INTENTS);
+    let mut budget = u64::MAX;
+    let outcome =
+        maya_dex::batch::clear_batch_within(&edge_pool(), &intents, &mut budget).expect("clear");
+    assert!(outcome.cleared.is_empty(), "nothing can sell into a zero price");
+    assert_eq!(outcome.skipped.len(), intents.len());
+    assert_eq!(
+        u64::MAX - budget,
+        full_cascade(intents.len()),
+        "one intent dropped per round: the quadratic path"
+    );
+}
+
+#[test]
+fn a_batch_refuses_a_round_its_budget_cannot_cover() {
+    let intents = edge_sellers(maya_dex::batch::MAX_BATCH_INTENTS);
+    let mut budget = full_cascade(intents.len()) - 1;
+    assert_eq!(
+        maya_dex::batch::clear_batch_within(&edge_pool(), &intents, &mut budget).err(),
+        Some(maya_dex::error::DexError::WorkLimitReached)
+    );
+    assert_eq!(budget, 0, "a refused round spends what was left");
+}
+
+/// The attack: a full cascading batch on `E`, and 63 routes through it whose
+/// last bound no pool can meet, each paying `flood`. One honest route on `Q`
+/// pays `honest`. Without a bound, every doomed route re-runs `E`'s cascade.
+fn cascade_flood(flood: u64, honest: u64) -> maya_dex::clearing::BlockClearing {
+    let mut pools = pools();
+    pools.insert(E, edge_pool());
+    let swaps = BTreeMap::from([(E, edge_sellers(maya_dex::batch::MAX_BATCH_INTENTS))]);
+    let mut routes: Vec<RouteIntent> = (1..maya_dex::clearing::MAX_BLOCK_ROUTES)
+        .map(|index| {
+            let id = u8::try_from(index).expect("small");
+            weighted(
+                route(
+                    id,
+                    &[(E, Direction::BaseToQuote), (P, Direction::BaseToQuote)],
+                    10u64.pow(18),
+                    u64::MAX,
+                ),
+                flood,
+            )
+        })
+        .collect();
+    routes.push(weighted(
+        route(0xF0, &[(Q, Direction::BaseToQuote)], 10_000, 1),
+        honest,
+    ));
+    clear_block(&pools, &swaps, &routes).expect("clear")
+}
+
+#[test]
+fn doomed_routes_over_a_cascading_pool_spend_at_most_the_route_budget() {
+    let clearing = cascade_flood(100, 1);
+    assert!(
+        clearing.route_work <= maya_dex::clearing::MAX_ROUTE_CLEARING_WORK,
+        "spent {}",
+        clearing.route_work
+    );
+    assert!(
+        clearing.route_work > full_cascade(maya_dex::batch::MAX_BATCH_INTENTS),
+        "the flood did reach the cascade"
+    );
+    assert_eq!(
+        paid(&clearing, 0xF0),
+        None,
+        "a route lighter than the flood is refunded once the budget is spent"
+    );
+    // E's plain swaps still clear once, outside the budget.
+    assert!(clearing.pools.iter().any(|pool| pool.pair == E));
+}
+
+#[test]
+fn a_route_that_outbids_the_flood_settles_before_the_budget_is_spent() {
+    let clearing = cascade_flood(100, 101);
+    assert!(paid(&clearing, 0xF0).is_some(), "weighed first, so it is paid");
+}

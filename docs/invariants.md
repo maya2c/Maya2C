@@ -44,7 +44,9 @@ phase that did it.
    *Amended 2026-11-24 (ADR-154):* losing a slot in a full batch to a better
    bid, and a route whose path conflicts with a route that joined the clearing
    ahead of it in fee order, are losses of this kind;
-   `crates/node/tests/dex_fairness_tests.rs` pins both. A refunded route is in
+   `crates/node/tests/dex_fairness_tests.rs` pins both (`a_full_pair_*`,
+   `a_full_route_set_*`, and two settling routes in opposite orders:
+   `of_two_settling_routes_in_opposite_orders_the_lighter_is_refunded`). A refunded route is in
    no clearing pass, so it cannot turn another route's success into a loss
    (`a_doomed_route_cannot_void_an_honest_route_on_a_pool_it_skewed`).
 8. **Every trading record's prior value goes in the undo journal.** A reorg that

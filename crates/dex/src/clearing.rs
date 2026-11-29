@@ -46,7 +46,13 @@
 //!   identifier wins only a tie between equal fees.
 //!
 //! There are at most `routes` passes, each bounded by [`MAX_BLOCK_ROUTES`] and
-//! [`crate::batch::MAX_CLEARING_INTENTS`].
+//! [`crate::batch::MAX_CLEARING_INTENTS`]. A pass re-clears every pool the
+//! live routes cross, and one pool's clearing can be quadratic (a batch that
+//! cascades drops one intent per round), so the passes together spend at most
+//! [`MAX_ROUTE_CLEARING_WORK`]. When a pass would exceed it, that pass fails:
+//! its candidate and every route after it in priority order are refunded,
+//! and the block clears the set that had joined. Routes are weighed in fee
+//! order, so spending the budget means outbidding the routes it shuts out.
 //!
 //! Pools no route touches cannot be affected by a route's removal and are
 //! cleared once, outside the loop.
@@ -63,7 +69,7 @@ use alloc::vec::Vec;
 use maya_amount::Amount;
 
 use crate::amm::Pool;
-use crate::batch::{BatchOutcome, MAX_BATCH_INTENTS, SwapIntent, clear_batch};
+use crate::batch::{BatchOutcome, MAX_BATCH_INTENTS, SwapIntent, clear_batch_within};
 use crate::error::{DexError, Result};
 use crate::types::{Direction, PairId};
 
@@ -73,6 +79,22 @@ use crate::types::{Direction, PairId};
 /// bound is on the fixed point's passes. A compiled bound, liftable by a
 /// scheduled upgrade keyed by height rather than a hard fork (ADR-154).
 pub const MAX_BLOCK_ROUTES: usize = 64;
+
+/// Most clearing work the route passes of one block may spend, in the units
+/// of [`crate::batch::round_cost`] (an intent re-priced in one round of a
+/// pool's shrink loop).
+///
+/// Without it a block of 64 doomed routes over one cascading pool re-runs
+/// that pool's quadratic clearing 64 times. 2^17 is about four full cascades
+/// of a 256-swap batch (4 x 33,152 units), so the route passes can at most
+/// add as much clearing work again as four cascading pairs of plain swaps
+/// already cost. An honest pass clears in a round or two, a unit per intent
+/// on the pools the routes cross, so 64 of them stay inside it unless those
+/// pools carry about two thousand intents between them. Pools no route
+/// touches clear once, outside it. Measured in `cargo bench --bench
+/// dex_matching` (`docs/dex.md`, Bounds). A compiled bound, liftable by a
+/// scheduled upgrade keyed by height (ADR-154).
+pub const MAX_ROUTE_CLEARING_WORK: u64 = 1 << 17;
 
 /// Most hops one route may take. The node's `MAX_ROUTE_LEGS` is this value.
 pub const MAX_ROUTE_HOPS: usize = 4;
@@ -135,6 +157,8 @@ pub struct BlockClearing {
     pub pools: Vec<PoolClearing>,
     /// Every route, in identifier order.
     pub routes: Vec<RouteSettlement>,
+    /// Work the route passes spent, at most [`MAX_ROUTE_CLEARING_WORK`].
+    pub route_work: u64,
 }
 
 /// A pool after clearing, if its price is still usable.
@@ -148,9 +172,12 @@ fn clear_one(
     pools: &BTreeMap<PairId, Pool>,
     pair: &PairId,
     intents: &[SwapIntent],
+    budget: &mut u64,
 ) -> Option<BatchOutcome> {
     let pool = pools.get(pair)?;
-    clear_batch(pool, intents).ok().and_then(usable)
+    clear_batch_within(pool, intents, budget)
+        .ok()
+        .and_then(usable)
 }
 
 /// Clears every pool and route of one block.
@@ -194,13 +221,19 @@ pub fn clear_block(
         pools: Vec::new(),
         amounts: Vec::new(),
     };
+    let mut budget = MAX_ROUTE_CLEARING_WORK;
     for index in 0..order.len() {
+        // Spent: this route and every lighter one stay refunded.
+        if budget == 0 {
+            break;
+        }
         if !well_formed(pools, order[index]) {
             continue;
         }
         live[index] = true;
-        let pass = schedule(&order, &live)
-            .and_then(|schedule| run_pass(pools, swaps, &order, &live, &schedule));
+        let pass = schedule(&order, &live).and_then(|schedule| {
+            run_pass(pools, swaps, &order, &live, &schedule, &mut budget)
+        });
         match pass {
             Some(pass) => settled = pass,
             None => live[index] = false,
@@ -212,12 +245,15 @@ pub fn clear_block(
         amounts,
     } = settled;
 
-    // Pools no route touches, once. Their order among themselves is pair order.
+    // Pools no route touches, once each, outside the budget: one clearing per
+    // pool is the cost a block had before routes joined the batch. Their
+    // order among themselves is pair order.
     for (pair, intents) in swaps {
         if !route_pools.contains(pair) && !intents.is_empty() {
+            let mut unbounded = u64::MAX;
             cleared.push(PoolClearing {
                 pair: *pair,
-                outcome: clear_one(pools, pair, intents),
+                outcome: clear_one(pools, pair, intents, &mut unbounded),
             });
         }
     }
@@ -235,6 +271,7 @@ pub fn clear_block(
     Ok(BlockClearing {
         pools: cleared,
         routes,
+        route_work: MAX_ROUTE_CLEARING_WORK - budget,
     })
 }
 
@@ -314,13 +351,14 @@ struct Pass {
 }
 
 /// Clears the live routes' pools in `schedule` order, or `None` as soon as
-/// one live route fails a leg.
+/// one live route fails a leg or `budget` runs out.
 fn run_pass(
     pools: &BTreeMap<PairId, Pool>,
     swaps: &BTreeMap<PairId, Vec<SwapIntent>>,
     order: &[&RouteIntent],
     live: &[bool],
     schedule: &[PairId],
+    budget: &mut u64,
 ) -> Option<Pass> {
     let mut amounts: Vec<Amount> = order.iter().map(|route| route.amount_in).collect();
     let mut next = alloc::vec![0_usize; order.len()];
@@ -349,7 +387,7 @@ fn run_pass(
             legs.push(index);
         }
 
-        let outcome = clear_one(pools, pair, &intents);
+        let outcome = clear_one(pools, pair, &intents, budget);
         for &index in &legs {
             let paid = outcome.as_ref().and_then(|outcome| {
                 outcome

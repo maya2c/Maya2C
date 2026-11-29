@@ -433,12 +433,14 @@ fn a_full_pair_turns_away_a_lower_bid_as_a_no_op_not_a_failed_block() {
 const FEE: u64 = 50_000;
 
 /// Adds a USD/EUR pool beside the world's native/USD one, gives each of
-/// `eur_holders` one EUR, and turns fees on. `nonce` is the maker's next.
+/// `eur_holders` `eur_each` EUR, and turns fees on. `nonce` is the maker's
+/// next.
 fn add_eur_pool(
     world: &World,
     maker: &HybridSigningKey,
     nonce: u64,
     eur_holders: &[&HybridSigningKey],
+    eur_each: u64,
 ) -> (AssetId, [u8; 32]) {
     let mut symbol = [0u8; 8];
     symbol[..3].copy_from_slice(b"EUR");
@@ -473,7 +475,7 @@ fn add_eur_pool(
             TxKind::TransferAsset(AssetTransfer {
                 asset: eur,
                 recipient: holder.address(),
-                amount: U256::one(),
+                amount: U256::from(eur_each),
             }),
             nonce + 2 + offset as u64,
             maker,
@@ -546,7 +548,7 @@ fn a_doomed_route_cannot_void_an_honest_route_on_a_pool_it_skewed() {
     let size = POOL_SIDE / 100;
     let run = |min_out: U256, with_attacker: bool| {
         let world = world(&maker, &[&victim, &attacker], &[], 0);
-        let (_, usd_eur) = add_eur_pool(&world, &maker, 2, &[]);
+        let (_, usd_eur) = add_eur_pool(&world, &maker, 2, &[], 1);
         let mut txs = vec![tx(
             route_through(&world, &[(world.pair, NATIVE_ASSET)], size, min_out),
             0,
@@ -594,7 +596,7 @@ fn a_failing_reverse_route_with_a_smaller_id_cannot_void_a_route() {
     };
     let run = |with_blocker: bool| {
         let world = world(&maker, &[&victim, &blocker], &[], 0);
-        let (eur, usd_eur) = add_eur_pool(&world, &maker, 2, &[&blocker]);
+        let (eur, usd_eur) = add_eur_pool(&world, &maker, 2, &[&blocker], 1);
         let forward = [(world.pair, NATIVE_ASSET), (usd_eur, world.asset)];
         let mut txs = vec![tx(
             route_through(&world, &forward, POOL_SIDE / 100, U256::one()),
@@ -616,4 +618,181 @@ fn a_failing_reverse_route_with_a_smaller_id_cannot_void_a_route() {
     let alone = run(false);
     assert!(alone > 0, "the victim settles alone");
     assert_eq!(run(true), alone, "a refunded blocker fixes no pool order");
+}
+
+// ---------------------------------------------------------------------------
+// the block's route set (DEX-3, DEX-4)
+// ---------------------------------------------------------------------------
+
+/// A block's routes: `maya_dex::clearing::MAX_BLOCK_ROUTES`.
+const ROUTES: u64 = 64;
+/// One sender's routes in a block: `MAX_ROUTES_PER_SENDER`.
+const ROUTE_SHARE: u64 = 4;
+const ROUTE_IN: u64 = 1_000;
+
+/// How one account came out of a block: its native change with the fees it
+/// paid added back, and its asset change.
+type Net = (i128, i128);
+
+/// Sixteen accounts fill the block's route set at `FEE`, except one route of
+/// the first account's at `FEE - 1`; then a seventeenth sends one more
+/// paying `late_fee`. Returns the first account's and the late one's [`Net`].
+fn full_route_set(late_fee: u64) -> (Net, Net) {
+    let maker = key();
+    let late = key();
+    let senders: Vec<HybridSigningKey> = (0..ROUTES / ROUTE_SHARE).map(|_| key()).collect();
+    let mut funded: Vec<&HybridSigningKey> = senders.iter().collect();
+    funded.push(&late);
+    let world = world(&maker, &funded, &[], 0);
+    world.turn_fees_on();
+    let route = route_through(
+        &world,
+        &[(world.pair, NATIVE_ASSET)],
+        ROUTE_IN,
+        U256::one(),
+    );
+
+    let mut txs = Vec::new();
+    let mut first_fees = 0;
+    for (index, sender) in senders.iter().enumerate() {
+        for nonce in 0..ROUTE_SHARE {
+            let fee = if index == 0 && nonce == 0 { FEE - 1 } else { FEE };
+            if index == 0 {
+                first_fees += fee;
+            }
+            txs.push(tx(route.clone(), nonce, sender, Some(fee)));
+        }
+    }
+    txs.push(tx(route, 0, &late, Some(late_fee)));
+
+    let net = |who: &HybridSigningKey| {
+        (
+            world.balance(&NATIVE_ASSET, who),
+            world.balance(&world.asset, who),
+        )
+    };
+    let (first0, late0) = (net(&senders[0]), net(&late));
+    world
+        .db
+        .apply_block(&block_of(txs), BlockContext::at_height(2))
+        .expect("a full route set never fails the block");
+    let (first1, late1) = (net(&senders[0]), net(&late));
+    (
+        (
+            first1.0 - first0.0 + i128::from(first_fees),
+            first1.1 - first0.1,
+        ),
+        (late1.0 - late0.0 + i128::from(late_fee), late1.1 - late0.1),
+    )
+}
+
+#[test]
+fn a_full_route_set_evicts_its_cheapest_route_for_a_better_payer() {
+    let ((first_native, first_asset), (late_native, late_asset)) = full_route_set(FEE + 1);
+    assert_eq!(
+        first_native,
+        -3 * i128::from(ROUTE_IN),
+        "the evicted route's input came back exactly, in its input asset"
+    );
+    assert!(first_asset > 0, "its other three routes still settled");
+    assert_eq!(late_native, -i128::from(ROUTE_IN), "the better payer's input was taken");
+    assert!(late_asset > 0, "and it settled");
+}
+
+#[test]
+fn a_full_route_set_turns_away_a_lower_bid_as_a_no_op() {
+    let ((first_native, _), late) = full_route_set(FEE - 2);
+    assert_eq!(
+        first_native,
+        -4 * i128::from(ROUTE_IN),
+        "every staged route kept its place"
+    );
+    assert_eq!(late, (0, 0), "outbid: nothing taken, nothing paid");
+}
+
+#[test]
+fn one_sender_cannot_hold_a_fifth_route_in_a_block() {
+    let (maker, sender) = (key(), key());
+    let world = world(&maker, &[&sender], &[], 0);
+    let route = route_through(
+        &world,
+        &[(world.pair, NATIVE_ASSET)],
+        ROUTE_IN,
+        U256::one(),
+    );
+    let block = block_of(
+        (0..=ROUTE_SHARE)
+            .map(|nonce| tx(route.clone(), nonce, &sender, None))
+            .collect(),
+    );
+    let error = world
+        .db
+        .apply_block(&block, BlockContext::at_height(2))
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            NodeError::Trade { operation: "route", reason } if reason.contains("routes in this block")
+        ),
+        "{error:?}"
+    );
+}
+
+/// A forward route (native -> USD -> EUR) and a reverse one (EUR -> USD ->
+/// native) that each settle alone, in one block. They need the two pools in
+/// opposite orders. Returns each sender's [`Net`] in (native, EUR).
+fn opposite_routes(forward_fee: u64, reverse_fee: u64) -> (Net, Net) {
+    let (maker, forward, reverse) = (key(), key(), key());
+    let size = POOL_SIDE / 100;
+    let world = world(&maker, &[&forward, &reverse], &[], 0);
+    let (eur, usd_eur) = add_eur_pool(&world, &maker, 2, &[&reverse], size);
+    let there = route_through(
+        &world,
+        &[(world.pair, NATIVE_ASSET), (usd_eur, world.asset)],
+        size,
+        U256::one(),
+    );
+    let back = route_through(
+        &world,
+        &[(usd_eur, eur), (world.pair, world.asset)],
+        size,
+        U256::one(),
+    );
+    let net = |who: &HybridSigningKey| {
+        (
+            world.balance(&NATIVE_ASSET, who),
+            world.balance(&eur, who),
+        )
+    };
+    let (f0, r0) = (net(&forward), net(&reverse));
+    world
+        .db
+        .apply_block(
+            &block_of(vec![
+                tx(there, 0, &forward, Some(forward_fee)),
+                tx(back, 0, &reverse, Some(reverse_fee)),
+            ]),
+            BlockContext::at_height(3),
+        )
+        .expect("a conflict between routes never fails the block");
+    let (f1, r1) = (net(&forward), net(&reverse));
+    (
+        (f1.0 - f0.0 + i128::from(forward_fee), f1.1 - f0.1),
+        (r1.0 - r0.0 + i128::from(reverse_fee), r1.1 - r0.1),
+    )
+}
+
+#[test]
+fn of_two_settling_routes_in_opposite_orders_the_lighter_is_refunded() {
+    let size = i128::from(POOL_SIDE / 100);
+
+    let (forward, reverse) = opposite_routes(FEE, FEE + 1);
+    assert_eq!(forward, (0, 0), "the lighter forward route is refunded whole");
+    assert!(reverse.0 > 0, "the heavier reverse route was paid native");
+    assert_eq!(reverse.1, -size, "and its EUR was taken");
+
+    let (forward, reverse) = opposite_routes(FEE + 1, FEE);
+    assert_eq!(forward.0, -size, "the heavier forward route's input was taken");
+    assert!(forward.1 > 0, "and it was paid EUR");
+    assert_eq!(reverse, (0, 0), "the lighter reverse route is refunded whole");
 }

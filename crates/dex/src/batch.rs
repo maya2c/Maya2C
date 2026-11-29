@@ -155,6 +155,36 @@ pub struct BatchOutcome {
 ///   batch rather than write a pool that is short.
 /// - [`DexError::Overflow`] if the arithmetic leaves 256 bits.
 pub fn clear_batch(pool: &Pool, intents: &[SwapIntent]) -> Result<BatchOutcome> {
+    // One batch alone is bounded by its size: at most `intents.len()` rounds,
+    // each re-pricing what is left.
+    let mut unbounded = u64::MAX;
+    clear_batch_within(pool, intents, &mut unbounded)
+}
+
+/// The work one round of the shrink loop costs: one unit per intent it
+/// re-prices, plus one for the curve evaluation.
+#[must_use]
+pub fn round_cost(active: usize) -> u64 {
+    u64::try_from(active).map_or(u64::MAX, |count| count.saturating_add(1))
+}
+
+/// [`clear_batch`], spending at most `budget` units of work ([`round_cost`]
+/// per round of the shrink loop) and deducting what it spent.
+///
+/// A caller that clears the same pool many times in one block — the route
+/// loop of [`crate::clearing::clear_block`] — bounds the total by passing one
+/// budget through every call. The work a round costs is a function of the
+/// intents alone, so every node exhausts a budget at the same round.
+///
+/// # Errors
+///
+/// As [`clear_batch`], and [`DexError::WorkLimitReached`] when a round would
+/// cost more than is left; `budget` is then zero, and the batch has no result.
+pub fn clear_batch_within(
+    pool: &Pool,
+    intents: &[SwapIntent],
+    budget: &mut u64,
+) -> Result<BatchOutcome> {
     if intents.len() > MAX_CLEARING_INTENTS {
         return Err(DexError::WorkLimitReached);
     }
@@ -187,6 +217,15 @@ pub fn clear_batch(pool: &Pool, intents: &[SwapIntent]) -> Result<BatchOutcome> 
                 protocol_fee_direction: None,
             });
         }
+
+        // Charged before the round runs, so a round the budget cannot cover
+        // is never half-done.
+        let cost = round_cost(active.len());
+        if *budget < cost {
+            *budget = 0;
+            return Err(DexError::WorkLimitReached);
+        }
+        *budget -= cost;
 
         let settlement = match settle(pool, &active) {
             Ok(settlement) => settlement,

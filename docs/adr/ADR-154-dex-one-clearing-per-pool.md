@@ -44,8 +44,16 @@ at that batch's single price.
   that joins first (below) fixes the order; the other closes a cycle and is a
   no-op (invariant 7): its input comes back and nothing moves. Opposite flows
   through a hub pair in one block (`X->N->Y` beside `Y->N->X`) conflict this
-  way, so one of the two waits a block. That is the stated cost of one
-  clearing per pool.
+  way. The losing route is not deferred: it is refunded and consumed. Its
+  input comes back, its nonce is spent, and the fee its transaction paid is
+  kept; nothing carries it into the next block. A wallet must re-sign and
+  resubmit it, where it meets the same auction, or split the trade into two
+  plain swaps, which never conflict. So in any one block at most one
+  direction of each hub-routed pair settles, the direction of the heaviest
+  route, and one small route that pays more than every opposite route
+  decides it. That is the stated cost of one clearing per pool. **Open for
+  Eric (#699 review):** keep it, or carry a route refunded for a conflict
+  into the head of the next block's clearing with its escrow held.
 - **A route visits each pool at most once.** A revisiting route would need its
   pool to clear twice, so it is refused at staging as malformed, like a route
   whose legs do not join up.
@@ -60,6 +68,18 @@ at that batch's single price.
   one recomputation), at most 4 hops each, so a pool's batch holds at most
   `MAX_CLEARING_INTENTS` = 256 + 64 intents. Compiled DoS bounds, liftable by a
   height-keyed scheduled upgrade rather than a hard fork.
+- **Work budget.** A pass re-clears every pool the joined routes cross, and
+  one pool's clearing is quadratic when its batch cascades (one intent
+  dropped per round). The passes of one block together spend at most
+  `MAX_ROUTE_CLEARING_WORK` = 2^17 units, a unit being one intent re-priced
+  in one round (`maya_dex::batch::round_cost`). A pass that would exceed it
+  fails: its candidate and every lighter route are refunded, and the block
+  clears the routes that had joined. Every node counts the same units, so
+  every node stops at the same route. Routes are weighed in fee order, so
+  shutting a route out by spending the budget means outbidding it. Pools no
+  route touches clear once, outside the budget. *Added 2026-11-29 after
+  review of #699*, which found that 64 doomed routes over one cascading pool
+  re-ran its quadratic clearing 64 times.
 - **Sealed routes** reveal before trading and join the same clearing.
 
 **The guarantee:** within a block, no trade on a pool executes before another
@@ -111,6 +131,18 @@ least sixteen funded accounts, each of which pays for every slot it holds.
 Sixteen accounts with sixteen sealed swaps each can fill a pair for one block;
 each of those swaps was committed and paid for blocks earlier.
 
+**For routes the sealed exception is block-wide, not per pair.** A sealed
+reveal takes one of the block's 64 route slots when it is staged, whether or
+not it will settle, and outranks every plaintext route. Sixteen accounts with
+four sealed routes each, every one with an unattainable `min_out`, evict
+every plaintext route in the block whatever it pays, for 64 envelope fees and
+no capital (a doomed route's input is refunded). One sealed route also fixes
+a hub order (section 1) that no plaintext fee can reverse. Dormant at launch:
+`genesis-ceremony` and `maya2c-genesis` build `sealed: None`, and nothing
+installs a committee later. **Open for Eric (#699 review), before DEX-3 is
+frozen:** ratify this, weigh a reveal by the fee its `Seal` transaction paid,
+or let a sealed intent fill a free slot but never evict one.
+
 ## What was rejected
 
 - **A canonical per-block route order** (sort by hash, by a beacon) as the
@@ -142,10 +174,15 @@ each of those swaps was committed and paid for blocks earlier.
 - **Latency for arbitrage.** A route now settles at the batch price, not at the
   price it saw; arbitrageurs compete on the same terms as everyone else.
 - **Cost.** Each route that joins, or tries to, recomputes the route-carrying
-  pools once: at most `routes` passes. The worst case at 64 routes is NOT MEASURED;
-  `cargo bench --bench dex_matching` has no clearing case yet.
+  pools once: at most `routes` passes, together within
+  `MAX_ROUTE_CLEARING_WORK`. Measured in `cargo bench --bench dex_matching`
+  (`batch/edge_cascade_*`, `batch/alternating_cascade_*`,
+  `block/*_flood_64_routes`); figures in `docs/dex.md`, Bounds.
 - **Tests.** `crates/dex/tests/clearing_tests.rs` (engine) and
   `crates/node/tests/dex_fairness_tests.rs` (block execution: the sandwich
   attempt with a route and with a swap as the back leg, order independence of
   the state root, one sender filling a pair, a sixteen-account flood met by a
-  better and a worse bid). Spec rules DEX-1 to DEX-4.
+  better and a worse bid, a full route set met by a better and a worse bid, a
+  fifth route from one sender, two settling routes in opposite pool orders),
+  and `crates/node/tests/sealed_tests.rs` (a reveal evicting the cheapest
+  plaintext intent from a full batch). Spec rules DEX-1 to DEX-4.
