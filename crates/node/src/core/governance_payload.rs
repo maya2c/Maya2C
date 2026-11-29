@@ -4,21 +4,27 @@
 //! cannot be told to allocate, and a transaction's size is a function of what
 //! it does rather than of who sent it.
 //!
-//! ## Why a work claim carries a beneficiary rather than a signature
+//! ## Work claims are refused at every height
 //!
-//! Nothing in [`WorkClaim`] proves the sender mined anything, and it does not
-//! need to. The claim is only valid inside a block, at most one per block, and
-//! putting it there required the proof of work the block already carries. The
-//! miner is the party that chose the block's contents, so the miner is the
-//! party entitled to say who is credited.
+//! Nothing in [`WorkClaim`] proves the sender mined anything. The original
+//! argument was that a claim is valid only inside a block, at most one per
+//! block, and that putting it there required the proof of work the block
+//! carries. That does not hold under DAG-BFT: validators, not miners, order
+//! blocks, so the block's author did no work and a claim would sell voting
+//! weight. Work claims are therefore refused at every height, by the mempool
+//! and the executor, until an Accepted ADR binds a claim to a verified share
+//! ([`crate::upgrade::WORK_CLAIM_ADR_ACCEPTED`], ADR-044 amendment
+//! 2026-11-15). Governance weight at launch is locked stake alone.
 //!
 //! ## Why a ballot carries no weight
 //!
 //! The voter's weight is read from chain state at the height the vote lands —
-//! their locked stake plus their decayed work credit. A ballot that carried its
+//! their locked stake plus their decayed work credit (zero while work claims
+//! are refused). A ballot that carried its
 //! own weight would be a ballot whose weight the voter chose.
 
 use crate::core::codec::ByteReader;
+use crate::core::mining_payload::WorkKind;
 use crate::error::{NodeError, Result};
 use crate::state::account::Address;
 use crate::state::upgrades::SunsetSpec;
@@ -116,8 +122,13 @@ impl ScheduleUpgrade {
 }
 
 /// Crediting a block's work to an address.
+///
+/// Refused at every height until an Accepted ADR binds a claim to a verified
+/// share ([`crate::upgrade::WORK_CLAIM_ADR_ACCEPTED`], ADR-044).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkClaim {
+    /// The kind of work credited. [`WorkKind::DagPow`] is the only one.
+    pub kind: WorkKind,
     /// Address whose work credit rises by this block's difficulty.
     pub beneficiary: Address,
 }
@@ -166,8 +177,9 @@ pub struct Ballot {
 }
 
 impl WorkClaim {
-    /// Appends the fixed-width encoding.
+    /// Appends the fixed-width encoding: kind, beneficiary.
     pub fn encode_into(&self, buf: &mut Vec<u8>) {
+        buf.push(self.kind.to_byte());
         buf.extend_from_slice(&self.beneficiary);
     }
 
@@ -175,9 +187,11 @@ impl WorkClaim {
     ///
     /// # Errors
     ///
-    /// Returns [`NodeError::Decode`] if the section is truncated.
+    /// Returns [`NodeError::Decode`] if the section is truncated or the kind
+    /// byte names no [`WorkKind`].
     pub fn decode(reader: &mut ByteReader<'_>) -> Result<Self> {
         Ok(Self {
+            kind: WorkKind::decode(reader)?,
             beneficiary: reader.read_array::<32>()?,
         })
     }
