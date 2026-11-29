@@ -36,7 +36,7 @@ fn bench_accept(c: &mut Criterion) {
             height: 0,
             block: [0; 32],
             committee,
-            weights: None,
+            votes: None,
         };
         let policy = TrustPolicy::new(1_000, 10_000).unwrap();
         let header = BlockHeader {

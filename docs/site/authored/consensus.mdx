@@ -80,6 +80,40 @@ each cert    = vertex digest + signatures from ≥ n − f validators
 give `n − f`. Committees have been equal-weight so far. ADR-040 makes them
 stake-weighted from a new genesis, and maya-testnet-1 stays on equal weights.
 
+**A quorum is two thirds of the stake and two thirds of the seats** (CON-20).
+On a stake-weighted chain a certificate or a finality checkpoint needs both
+`W − f` of the weight and `n − f` of the seats. So a party that spreads
+its stake over a few addresses cannot finalize anything without two thirds
+of the seats, and seats bought without stake cannot finalize anything without
+two thirds of the stake. With equal weights the two numbers are the same.
+
+**One seat per operator** (STK-24). An operator, the address a validator
+bonds from, holds one seat however many validators it registers: its first
+validator in committee order holds it, and the rest vote with their stake
+only. Validators of one operator that never come online are one absent seat,
+and cheap validators added under a few capped addresses add no seat. A party
+that registers each validator under a new address is as many operators, so
+this rule does not stop it; the entry rate below and the minimum bond price
+those seats. Where honest operators run several validators each, such a
+party needs fewer of those seats than it would if every validator counted.
+
+**At least four seats** (STK-24, the seat floor). Where fewer than four
+operators hold voters, further validators hold seats in turn, each
+operator's next one first, until four do. Four validators are always four
+seats, so a committee at the four-validator floor still survives one seat
+offline, and a network whose validators all bond from one address goes on
+without any one of them. Below four operators this lets one operator hold
+more than one seat.
+
+**Seats join at a bounded rate** (STK-23). At most half of a committee's
+seat-fault budget, and at least one, may join per epoch. A seat that never
+comes online is jailed and slashed at the next boundary before it can stop
+finality, and a party building up seats has to keep each one online through
+a boundary to count it. Each seat costs at least the minimum bond, and more
+than the smallest seated stake once the committee is full. A tombstoned
+validator held in its place to keep four members votes with zero weight,
+holds no seat and counts for nothing by either measure.
+
 | n | f | quorum n − f | shared members, worst case | safe? |
 |---|---|---|---|---|
 | 4 | 1 | 3 | 2 | yes |
@@ -189,6 +223,17 @@ for every $n$. ADR-039 checks this exhaustively for $n$ from 1 to 1,000
 
 **Liveness.** Up to $f$ validators may never answer, so the honest set has
 $n - f = q$ members, enough to form a quorum alone.
+
+**Two measures at once (CON-20).** On a weighted committee a quorum needs
+$q_W = W - f_W$ of the weight and $q_n = n - f_n$ of the members. Each measure
+intersects on its own: $w(Q_1 \cap Q_2) \ge W - 2f_W \ge f_W + 1$ and
+$|Q_1 \cap Q_2| \ge n - 2f_n \ge f_n + 1$. So two quorums share an honest
+member whenever the faulty side holds at most $f_W$ of the weight **or** at
+most $f_n$ of the seats, and finality stays live while the honest side holds
+both $q_W$ and $q_n$ (ADR-040, amendment 2026-11-24). Here $n$ counts the
+members holding a seat: one per operator (STK-24), filled to four by the seat
+floor where fewer operators hold voters. A voter without a seat counts for its
+weight only.
 
 **Why the old rule was wrong.** The retired threshold $2f+1$ equals $q$ only when
 $n = 3f + 1$. At $n = 6$, $f = 1$, it gives $q = 3$ and $|Q_1 \cap Q_2| \ge 0$.

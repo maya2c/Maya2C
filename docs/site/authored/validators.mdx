@@ -170,8 +170,10 @@ setting: set it to "Do nothing" on AC. Details:
   four-seat committee leave three. The slash for an offence is never delayed.
   Holding that seat keeps the chain moving at the cost of the floor's fault
   margin, which the retired key has already used. On a stake-weighted chain
-  the retired key votes with what is left of its stake, which can exceed that
-  margin on its own.
+  a held retired key votes with zero weight (STK-22), so every quorum needs
+  the three that still vote: one of them offline halts the chain until it
+  returns, and for good if it never does (a halted chain cannot register a
+  replacement; recovery is a social re-genesis).
 - **No operator address holds more than a fifth of the vote** while five or
   more operators sit; below five no weights can meet the cap, so a mainnet
   genesis must bond at least five distinct operators. Stake above that

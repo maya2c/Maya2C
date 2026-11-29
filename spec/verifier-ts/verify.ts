@@ -341,6 +341,83 @@ function mining(): number {
   return doc.cases.length;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), keys: keys.size };
+// --------------------------------------------------------------- consensus
+// CON-20 from spec/05-consensus.md: a quorum needs W - f_W of the weight AND
+// n - f_n of the seats, n counting the members that hold a seat; validity
+// f_W + 1 and f_n + 1. STK-24 from spec/06-staking.md: walking the committee
+// in order, a member holds a seat when its weight is positive and fewer than
+// max_per_operator earlier members of its operator hold one; then the seat
+// floor seats further voters until four hold seats or every voter does: each
+// operator's next voter in committee order, round by round. Only these cases
+// are replayed here; the other consensus.json cases are checked by the node.
+const SEAT_FLOOR = 4;
+
+function consensus(): number {
+  const doc = load("consensus.json");
+  let replayed = 0;
+  for (const c of doc.cases) {
+    if (c.fn === "operator_seats") {
+      replayed++;
+      const max = Number(c.max_per_operator);
+      const ops = c.operators as string[];
+      const voter = (i: number) => bigOf(c.weights[i]) > 0n;
+      // How many voters of a member's own operator come before it.
+      const place = ops.map((op, i) => ops.slice(0, i).filter((o, j) => o === op && voter(j)).length);
+      const seats = ops.map((_, i) => voter(i) && place[i] < max);
+      let seated = seats.filter((s) => s).length;
+      for (let round = max; seated < SEAT_FLOOR; round++) {
+        const at = ops.map((_, i) => i).filter((i) => voter(i) && place[i] === round);
+        if (at.length === 0) break;
+        for (const i of at) {
+          if (seated === SEAT_FLOOR) break;
+          seats[i] = true;
+          seated++;
+        }
+      }
+      check(JSON.stringify(seats) === JSON.stringify(c.expect.seats), `${c.id}: seats`);
+      continue;
+    }
+    if (c.fn !== "quorum" && c.fn !== "validity") continue;
+    replayed++;
+    // A member of weight 0 is no voter and holds no seat; a voter without a
+    // seat adds its weight only. A committee with no members, no weight, a
+    // seat on a zero-weight member, or voters none of which is seated is
+    // refused.
+    const weights: bigint[] = c.weights.map((w: string) => bigOf(w));
+    const seated: boolean[] = c.seats;
+    const anyVoter = weights.some((w) => w > 0n);
+    const refused =
+      weights.length === 0 ||
+      seated.length !== weights.length ||
+      weights.some((w, i) => seated[i] && w === 0n) ||
+      (weights.length > 0 && !anyVoter) ||
+      (anyVoter && !seated.some((s) => s));
+    if (refused) {
+      check(c.expect.error === "NoCommittee", `${c.id}: refused committee not refused`);
+      continue;
+    }
+    const total = weights.reduce((a, b) => a + b, 0n);
+    const n = BigInt(seated.filter((s) => s).length);
+    const fw = total === 0n ? 0n : (total - 1n) / 3n;
+    const fn = n === 0n ? 0n : (n - 1n) / 3n;
+    const [needW, needN] = c.fn === "quorum" ? [total - fw, n - fn] : [fw + 1n, fn + 1n];
+    const seen = new Set<number>();
+    let w = 0n;
+    let s = 0n;
+    for (const m of c.signers as number[]) {
+      if (m < weights.length && weights[m] > 0n && !seen.has(m)) {
+        seen.add(m);
+        w += weights[m];
+        if (seated[m]) s += 1n;
+      }
+    }
+    const met = w >= needW && s >= needN;
+    check(met === (c.expect.result === "ok"), `${c.id}: ${c.fn} ${met ? "met" : "not met"}`);
+    if (met) check(bigOf(c.expect.weight) === needW && bigOf(c.expect.seats) === needN, `${c.id}: thresholds`);
+  }
+  return replayed;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus: consensus(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);

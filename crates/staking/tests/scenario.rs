@@ -297,12 +297,14 @@ fn a_validator_that_misses_its_rounds_is_slashed_and_sits_out() {
     assert!(!out.active.contains(&id(2)));
     assert_eq!(out.active.len(), 5);
     assert_eq!(s.validators[&id(2)].self_bond, a(9_900));
-    // Back after the jail term.
+    // Back after the jail term, as a newcomer: STK-23 admits one at five
+    // seats (entry_limit(5) = 1), so the committee regrows to six.
     for _ in 0..Params::DEVNET.jail_epochs {
         s.end_epoch(&Participation::default(), Amount::ZERO)
             .unwrap();
     }
     assert!(s.active.contains(&id(2)));
+    assert_eq!(s.active.len(), 6);
 }
 
 /// ADR-046: stake, delegations and rewards past `u64::MAX` (about 0.0000184 coins at
