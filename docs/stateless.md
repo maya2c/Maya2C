@@ -1,8 +1,13 @@
 # Stateless transfer verification
 
-**Status: RESEARCH.** `STATELESS_ACTIVATION_HEIGHT = u64::MAX`
-(`crates/node/src/state/context.rs`). Nothing on any network commits accounts as a sparse
-tree, and no gossip topic carries a witness.
+**Status: split.** The sparse accounts root is in consensus: every ceremony
+genesis sets `sparse_accounts = true` (Eric 2026-11-24, BRIEF-4, spec ROOT-6),
+so mainnet commits accounts as the sparse tree from block zero, kept
+incrementally by the `smt:` root cache (ADR-062a; ledger entry
+`sparse-accounts-root`, core / REAL). Stateless verification itself stays
+RESEARCH: `STATELESS_ACTIVATION_HEIGHT = u64::MAX`
+(`crates/node/src/state/context.rs`) governs only chains built without the
+field, no gossip topic carries a witness, and no shipped binary serves one.
 
 Crates and paths: `stateless-core` (the tree, witnesses, transfer rules, Ring-SIS
 backend), `crates/node/src/state/stateless.rs` (the switch, witness production,
@@ -175,9 +180,10 @@ crate-level test makes the same claim in under a second and runs by default.
 6. **The RPC method's cost.** `stateless_transaction_witness` scans every
    account and rebuilds every record layer per call, and does not verify the
    transaction it is handed. Every ceremony genesis is sparse from block zero
-   (BRIEF-4), so the scan is reachable; the method is therefore off unless the
-   operator enables it (`RpcContext::with_witnesses`, for a private RPC). It
-   opens to every caller once the witness is cut from the `smt:` cache, which
+   (BRIEF-4), so the scan is reachable; the method is therefore off. Only code
+   embedding the node can turn it on (`RpcContext::with_witnesses`): neither
+   `maya2c-node` nor `maya2c-cli` calls it or has a flag for it, so no shipped
+   binary serves a witness today. It opens to every caller once the witness is cut from the `smt:` cache, which
    costs O(touched x log N).
 
 ## Sources

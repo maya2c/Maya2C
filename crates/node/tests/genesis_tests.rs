@@ -546,3 +546,24 @@ fn a_bft_genesis_with_empty_levers_has_its_pinned_id() {
     assert!(bft.protocol_upgrades.is_empty() && bft.suite_deprecations.is_empty());
     assert_eq!(hex::encode(genesis_id(&bft)), PINNED_BFT_EMPTY_LEVERS_ID);
 }
+
+/// The same genesis with the sparse accounts tree (spec ROOT-6, BRIEF-4).
+/// A golden value: the relational tests above hold however the sparse tree
+/// hashes, so a change to its domain tags, its single-child rule,
+/// `Account::encode` or the `sl:accounts-sparse` marker fails only here (and
+/// in `genesis-ceremony`'s pinned mainnet-shaped id).
+const PINNED_SPARSE_BFT_EMPTY_LEVERS_ID: &str =
+    "bb47721cd79e43370b8b1044d9cde5fe089a31ff3454c13a5e7107da5efbb3a0";
+
+#[test]
+fn a_sparse_bft_genesis_with_empty_levers_has_its_pinned_id() {
+    let mut bft = config();
+    bft.difficulty_bits = 0;
+    bft.pow_limit_bits = 0;
+    bft.bft = Some(serde_json::from_str(r#"{"validators": []}"#).expect("bft section"));
+    bft.sparse_accounts = true;
+    assert_eq!(
+        hex::encode(genesis_id(&bft)),
+        PINNED_SPARSE_BFT_EMPTY_LEVERS_ID
+    );
+}

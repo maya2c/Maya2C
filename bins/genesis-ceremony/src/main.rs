@@ -1499,12 +1499,9 @@ mod ceremony_output_tests {
     /// The mainnet staking epoch the mining schedule was priced for.
     const EPOCH_BLOCKS: u64 = 3_600;
 
-    #[test]
-    fn a_mainnet_genesis_from_the_ceremony_passes_genesis_check() {
-        // BRIEF-4: the ceremony's sparse tree must not cost the launch gate.
-        // It once arrived as a schedule entry, which genesis-check refuses
-        // ("none may be pending at launch"); it is a genesis field now, and
-        // the gate requires it.
+    /// A mainnet-shaped ceremony genesis: seven validators bonded at the
+    /// floor, the keyless mining reserve, the sparse accounts tree.
+    fn mainnet_shaped(timestamp: Option<u64>) -> custom_l1_node::genesis::GenesisConfig {
         let floor = U256::from(genesis_check::MIN_SELF_BOND);
         let members: Vec<_> = (1..=7u8)
             .map(|i| committee::Member {
@@ -1526,13 +1523,38 @@ mod ceremony_output_tests {
             mining: Some((mining, U256::from_dec_str(&reserve).unwrap())),
             min_self_bond: Some(floor),
             min_delegation: Some(U256::from(maya_amount::ONE_COIN)),
+            timestamp,
             ..Args::default()
         };
-        let config = launch_config(&args, Vec::new(), None, Some(&members));
+        launch_config(&args, Vec::new(), None, Some(&members))
+    }
+
+    #[test]
+    fn a_mainnet_genesis_from_the_ceremony_passes_genesis_check() {
+        // BRIEF-4: the ceremony's sparse tree must not cost the launch gate.
+        // It once arrived as a schedule entry, which genesis-check refuses
+        // ("none may be pending at launch"); it is a genesis field now, and
+        // the gate requires it.
+        let config = mainnet_shaped(None);
         config.validate().unwrap();
         let text = config.to_json().unwrap();
-        let found = genesis_check::problems(&text, config.timestamp).unwrap();
+        let found = genesis_check::problems_at(&text, config.timestamp, config.timestamp).unwrap();
         assert!(found.is_empty(), "{found:?}");
         assert!(config.sparse_accounts && config.protocol_upgrades.is_empty());
+    }
+
+    /// The genesis id of [`mainnet_shaped`] at a fixed timestamp. A golden
+    /// value: it moves with anything that moves mainnet's block 0 (the sparse
+    /// tree's hashing, `Account::encode`, the `sl:` marker, the reserve, the
+    /// bonds), and every other test holds through such a change.
+    const PINNED_MAINNET_SHAPED_ID: &str =
+        "5f9f972a55af40725c6d35e92f21b6d5e495917b8a790ff0085d60382a202e98";
+
+    #[test]
+    fn a_mainnet_shaped_ceremony_genesis_has_its_pinned_id() {
+        let config = mainnet_shaped(Some(1_798_329_600));
+        assert!(config.sparse_accounts);
+        let id = config.genesis_block().unwrap().header.id();
+        assert_eq!(hex::encode(id), PINNED_MAINNET_SHAPED_ID);
     }
 }

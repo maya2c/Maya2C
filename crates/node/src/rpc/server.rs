@@ -264,8 +264,9 @@ pub struct RpcContext {
     pub cert_bytes: Arc<crate::rpc::limit::RateLimiter>,
     /// The clients with a certificate page in flight: one at a time each.
     pub cert_gate: Arc<CertGate>,
-    /// Whether `stateless_transaction_witness` is served. Off unless the
-    /// operator wires it ([`Self::with_witnesses`]): a witness today is built
+    /// Whether `stateless_transaction_witness` is served. Off unless code
+    /// embedding the node wires it ([`Self::with_witnesses`]; no shipped
+    /// binary does, and none has a flag for it): a witness today is built
     /// from a scan of every account and every record layer, so on a sparse
     /// chain (every ceremony genesis, BRIEF-4) one unauthenticated call costs
     /// O(state). It opens to everyone once the witness is cut from the
@@ -1032,7 +1033,7 @@ pub fn build_module(context: RpcContext) -> Result<RpcModule<RpcContext>, ErrorO
             // the current tip and goes stale with the next block.
             if !ctx.serves_witnesses {
                 return Err(rejected(
-                    "stateless_transaction_witness is not served by this node: it scans all state per call; an operator enables it on a private RPC"
+                    "stateless_transaction_witness is not served: it scans all state per call, and no shipped binary enables it until the witness is cut from the smt: cache"
                         .to_string(),
                 ));
             }

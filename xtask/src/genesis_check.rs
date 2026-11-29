@@ -339,7 +339,7 @@ fn launch_window_rule(g: &Genesis, launch: u64) -> Option<String> {
 
 /// Every problem with the genesis `text`, checked at `now` and for a planned
 /// `launch` (the launch-window rule).
-fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String> {
+pub(crate) fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String> {
     let g: Genesis = serde_json::from_str(text).map_err(|e| format!("not a genesis file: {e}"))?;
     let mut out = launch_rules(&g, now);
     out.extend(launch_window_rule(&g, launch));

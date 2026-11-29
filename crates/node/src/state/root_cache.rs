@@ -9,10 +9,12 @@
 //!
 //! ## Scope
 //!
-//! The accounts layer only, and only once the sparse tree is active
-//! (`FeatureSet::STATELESS`; `STATELESS_ACTIVATION_HEIGHT = u64::MAX`). While
-//! accounts are the dense tree no cache is kept, and the record layers are
-//! full rebuilds either way.
+//! The accounts layer only, and only while the sparse tree is active: from
+//! block zero on every genesis with `sparse_accounts = true` (every ceremony
+//! genesis, so mainnet; spec ROOT-6), or from `FeatureSet::STATELESS`'s
+//! activation on a chain built without it (`STATELESS_ACTIVATION_HEIGHT =
+//! u64::MAX`). While accounts are the dense tree no cache is kept, and the
+//! record layers are full rebuilds either way.
 //!
 //! ## What is cached
 //!

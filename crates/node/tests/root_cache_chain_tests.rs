@@ -223,11 +223,27 @@ fn a_chain_sparse_from_genesis_keeps_the_cache_equal_to_the_full_rebuild() {
         chain.state().state_root().unwrap(),
         genesis.header.state_root
     );
-    for _ in 0..SHARED {
+    // `assert_cache_holds` alone would pass with no cache at all (an absent
+    // cache verifies, and `state_root` is the full rebuild), so the counters
+    // pin that block 1 built it once and every later block walked it.
+    next(&mut chain, 0);
+    assert_cache_holds(&chain);
+    let first = chain.state().root_cache_stats();
+    assert_eq!(first.built, 1, "block 1 built the cache: {first:?}");
+    for _ in 1..SHARED {
         next(&mut chain, 0);
         assert_cache_holds(&chain);
     }
-    assert_eq!(chain.state().root_cache_stats().repaired, 0);
+    let last = chain.state().root_cache_stats();
+    assert_eq!(
+        last.built, 1,
+        "no block after the first rebuilt it: {last:?}"
+    );
+    assert!(
+        last.walked >= first.walked + SHARED - 1,
+        "every block after the first walked it: {first:?} -> {last:?}"
+    );
+    assert_eq!(last.repaired, 0);
 }
 
 #[tokio::test]

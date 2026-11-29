@@ -222,8 +222,9 @@ cache) on the genesis chain itself, not after a later upgrade.
   dark feature (work claims, DvP, IoT, threat intel, lattice HTLCs, strict
   RWA) could then have been switched on by an on-chain schedule without a new
   binary. The field spends no version.
-- `stateless_transaction_witness` is off unless the operator enables it
-  (`RpcContext::with_witnesses`): `StateDB::witness_for` scans every account
+- `stateless_transaction_witness` is off: only code embedding the node can
+  enable it (`RpcContext::with_witnesses`), and no shipped binary does or has
+  a flag for it, so no shipped node serves a witness today. `StateDB::witness_for` scans every account
   and rebuilds every record layer per call, which the sparse genesis makes
   reachable. It opens to all callers once the witness is cut from the `smt:`
   cache (O(touched x log N)).

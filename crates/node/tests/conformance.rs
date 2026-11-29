@@ -561,3 +561,39 @@ fn to_amount(v: primitive_types::U256) -> maya_ledger_math::Amount {
     v.to_little_endian(&mut bytes);
     maya_ledger_math::Amount::from_le_bytes(bytes)
 }
+
+/// ROOT-6: the sparse accounts root the node commits from a sparse genesis
+/// (`state::stateless::sparse_accounts_root`: each account under its address,
+/// `Account::encode` as the value, `maya_stateless_core`'s Blake3 tree),
+/// against the reference's independent implementation.
+#[test]
+fn sparse_root_vectors() {
+    use maya_stateless_core::{Blake3, sparse};
+
+    let doc = load("sparse_roots.json");
+    let cases = doc["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let id = case["id"].as_str().unwrap();
+        let mut leaves: Vec<_> = case["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                let address: Address = unhex(a["address"].as_str().unwrap()).try_into().unwrap();
+                let account = Account {
+                    balance: amount(&a["balance"]),
+                    nonce: num(&a["nonce"]),
+                };
+                (address, account.encode())
+            })
+            .collect();
+        leaves.sort_unstable_by_key(|leaf| leaf.0);
+        let root = sparse::root(&Blake3, &leaves).expect(id);
+        assert_eq!(
+            hex::encode(root),
+            case["expect"]["root"].as_str().unwrap(),
+            "{id}"
+        );
+    }
+}

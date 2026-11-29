@@ -103,6 +103,15 @@ Rehearsed on real node state by `crates/node/tests/hash_migration_rehearsal.rs`
 1,000,000-account re-commitment timed). The node implements **no** second hash;
 this is a rehearsed procedure, RESEARCH.
 
+**Gap: the rehearsal covers ROOT-1 … ROOT-4, the dense tree.** Every ceremony
+genesis commits accounts as the sparse tree from block zero (ROOT-6, BRIEF-4):
+Blake3 under two `derive_key` contexts, in `maya-stateless-core`. The same
+procedure applies (the shape is a function of the address set, so swapping the
+hash changes no proof format), but step 2's re-commitment is a sparse build,
+whose cost depends on the address set's single-child levels, and nothing has
+rehearsed or timed it. `hash_migration_rehearsal.rs` needs a ROOT-6 case before
+mainnet's own root can be said to have a migration path.
+
 Block ids (`CON-2`) move the same way: a header past E is identified under the
 new hash, and the bridge block is identified under both.
 
