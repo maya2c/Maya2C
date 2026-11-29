@@ -2078,11 +2078,12 @@ note = "Live where genesis sets bft.fees (ADR-029). The node burns 100% of the b
 id = "neural-base-fee-gain"
 name = "Neural base-fee gain"
 domain = "Consensus and execution"
-paths = "`crates/fee-market/src/model/`, `crates/node/src/neural_gas/`, `bins/neural-gas-trainer`"
+paths = "`crates/neural-fee`, `bins/neural-gas-trainer`"
 tier = "extended"
 class = "RESEARCH"
 status = "working"
-tests = ["crate:maya-neural-gas-trainer", "bins/neural-gas-trainer/tests/evaluation_tests.rs", "crates/node/tests/neural_fee_tests.rs"]
+tests = ["crate:maya-neural-fee", "crate:maya-neural-gas-trainer", "bins/neural-gas-trainer/tests/evaluation_tests.rs", "crates/node/tests/fee_market_tests.rs"]
+note = "Not linked by the node (ADR-029 amendment 2026-11-14, Eric: founder audit Q19 A). Model + rule moved out of maya-fee-market; the node's feature extractor was deleted. Guard: fee_market_tests::the_launch_binary_carries_no_neural_fee_model walks Cargo.lock from custom-l1-node and maya2c-node. `cargo tree -e normal,build -p <pkg> | rg -i neural` prints zero lines for both (2026-11-23); `-i maya-neural-fee` only errors \"did not match any packages\", which is not the proof. Green 2026-11-23: maya-neural-fee 18 tests, maya-neural-gas-trainer 12, node fee_market_tests 9. FAILING: the trainer `-- --check` weight-drift check (same at 3735252d, before the move; BACKLOG P6), so 'working' covers the model crate and the trainer tests, not the committed weights. Reviving it is a hard fork."
 
 [[subsystem]]
 id = "multi-shard-asynchronous-dag-narwhal-tusk"
@@ -3043,7 +3044,7 @@ paths = "`crates/node/src/state/mining.rs`, `crates/node/src/state/mining_exec.r
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:custom-l1-node", "crates/node/tests/mining_rewards_tests.rs"]
+tests = ["crate:custom-l1-node", "crates/node/tests/mining_rewards_tests.rs", "crates/node/tests/mempool_resubmission_tests.rs"]
 note = "ADR-044. Miners never order blocks; shares are MiningShare transactions checked by hashimoto_light against a per-epoch target and paid from MINING_RESERVE, never minted. get_mining_work RPC hands each miner its header. The CLI miner (--mine) hashes on CPU in light mode; the GPU dataset path is not wired. Off on a chain whose genesis has no bft.mining; not yet on the testnet."
 
 [[subsystem]]
@@ -3159,7 +3160,7 @@ paths = "`crates/crypto-pq/src/envelope.rs`, `crates/crypto-pq/src/agility/`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-crypto-pq", "crates/crypto-pq/tests/agility_migration_tests.rs", "crates/node/tests/suite_parity_tests.rs", "crates/node/tests/suite_envelope_live_tests.rs"]
+tests = ["crate:maya-crypto-pq", "crates/crypto-pq/tests/agility_migration_tests.rs", "crates/node/tests/suite_parity_tests.rs", "crates/node/tests/verify_differential_tests.rs", "crates/node/tests/suite_envelope_live_tests.rs"]
 note = "Wire v7, live from genesis (ADR-013): consensus verifies under crypto::suites::verification_policy() (genesis schedule, mainnet rules, no state read); the mempool reads DefaultSignatureSuite. 1,000,000-account emergency migration is a SIM (keyed-hash authorization); real signatures cover the same paths in unit tests."
 
 [[subsystem]]
@@ -3742,6 +3743,17 @@ class = "REAL"
 status = "working"
 tests = ["crate:maya-sentinel"]
 note = "ADR-077 live layer; runbook docs/runbooks/sentinel.md. Read-only: getter RPC calls, never signs or submits. Detects halt, fork, supply mismatch and split, supply fall (warning), peer floor, unreachable node, stranding, and (ADR-101 phase 1) sentinel blind, finality lag (get_checkpoint), per-validator liveness (get_bft_status, watched nodes only), plus a dead-man heartbeat file checked by --check-heartbeat. Stranding reads get_mempool_info size (before ADR-101 it read a pending field the node never served); a node that does not serve it is logged as idle, not silently skipped. Netfault (#453) cases are modelled RPC replays in tests/fault_scenarios.rs, not relay runs. The #454 supply-audit detector is not built (#454 unmerged). Equivocation is not detected: no RPC exposes evidence. The ntfy topic comes from MAYA2C_SENTINEL_NTFY_TOPIC and has no default."
+
+[[subsystem]]
+id = "supply-audit"
+name = "Supply audit: maya2c-audit supply (no-mint, emission and fee-sink checks from public RPC)"
+domain = "Security and macro engines"
+paths = "`bins/maya2c-audit`"
+tier = "extended"
+class = "REAL"
+status = "working"
+tests = ["crate:maya2c-audit"]
+note = "ADR-098. Standalone: depends on maya-amount, maya-ledger-math and maya-spec-ref, never on the node. Checks: total supply equals the genesis total at the tip; reserve reconciles to its genesis allocation from height 1; per-epoch reserve decrease lies in [committee, committee + miner budget] (spec/09 MINE-1, MINE-2, MINE-4); fee burn <= fees collected and collector accounting exact off boundary. Unavailable data is NOT VERIFIED, never a pass. Fixture tests cover each fault. A devnet run is recorded in the PR report; without one it is NOT RUN. Not checked: genesis id, account enumeration, committee/miner split inside an epoch, base fee."
 
 [[subsystem]]
 id = "public-invariant-monitor"
