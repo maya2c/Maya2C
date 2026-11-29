@@ -546,23 +546,18 @@ fn split_supply(
     Ok((treasury, remainder))
 }
 
-/// Writes `bytes` to a new file at `path` with an owner-only mode where the
-/// platform has one.
+/// Writes `bytes` to a new file at `path`, owner-only before its first byte:
+/// Unix mode 0600 at creation; on Windows a DACL for this account alone
+/// replaces the inherited one (audit NEW-01). A freshly created directory
+/// does not help there: it inherits its parent's inheritable entries, and a
+/// folder off a drive root gives Users read.
 ///
 /// `create_new` makes the open fail on any existing path, a symlink included,
 /// so a planted link is never followed and an existing secret is never
-/// truncated. The mode is set at creation, so no path-based chmod is needed.
+/// truncated.
 fn write_secret(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
     use std::io::Write as _;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    // Owner-only from creation, not after: no window with the default mode.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(bytes)?;
-    // Windows inherits the directory ACL, which is why the ceremony directory
-    // itself is created fresh rather than reused — an existing directory may
-    // already be readable by someone.
+    maya_signer::owner_only::create_new(path)?.write_all(bytes)?;
     Ok(())
 }
 
@@ -1472,5 +1467,24 @@ mod contribution_tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(write_secret(&link, b"root").is_err());
         assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+
+    /// Audit NEW-01: a secret written into a folder that grants Everyone read
+    /// on what is created in it must not inherit that entry.
+    #[cfg(windows)]
+    #[test]
+    fn a_secret_in_a_folder_everyone_can_read_is_owner_only() {
+        let dir = scratch("acl");
+        let granted = std::process::Command::new("icacls")
+            .arg(&dir)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)R"])
+            .status()
+            .unwrap();
+        assert!(granted.success());
+        let path = dir.join("root.secret");
+        write_secret(&path, b"root").unwrap();
+        let result = maya_signer::owner_only::check(&path);
+        let _ = fs::remove_dir_all(&dir);
+        result.unwrap();
     }
 }

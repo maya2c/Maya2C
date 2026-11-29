@@ -6,8 +6,16 @@
 //! careless folder lets other accounts read it. So [`restrict`] replaces the
 //! DACL of a file just created with one full-control entry for the account
 //! running this process, and [`check`] refuses a file whose DACL grants any
-//! account but that one, SYSTEM and Administrators: the allow list of the
-//! Hub's key check (`apps/hub/src-tauri/src/key_acl.rs`).
+//! account but that one, SYSTEM and Administrators: the DACL allow list of
+//! the Hub's key check (`apps/hub/src-tauri/src/key_acl.rs`).
+//!
+//! Unlike the Hub check, [`check`] does not read the owner (`O:`), and the
+//! Unix mode check ignores `st_uid`. The owner is trusted: an owner can always
+//! rewrite the DACL, so a file another local account owns can be re-opened to
+//! that account later. That is deliberate, because `cargo xtask node setup`
+//! leaves the operator as owner of files the SYSTEM boot task reads (ADR-049,
+//! "Owner-only passphrase files"). Keep key folders writable by their
+//! operator alone, so no other account can plant a file there.
 //!
 //! Windows work runs the system's own `whoami`, `icacls` and `powershell` by
 //! full path under `%SystemRoot%`, as `l1-wallet`'s keystore does, rather than
@@ -17,6 +25,21 @@ use std::path::Path;
 
 /// SYSTEM and the local Administrators group, as SIDs and as SDDL aliases.
 const TRUSTED: [&str; 4] = ["S-1-5-18", "SY", "S-1-5-32-544", "BA"];
+
+/// The SDDL alias `Get-Acl` prints in place of an account SID, for the
+/// accounts a node or signer may run as. `whoami` prints the numeric SID, so
+/// without this the process's own entry would count as another account.
+/// `LA` is the built-in Administrator (RID 500), which is always a member of
+/// Administrators, so trusting it for any `-500` account grants nothing new.
+fn sddl_alias(sid: &str) -> Option<&'static str> {
+    match sid {
+        "S-1-5-18" => Some("SY"),
+        "S-1-5-19" => Some("LS"),
+        "S-1-5-20" => Some("NS"),
+        s if s.starts_with("S-1-5-21-") && s.ends_with("-500") => Some("LA"),
+        _ => None,
+    }
+}
 
 /// The DACL part of an SDDL string: after `D:`, up to the next top-level
 /// section tag (`O:`, `G:`, `S:`). `None` when there is no DACL part.
@@ -50,6 +73,7 @@ pub fn others_granted(sddl: &str, me: &str) -> Vec<String> {
     let Some(dacl) = dacl(sddl) else {
         return vec!["Everyone (no DACL)".to_owned()];
     };
+    let my_alias = sddl_alias(me);
     if dacl.starts_with("NO_ACCESS_CONTROL") {
         return vec!["Everyone (null DACL)".to_owned()];
     }
@@ -65,7 +89,7 @@ pub fn others_granted(sddl: &str, me: &str) -> Vec<String> {
             };
             let denies = matches!(*kind, "D" | "OD" | "XD");
             let inherit_only = flags.as_bytes().chunks(2).any(|f| f == b"IO");
-            let trusted = *sid == me || TRUSTED.contains(sid);
+            let trusted = *sid == me || Some(*sid) == my_alias || TRUSTED.contains(sid);
             (!denies && !inherit_only && !trusted).then(|| (*sid).to_owned())
         })
         .collect()
@@ -87,6 +111,37 @@ pub fn restrict(path: &Path) -> std::io::Result<()> {
         let _ = path; // Unix: mode 0600 at creation; a umask only removes bits.
         Ok(())
     }
+}
+
+/// Creates `path` for writing, refusing to overwrite anything (a symlink
+/// included), owner-only before its first byte: Unix mode 0600 at creation;
+/// on Windows the handle is unshared until [`restrict`] has replaced the
+/// inherited DACL. A file whose DACL could not be replaced is removed.
+///
+/// # Errors
+///
+/// The path exists or cannot be created, or (Windows) its DACL cannot be
+/// replaced.
+pub fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let file = options.open(path)?;
+    if let Err(error) = restrict(path) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(file)
 }
 
 /// Refuses a file other accounts can open (Windows). Unix modes are checked on
@@ -233,6 +288,48 @@ mod tests {
     fn a_sacl_after_the_dacl_is_not_read_as_a_grant() {
         let sddl = format!("O:{ME}D:P(A;;FA;;;{ME})S:(ML;;NW;;;LW)");
         assert!(others_granted(&sddl, ME).is_empty());
+    }
+
+    /// `Get-Acl` prints the built-in Administrator, NetworkService and
+    /// LocalService by alias while `whoami` prints their SIDs: the process's
+    /// own entry must still count as its own.
+    #[test]
+    fn its_own_entry_under_an_sddl_alias_is_its_own() {
+        for (me, alias) in [
+            ("S-1-5-21-1-2-3-500", "LA"),
+            ("S-1-5-20", "NS"),
+            ("S-1-5-19", "LS"),
+        ] {
+            let sddl = format!("O:BAD:PAI(A;;FA;;;{alias})");
+            assert!(others_granted(&sddl, me).is_empty(), "{me} as {alias}");
+        }
+        // The alias belongs to that account only.
+        assert_eq!(
+            others_granted("D:PAI(A;;FA;;;NS)", ME),
+            vec!["NS".to_owned()]
+        );
+        assert_eq!(
+            others_granted("D:PAI(A;;FA;;;LS)", "S-1-5-21-1-2-3-1500"),
+            vec!["LS".to_owned()]
+        );
+    }
+
+    /// A new file in a folder that grants Everyone read on what is created in
+    /// it must not inherit that entry (audit NEW-01).
+    #[cfg(windows)]
+    #[test]
+    fn create_new_in_a_folder_everyone_can_read_is_owner_only() {
+        let shared = tempfile::tempdir().unwrap();
+        let granted = std::process::Command::new("icacls")
+            .arg(shared.path())
+            .args(["/grant", "*S-1-1-0:(OI)(CI)R"])
+            .status()
+            .unwrap();
+        assert!(granted.success());
+        let path = shared.path().join("secret");
+        drop(super::create_new(&path).unwrap());
+        super::check(&path).unwrap();
+        assert!(super::create_new(&path).is_err(), "overwrote a file");
     }
 
     #[test]

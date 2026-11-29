@@ -56,10 +56,15 @@ Setup does this, in order:
    `validator.key.sealed`, `validator.passphrase`). The boot task runs the
    node as SYSTEM, so only SYSTEM keeps access: inheritance is removed and
    your own grant is removed last. The node refuses a passphrase file that
-   grants any account but its own, SYSTEM and Administrators. You stay the
-   files' owner, so you can still list and change their permissions. To run
-   the node by hand as yourself instead, grant your account back with
-   `icacls <file> /grant:r "%USERNAME%":F`.
+   grants any account but its own, SYSTEM and Administrators. Run setup from
+   the account that owns the key files, or elevated: a file made in an
+   elevated PowerShell (as `join-validator.ps1` does) is owned by
+   Administrators, and an unelevated setup can neither change nor read its
+   access list. If you own the files you stay their owner, so you can still
+   list and change their permissions. To run the node by hand as yourself
+   instead, grant your account back with
+   `icacls <file> /grant:r "%USERNAME%":F`, and check it with
+   `cargo xtask node doctor --service-account %USERNAME%`.
 5. Prints a `schtasks` command. Read it, then run it yourself in an elevated
    PowerShell if you want the node to start at boot.
 

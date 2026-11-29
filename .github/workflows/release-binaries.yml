@@ -95,8 +95,14 @@ jobs:
           "$dir/l1-wallet${{ matrix.exe }}" --version
           "$dir/maya2c${{ matrix.exe }}" --version
           # A production build writes sealed keys only (ADR-049). Owner-only:
-          # the node refuses a passphrase file group or others can read.
+          # the node refuses a passphrase file group or others can read. Git
+          # Bash mounts NTFS noacl, so umask sets no ACL on Windows: the file
+          # keeps its folder's DACL until icacls replaces it with this account.
           (umask 077; head -c 32 /dev/urandom | base64 > "$RUNNER_TEMP/v.pass")
+          if [ "$RUNNER_OS" = Windows ]; then
+            MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$RUNNER_TEMP/v.pass")" \
+              /inheritance:r /grant:r "$USERNAME:F"
+          fi
           "$dir/maya2c-node${{ matrix.exe }}" --validator-passphrase-file "$RUNNER_TEMP/v.pass" \
             --generate-validator-key "$RUNNER_TEMP/v.key" | wc -c
 

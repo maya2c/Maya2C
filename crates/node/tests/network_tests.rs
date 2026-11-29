@@ -410,3 +410,21 @@ async fn duplicate_gossip_is_absorbed_without_growing_the_pool() {
         );
     }
 }
+
+/// Audit NEW-01: the libp2p identity written into a folder that grants
+/// Everyone read on what is created in it must not inherit that entry. Before
+/// the fix Windows kept only the no-overwrite guarantee.
+#[cfg(windows)]
+#[test]
+fn a_new_node_key_in_a_folder_everyone_can_read_is_owner_only() {
+    let shared = tempfile::tempdir().unwrap();
+    let granted = std::process::Command::new("icacls")
+        .arg(shared.path())
+        .args(["/grant", "*S-1-1-0:(OI)(CI)R"])
+        .status()
+        .unwrap();
+    assert!(granted.success());
+    custom_l1_node::network::identity::load_or_create(shared.path()).unwrap();
+    let key = custom_l1_node::network::identity::key_path(shared.path());
+    maya_signer::owner_only::check(&key).unwrap();
+}

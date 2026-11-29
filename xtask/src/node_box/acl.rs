@@ -80,6 +80,12 @@ pub fn key_acl_steps(os: Os, path: &str, account: &str, operator: &str) -> Vec<S
     }
 }
 
+/// Whether [`key_acl_steps`] ends by removing the operator's own grant (the
+/// node runs as another account). That step is always the last one.
+pub fn removes_operator(os: Os, account: &str, operator: &str) -> bool {
+    os == Os::Windows && !same_account(operator, account)
+}
+
 /// The last part of `DOMAIN\name`, lower-cased: how account names compare.
 fn short_name(principal: &str) -> String {
     principal
@@ -208,6 +214,27 @@ mod tests {
         );
         assert_eq!(steps[1].args, [PATH, "/inheritance:r"]);
         assert!(steps.iter().all(|s| s.program == "icacls"));
+    }
+
+    /// Setup reads the ACL before the last step, so that step must be the
+    /// operator's removal exactly when `removes_operator` says so.
+    #[test]
+    fn the_operator_grant_removal_is_the_last_step_exactly_when_reported() {
+        let cases = [
+            ("SYSTEM", "EricW"),
+            ("EricW", "EricW"),
+            (r"PC\ericw", "EricW"),
+        ];
+        for (account, operator) in cases {
+            let steps = key_acl_steps(Os::Windows, PATH, account, operator);
+            let last_removes = steps.last().unwrap().args[1] == "/remove:g";
+            assert_eq!(
+                removes_operator(Os::Windows, account, operator),
+                last_removes,
+                "{account} run by {operator}"
+            );
+        }
+        assert!(!removes_operator(Os::Unix, "root", "EricW"));
     }
 
     #[test]

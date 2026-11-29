@@ -22,14 +22,15 @@ required-features = ["cli"]
 # reaches the node through one point - turns this off and links no keystore,
 # no argument parser and no RPC client of this crate's own.
 default = ["cli"]
-cli = ["dep:l1-wallet", "dep:jsonrpsee", "dep:clap", "dep:rpassword", "custom-l1-node/default"]
+cli = ["dep:l1-wallet", "dep:jsonrpsee", "dep:clap", "dep:rpassword", "dep:maya-signer", "custom-l1-node/default"]
 
 [dependencies]
 maya-address = { path = "../../crates/address" }
 maya-vm = { path = "../../crates/vm" }
 # `maya2c dev` writes the validator passphrase file owner-only on Windows too,
-# with the same DACL rule the node checks it against (audit NEW-01).
-maya-signer = { path = "../../crates/signer" }
+# with the same DACL rule the node checks it against (audit NEW-01). Only
+# `dev` uses it, so it is behind `cli` with the other key-holding crates.
+maya-signer = { path = "../../crates/signer", optional = true }
 # ADR-046: money is a U256 (the node's wire amounts, decimal strings).
 primitive-types.workspace = true
 # `maya2c dev`: transaction construction and the wallet's keystore and RPC

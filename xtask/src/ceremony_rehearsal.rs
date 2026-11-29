@@ -139,8 +139,45 @@ fn path(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// A hand-made passphrase file other accounts can read, as an operator might
+/// write one on ceremony day, must stop key generation: the rehearsal's own
+/// files are restricted by `devnet::write_private`, so they never meet it.
+fn open_passphrase_is_refused(work: &Path) -> Result<()> {
+    let open = work.join("passphrase.open");
+    std::fs::write(&open, PASSPHRASE).map_err(|e| format!("{}: {e}", open.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o644))
+            .map_err(|e| format!("{}: {e}", open.display()))?;
+    }
+    #[cfg(windows)]
+    devnet::output(
+        Command::new("icacls")
+            .arg(&open)
+            .args(["/grant", "*S-1-1-0:R"]),
+    )?;
+    let generated = devnet::output(
+        Command::new(node_bin())
+            .arg("--generate-validator-key")
+            .arg(work.join("refused.key"))
+            .arg("--validator-passphrase-file")
+            .arg(&open),
+    );
+    match generated {
+        Err(e) if e.contains("readable by group or others") || e.contains("open to accounts") => {
+            Ok(())
+        }
+        Err(e) => Err(format!(
+            "open passphrase file: refused for another reason: {e}"
+        )),
+        Ok(_) => Err("a passphrase file everyone can read was accepted".to_owned()),
+    }
+}
+
 /// Keys, addresses and council halves; returns the `validators.txt` path.
 fn keys(work: &Path, opts: &Opts) -> Result<PathBuf> {
+    open_passphrase_is_refused(work)?;
     let pass = work.join("passphrase");
     devnet::write_private(&pass, PASSPHRASE)?;
     let bond = opts.bond_coins * maya_amount::ONE_COIN;

@@ -993,7 +993,7 @@ Eric 2026-11-17 pre-approval put PR #596 into re-freeze bundle 3.
 - **Remote-signer keystores:** 12-byte passphrase floor on create (the existing sealed-key floor), no overwrite, 0600 on Unix; 64 KiB and KDF bounds on open. ADR-049 amendment.
 - **VRF keys and gamma are accepted only in canonical encoding** (spec CRY-5, ADR-024 amendment). It changes which bytes verify, not which values honest code produces.
 - **The oracle registry refuses an unusable VRF key when it is installed** (genesis or a signed rotation), not only when a proof under it is verified (CRY-5, ADR-024 amendment, Eric 2026-11-17 pre-approval). It changes which rotations are valid; no value-bearing chain has an oracle registry, so no stored state is affected.
-- **The release smoke test writes its passphrase file under `umask 077`**, and the runbooks say passphrase files on Unix must be 0600 on a filesystem that keeps permissions.
+- **The release smoke test writes its passphrase file under `umask 077`** (on Unix; on Windows `icacls` sets its DACL, added by #683), and the runbooks say passphrase files on Unix must be 0600 on a filesystem that keeps permissions.
 - **Not decided here:** replay protection and downgrade policy in the crypto-agility migration engine (an `Account` layout change), and an operator-confirmed floor on slashing-database import. Both stay open.
 ## 2026-11-22 — Mempool keeps only entries that can execute; signature-path pins and verify order (Claude, re-freeze, independent AI audit CT-01, CT-04, CT-06, CT-14, CT-16)
 
@@ -1015,14 +1015,16 @@ Eric 2026-11-17 pre-approval put PR #596 into re-freeze bundle 3.
 - **Decision:** `deterministic_config` sets `memory_init_cow(false)` (ADR-034 amendment 2026-11-23), in `config_digest`. Data-segment gas is now the segments' own copy, the same on every host and tier (20 for that module), pinned by `a_data_segment_costs_the_same_gas_on_every_host_and_tier`. The golden vector is re-recorded to 204 / 181 with its breakdown written beside it.
 - **Takes effect at mainnet genesis.** Testnet validators move together or re-genesis (runbook row added).
 - **Not done:** `spec/` has no VM gas section and `spec-ref` cannot compute wasm gas, so there is no conformance vector here; #674 adds spec rule VMI-1. Stack depth is still a byte budget that differs by tier (open, ADR-034 amendment).
-## 2026-11-17 — Node-local network, RPC and validator-guard bounds enter re-freeze bundle 3 (Claude, Eric 2026-11-17 pre-approval)
 
 ## 2026-11-24 — Windows key and passphrase files are owner-only (Claude, audit NEW-01, under Eric's 2026-11-24 security-max directive)
 
-- **Decision:** new validator and signer key files get a DACL for their creating account alone, set before the secret is written; a passphrase file whose DACL grants another account is refused, as the Unix 0600 rule already refuses one (ADR-049 amendment 2026-11-24).
+- **Decision:** every key file the launch binaries write (validator key, `maya2c-signer` keystore, the node's remote-signer channel identity, the libp2p node key, and genesis-ceremony secrets including the council's sealed key) gets a DACL for its creating account alone, set before the secret is written (`maya_signer::owner_only::create_new`); a passphrase file whose DACL grants another account is refused, as the Unix 0600 rule already refuses one (ADR-049 amendment 2026-11-24).
 - **Why:** mainnet validators run on Windows, where a new file inherits its folder's ACL; on this PC a file under `D:\Temp` inherited read for Users and Authenticated Users.
 - **Operator impact:** a Windows node or signer started with a passphrase file that other accounts can read now refuses to start, and the error names the `icacls` command that fixes it. Existing key files are not changed.
+- **Review of #683 (2026-11-29):** `Get-Acl` prints the built-in Administrator, NetworkService and LocalService as `LA`, `NS` and `LS` while `whoami` prints their SIDs, so the check maps the running account to its alias before comparing; before, a node run as one of them refused every passphrase file. The owner (`O:`) is not checked and is trusted, because `node setup` deliberately leaves the operator as owner of files the SYSTEM boot task reads (ADR-049). The release smoke test restricts its passphrase file with `icacls` on Windows, where Git Bash's `umask` sets no ACL. `node doctor --service-account NAME` checks a by-hand run; setup reads the ACL before it removes the operator's grant.
 - **No new dependency in a core crate:** it uses `whoami`, `icacls` and PowerShell from `%SystemRoot%`, as `l1-wallet` already does.
+
+## 2026-11-17 — Node-local network, RPC and validator-guard bounds enter re-freeze bundle 3 (Claude, Eric 2026-11-17 pre-approval)
 
 - **What:** PR #589 ([ADR-147](docs/adr/ADR-147-node-local-network-bounds.md)): the orphan pool is bounded at 512 blocks and 64 MiB of wire bytes with a per-parent share of 8, and refuses an over-cap block before buffering; the block-sync and RPC rate tables evict their oldest entry at the ceiling; the market HTTP server caps live connections at 256 and the request head at 10 s; a repeat of a counted attestation is ignored before signature checks; the double-sign guard needs `safety.log` itself; the node key file is created owner-only and never overwritten.
 - **Why now:** each is a bound on one node's resources or a stricter restart check; none changes a validity rule, a state root or the wire format, so it fits the re-freeze without a re-genesis.

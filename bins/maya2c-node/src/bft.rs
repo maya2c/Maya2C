@@ -221,21 +221,15 @@ async fn source_height(url: &str) -> Option<u64> {
 const SYNC_ROUNDS: u32 = 3;
 
 /// Writes this node's channel identity for the remote signer (a 32-byte
-/// seed, hex, 0600, never overwritten) and prints the public key the signer
-/// must pin with `--allow-node`. This is a transport key, not the validator
+/// seed, hex, owner-only from before its first byte, never overwritten:
+/// Unix mode 0600, a Windows DACL for this account, audit NEW-01) and prints
+/// the public key the signer must pin with `--allow-node`. This is a transport key, not the validator
 /// key: the validator key stays in the signer (ADR-033).
 pub(super) fn generate_signer_identity(path: &Path) -> Result<(), Box<dyn Error>> {
     let seed = maya_crypto_pq::suite::MasterSeed::generate()?;
     let identity = maya_signer::channel::Identity::from_seed(&seed);
     let secret = Zeroizing::new(hex::encode(seed.expose()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(|e| {
+    let mut file = maya_signer::owner_only::create_new(path).map_err(|e| {
         format!(
             "{}: {e} (refusing to overwrite an identity)",
             path.display()
@@ -1484,5 +1478,24 @@ mod tests {
         let sources = super::SourceRotation::new(vec!["a".to_owned()], "b");
         assert_eq!(sources.url(), "b");
         assert_eq!(sources.urls.len(), 2);
+    }
+
+    /// Audit NEW-01: the remote-signer channel seed written into a folder that
+    /// grants Everyone read on what is created in it must not inherit that
+    /// entry; the node's own passphrase rule is the judge.
+    #[cfg(windows)]
+    #[test]
+    fn a_new_signer_identity_in_a_folder_everyone_can_read_is_owner_only() {
+        let shared = tempfile::tempdir().unwrap();
+        let granted = std::process::Command::new("icacls")
+            .arg(shared.path())
+            .args(["/grant", "*S-1-1-0:(OI)(CI)R"])
+            .status()
+            .unwrap();
+        assert!(granted.success());
+        let path = shared.path().join("signer.identity");
+        super::generate_signer_identity(&path).unwrap();
+        maya_signer::owner_only::check(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap().len(), 64, "hex seed");
     }
 }
