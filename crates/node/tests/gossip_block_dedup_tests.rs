@@ -39,11 +39,16 @@ struct TestNode {
 }
 
 fn spawn_node() -> TestNode {
+    spawn_node_with(|_| {})
+}
+
+fn spawn_node_with(configure: impl FnOnce(&mut Node)) -> TestNode {
     let dir = TempDir::new().expect("temp dir");
     let state = StateDB::open(dir.path()).expect("open state");
     common::bind(&state);
     let mut node = Node::new_memory_with_rotation(Arc::new(state), Duration::from_secs(30))
         .expect("build node");
+    configure(&mut node);
     let port = NEXT_MEMORY_PORT.fetch_add(1, Ordering::Relaxed);
     let address: Multiaddr = format!("/memory/{port}").parse().expect("multiaddr");
     node.listen_on(address.clone()).expect("listen");
@@ -56,7 +61,12 @@ fn spawn_node() -> TestNode {
 
 /// A connected pair whose mesh carries `a`'s publishes; returns `b`'s events.
 async fn pair() -> (TestNode, TestNode, broadcast::Receiver<NodeEvent>) {
-    let (a, b) = (spawn_node(), spawn_node());
+    pair_with(spawn_node()).await
+}
+
+/// [`pair`] with `b` built by the caller.
+async fn pair_with(b: TestNode) -> (TestNode, TestNode, broadcast::Receiver<NodeEvent>) {
+    let a = spawn_node();
     let events = b.handle.subscribe();
     b.handle.dial(a.address.clone()).await.expect("dial");
     let deadline = tokio::time::Instant::now() + TIMEOUT;
@@ -193,4 +203,28 @@ async fn a_copy_with_other_approvals_does_not_shut_the_original_out() {
         seen.contains(&honest.to_bytes()),
         "the honest copy must still be accepted and relayed"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dag_bft_node_neither_relays_nor_surfaces_gossiped_blocks() {
+    // Why: on DAG-BFT nothing imports a gossiped block, yet each re-nonced
+    // or re-signed copy was new bytes, passed the frame check and was relayed
+    // to every mesh with its sender never scored (review of #655).
+    let (a, _b, mut events) = pair_with(spawn_node_with(Node::ignore_block_gossip)).await;
+    for nonce in 1..=3 {
+        a.handle
+            .publish_block(&marker(nonce))
+            .await
+            .expect("publish");
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        match tokio::time::timeout_at(deadline, events.recv()).await {
+            Ok(Ok(NodeEvent::BlockReceived { .. })) => {
+                panic!("a DAG-BFT node accepted a gossiped block")
+            }
+            Ok(Ok(_) | Err(broadcast::error::RecvError::Lagged(_))) => {}
+            Ok(Err(broadcast::error::RecvError::Closed)) | Err(_) => break,
+        }
+    }
 }
