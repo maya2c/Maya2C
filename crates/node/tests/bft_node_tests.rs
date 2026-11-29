@@ -1093,13 +1093,66 @@ fn an_attestation_double_sign_is_kept_as_evidence() {
         "the notice still claims the evidence is held: {:?}",
         step.notices
     );
+    assert!(
+        step.notices
+            .iter()
+            .any(|n| n.contains(&format!("attestation-e{epoch}-v1.hex"))
+                && n.contains("report-equivocation")),
+        "the notice does not say where the evidence is or how to file it: {:?}",
+        step.notices
+    );
+
+    // What the node's act() loop does with the step: the pair lands on disk.
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("evidence");
+    let unsaved = custom_l1_node::consensus::bft::evidence::save_attestations(
+        &dir,
+        &step.attestation_equivocations,
+    );
+    assert!(unsaved.is_empty(), "a pair was not saved: {unsaved:?}");
+    let saved = std::fs::read_to_string(dir.join(format!("attestation-e{epoch}-v1.hex"))).unwrap();
+    let (x, y) = custom_l1_node::consensus::bft::evidence::attestation_from_text(&saved).unwrap();
+    assert_eq!((x.block, y.block), ([0xa1; 32], [0xb2; 32]));
+}
+
+#[test]
+fn a_damaged_attestation_file_is_replaced_not_kept() {
+    // A crash between creating the file and writing it left an empty or
+    // partial file; keeping it as "already on file" lost the evidence for good.
+    use custom_l1_node::consensus::bft::evidence::{
+        attestation_file_name, attestation_from_text, save_attestation,
+    };
+
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("evidence");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (keys, _) = signers();
+    let tag = custom_l1_node::core::ChainTag::from_genesis([7; 32]);
+    let first = Attestation::sign(&keys[1], 1, &tag, 0, 5, [0xa1; 32]).unwrap();
+    let second = Attestation::sign(&keys[1], 1, &tag, 0, 5, [0xb2; 32]).unwrap();
+    let path = dir.join(attestation_file_name(&first));
+    for damaged in ["", "a7", "a7\nzz\n"] {
+        std::fs::write(&path, damaged).unwrap();
+        assert_eq!(
+            save_attestation(&dir, &first, &second).unwrap(),
+            Some(path.clone()),
+            "a damaged file ({damaged:?}) was kept"
+        );
+        let (a, b) = attestation_from_text(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!((a.block, b.block), ([0xa1; 32], [0xb2; 32]));
+    }
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        1,
+        "a temporary file was left behind"
+    );
 }
 
 #[test]
 fn a_validator_that_double_signs_at_every_height_leaves_one_evidence_file() {
     // One file per height let a Byzantine member grow every node's evidence
-    // directory for as long as the chain ran; double attestations are not
-    // slashable yet, so nothing deterred it.
+    // directory for as long as it kept double-signing; one pair per epoch is
+    // all a report needs.
     use custom_l1_node::consensus::bft::evidence::save_attestation;
 
     let root = TempDir::new().unwrap();

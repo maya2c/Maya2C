@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 
 use super::txcheck::{Finished, TxJob};
 use super::{NodeDriver, NodeEvent};
-use crate::core::{Block, Transaction};
+use crate::core::{Block, MAX_TX_BYTES, Transaction};
 use crate::error::{NodeError, Result};
 use crate::network::peer_health::{
     Action, Offence, Verdict, classify_block_frame, classify_transaction,
@@ -136,6 +136,12 @@ impl NodeDriver {
             return;
         }
         if message.topic == txs_topic().hash() {
+            if data.len() > MAX_TX_BYTES {
+                // `Transaction::from_bytes` refuses it anyway; refused here,
+                // before up to a gossip message's 8 MiB is copied into a job.
+                self.report(source, id, Verdict::Reject(Offence::MalformedFrame));
+                return;
+            }
             // Checked off this task; reported when the check finishes.
             let job = TxJob {
                 source,
@@ -214,6 +220,18 @@ impl NodeDriver {
     /// Reports a gossiped transaction's verdict once its check (`node::txcheck`)
     /// has finished, as the inline check used to.
     pub(super) fn finish_tx_check(&mut self, done: Finished) {
+        // Fill the freed worker first, skipping jobs whose relay was
+        // quarantined while they waited: its messages are dropped unchecked,
+        // as they would have been had they arrived now.
+        let now = Instant::now();
+        let health = &self.health;
+        let skipped = self
+            .tx_checks
+            .start_waiting(|peer| health.is_quarantined(peer, now));
+        for job in skipped {
+            self.health.note_dropped(&job.source);
+            self.report(job.source, &job.id, Verdict::Ignore);
+        }
         let (job, result) = match done {
             Ok(done) => done,
             Err(error) => {

@@ -62,11 +62,13 @@ const MAX_SYNC_DEPTH: usize = 64;
 const MAX_ORPHANS_PER_SOURCE: usize = MAX_SYNC_DEPTH;
 const _: () = assert!(MAX_ORPHANS >= 8 * MAX_ORPHANS_PER_SOURCE);
 
-/// Chain extensions an orphan may wait through before it is dropped. Counted
-/// in imports, not wall-clock time, so a halted chain expires nothing and a
-/// growing one sheds orphans whose parents never came. Twice a walk's depth,
-/// so a walk's blocks are not expired while it is still fetching below them.
-const ORPHAN_TTL_IMPORTS: u64 = 2 * MAX_SYNC_DEPTH as u64;
+/// Blocks the chain may grow by while an orphan waits before it is dropped.
+/// Counted in chain height, not wall-clock time, so a halted chain expires
+/// nothing and a growing one sheds orphans whose parents never came, however
+/// it grows: through this pool, a block the node mined itself, or backfill.
+/// Twice a walk's depth, so a walk's blocks are not expired while it is still
+/// fetching below them.
+const ORPHAN_TTL_BLOCKS: u64 = 2 * MAX_SYNC_DEPTH as u64;
 
 /// Buffered blocks waiting on a parent, keyed by that parent, each with its
 /// [`Origin`].
@@ -82,8 +84,9 @@ pub(super) struct Orphans {
     next_seq: u64,
     /// Places each relay holds ([`MAX_ORPHANS_PER_SOURCE`]).
     per_source: HashMap<PeerId, usize>,
-    /// Chain extensions so far, the clock [`ORPHAN_TTL_IMPORTS`] runs on.
-    imports: u64,
+    /// The chain height at the last import, the clock [`ORPHAN_TTL_BLOCKS`]
+    /// runs on.
+    height: u64,
 }
 
 /// Who stands behind a block on its way into the chain.
@@ -125,7 +128,7 @@ struct Orphan {
     origin: Origin,
     bytes: u64,
     seq: u64,
-    /// `Orphans::imports` when it was buffered.
+    /// `Orphans::height` when it was buffered.
     at: u64,
 }
 
@@ -177,7 +180,7 @@ impl Orphans {
             origin,
             bytes,
             seq: self.next_seq,
-            at: self.imports,
+            at: self.height,
         });
         true
     }
@@ -196,19 +199,22 @@ impl Orphans {
         }
     }
 
-    /// Counts one chain extension and drops every orphan that has waited
-    /// through more than [`ORPHAN_TTL_IMPORTS`] of them. Without this, orphans
-    /// under parents that never come held their places until restart, and an
-    /// honest out-of-order child found the pool full (audit BFT-01).
-    fn note_imports(&mut self, extensions: u64) {
-        if extensions == 0 {
+    /// Moves the clock to the chain's `height` and drops every orphan buffered
+    /// more than [`ORPHAN_TTL_BLOCKS`] below it. Without this, orphans under
+    /// parents that never come held their places until restart, and an honest
+    /// out-of-order child found the pool full (audit BFT-01). Read from the
+    /// chain rather than counted here, so extensions this pool never saw (the
+    /// node's own mined blocks, `--sync-from` backfill) age orphans too.
+    fn note_height(&mut self, height: u64) {
+        if height == self.height {
             return;
         }
-        self.imports += extensions;
-        let now = self.imports;
+        self.height = height;
         let mut gone = Vec::new();
         for siblings in self.by_parent.values_mut() {
-            gone.extend(siblings.extract_if(.., |o| now - o.at > ORPHAN_TTL_IMPORTS));
+            gone.extend(
+                siblings.extract_if(.., |o| height.saturating_sub(o.at) > ORPHAN_TTL_BLOCKS),
+            );
         }
         self.by_parent.retain(|_, siblings| !siblings.is_empty());
         for orphan in &gone {
@@ -322,7 +328,9 @@ pub(super) fn import_block(
     let mut report = ImportReport::default();
     let first = block.header.id();
     let mut pending = vec![(block, origin)];
-    let mut extensions = 0;
+    // Stamps what this call buffers with the current height, and ages the pool
+    // by whatever extended the chain since the last call.
+    orphans.note_height(lock_chain(chain).height());
 
     while let Some((block, origin)) = pending.pop() {
         let id = block.header.id();
@@ -374,7 +382,6 @@ pub(super) fn import_block(
             Ok(InsertOutcome::Extended { .. }) | Ok(InsertOutcome::Reorganized { .. }) => {
                 let height = lock_chain(chain).height();
                 metrics.record_import();
-                extensions += 1;
                 println!("imported block, height now {height}");
                 // This block may be the parent something buffered was waiting on.
                 pending.extend(orphans.take_children(&id));
@@ -384,7 +391,7 @@ pub(super) fn import_block(
         }
     }
     // After the loop, so a cascade's children are taken before anything ages.
-    orphans.note_imports(extensions);
+    orphans.note_height(lock_chain(chain).height());
     report
 }
 
@@ -962,7 +969,7 @@ mod tests {
         assert_eq!(orphans.blocks, MAX_ORPHANS, "the pool did not fill");
 
         // The chain keeps growing from blocks that arrive in order.
-        for i in 0..=ORPHAN_TTL_IMPORTS {
+        for i in 0..=ORPHAN_TTL_BLOCKS {
             let report = import(&local, next_block(&source, 2 + i), None, &mut orphans);
             assert!(
                 report.missing_parent.is_none(),
@@ -978,6 +985,39 @@ mod tests {
         assert!(
             orphans.buffer(parent, block, Origin::peer(Some(PeerId::random())), 1),
             "the pool stayed full after expiry"
+        );
+    }
+
+    #[test]
+    fn orphans_expire_when_the_chain_grows_without_this_pool() {
+        // A miner's own blocks and --sync-from backfill extend the chain
+        // without going through this pool's import_block. Counting only its
+        // own extensions left these orphans in place until restart.
+        let (source_dir, local_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let source = chain(source_dir.path());
+        let local = chain(local_dir.path());
+        let mut orphans = Orphans::default();
+        for index in 0..MAX_ORPHANS as u64 {
+            let (_, block) = junk(index);
+            import(&local, block, Some(PeerId::random()), &mut orphans);
+        }
+        assert_eq!(orphans.blocks, MAX_ORPHANS, "the pool did not fill");
+
+        for i in 0..=ORPHAN_TTL_BLOCKS {
+            let block = next_block(&source, 2 + i);
+            local.lock().unwrap().insert_block(block).unwrap();
+        }
+        // The next gossiped block, whatever it is, finds the junk gone.
+        import(
+            &local,
+            next_block(&source, 3 + ORPHAN_TTL_BLOCKS),
+            None,
+            &mut orphans,
+        );
+        assert_eq!(
+            (orphans.blocks, orphans.bytes),
+            (0, 0),
+            "orphans outlived extensions made outside the pool"
         );
     }
 }
