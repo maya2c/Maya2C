@@ -80,8 +80,12 @@ for a block that touches that much, not a saving
 block it does not give costs a full rebuild before it is refused (`check_declared_root`, net 2
 below), which is what every block cost before ADR-062a. On a proof-of-work chain the work is
 checked before execution (`Chain::insert_block_inner`), so that cost is behind the price of a
-block's work; a DAG-BFT chain builds every block it applies itself (`build_block`), so the
-declared root is its own preview's.
+block's work. A DAG-BFT chain (`verify_pow = false`) has no such check: a builder applies its own
+blocks (`build_block`), whose declared root is its own preview's, but a follower or a node in
+catch-up re-executes peer-served blocks through `insert_block` (`consensus::bft::catchup`), and a
+wrong root there costs a walk plus a full rebuild before it is refused. Catch-up sources are the
+operator's (`--catch-up-from`), and the attested path imports only blocks under a quorum-signed
+checkpoint (`check_declared_root`'s doc in `state/db.rs`).
 
 **Computed once.** The plan (root, branch writes, account count) is made with the root at preview
 or staging and kept in the overlay. The commit stages it if the write generation it was made at is
@@ -119,10 +123,13 @@ invariant 25), so a snapshot-restored or pruned node builds its own
    It grows linearly: by the same per-account figures, about 40 s and 720 MB at 10M accounts
    (arithmetic, not measured).
 2. A block whose declared root differs from the cache's is checked against the full rebuild
-   before it is refused. If the full rebuild matches the header, the cache was wrong: it is
-   withdrawn, the block is accepted on the full rebuild's root, and the next commit rebuilds the
-   cache (`a_wrong_cache_costs_a_rebuild_not_the_block`). A wrong cache costs one rebuild, not a
-   validator that refuses every honest block.
+   before it is refused. Whenever the full rebuild differs from the cache's root, the cache is
+   proven wrong and is withdrawn, whatever the block declared; the next commit rebuilds it. If
+   the full rebuild matches the header, the block is accepted on it; otherwise it is refused, and
+   the refusal reports the full rebuild's root, not the cache's
+   (`a_wrong_cache_costs_a_rebuild_not_the_block`). A wrong cache costs one rebuild, not a
+   validator that refuses every honest block, and not a miner that keeps building on a cache it
+   has just proven wrong.
 3. A block preview (`preview_root`: what a producer puts in its header, and what every DAG-BFT
    validator runs on every block it derives) checks the cache branch by branch against a full
    rebuild (`root_cache::holds`) once at every height that is a multiple of `CONFIRM_EVERY`
@@ -143,12 +150,23 @@ invariant 25), so a snapshot-restored or pruned node builds its own
 Each repair is counted (`StateDB::root_cache_stats().repaired`) and written to stderr, the node's
 log. What is still not covered: a cache that goes wrong between two confirm heights. A node whose
 own preview carries the wrong root (a producer, or any DAG-BFT validator deriving a block) accepts
-it itself, because its kept preview matches its own header, while its peers refuse it; net 3 stops
-it at the next confirm height, but blocks committed before then keep their wrong roots, and on
-restart `check_tip_state` refuses to open (`StateRootMismatch`), so the node needs a re-sync. The
-failure is loud, not silent. Checking every preview would close it at the cost of a full rebuild
-per block on every DAG-BFT validator, which is the cost ADR-062a removes; 256 is the trade, and it
-is a local constant, not consensus.
+it itself, because its kept preview matches its own header, while its peers refuse it. Repairing
+the cache alone at the next confirm height would not end that: the next header would carry the
+right root on top of blocks that carry wrong ones, the tip's root would then equal the full
+rebuild, and every later restart would pass `check_tip_state` with the node on its own branch
+(PR #540 review, finding 2). So every repair (nets 2-4) also compares the full rebuild of
+committed state with the root the last block this process committed declared, when no state
+write has landed since. If they differ, blocks this node committed carry roots a full rebuild
+refutes: it stops, with a `Storage` error saying a re-sync is required, and refuses every preview
+and apply from then on (`a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_confirm_height`).
+It stops without writing, so on restart `check_tip_state` refuses to open (`StateRootMismatch`)
+until the node is re-synced. A cache damaged under right committed roots is only repaired
+(`a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped`). The window is the same:
+up to `CONFIRM_EVERY - 1` heights of wrong roots before the stop, during which the node's own
+headers are refused by its peers. Checking every preview would close it at the cost of a full
+rebuild per block on every DAG-BFT validator, which is the cost ADR-062a removes; 256 is the
+trade, and it is a local constant, not consensus. Nothing yet compares this node's block ids with
+the quorum's checkpoints (`consensus/bft/attest.rs`), which would catch the window sooner.
 
 **What it does not do.**
 
@@ -164,10 +182,12 @@ is a local constant, not consensus.
    Eric, not taken here:** (a) activate at genesis, with those changes, or (b) keep ADR-062a dark
    and accept that mainnet's per-block accounts cost is unchanged by it. Until then the brief's
    goal (per-block root cost that follows the touched keys) is **not delivered on the genesis
-   chain**, and the parts that run there are bookkeeping only: one `smt:` marker delete per
-   commit, `put_account` taking the write guard, a probe over every `write_batch`, the declared
-   root compared through `check_declared_root`, a second generation bump per write, and the
-   `confirm_due` counter on each preview. None of them changes a root.
+   chain**, and the parts that run there are bookkeeping only: one `sl:` read and one `smt:`
+   marker delete per commit and per revert (the account change list for the cache is built only
+   when the post-state is sparse), `put_account` taking the write guard, a probe over every
+   `write_batch`, the declared root compared through `check_declared_root`, a second generation
+   bump per write, the `confirm_due` counter on each preview and apply, and the declared root and
+   generation recorded under the write guard on each checked commit. None of them changes a root.
 2. **Record layers stay full rebuilds.** Every `RECORD_LAYERS` prefix, channels, contracts and
    nullifiers are dense `merkle_root`s over key-ordered leaves, rebuilt every block (205-213 ms at
    100k records, test profile, `reports/sessions/2026-11-13-per-block-scan-bounds.md`). The same

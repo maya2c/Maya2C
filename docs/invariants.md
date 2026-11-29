@@ -153,7 +153,16 @@ phase that did it.
     accounts root may come from the local root cache, and a declaration the
     cache does not give is re-checked against the full rebuild before it is
     refused. The full rebuild (`state_root()`, `RootSource::Full`) is the
-    reference; the cache only ever computes the same value faster.
+    reference, but a declaration equal to the cache's root is accepted with
+    no reference check. The cache is checked against the full rebuild at
+    `Chain::open` (`verify_root_cache`) and once every `CONFIRM_EVERY` (256)
+    heights on preview and on apply; a wrong cache between two checks goes
+    undetected, and a node that committed its roots in that window stops at
+    the next check with a re-sync required (ADR-062a "When the cache is
+    wrong"; `a_damaged_cache_is_caught_at_a_confirm_height_before_a_header_carries_it`,
+    `a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`,
+    `a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_confirm_height`,
+    `chain_open_rebuilds_a_damaged_cache_before_the_first_block`).
 25. **Every persisted consensus record is under the state root; everything
     else is on an explicit local-only list.** `state::commitments` holds the
     lists:
@@ -288,3 +297,9 @@ phase that did it.
     `crates/node/tests/council_pause_tests.rs`
     (`a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version`)
     — ADR-082.
+    A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
+    tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
+    (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block
+    ceiling moves on the notice a version gets (ADR-082 amendment 2026-11-15; pinned by
+    `crates/node/tests/governance_tests.rs`
+    `a_block_validity_parameter_takes_effect_only_at_its_scheduled_height`).

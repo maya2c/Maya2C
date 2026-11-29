@@ -39,7 +39,7 @@ cd "$(dirname "$0")/.."
 
 if ! rustc --version | grep -q nightly; then
   echo "doc_coverage: rustdoc --show-coverage needs a nightly toolchain; $(rustc --version) is not one." >&2
-  echo "doc_coverage: run with 'cargo +nightly' available, or skip coverage and run: cargo doc --workspace --no-deps" >&2
+  echo "doc_coverage: install the nightly rust-toolchain.toml pins ('rustup toolchain install' here) and unset any RUSTUP_TOOLCHAIN override" >&2
   exit 3
 fi
 
