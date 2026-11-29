@@ -379,3 +379,10 @@ stateless_equivalence  test result: ok. 11 passed; 0 failed
 ```
 
 `fee_market_tests` includes the gate finding 1 broke.
+
+NOT VERIFIED: a red run for the second revision's R-4 change alone
+(`stage_checked` choosing `RootSource::Confirmed` at confirm heights) was not
+re-run here: the build slots on this PC were saturated for about three hours,
+and the run above already rebuilt the node twice. CI at `502840e9` shows
+`a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`
+passing; its red side is unrecorded.
