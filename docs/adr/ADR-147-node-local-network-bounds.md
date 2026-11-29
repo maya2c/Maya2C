@@ -9,7 +9,13 @@ PR #589.
 None of this changes a validity rule, a state root, a gas figure or the wire
 format. Two honest nodes with and without these changes accept the same blocks
 and compute the same state. Each item changes what one node keeps, refuses or
-spends while it ingests input, and each is pinned by a test that fails without it.
+spends while it ingests input, and each bound's own logic is pinned by a test that
+fails without it. Not every call site that wires a bound in is: the block-sync
+`admit`/`spend` calls in `guard.rs`, the dialed flag passed to `admit`, the
+per-connection stream cap in `behaviour.rs` and the market server's 60 s
+connection lifetime have no test through the swarm or the server that would fail
+if the call were removed (review of #589, 2026-11-29). The market rate limit is
+pinned through `answer` itself (`answer_refuses_a_public_source_past_its_burst`).
 
 ## Context
 
@@ -26,9 +32,14 @@ permissions before being tightened.
    A block whose body does not match its header's `tx_root`, or whose wire form
    is over `MAX_BLOCK_BYTES`, is refused (and its sender blamed) before it is
    buffered, since both checks are stateless; `insert_block` runs the same two
-   in the same order. After the `tx_root` check the header id commits to the
-   whole body, so a block already buffered under its parent, by id, is not
-   added again. A block refused for want of room still names its missing
+   in the same order. The header id does not commit to the whole body even
+   after the `tx_root` check (a v8 transaction's approvals are outside its
+   txid), so "already held" compares wire bytes: an identical block buffered
+   again under its parent is not added twice, and a copy with the same id but
+   another body is held beside the genuine block rather than in its place
+   (amended 2026-11-29). Orphans are held as wire bytes and decoded when their
+   parent lands, so the 64 MiB budget bounds memory: a decoded block can take
+   about thirty times its wire size. A block refused for want of room still names its missing
    parent, so an ancestor walk from its relay still starts. When the pool is
    full by count or bytes, a block that a buffered orphan waits on displaces
    the most recently buffered orphan nothing waits on (never one of its own
@@ -123,8 +134,10 @@ permissions before being tightened.
   sweep is the fix and stays open.
 - Displacement when full lets a sender that planted a child of its own block
   while the pool had room later displace one newest leaf per block it sends.
-  It cannot gain more places than it already held, and the leaf displaced is
-  the one least near the tip.
+  It can gain places this way: after planting a child C it sends C's parent P,
+  then P's parent, and so on, each awaited and each evicting one newer leaf
+  that is not its own child, until every leaf newer than C is gone. The leaf
+  displaced is always the one least near the tip.
 - The orphan pool's displacement and the RPC eviction scan their tables
   (at most 512 orphans; 65,536 buckets, once per `EVICT_BATCH` newcomers).
 - The market HTTP cap of 256 is global, with no per-source share. One client
@@ -156,7 +169,10 @@ the lines this ADR changes; the rest of that review is ADR-151.
   spend the request budget and about 6 the byte budget every window, and every
   honest ancestor walk then gets an empty answer. Inbound peers use the other three
   quarters; a peer whose first live connection this node opened (its bootnodes, the
-  peers it chose) may use all of it. Known availability trade, accepted: the inbound
+  peers it chose) may use all of it. Amended 2026-11-29: a peer is dialed only while
+an outbound connection to it is open, and "dialed" covers any outbound dial,
+Kademlia queries included, so a DHT-advertised identity can share the reserve
+while that dial lasts. Known availability trade, accepted: the inbound
   share can still be exhausted by fresh identities, which costs an inbound honest
   peer this node's answers for the rest of the window. An empty answer ends that one
   ancestor walk (`walk_ancestors`); the block is asked for again when the next
@@ -168,7 +184,11 @@ the lines this ADR changes; the rest of that review is ADR-151.
   buckets are kept per IPv6 /64 (and IPv4-mapped addresses per IPv4), so the unused
   part of a certificate-page reservation was never returned to those clients.
 - **The market server limits each source.** 5 requests/s with a burst of 20 per
-  non-loopback address (loopback is exempt: behind a tunnel every client is
-  loopback), a 60 s lifetime per connection, routing on a blocking thread, and a
+  public address. Loopback and private addresses (RFC 1918, IPv6 unique-local) are
+  exempt, since neither is a client: behind a tunnel every request arrives from
+  loopback, and in `infra/k8s` every request arrives from the ingress controller's
+  pod address, so keying on it would put all public clients in one 5 req/s bucket.
+  There the per-client limit is nginx's (`limit-rps` 50), not the node's (amended
+  2026-11-29 after review of #589). Also a 60 s lifetime per connection, routing on a blocking thread, and a
   fixed `supply unavailable` body with the cause in the log. This narrows, but does
   not close, the global-cap trade-off above: sockets are still counted globally.

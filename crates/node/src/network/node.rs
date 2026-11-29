@@ -781,11 +781,12 @@ impl NodeDriver {
             SwarmEvent::ConnectionClosed {
                 peer_id,
                 connection_id,
+                endpoint,
                 num_established,
                 ..
             } => {
                 self.sessions.remove(&connection_id);
-                self.links.closed(peer_id, num_established);
+                self.links.closed(peer_id, &endpoint, num_established);
                 self.relay_disconnected(peer_id, num_established);
                 self.emit(NodeEvent::PeerDisconnected(peer_id));
             }
