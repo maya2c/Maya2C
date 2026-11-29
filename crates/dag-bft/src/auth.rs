@@ -21,8 +21,13 @@ use crate::vertex::{Digest, ValidatorId, Vertex};
 pub const VOTE_DOMAIN: &[u8] = b"maya2c/dag-bft/vote/v1";
 
 /// The bytes a validator signs to fill the slot (`round`, `author`) with
-/// `digest`: `domain ‖ round (u64 LE) ‖ author (u16 LE) ‖ digest`, 32 + 10
-/// bytes after the domain (CON-14, ADR-033 amendment 2026-11-24).
+/// `digest`: `domain ‖ round (u64 LE) ‖ author (u32 LE) ‖ digest`, 32 + 12
+/// bytes after the domain (CON-21, ADR-033 amendment 2026-11-24).
+///
+/// The author is written as four bytes although a [`ValidatorId`] is a
+/// `u16`: the certificate and digest encodings name validators at four bytes
+/// (ADR-155, #696), and the signed bytes match them, so a committee wider
+/// than `u16` changes no signed byte and needs no vote-format hard fork.
 ///
 /// The slot is in the signed bytes, not only in the request that asks for
 /// them (audit CT-05). A signer that refuses a second digest for one slot
@@ -33,10 +38,10 @@ pub const VOTE_DOMAIN: &[u8] = b"maya2c/dag-bft/vote/v1";
 /// so a local key and the remote signer cannot drift apart.
 #[must_use]
 pub fn slot_message(domain: &[u8], round: u64, author: ValidatorId, digest: &[u8; 32]) -> Vec<u8> {
-    let mut m = Vec::with_capacity(domain.len() + 8 + 2 + digest.len());
+    let mut m = Vec::with_capacity(domain.len() + 8 + 4 + digest.len());
     m.extend_from_slice(domain);
     m.extend_from_slice(&round.to_le_bytes());
-    m.extend_from_slice(&author.to_le_bytes());
+    m.extend_from_slice(&u32::from(author).to_le_bytes());
     m.extend_from_slice(digest);
     m
 }
@@ -195,11 +200,13 @@ mod tests {
         assert!(!ev(vertex(2, 5, 1), vertex(2, 5, 2), sig(2), sig(1)).is_valid(&auth));
     }
 
-    /// The CON-14 vector: the layout any implementation must reproduce.
+    /// The CON-21 vector: the layout any implementation must reproduce.
     #[test]
     fn the_slot_message_is_domain_round_author_digest() {
         let m = slot_message(b"D", 0x0102_0304_0506_0708, 0x0A0B, &[0xEE; 32]);
-        let mut want = vec![b'D', 8, 7, 6, 5, 4, 3, 2, 1, 0x0B, 0x0A];
+        // The author is four bytes even though ids are u16 today, so a wider
+        // committee changes no signed byte (the width #696 hashes it at).
+        let mut want = vec![b'D', 8, 7, 6, 5, 4, 3, 2, 1, 0x0B, 0x0A, 0, 0];
         want.extend_from_slice(&[0xEE; 32]);
         assert_eq!(m, want);
         // Another round or another author is another message.

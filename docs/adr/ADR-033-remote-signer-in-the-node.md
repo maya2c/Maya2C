@@ -136,8 +136,8 @@ one real slot, the equivocation the signer exists to prevent. Attestations
 had the same shape (one block per height, height only in the request).
 
 **Decision.** Every consensus signature covers its slot:
-`domain ‖ round (u64 LE) ‖ author (u16 LE) ‖ digest`, built by one function,
-`maya_dag_bft::slot_message` (spec CON-14). For vertices and votes the domain
+`domain ‖ round (u64 LE) ‖ author (u32 LE) ‖ digest`, built by one function,
+`maya_dag_bft::slot_message` (spec CON-21). For vertices and votes the domain
 is `VOTE_DOMAIN`, the round and author are the voted vertex's, and the digest
 is the node's chain-bound digest. For attestations the domain is
 `ATTEST_DOMAIN`, the round is the height and the author is the attester's
@@ -174,4 +174,22 @@ working. The testnet re-genesises (runbook `docs/runbooks/regenesis-checklist.md
 Pinned by `crates/signer/tests/slot_label_tests.rs`, the
 `a_signature_fills_only_the_slot_it_was_made_for` unit test in
 `crates/node/src/consensus/bft/auth.rs`, `remote_signer_tests` (round and
-author negatives) and the layout vector in `crates/dag-bft/src/auth.rs`.
+author negatives), the layout vector in `crates/dag-bft/src/auth.rs`, and the
+end-to-end vectors `the_vote_signed_bytes_vector` (`crates/node/src/consensus/bft/auth.rs`)
+and `the_attestation_signed_bytes_vector` (`crates/node/src/consensus/bft/attest.rs`).
+
+**The author is four bytes** (format-room window, 2026-11-30). A
+`ValidatorId` is a `u16`, but the certificate and digest encodings name
+validators at four bytes (ADR-155, #696), so the signed author is
+`u32::from(author)` too: a committee wider than `u16` then changes no signed
+byte. The attestation *frame* keeps its two-byte index; only the signed bytes
+widen. Whether the frame and CON-05 evidence go to four bytes is #696's
+format-room item, not this amendment's.
+
+**Open: epochs** (review of #693, for Eric). DAG rounds restart at 0 every
+staking epoch, and the epoch is inside the digest, not the slot. The signer's
+vertex and vote records are keyed by `(round, author)` for the validator's
+life, so after the first epoch switch a remote signer refuses round 1 as below
+its floor. The options (sign the epoch and key records per epoch; make rounds
+continuous; or declare the remote signer unsupported on staked chains) change
+the signed bytes or the readiness claim, and are an owner decision.

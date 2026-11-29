@@ -276,7 +276,6 @@ impl FeesGenesis {
             change_denominator: self.change_denominator,
             treasury_bps: 0,
             initial_base_fee: to_amount(self.initial_base_fee),
-            neural_activation_height: u64::MAX,
         };
         config
             .validate()
@@ -1043,7 +1042,10 @@ impl GenesisConfig {
             state
                 .register(operator, id, to_amount(bond.bond), bond.commission_bps)
                 .map_err(|e| NodeError::Decode(format!("genesis bond refused: {e:?}")))?;
-            records.insert(key_record(&id), encoded.to_vec());
+            records.insert(
+                key_record(&id),
+                crate::state::staking::encode_key_value(&encoded),
+            );
             active.push(id);
         }
         state.active.clone_from(&active);
