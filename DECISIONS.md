@@ -1042,6 +1042,11 @@ Raised with Eric, not decided here: one gas-filling call per block crowds out ot
 - Trade-offs accepted: a NAT shared with an offender waits out its quarantine with it; relaying now waits for the BFT loop, and multi-machine latency is not measured. Left open, with reasons in the ADR: fetch replies against the author share (unmeasured), per-source caps behind a tunnel, block-sync reads off the swarm task.
 ## 2026-11-15 — Block-validity parameters wait a full upgrade lead; 15 s-era constants rescaled to 1 block/s (Eric 2026-11-14 MCQ)
 
+## 2026-11-24 — Peers authenticate with static ML-KEM keys, not signatures (ADR-152, Eric 2026-11-24)
+
+- **Guarantee (once wired):** a pinned peer cannot be impersonated even by an attacker who breaks X25519 and ed25519 while the connection is being made. The pinned peers are bootnodes, validator private links and sentries. Only the holder of the pinned static ML-KEM-1024 key can decapsulate the handshake secret and produce its confirmation tag.
+- **Why KEM authentication:** it needs no signature, so a transcript is no transferable proof of who talked to whom, which serves user anonymity. It is smaller than ML-DSA-87, and it reuses the FIPS 203 code the transport already runs. The catalog row proposed signing the transcript with the validator key; ADR-152 records why that was rejected.
+- **State:** a sans-IO core in `maya-crypto-pq` with tests. Wiring it into the libp2p stack, the pin syntax and the TOFU store come next. This is not consensus: the protocol is negotiated per connection, so it ships in any release.
 ## 2026-11-24 — A mainnet node starts only from a checkpoint it trusts (audit CON-08, Eric 2026-11-24, option A)
 
 - **Guarantee:** the production binary has no `--allow-unconfirmed-start`. A fresh mainnet node that a source tells is behind a running chain joins only through `--trusted-block`, at start-up and in every follow round. No source decides which chain a new node follows. ADR-043 amendment 2026-11-24.
