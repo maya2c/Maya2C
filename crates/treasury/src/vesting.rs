@@ -121,7 +121,10 @@ impl Grant {
             return Err(VestingError::AlreadyClosed);
         }
         self.terminated_at = Some(height);
-        Ok(self.total.saturating_sub(self.vested(height)))
+        // A backdated height can vest less than was already claimed; what was
+        // paid out is gone, so only what the grant still holds goes back.
+        let kept = self.vested(height).max(self.claimed);
+        Ok(self.total.saturating_sub(kept))
     }
 
     /// Claws back everything unclaimed; returns the amount returned.

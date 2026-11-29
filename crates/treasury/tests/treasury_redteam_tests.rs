@@ -29,6 +29,30 @@ fn clawback_after_termination_returns_only_what_termination_left() {
     assert_eq!(g.claimable(10_000), amt(0));
 }
 
+/// Found by review of #619: a termination height earlier than a claim
+/// (a backdated termination) returned `total − vested(height)` without
+/// reading `claimed`, so the books showed more out than the grant held.
+#[test]
+fn a_backdated_termination_returns_no_more_than_the_grant_still_holds() {
+    let mut g = Grant::new(amt(1_000), 0, 0, 1_000, true).unwrap();
+    g.claim(amt(800), 800).unwrap();
+    let returned = g.terminate(400).unwrap();
+    let clawed = g.claw_back().unwrap();
+    assert_eq!(
+        returned.saturating_add(clawed).saturating_add(g.claimed),
+        amt(1_000),
+        "returned plus clawed back plus claimed is exactly the grant"
+    );
+    assert_eq!(returned, amt(200));
+
+    // With a cliff: claimed at 700, terminated below the cliff at 100.
+    let mut c = Grant::new(amt(1_000), 0, 500, 1_000, false).unwrap();
+    c.claim(amt(700), 700).unwrap();
+    let back = c.terminate(100).unwrap();
+    assert_eq!(back.saturating_add(c.claimed), amt(1_000));
+    assert_eq!(c.claimable(5_000), amt(0));
+}
+
 #[test]
 fn a_closed_grant_cannot_be_closed_again_in_either_order() {
     let mut a = Grant::new(amt(1_000), 0, 0, 1_000, true).unwrap();

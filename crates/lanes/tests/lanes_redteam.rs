@@ -47,7 +47,7 @@ fn an_app_takes_exactly_one_fee_step_per_block() {
 }
 
 #[test]
-fn a_fee_never_moves_more_than_one_denominator_step_per_block() {
+fn an_app_in_both_maps_takes_one_step_per_block() {
     let mut fees = Fees::new(P);
     let usage = BTreeMap::from([(7, 10)]);
     for _ in 0..50 {
@@ -88,7 +88,7 @@ fn the_per_app_cap_holds_even_when_the_app_outbids_everyone() {
 }
 
 #[test]
-fn claiming_a_lane_you_do_not_hold_buys_no_reserved_space() {
+fn a_tx_naming_a_lane_nobody_holds_gets_no_reserved_space() {
     let fees = Fees::new(P);
     let lanes = [Lane {
         holder: 9,

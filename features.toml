@@ -3514,7 +3514,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "verified"
 tests = ["crates/lanes/tests/viral_app.rs", "crates/lanes/tests/lanes_tests.rs", "crates/lanes/tests/lanes_redteam.rs"]
-note = "Master Prompt 26. [SIM] viral app at 60% of demand: other apps' fees 1.0x with local fees + per-app cap (global target above cap + demand), 370x under a global market. Not wired into the node."
+note = "Master Prompt 26. [SIM] viral app at 60% of demand: other apps' fees 1.0x with local fees + per-app cap (global target above cap + demand), 370x under a global market. Assumes Tx.lane is authenticated upstream and holders prepay lane slots: build() checks neither sender nor lane price. Not wired into the node."
 
 [[subsystem]]
 id = "pq-viewing-keys"

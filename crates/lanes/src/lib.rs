@@ -12,6 +12,11 @@
 //! capacity is filled first, at the lane's fixed price; unused reserved space
 //! is released to the general pool in the same block.
 //!
+//! The model assumes `Tx::lane` is authenticated upstream (only the holder's
+//! transactions name its lane) and that the holder prepays its slots at the
+//! auction: [`build`] checks neither a sender nor `max_fee` against
+//! [`Lane::price`].
+//!
 //! **Per-app cap.** No app may take more than `app_cap` of a block's general
 //! space, so its demand cannot fill blocks and push up the global fee.
 //!
@@ -34,7 +39,10 @@ pub struct Params {
     pub app_target: u64,
     /// Global target, transactions per block.
     pub global_target: u64,
-    /// Step denominator: fees move by at most 1/denom per block.
+    /// Step denominator: a fee moves by `fee × (used − target) / (target × denom)`
+    /// per block, so by at most 1/denom only while `used <= 2 × target`. Usage
+    /// above that (lane traffic, or an `app_cap` above `2 × app_target`) moves
+    /// it further in one block; nothing clamps `used`.
     pub denom: u64,
     /// Floor for every base fee.
     pub floor: Amount,
