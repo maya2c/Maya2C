@@ -7,9 +7,12 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use crate::sign_checks::{Opened, hex32};
 use maya_address::{Network, decode_any};
 use maya_wallet_core::amount::parse_display;
-use maya_wallet_core::payment::PaymentRequest;
+use maya_wallet_core::chat_pay::PaidRequests;
+use maya_wallet_core::confirm::checksummed;
+use maya_wallet_core::payment::{ChatRequest, PaymentRequest};
 use primitive_types::U256;
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -32,12 +35,18 @@ pub enum Route {
     /// `amount` is in base units (ADR-068), parsed from a whole-coin decimal.
     /// `network` is the address's own prefix, kept so the request is refused
     /// on the wrong chain (ADR-086 §7) like a pasted or scanned one.
+    /// `chat` is the chat request it pays and its chain, from a link the
+    /// chat made (`request` and `chain`, both or neither; ADR-088).
     Pay {
         recipient: String,
         network: Network,
         amount: Option<U256>,
+        chat: Option<ChatRequest>,
     },
 }
+
+/// The paid chat request ids, in the app's data directory.
+const PAID_FILE: &str = "chat-paid-requests.json";
 
 /// Why a link was refused. Carries no input text, so it is safe to log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +58,11 @@ pub enum RouteError {
     Query,
     Address,
     Amount,
+    /// A `request` or `chain` that is not 64 lowercase hex characters, or
+    /// one without the other.
+    ChatRequest,
+    /// A chat request this wallet has already paid.
+    AlreadyPaid,
 }
 
 /// Parses one link. Every rule is strict: a surprise is a refusal, not a guess.
@@ -81,10 +95,13 @@ pub fn parse(url: &str) -> Result<Route, RouteError> {
     }
 }
 
-/// Reads `to` (required) and `amount` (optional), each at most once.
+/// Reads `to` (required), `amount` (optional), and `request` with `chain`
+/// (both or neither), each at most once.
 fn parse_pay(query: &str) -> Result<Route, RouteError> {
     let mut to = None;
     let mut amount = None;
+    let mut request = None;
+    let mut chain = None;
     for pair in query.split('&') {
         let (key, value) = pair.split_once('=').ok_or(RouteError::Query)?;
         if value.is_empty() {
@@ -93,6 +110,8 @@ fn parse_pay(query: &str) -> Result<Route, RouteError> {
         let slot = match key {
             "to" => &mut to,
             "amount" => &mut amount,
+            "request" => &mut request,
+            "chain" => &mut chain,
             _ => return Err(RouteError::Query),
         };
         if slot.replace(value).is_some() {
@@ -102,14 +121,84 @@ fn parse_pay(query: &str) -> Result<Route, RouteError> {
     let to = to.ok_or(RouteError::Query)?;
     let (network, recipient) = recipient_hex(to)?;
     let amount = amount.map(parse_whole_coins).transpose()?;
+    let chat = match (request, chain) {
+        (None, None) => None,
+        (Some(request), Some(chain)) if is_hex32(request) && is_hex32(chain) => Some(ChatRequest {
+            request: request.to_owned(),
+            chain: chain.to_owned(),
+        }),
+        _ => return Err(RouteError::ChatRequest),
+    };
     Ok(Route::Pay {
         recipient,
         network,
         amount,
+        chat,
     })
 }
 
-/// Checks a bech32m address and returns its network and 32-byte id as hex.
+/// 64 lowercase hex characters: one spelling, as the chat writes it.
+fn is_hex32(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The paid list, read from disk. A file that cannot be read refuses every
+/// chat request rather than forgetting what was paid.
+///
+/// # Errors
+///
+/// No data directory, or an unreadable file.
+pub fn paid_list<R: Runtime>(app: &AppHandle<R>) -> Result<PaidRequests, String> {
+    PaidRequests::load(&paid_path(app)?).map_err(|e| e.to_string())
+}
+
+/// Marks chat request `id` paid at `now`, on disk.
+///
+/// # Errors
+///
+/// No data directory, an unreadable or unwritable file, or an id already
+/// paid.
+pub fn record_paid<R: Runtime>(app: &AppHandle<R>, id: &[u8; 32], now: u64) -> Result<(), String> {
+    let path = paid_path(app)?;
+    let mut paid = PaidRequests::load(&path).map_err(|e| e.to_string())?;
+    paid.record(id, now).map_err(|e| e.to_string())?;
+    paid.save(&path).map_err(|e| e.to_string())
+}
+
+/// Undoes [`record_paid`] for a request whose signing then failed.
+///
+/// # Errors
+///
+/// No data directory, or an unreadable or unwritable file.
+pub fn forget_paid<R: Runtime>(app: &AppHandle<R>, id: &[u8; 32]) -> Result<(), String> {
+    let path = paid_path(app)?;
+    let mut paid = PaidRequests::load(&path).map_err(|e| e.to_string())?;
+    paid.forget(id);
+    paid.save(&path).map_err(|e| e.to_string())
+}
+
+fn paid_path<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(PAID_FILE))
+}
+
+/// Whether the wallet has already paid the chat request `chat` names.
+fn already_paid<R: Runtime>(app: &AppHandle<R>, chat: &ChatRequest) -> bool {
+    let Ok(bytes) = hex::decode(&chat.request) else {
+        return true;
+    };
+    let Ok(id) = <[u8; 32]>::try_from(bytes) else {
+        return true;
+    };
+    paid_list(app).map_or(true, |paid| paid.check(&id).is_err())
+}
+
+/// Checks a bech32m address and returns its network and 32-byte id as
+/// checksummed hex, so the confirm screen does not call it unchecked.
 ///
 /// Any known network parses here; [`take_pending_pay`] refuses one that is
 /// not the connected chain's, before the Send form opens.
@@ -122,7 +211,7 @@ fn recipient_hex(text: &str) -> Result<(Network, String), RouteError> {
         return Err(RouteError::Address);
     }
     let (network, id) = decode_any(text).map_err(|_| RouteError::Address)?;
-    Ok((network, hex::encode(id)))
+    Ok((network, checksummed(&id)))
 }
 
 /// A whole-coin decimal such as `1.5`, exact, in base units. Zero is refused.
@@ -137,9 +226,39 @@ fn parse_whole_coins(text: &str) -> Result<U256, RouteError> {
     Ok(value)
 }
 
-/// The pay request waiting for the UI to pick it up.
+/// The pay request waiting for the UI to pick it up, and the chat requests
+/// already handed to it, which `sign_transfer` reads instead of trusting the
+/// UI's copy ([`crate::sign_checks`]).
 #[derive(Default)]
-pub struct PendingPay(Mutex<Option<PaymentRequest>>);
+pub struct PendingPay {
+    next: Mutex<Option<PaymentRequest>>,
+    opened: Mutex<Vec<Opened>>,
+}
+
+impl PendingPay {
+    /// The chat request a transfer to `recipient` pays; see
+    /// [`crate::sign_checks::resolve_chat`].
+    ///
+    /// # Errors
+    ///
+    /// As `resolve_chat`.
+    pub fn resolve_chat(
+        &self,
+        given: Option<&ChatRequest>,
+        recipient: &[u8; 32],
+    ) -> Result<Option<ChatRequest>, String> {
+        let opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        crate::sign_checks::resolve_chat(&opened, given, recipient)
+    }
+
+    /// Forgets chat request `request` once it is paid.
+    pub fn close(&self, request: &str) {
+        self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|o| o.chat.request != request);
+    }
+}
 
 /// Applies links the OS or a second launch delivered. Refused links are
 /// dropped with a static log line that names only the reason.
@@ -151,16 +270,21 @@ pub fn handle<R: Runtime, U: std::fmt::Display>(app: &AppHandle<R>, urls: &[U]) 
                 recipient,
                 network,
                 amount,
+                chat,
             }) => {
+                if chat.as_ref().is_some_and(|c| already_paid(app, c)) {
+                    eprintln!("deep link refused: {:?}", RouteError::AlreadyPaid);
+                    continue;
+                }
                 let request = PaymentRequest {
                     recipient,
                     network: Some(network.hrp().to_owned()),
                     amount,
-                    label: None,
+                    chat,
                     ..Default::default()
                 };
                 let pending: State<'_, PendingPay> = app.state();
-                *pending.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(request);
+                *pending.next.lock().unwrap_or_else(PoisonError::into_inner) = Some(request);
             }
             Err(reason) => eprintln!("deep link refused: {reason:?}"),
         }
@@ -172,6 +296,8 @@ pub fn handle<R: Runtime, U: std::fmt::Display>(app: &AppHandle<R>, urls: &[U]) 
 /// stop a valid link from being applied.
 pub fn focus<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
+        // Desktop only: a mobile app has no minimized state to leave.
+        #[cfg(desktop)]
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
@@ -191,13 +317,30 @@ pub fn take_pending_pay(
     genesis: Option<String>,
 ) -> Result<Option<PaymentRequest>, String> {
     let taken = pending
-        .0
+        .next
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take();
-    taken
+    let checked = taken
         .map(|request| crate::commands::checked_request(request, genesis.as_deref()))
-        .transpose()
+        .transpose()?;
+    if let Some(request) = &checked
+        && let Some(chat) = &request.chat
+        && let Some(recipient) = hex32(&request.recipient)
+    {
+        let mut opened = pending
+            .opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        crate::sign_checks::remember(
+            &mut opened,
+            Opened {
+                chat: chat.clone(),
+                recipient,
+            },
+        );
+    }
+    Ok(checked)
 }
 
 #[cfg(test)]
@@ -225,9 +368,10 @@ mod tests {
         assert_eq!(
             parse(&url),
             Ok(Route::Pay {
-                recipient: hex::encode([7u8; 32]),
+                recipient: checksummed(&[7u8; 32]),
                 network: Network::Mainnet,
                 amount: Some(expected),
+                chat: None,
             })
         );
     }
@@ -238,11 +382,59 @@ mod tests {
         assert_eq!(
             parse(&url),
             Ok(Route::Pay {
-                recipient: hex::encode([7u8; 32]),
+                recipient: checksummed(&[7u8; 32]),
                 network: Network::Testnet,
                 amount: None,
+                chat: None,
             })
         );
+    }
+
+    #[test]
+    fn a_pay_link_recipient_carries_its_checksum() {
+        let url = pay(&maya_address::encode(Network::Testnet, &[0xAB; 32]));
+        let Ok(Route::Pay { recipient, .. }) = parse(&url) else {
+            panic!("refused: {url}");
+        };
+        assert!(
+            maya_wallet_core::payment::has_checksum(&recipient),
+            "{recipient}"
+        );
+        assert_eq!(hex32(&recipient), Some([0xAB; 32]));
+    }
+
+    /// The link `maya-chat`'s `pay_link::pay_uri` writes.
+    #[test]
+    fn a_chat_pay_link_carries_its_request_and_chain() {
+        let request = "ab".repeat(32);
+        let chain = "c1".repeat(32);
+        let url = format!(
+            "{}&amount=2.5&request={request}&chain={chain}",
+            pay(&address(Network::Testnet))
+        );
+        let Ok(Route::Pay { chat, .. }) = parse(&url) else {
+            panic!("refused: {url}");
+        };
+        assert_eq!(chat, Some(ChatRequest { request, chain }));
+    }
+
+    #[test]
+    fn a_chat_request_needs_both_keys_in_their_one_spelling() {
+        let to = address(Network::Mainnet);
+        let id = "ab".repeat(32);
+        let cases = [
+            format!("{}&request={id}", pay(&to)),
+            format!("{}&chain={id}", pay(&to)),
+            format!("{}&request={}&chain={id}", pay(&to), id.to_uppercase()),
+            format!("{}&request={}&chain={id}", pay(&to), &id[1..]),
+            format!("{}&request={id}0&chain={id}", pay(&to)),
+            format!("{}&request={id}&chain={}", pay(&to), "zz".repeat(32)),
+        ];
+        for url in cases {
+            assert_eq!(parse(&url), Err(RouteError::ChatRequest), "accepted: {url}");
+        }
+        let twice = format!("{}&request={id}&request={id}&chain={id}", pay(&to));
+        assert_eq!(parse(&twice), Err(RouteError::Query));
     }
 
     #[test]

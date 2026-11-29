@@ -107,6 +107,57 @@ async fn one_client_exhausting_its_budget_does_not_block_another() {
 }
 
 #[tokio::test]
+async fn one_ipv6_slash_64_is_one_client() {
+    // A host routinely holds its whole /64; rotating the low bits must not
+    // buy a fresh bucket.
+    let app = app(ClientIp::Socket);
+    assert_eq!(
+        status(&app, "[2001:db8:1:2::1]:5000", &[]).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status(&app, "[2001:db8:1:2::2]:5000", &[]).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status(&app, "[2001:db8:1:2:ffff:1:2:3]:5000", &[]).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        status(&app, "[2001:db8:1:3::1]:5000", &[]).await,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn behind_a_proxy_an_ipv6_visitor_is_keyed_by_its_slash_64() {
+    let app = app(ClientIp::CfConnectingIp);
+    for n in 1..=2 {
+        let visitor = format!("2001:db8:5:6::{n}");
+        status(&app, "127.0.0.1:40000", &[("cf-connecting-ip", &visitor)]).await;
+    }
+    let refused = status(
+        &app,
+        "127.0.0.1:40000",
+        &[("cf-connecting-ip", "2001:db8:5:6::99")],
+    )
+    .await;
+    assert_eq!(refused, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[test]
+fn an_ipv4_mapped_address_is_its_own_ipv4_client() {
+    use maya_api_gateway::limit::bucket_key;
+    let mapped: std::net::IpAddr = "::ffff:192.0.2.7".parse().unwrap();
+    let other: std::net::IpAddr = "::ffff:192.0.2.8".parse().unwrap();
+    assert_eq!(
+        bucket_key(mapped),
+        "192.0.2.7".parse::<std::net::IpAddr>().unwrap()
+    );
+    assert_ne!(bucket_key(mapped), bucket_key(other));
+}
+
+#[tokio::test]
 async fn in_socket_mode_a_forged_header_is_ignored() {
     // Directly exposed, no proxy: a header is whatever the client wrote.
     let app = app(ClientIp::Socket);
@@ -162,6 +213,24 @@ async fn x_forwarded_for_uses_the_last_hop_which_a_client_cannot_forge() {
         &app,
         "127.0.0.1:40000",
         &[("x-forwarded-for", "10.9.9.9, 203.0.113.7")],
+    )
+    .await;
+    assert_eq!(refused, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_forwarded_header_from_a_remote_peer_is_not_believed() {
+    // Not arriving through the proxy on this host: the peer is the client,
+    // whatever header it writes, so rotating the header buys nothing.
+    let app = app(ClientIp::CfConnectingIp);
+    for n in 0..2 {
+        let forged = format!("10.0.0.{n}");
+        status(&app, "203.0.113.1:5000", &[("cf-connecting-ip", &forged)]).await;
+    }
+    let refused = status(
+        &app,
+        "203.0.113.1:5000",
+        &[("cf-connecting-ip", "10.9.9.9")],
     )
     .await;
     assert_eq!(refused, StatusCode::TOO_MANY_REQUESTS);

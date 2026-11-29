@@ -51,7 +51,7 @@ ignore = [
     # links it. Revisit when dudect-bencher leaves clap 2, or vendor the harness.
     { id = "RUSTSEC-2021-0145", reason = "dev-dependency of the dudect harness only; Windows-only, custom-allocator-only" },
     # 2026-0315 and 2026-0316 are fixed in wasmtime 48.0.3. The consensus VM pins
-    # 48.0.8 (`crates/vm/Cargo.toml`), so no ignore is needed; `cargo deny` reports
+    # 48.0.10 (`crates/vm/Cargo.toml`), so no ignore is needed; `cargo deny` reports
     # advisory-not-detected for them. Fuel accounting is not stable across wasmtime
     # releases (`crates/vm/src/config.rs`), so any bump is a scheduled fork.
     # 2026-10-25: crypto-bigint 0.5.5 timing leak. Reached only via elliptic-curve 0.13 -> k256,
@@ -59,6 +59,10 @@ ignore = [
     # signatures, never a secret scalar. Fix needs crypto-bigint >=0.7.6, which elliptic-curve 0.13
     # cannot take. Revisit when k256/elliptic-curve 0.14 is stable; no Maya2C signing uses k256.
     { id = "RUSTSEC-2026-0387", reason = "k256 used for public-signature recovery only; no secret scalar reaches crypto-bigint; fix needs elliptic-curve 0.14" },
+    # RUSTSEC-2026-0543 (chrono unmaintained) needs no ignore: xtask, attacknet-controller
+    # and the explorer moved to `time`. Cargo.lock still lists chrono under serde_with's
+    # optional `chrono_0_4` feature, which nothing here enables, so the advisory is not
+    # encountered; if something enables it, this check fails, which is the point.
 ]
 # `unmaintained` is a real signal but not a vulnerability, and it fires on
 # transitive crates nobody here can act on. Surfaced, not fatal.
