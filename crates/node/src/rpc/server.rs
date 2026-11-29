@@ -45,10 +45,13 @@ const REJECTED: i32 = -32_000;
 /// JSON-RPC error code for an item that does not exist.
 const NOT_FOUND: i32 = -32_001;
 
-/// How far back `get_balance_at_height` walks: the retention depth. Beyond it
-/// the per-block changes are pruned anyway, so a deeper bound would only let
-/// one call walk further before failing.
-const MAX_BALANCE_REWIND: u64 = crate::state_pruner::PRUNE_DEPTH;
+/// How far back `get_balance_at_height` walks, two reads per height.
+///
+/// Its own constant rather than the prune depth (which `--prune-depth` can
+/// raise) or the DAG epoch: this bounds what one public, unauthenticated call
+/// costs, so no retention or epoch change may widen it (ADR-082 amendment
+/// 2026-11-15).
+const MAX_BALANCE_REWIND: u64 = 30_000;
 
 /// What one archive fetch costs against [`RpcContext::reads`]: half a burst,
 /// so one client gets two back to back and then about three a second at most.
@@ -1484,5 +1487,13 @@ mod tests {
         assert!(range_has_room(1, MAX_RANGE_RAW_HEX - 1));
         assert!(!range_has_room(1, MAX_RANGE_RAW_HEX));
         assert!(!range_has_room(usize::MAX, 1), "no overflow");
+    }
+
+    #[test]
+    fn the_balance_rewind_bound_is_its_own_and_stays_small() {
+        // A public method walks up to this many heights, two reads each; a
+        // rescale of the prune depth or the DAG epoch must not widen it.
+        assert_eq!(MAX_BALANCE_REWIND, 30_000);
+        assert_ne!(MAX_BALANCE_REWIND, crate::crypto::dag::EPOCH_LENGTH);
     }
 }
