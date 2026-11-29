@@ -225,10 +225,11 @@ pub struct Participant {
 impl Participant {
     /// A participant with fresh keys, drawing its seeds from `entropy`.
     ///
-    /// `entropy` must be fresh for every round. The self-mask is derived from
-    /// it, and the one-share-set and one-masked-input guards apply to this
-    /// instance only, so the same entropy reused in a new instance repeats the
-    /// mask.
+    /// `entropy` must be 32 fresh bytes from the OS CSPRNG for every round:
+    /// the self-mask seed and the Shamir coefficients all derive from it, so
+    /// reused or guessable entropy reveals the masks.
+    /// The one-share-set and one-masked-input guards apply to this instance
+    /// only, so the same entropy reused in a new instance repeats the mask.
     ///
     /// # Errors
     ///

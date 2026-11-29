@@ -342,7 +342,7 @@ fn fee_vectors() {
                 assert_eq!(got, wide(&case["expect"]), "{id}");
             }
             "share_exempt" => {
-                // FEE-7, against the node's own predicate (executor and mempool).
+                // FEE-8, against the node's own predicate (executor and mempool).
                 let tx = share_tx(n("inputs"), n("outputs"));
                 assert_eq!(
                     custom_l1_node::state::fee_exec::is_free_share(&tx),
@@ -351,7 +351,10 @@ fn fee_vectors() {
                 );
             }
             "share_fee" => {
-                // FEE-7, against the requirement the executor's `charge_fee` enforces.
+                // FEE-8, against the requirement the executor's `charge_fee` enforces.
+                // Only `due` is the node's; the accept/refuse half compares the
+                // vector's own `offered` with it. `charge_fee`'s own comparison is
+                // pinned by mining_rewards_tests.
                 let tx = share_tx(n("inputs"), n("outputs"));
                 let record = custom_l1_node::state::fees::FeeRecord {
                     base_fee: maya_dex::Amount::from_u64(n("base_fee")),

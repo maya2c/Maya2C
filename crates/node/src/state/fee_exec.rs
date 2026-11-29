@@ -18,7 +18,7 @@ pub fn is_free_share(tx: &Transaction) -> bool {
     matches!(tx.kind, TxKind::MiningShare(_)) && tx.outputs.is_empty() && tx.inputs.is_empty()
 }
 
-/// The base fee `tx`, `size` bytes encoded, owes at `fees` (spec FEE-7).
+/// The base fee `tx`, `size` bytes encoded, owes at `fees` (spec FEE-8).
 ///
 /// A mining share that moves nothing pays no base fee: a new miner holds no
 /// coin, and Bitcoin's first miners paid none either. Its bytes still count

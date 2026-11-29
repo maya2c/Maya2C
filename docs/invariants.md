@@ -46,9 +46,10 @@ phase that did it.
    corruption — it is two plausible numbers that go on quoting a price. The same
    applies to the oracle's `o:` records.
 9. **Oracle freshness is measured in block height, never in timestamps.**
-   `chain.rs` reads `header.timestamp` only for difficulty retargeting; there is
-   no future-drift bound and no median-time-past, so a miner may write any
-   `u64`. A timestamp-based freshness check would read as safety and provide
+   On the PoW path `chain.rs` requires `header.timestamp` to exceed the
+   median-time-past (ADR-063); fixed-target DAG-BFT skips that check. There is
+   no future-drift bound in consensus, so a miner may write a timestamp far
+   ahead. A timestamp-based freshness check would read as safety and provide
    none. See `docs/oracle.md`.
 10. **The VRF suite octet is `0x03`.** `0x04` is `…-SHA512-ELL2`, the same curve
     and hash under a different hash-to-curve map. Using it produces proofs that
@@ -271,3 +272,9 @@ phase that did it.
     `crates/node/tests/council_pause_tests.rs`
     (`a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version`)
     — ADR-082.
+    A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
+    tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
+    (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block
+    ceiling moves on the notice a version gets (ADR-082 amendment 2026-11-15; pinned by
+    `crates/node/tests/governance_tests.rs`
+    `a_block_validity_parameter_takes_effect_only_at_its_scheduled_height`).

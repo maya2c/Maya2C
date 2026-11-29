@@ -24,18 +24,23 @@
 //! ## Session state
 //!
 //! An unlocked [`Wallet`] lives in Tauri's managed state behind a mutex. Locking
-//! drops it, which zeroizes the seed.
+//! drops it, which zeroizes the seed. So does going [`IDLE_LOCK`] without a
+//! command using it: checked at each use and by a background thread.
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use maya_clear_sign::Context;
 use maya_wallet_core::address_book::{AddressBook, NameCheck, PasteCheck, Source};
+use maya_wallet_core::chat_pay::{self, BindingKind, BindingTerms};
 use maya_wallet_core::networks;
+
+use crate::sign_checks;
 
 use maya_wallet_core::confirm::{Confirmation, approval_message};
 use maya_wallet_core::hd::seed_from_mnemonic;
-use maya_wallet_core::payment::{FeeTier, PaymentRequest, SignedTransfer};
+use maya_wallet_core::payment::{ChatRequest, FeeTier, PaymentRequest, SignedTransfer};
 use maya_wallet_core::vault::{OsKeychain, Vault, check_new_passphrase};
 use maya_wallet_core::wallet::{
     Account, ChainTag, PendingTransfer, SignTerms, TransferStatus, Wallet,
@@ -45,12 +50,48 @@ use serde::{Deserialize, Serialize};
 use tauri::Manager;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
+/// How long an unlocked wallet may go unused before it locks itself: an
+/// unattended or minimised wallet must not stay signable until quit.
+pub const IDLE_LOCK: Duration = Duration::from_secs(5 * 60);
+
+/// How often the background check runs; a stale wallet is also refused at
+/// its next use, so this bounds only how long the seed stays in memory.
+pub const IDLE_CHECK_EVERY: Duration = Duration::from_secs(15);
+
+/// A point in time read from two clocks. `Instant` stops while the machine
+/// sleeps on Linux and macOS, so a closed lid would not count as idle; the
+/// wall clock keeps counting. Idle time is the larger of the two, so moving
+/// either clock can only lock the wallet sooner, never keep it open longer.
+#[derive(Clone, Copy, Debug)]
+pub struct Moment {
+    mono: Instant,
+    wall: SystemTime,
+}
+
+impl Moment {
+    pub fn now() -> Self {
+        Self {
+            mono: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    /// Time from `earlier` to `self`; a clock that ran backwards counts as zero.
+    fn since(self, earlier: Self) -> Duration {
+        let mono = self.mono.saturating_duration_since(earlier.mono);
+        let wall = self.wall.duration_since(earlier.wall).unwrap_or_default();
+        mono.max(wall)
+    }
+}
+
 /// The unlocked session, if any.
 #[derive(Default)]
 pub struct Session {
     wallet: Mutex<Option<Wallet>>,
     /// The unlocked wallet's name: where its address book is stored.
     name: Mutex<Option<String>>,
+    /// When a command last used the unlocked wallet; `None` while locked.
+    last_used: Mutex<Option<Moment>>,
     /// True while a sign_transfer call holds the one native confirm screen.
     dialog_open: AtomicBool,
 }
@@ -75,21 +116,47 @@ impl Drop for DialogSlot<'_> {
 
 impl Session {
     /// Runs `body` against the unlocked wallet.
+    /// A wallet left idle past [`IDLE_LOCK`] is locked first, and refused.
     fn with<T>(&self, body: impl FnOnce(&mut Wallet) -> Result<T, String>) -> Result<T, String> {
+        self.lock_if_idle(Moment::now());
         let mut guard = self
             .wallet
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match guard.as_mut() {
+        let out = match guard.as_mut() {
             Some(wallet) => body(wallet),
-            None => Err("the wallet is locked".to_string()),
-        }
+            None => return Err("the wallet is locked".to_string()),
+        };
+        *self.last_used.lock().unwrap_or_else(|p| p.into_inner()) = Some(Moment::now());
+        out
     }
 
     /// Opens a session over `wallet`, stored under `name`.
     fn open(&self, name: &str, wallet: Wallet) {
         *self.wallet.lock().unwrap_or_else(|p| p.into_inner()) = Some(wallet);
         *self.name.lock().unwrap_or_else(|p| p.into_inner()) = Some(name.to_string());
+        *self.last_used.lock().unwrap_or_else(|p| p.into_inner()) = Some(Moment::now());
+    }
+
+    /// Drops the wallet, which zeroizes the seed.
+    fn close(&self) {
+        *self.wallet.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.name.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.last_used.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    /// Locks the wallet when it has gone unused for [`IDLE_LOCK`] as of
+    /// `now`; true when this call locked it.
+    pub fn lock_if_idle(&self, now: Moment) -> bool {
+        let idle = self
+            .last_used
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|last| now.since(last) >= IDLE_LOCK);
+        if idle {
+            self.close();
+        }
+        idle
     }
 
     /// Runs `body` against the unlocked wallet's address book and the
@@ -302,17 +369,15 @@ pub fn unlock(
 /// Locks the wallet, dropping and zeroizing the seed.
 #[tauri::command]
 pub fn lock(session: tauri::State<'_, Session>) -> Result<(), String> {
-    *session
-        .wallet
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-    *session.name.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    session.close();
     Ok(())
 }
 
-/// Whether a wallet is currently unlocked.
+/// Whether a wallet is currently unlocked. Asking does not count as use, so
+/// the frontend can poll it to notice an idle lock.
 #[tauri::command]
 pub fn is_unlocked(session: tauri::State<'_, Session>) -> Result<bool, String> {
+    session.lock_if_idle(Moment::now());
     Ok(session
         .wallet
         .lock()
@@ -610,19 +675,34 @@ pub async fn sign_transfer(
     genesis: String,
     confirmed_hash: String,
     expires_at: Option<u64>,
+    chat: Option<ChatRequest>,
     session: tauri::State<'_, Session>,
 ) -> Result<SignedTransfer, String> {
     // Taken first: a refused concurrent call must not touch the reviewed slot.
     let _slot = DialogSlot::take(&session.dialog_open)?;
-    // The request may have expired while the form sat open (ADR-086 §7).
-    if expires_at.is_some_and(|exp| unix_now().is_ok_and(|now| now > exp)) {
-        return Err("the payment request has expired; nothing was signed".to_string());
-    }
     let chain = parse_genesis(&genesis)?;
     let amount = parse_amount_arg("amount", &amount)?;
     let fee = parse_amount_arg("fee", &fee)?;
-    // Refused before the dialog, so a person is never asked to approve a fee the core would not sign.
-    wallet::check_fee_cap(fee, amount, false).map_err(|e| e.to_string())?;
+    // The chat request is the one the wallet handed the UI from a link, not
+    // the UI's copy (ADR-088); leaving it out does not skip its checks.
+    let pending: tauri::State<'_, crate::deeplink::PendingPay> = app.state();
+    let chat = pending.resolve_chat(chat.as_ref(), &sign_checks::recipient_id(&recipient)?)?;
+    let paid = match chat {
+        Some(_) => crate::deeplink::paid_list(&app)?,
+        None => chat_pay::PaidRequests::default(),
+    };
+    let now = unix_now().ok();
+    // Expiry (ADR-086 §7), chat chain and paid list, fee cap: all refused
+    // before anyone is asked.
+    let chat_id = sign_checks::before_dialog(&sign_checks::PreSign {
+        expires_at,
+        now,
+        chat: chat.as_ref(),
+        genesis: &genesis,
+        paid: &paid,
+        fee,
+        amount,
+    })?;
     let terms = SignTerms {
         fee,
         fee_to: fee_to.as_deref(),
@@ -646,11 +726,101 @@ pub async fn sign_transfer(
     if !approved_on_screen(&app, &window, &shown).await? {
         return Err("cancelled on the native confirm screen; nothing was signed".to_string());
     }
-    session.with(|wallet| {
+    // Marked paid before signing, so a signed payment is never left
+    // unrecorded; undone if signing then fails.
+    if let (Some(id), Some(now)) = (chat_id, now) {
+        crate::deeplink::record_paid(&app, &id, now).map_err(|e| {
+            format!("the request could not be marked paid, so nothing was signed: {e}")
+        })?;
+    }
+    let signed = session.with(|wallet| {
         wallet
             .sign(index, &recipient, amount, &terms, &shown.signing_hash)
             .map_err(|e| e.to_string())
-    })
+    });
+    match (signed, chat_id) {
+        (Ok(signed), _) => {
+            if let Some(chat) = &chat {
+                pending.close(&chat.request);
+            }
+            Ok(signed)
+        }
+        (Err(e), Some(id)) => Err(match crate::deeplink::forget_paid(&app, &id) {
+            Ok(()) => e,
+            Err(undo) => format!("{e}; the request also stays marked paid: {undo}"),
+        }),
+        (Err(e), None) => Err(e),
+    }
+}
+
+fn hex32(text: &str) -> Option<[u8; 32]> {
+    hex::decode(text).ok()?.try_into().ok()
+}
+
+/// Signs a binding that lets chat identity `chat_id` name account `index`
+/// as where payments to it go, on the chain `genesis` names, for `days`
+/// (default 30, at most 90), or with `revoke`, a revocation of every
+/// earlier binding of `chat_id`. Shown on the native confirm screen first.
+/// Returns the binding as hex, for the chat (ADR-088 amendment 1). It
+/// authorizes no transfer.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri maps each JS argument to one parameter.
+pub async fn chat_binding(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    index: u32,
+    chat_id: String,
+    genesis: String,
+    days: Option<u32>,
+    revoke: bool,
+    session: tauri::State<'_, Session>,
+) -> Result<String, String> {
+    let _slot = DialogSlot::take(&session.dialog_open)?;
+    let chat = hex32(&chat_id).ok_or("the chat identity must be 64 hex characters")?;
+    let genesis = hex32(&genesis).ok_or("the node's genesis id is malformed; reload")?;
+    let issued_at = unix_now()?;
+    let life = days.map_or(chat_pay::DEFAULT_BINDING_TTL, |d| u64::from(d) * 24 * 3_600);
+    let terms = BindingTerms {
+        kind: if revoke {
+            BindingKind::Revoke
+        } else {
+            BindingKind::Bind
+        },
+        genesis,
+        chat_id: chat,
+        issued_at,
+        expires_at: issued_at.saturating_add(life),
+    };
+    let account = session.with(|w| w.account(index).map_err(|e| e.to_string()))?;
+    let question = if revoke {
+        format!(
+            "Revoke every earlier binding of chat identity\n{chat_id}\nto your accounts?\n\nContacts that receive this stop accepting payment requests from it until you bind it again."
+        )
+    } else {
+        format!(
+            "Let chat identity\n{chat_id}\nask for payments to account\n{}\nfor {} days?\n\nThis moves no money. Only this wallet can spend what arrives.",
+            account.address,
+            life / (24 * 3_600)
+        )
+    };
+    let dialog = app
+        .dialog()
+        .message(question)
+        .parent(&window)
+        .title("Chat payment binding")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Sign".into(),
+            "Cancel".into(),
+        ));
+    let approved = tauri::async_runtime::spawn_blocking(move || dialog.blocking_show())
+        .await
+        .map_err(|e| e.to_string())?;
+    if !approved {
+        return Err("cancelled on the native confirm screen; nothing was signed".to_string());
+    }
+    let signed = session.with(|w| w.chat_binding(index, &terms).map_err(|e| e.to_string()))?;
+    Ok(hex::encode(signed))
 }
 
 /// The native OK/Cancel screen for a signature. Its words come from the core's
@@ -679,10 +849,13 @@ async fn native_ok(
     message: String,
     ok: &str,
 ) -> Result<bool, String> {
-    let question = app
-        .dialog()
-        .message(message)
-        .parent(window)
+    let question = app.dialog().message(message);
+    // Mobile dialogs take no parent window: they belong to the one activity.
+    #[cfg(desktop)]
+    let question = question.parent(window);
+    #[cfg(mobile)]
+    let _ = window;
+    let question = question
         .title(title)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -921,5 +1094,84 @@ mod unlock_tests {
         );
         assert!(unlock_account_count(MAX_UNLOCK_ACCOUNTS + 1).is_err());
         assert!(unlock_account_count(u32::MAX).is_err());
+    }
+}
+
+#[cfg(test)]
+mod idle_lock_tests {
+    use super::{IDLE_LOCK, Moment, Session};
+    use maya_wallet_core::generate_mnemonic;
+    use maya_wallet_core::hd::seed_from_mnemonic;
+    use maya_wallet_core::wallet::Wallet;
+    use std::time::Duration;
+
+    /// `base` with both clocks moved forward by `by`.
+    fn after(base: Moment, by: Duration) -> Moment {
+        Moment {
+            mono: base.mono + by,
+            wall: base.wall + by,
+        }
+    }
+
+    fn unlocked() -> Session {
+        let phrase = generate_mnemonic().expect("mnemonic");
+        let seed = seed_from_mnemonic(&phrase, "").expect("seed");
+        let session = Session::default();
+        session.open("primary", Wallet::from_seed(seed));
+        session
+    }
+
+    #[test]
+    fn an_unused_wallet_locks_itself_after_the_idle_limit() {
+        let session = unlocked();
+        let now = Moment::now();
+        assert!(!session.lock_if_idle(after(now, IDLE_LOCK - Duration::from_secs(1))));
+        assert!(session.with(|_| Ok(())).is_ok());
+        assert!(session.lock_if_idle(after(now, IDLE_LOCK + Duration::from_secs(1))));
+        assert_eq!(
+            session.with(|_| Ok(())),
+            Err("the wallet is locked".to_string())
+        );
+        assert!(session.name.lock().expect("name").is_none());
+    }
+
+    #[test]
+    fn using_the_wallet_restarts_the_idle_clock() {
+        let session = unlocked();
+        let start = Moment::now();
+        std::thread::sleep(Duration::from_millis(20));
+        session.with(|_| Ok(())).expect("unlocked");
+        // Measured from the last use, not from the unlock.
+        assert!(!session.lock_if_idle(after(start, IDLE_LOCK)));
+    }
+
+    #[test]
+    fn a_locked_session_has_nothing_to_lock() {
+        let session = Session::default();
+        assert!(!session.lock_if_idle(after(Moment::now(), IDLE_LOCK * 2)));
+    }
+
+    #[test]
+    fn time_asleep_counts_as_idle() {
+        // Suspend: the wall clock moved hours, the monotonic clock did not.
+        let session = unlocked();
+        let now = Moment::now();
+        let woke = Moment {
+            mono: now.mono,
+            wall: now.wall + Duration::from_secs(3 * 60 * 60),
+        };
+        assert!(session.lock_if_idle(woke));
+        assert!(session.with(|_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn a_wall_clock_set_back_cannot_extend_the_session() {
+        let session = unlocked();
+        let now = Moment::now();
+        let rewound = Moment {
+            mono: now.mono + IDLE_LOCK,
+            wall: now.wall - Duration::from_secs(24 * 60 * 60),
+        };
+        assert!(session.lock_if_idle(rewound));
     }
 }

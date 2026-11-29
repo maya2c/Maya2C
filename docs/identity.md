@@ -60,8 +60,10 @@ signature and every transaction carries one.
 A rotation transaction sent from the subject's own address is signed by that
 address's key. Rotation is authorised by the address key, not by the document's
 verification key, and the document key is recorded at registration without a
-proof of possession, so the two are not necessarily the same key. A second proof system alongside would be another thing
-to get wrong for nothing.
+proof of possession, so the two are not necessarily the same key. What the
+rotation proves is control of the address, not of the recorded document key;
+a proof of possession for that key at registration is not carried today. A
+second signature scheme alongside ML-DSA-65 would add no post-quantum strength.
 
 Three details that are decisions:
 

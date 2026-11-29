@@ -20,6 +20,7 @@ pub use custom_l1_node::core::ChainTag;
 use custom_l1_node::core::Transaction;
 use custom_l1_node::crypto::hybrid::HybridSigningKey;
 
+use crate::chat_pay::{BindingTerms, sign_binding};
 use crate::confirm::{Confirmation, confirmation, confirmation_with};
 use crate::error::{Result, WalletError};
 use crate::hd::{self, DerivationPath, SEED_LEN};
@@ -218,7 +219,14 @@ impl Wallet {
         ctx: &maya_clear_sign::Context,
     ) -> Result<Confirmation> {
         let (_, tx) = self.unsigned(index, recipient, amount, terms)?;
-        let shown = confirmation_with(&tx, terms.chain, ctx);
+        let mut shown = confirmation_with(&tx, terms.chain, ctx);
+        shown.recipient_unchecked = !crate::payment::has_checksum(recipient);
+        if shown.recipient_unchecked {
+            // In `warnings`, not only the bool: the webview renders `warnings`.
+            shown
+                .warnings
+                .push(crate::confirm::UNCHECKED_RECIPIENT.to_string());
+        }
         self.reviewed = Some(shown.signing_hash.clone());
         Ok(shown)
     }
@@ -277,6 +285,19 @@ impl Wallet {
         });
 
         Ok(transfer)
+    }
+
+    /// Signs a chat binding (or revocation) for account `index`: see
+    /// [`crate::chat_pay`]. No network. It authorizes no transfer: it lets a
+    /// chat identity name this account as where payments to it go.
+    ///
+    /// # Errors
+    ///
+    /// Propagates derivation failures and [`crate::chat_pay::sign_binding`]'s.
+    pub fn chat_binding(&self, index: u32, terms: &BindingTerms) -> Result<Vec<u8>> {
+        let path = DerivationPath::account(0, index);
+        let signing_key = hd::signing_key_at(self.seed.as_ref(), &path)?;
+        sign_binding(&signing_key, terms)
     }
 
     /// Bytes a fee-paying transfer from account `index` will occupy.
