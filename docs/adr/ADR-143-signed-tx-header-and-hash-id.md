@@ -16,10 +16,13 @@ a domain but differ by the payload tag (a v6 frame always carries one), and
 v7 and v8 have their own domains. What was missing is the rule that makes
 that hold by construction. A later version that reuses a domain — the v13
 sponsored frame ADR-135 reserves is the obvious candidate — would have had to
-get the separation right by layout alone. And the one pair where only the
-version distinguishes two readings already exists: a hybrid key signs a v5
-transfer, and the same key in a suite-`0x30` envelope (invariant 30) signs a
-v7 one.
+get the separation right by layout alone. The header is defence in depth:
+even the closest pair today, a hybrid key signing a v5 transfer and the same
+key in a suite-`0x30` envelope (invariant 30) signing a v7 one, is already
+separated by domain (`tx.v5` against `tx.suite.v3`) and by v7's body, which
+puts `suite ‖ pk_len` before the key. The two cross-version tests in
+`signed_header_tests.rs` are regression pins for that pair; they pass with or
+without TX-6.
 
 **What a migration off BLAKE3 would need.** `docs/CRYPTO_WATCH.md` §4 has a
 rehearsed procedure (`crates/node/tests/hash_migration_rehearsal.rs`) for
@@ -42,8 +45,12 @@ domain ‖ chain_tag ‖ wire_version:u8 ‖ suite:u8 ‖ body
 | 7 | `custom-l1-node.tx.suite.v3` | the frame's suite |
 | 8 | `custom-l1-node.tx.multisig.v3` | `0x00`: each key names its suite in the policy, which the body covers |
 
-The version written is the one `to_bytes` writes, from one function, so the
-encoder and the signer cannot disagree. The domains moved
+The version signed is the one the frame's encoder writes. For versions 5 and
+6 both take it from `Transaction::wire_version`, the function `to_bytes` uses;
+for 7 and 8 the module encoder and signer write the same constant
+(`WIRE_VERSION_SUITE`, `WIRE_VERSION_MULTISIG`), and must, because a v7 draft is
+signed before its `suite_auth` is set. `signed_header_tests.rs` pins the header
+of all four. The domains moved
 (`tx.v4`, `tx.suite.v2`, `tx.multisig.v2` before) so that no message under the
 old layout can be read under the new one, on any genesis. The txid is
 unchanged: it already hashes a kind byte and the signatures.
@@ -73,9 +80,11 @@ scheduled upgrade (ADR-082) already changes what execution does at a height.
 
 ### Rejected
 
-- **A 146th header byte.** `HEADER_LEN` = 145 is hard-coded in the XDP relay
-  (`hal/ebpf-net`), the GPU and pool miners, Stratum V2, the light client,
-  CON-1 and CON-12. The version byte was already strict (any non-zero value
+- **A 146th header byte.** `HEADER_LEN` = 145 is hard-coded in the GPU miner
+  (`hal/cuda-miner/src/hash.rs`), the pool miner, Stratum V2, the light
+  client, CON-1 and CON-12. (`hal/ebpf-net`'s `HEADER_LEN` is its own 56-byte
+  relay datagram header and parses no block header.) This weighed only this
+  ADR's field; the 177-byte header of #705 / ADR-155 supersedes it. The version byte was already strict (any non-zero value
   refused), so its high nibble costs no byte and changes no accepted header.
 - **A hash id byte on every transaction frame.** It would duplicate the
   version, change every frame layout, and give a frame two fields that must

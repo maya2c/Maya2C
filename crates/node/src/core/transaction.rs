@@ -139,9 +139,11 @@ const LAST_SINGLE_SIGNATURE_WIRE_VERSION: u8 = 4;
 /// `domain ‖ chain_tag ‖ wire_version ‖ suite ‖ body`.
 ///
 /// The version and suite are signed so a signature is bound to one version's
-/// reading of the body. Without them, separation rested on each version's
-/// domain and layout happening to differ, and the v5 transfer and the v7
-/// suite-`0x30` envelope share a key, a suite and a body shape.
+/// reading of the body. This is defence in depth: today v5/v6 and v7 already
+/// differ by domain (`tx.v5` against `tx.suite.v3`) and v7's body puts
+/// `suite ‖ pk_len` before the key, so no current pair collides without it.
+/// The header makes separation hold by construction for a later version that
+/// reuses a domain, instead of resting on layout alone.
 pub(crate) fn signed_message(
     domain: &[u8],
     chain: &ChainTag,
@@ -308,8 +310,15 @@ impl Transaction {
         buf
     }
 
-    /// The wire version [`Transaction::to_bytes`] writes, and the one the
-    /// signed header names: one function, so encoder and signer cannot differ.
+    /// The wire version [`Transaction::to_bytes`] writes.
+    ///
+    /// For v5 and v6 this is also the version the signed header names, so
+    /// encoder and signer cannot differ. v7 and v8 do not call it: their
+    /// encoders and signers write the module constants (`WIRE_VERSION_SUITE`,
+    /// `WIRE_VERSION_MULTISIG`), and must keep doing so, because
+    /// `sign_with_suite` signs a draft whose `suite_auth` is still `None`, when
+    /// this function would return 5 or 6. `signed_header_tests.rs` pins the
+    /// header of all four versions.
     #[must_use]
     pub fn wire_version(&self) -> u8 {
         if self.multisig.is_some() {
