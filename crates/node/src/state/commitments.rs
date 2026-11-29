@@ -280,7 +280,8 @@ impl StateDB {
     }
 
     /// Every committed contract entry's leaf, read straight from the
-    /// database without copying a value.
+    /// database one entry at a time: the iterator copies each value once to
+    /// hash it, and only the key and the leaf are kept.
     fn committed_contract_leaves(&self) -> Result<contracts_root::Leaves> {
         let mut leaves = contracts_root::Leaves::new();
         for prefix in [CODE_PREFIX, CSTATE_PREFIX] {

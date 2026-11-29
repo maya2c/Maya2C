@@ -274,19 +274,62 @@ fn a_wrong_cache_is_refuted_by_a_block_and_withdrawn() {
     let (wrong, _) = db.root_from(&next, RootSource::Cache).unwrap();
     assert_ne!(wrong, full, "the damage reaches the root unchecked");
 
-    // A block declaring another root still fails, and blames nothing.
+    // A block declaring another root still fails, on the full fold's root,
+    // and the cache is withdrawn anyway: the full fold refuted it, whatever
+    // the block declared, and kept it would give the next preview the same
+    // wrong root (PR #643 review; #540 does the same for accounts). Before,
+    // it was compared only when the block matched the full fold.
     let mut overlay = next.clone();
     let refused = db.check_declared_root(&mut overlay, wrong, &[0xAB; 32]);
-    assert!(matches!(refused, Err(NodeError::StateRootMismatch { .. })));
-    assert_eq!(db.contracts_root_stats().repairs, 0);
-
-    // A block declaring the full fold's root is accepted on it.
-    let accepted = db.check_declared_root(&mut overlay, wrong, &full).unwrap();
-    assert_eq!(accepted, full);
+    match refused {
+        Err(NodeError::StateRootMismatch { actual, .. }) => {
+            assert_eq!(actual, hex::encode(full), "refused on the full fold");
+        }
+        other => panic!("a block declaring neither root must be refused: {other:?}"),
+    }
     assert_eq!(db.contracts_root_stats().repairs, 1);
     let (again, _) = db.root_from(&next, RootSource::Cache).unwrap();
     assert_eq!(again, full, "rebuilt from the database");
+
+    // A block declaring the full fold's root is accepted on it, and the
+    // rebuilt cache is not blamed again.
+    let accepted = db.check_declared_root(&mut overlay, wrong, &full).unwrap();
+    assert_eq!(accepted, full);
+    assert_eq!(db.contracts_root_stats().repairs, 1);
     UNCHECKED.with(|unchecked| unchecked.set(false));
+}
+
+#[test]
+fn a_block_store_write_may_not_carry_contract_state() {
+    let dir = TempDir::new().unwrap();
+    let db = StateDB::open(dir.path()).unwrap();
+    for (what, batch) in [
+        ("code", {
+            let mut b = WriteBatch::default();
+            b.put(b"blk:h", b"header");
+            b.put(code_key(&[1; 32]), b"code");
+            b
+        }),
+        ("storage delete", {
+            let mut b = WriteBatch::default();
+            b.delete(contract_storage_key(&[1; 32], b"k"));
+            b
+        }),
+        ("range delete", {
+            let mut b = WriteBatch::default();
+            b.delete_range(b"blk:".as_slice(), b"blk;".as_slice());
+            b
+        }),
+    ] {
+        assert!(
+            matches!(db.write_block_store(batch), Err(NodeError::Storage(_))),
+            "{what}: refused"
+        );
+    }
+    assert_eq!(db.raw_db().get(code_key(&[1; 32])).unwrap(), None);
+    let mut headers = WriteBatch::default();
+    headers.put(b"blk:h", b"header");
+    db.write_block_store(headers).unwrap();
 }
 
 #[test]

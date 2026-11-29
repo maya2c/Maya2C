@@ -68,18 +68,22 @@ struct Kept {
     committed_root: OnceCell<Option<Digest>>,
 }
 
-/// What the cache did since the database opened.
-#[cfg(test)]
+/// What the contracts root cache did since the database opened.
+///
+/// Public, as [`crate::state::RootCacheStats`] is, so integration tests can
+/// assert `repairs == 0`: they build the library without `cfg(test)`, where a
+/// debug cross-check that finds the cache wrong repairs instead of panicking,
+/// and only this counter shows it (PR #643 review).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ContractsRootStats {
+pub struct ContractsRootStats {
     /// Roots that read every contract entry from the database.
-    pub(crate) rebuilds: u64,
+    pub rebuilds: u64,
     /// Commits the cache moved forward with, by their own writes.
-    pub(crate) followed: u64,
+    pub followed: u64,
     /// Roots with nothing staged answered from the kept committed root.
-    pub(crate) reused: u64,
+    pub reused: u64,
     /// Times a full fold refuted the cache and it was withdrawn.
-    pub(crate) repairs: u64,
+    pub repairs: u64,
 }
 
 /// The cache and its counters, one per `StateDB`.
@@ -176,8 +180,7 @@ impl ContractsRoot {
     }
 
     /// The counters, for the tests that check the cache followed rather than
-    /// rebuilt.
-    #[cfg(test)]
+    /// rebuilt, and that no full fold ever refuted it.
     pub(crate) fn stats(&self) -> ContractsRootStats {
         ContractsRootStats {
             rebuilds: self.rebuilds.load(Ordering::Relaxed),

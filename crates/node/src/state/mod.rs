@@ -71,6 +71,7 @@ pub use account::{ACCOUNT_LEN, Account, Address};
 pub use asset::{AssetId, AssetRecord, derive_asset_id};
 pub use channel::{ChannelRecord, ChannelStatus};
 pub use context::BlockContext;
+pub use contracts_root::ContractsRootStats;
 pub use db::StateDB;
 pub use dex::{OrderRecord, PoolRecord, canonical_pair, derive_lp_asset, derive_pair_id};
 pub use invariant_guard::{BreakerRecord, Invariant, MODULES, Module};

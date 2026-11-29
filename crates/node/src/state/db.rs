@@ -535,8 +535,11 @@ impl StateDB {
         self.db.write(batch).map_err(storage_err)
     }
 
-    /// Folds `f` over every pair under `prefix`, in key order, copying none
-    /// of them: [`StateDB::scan_prefix`] without its O(bytes) allocation.
+    /// Folds `f` over every pair under `prefix`, in key order, one pair at a
+    /// time: [`StateDB::scan_prefix`] without collecting every pair first.
+    /// The iterator still copies each key and value into a fresh allocation
+    /// (rocksdb 0.25's `DBIterator`), so a fold is O(bytes) in copying, just
+    /// not in memory held at once.
     ///
     /// # Errors
     ///
@@ -948,9 +951,10 @@ impl StateDB {
     }
 
     /// What the contracts root cache has done since this database opened
-    /// (`state::contracts_root`).
-    #[cfg(test)]
-    pub(crate) fn contracts_root_stats(&self) -> crate::state::contracts_root::ContractsRootStats {
+    /// (`state::contracts_root`). `repairs` above zero means a full fold
+    /// refuted the cache at least once: a cache bug, or a write it missed.
+    #[must_use]
+    pub fn contracts_root_stats(&self) -> crate::state::ContractsRootStats {
         self.contracts_root.stats()
     }
 
@@ -1933,7 +1937,22 @@ impl StateDB {
     /// previewed cannot change what applying it computes. Advancing here made
     /// every preview stale: `insert_block` stores the body before it applies.
     /// Only `state::blocks` calls this, for header and body writes.
+    ///
+    /// For the same reason the contracts root cache (`state::contracts_root`)
+    /// does not follow this write. A batch that carries a contract entry, or
+    /// an operation that could hide one, is refused rather than trusted to
+    /// this comment: landed here, it would leave the cache vouching for state
+    /// the database no longer holds (PR #643 review).
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Storage`] for such a batch, or on a write failure.
     pub(crate) fn write_block_store(&self, batch: WriteBatch) -> Result<()> {
+        if crate::state::contracts_root::changes(&batch).is_none_or(|changes| !changes.is_empty()) {
+            return Err(NodeError::Storage(
+                "a block-store write may not carry contract state (code:, cstate:)".to_string(),
+            ));
+        }
         self.db.write(batch).map_err(storage_err)
     }
 
