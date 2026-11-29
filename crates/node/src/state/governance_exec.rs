@@ -30,7 +30,7 @@
 
 use maya_governance::Amount;
 use maya_governance::error::GovernanceError;
-use maya_governance::params::{ParameterChange, ParameterKey};
+use maya_governance::params::{ALL_KEYS, ParameterChange, ParameterKey, VALIDITY_RULE_LEAD_BLOCKS};
 use maya_governance::proposal::{Proposal, ProposalState};
 use maya_governance::tally::Choice;
 use maya_stateless_core::amount::to_amount;
@@ -41,11 +41,13 @@ use crate::core::governance_payload::{
     Ballot, ProposalSubmission, ScheduleUpgrade, StakeLock, StakeUnlock, WorkClaim,
 };
 use crate::error::{NodeError, Result};
-use crate::governance::record::{LockRecord, ParameterTable, ProposalRecord, Totals};
+use crate::governance::record::{
+    LockRecord, ParameterTable, PendingParameter, ProposalRecord, Totals,
+};
 use crate::governance::work::{WorkRecord, narrow_work};
 use crate::governance::{
-    DUE_PREFIX, PARAMETERS_KEY, TOTALS_KEY, ballot_key, derive_proposal_id, due_height_prefix,
-    due_key, lock_key, proposal_key, work_key,
+    DUE_PREFIX, PARAMETERS_KEY, PROPOSAL_PREFIX, TOTALS_KEY, ballot_key, derive_proposal_id, due_height_prefix,
+    due_key, lock_key, pending_parameter_key, proposal_key, work_key,
 };
 use crate::state::account::Address;
 use crate::state::context::BlockContext;
@@ -76,7 +78,7 @@ pub const MAX_PROPOSALS_DUE_PER_HEIGHT: usize = 64;
 /// its vote closes, and the first it may execute at. Its `expires_after` is
 /// not one: a proposal still queued then was already due at
 /// `executable_from`.
-const fn due_heights(proposal: &Proposal) -> [u64; 2] {
+pub(crate) const fn due_heights(proposal: &Proposal) -> [u64; 2] {
     [
         proposal.schedule.voting_closes.saturating_add(1),
         proposal.schedule.executable_from,
@@ -461,13 +463,22 @@ impl StateDB {
         // The lead is measured from the proposal's last possible execution
         // height, so every height it can execute at still leaves the full lead
         // (ADR-082). Execution re-checks it from the height it actually runs.
+        // The horizon, though, is measured from `executable_from`: execution
+        // re-checks it from there, so an entry inside the horizon from
+        // `expires_after` but past it from `executable_from` would be admitted
+        // here, lock its voters' stake for the whole vote and timelock, and then
+        // always expire. A zero lead in the second call leaves only the horizon.
         if let Some(upgrade) = &submission.upgrade {
-            self.effective_schedule_through(overlay)?.admit(
-                &schedule_request(upgrade),
+            let schedule = self.effective_schedule_through(overlay)?;
+            let request = schedule_request(upgrade);
+            let default = self.default_after(overlay, &submission.changes)?;
+            schedule.admit(
+                &request,
                 proposal.schedule.expires_after,
                 maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS,
-                self.default_after(overlay, &submission.changes)?,
+                default,
             )?;
+            schedule.admit(&request, proposal.schedule.executable_from, 0, default)?;
         }
 
         let id = derive_proposal_id(sender, nonce);
@@ -587,9 +598,22 @@ impl StateDB {
         }
 
         record.proposal = record.proposal.cancel().map_err(governance_error)?;
+        // A cancelled proposal must not keep holding the per-height cap: the
+        // deposit returns now, so a held slot would cost nothing to hold.
+        // Cancel requires `Voting`, so neither key has been consumed yet.
+        Self::release_due_keys_after(overlay, id, &record.proposal, 0);
         self.release_deposit(overlay, &mut record)?;
         Self::put_record(overlay, proposal_key(id), record.encode());
         Ok(())
+    }
+
+    /// Deletes the settlement-index keys of `proposal` due above `height`.
+    fn release_due_keys_after(overlay: &mut Overlay, id: &[u8; 32], proposal: &Proposal, height: u64) {
+        for due in due_heights(proposal) {
+            if due > height {
+                Self::delete_record(overlay, due_key(due, id));
+            }
+        }
     }
 
     /// Returns a settled proposal's deposit, once.
@@ -692,7 +716,7 @@ impl StateDB {
         // block instead would stop the chain on a vote that passed.
         if record.proposal.is_executable(context.height) {
             if self.admitted(overlay, &record, context.height)? {
-                self.apply_changes(overlay, &record)?;
+                self.apply_changes(overlay, &record, context.height)?;
                 if let Some(upgrade) = &record.upgrade {
                     let (entry, sunsets) = crate::state::upgrades::EffectiveSchedule::entry_for(
                         &schedule_request(upgrade),
@@ -711,6 +735,16 @@ impl StateDB {
         }
 
         if record.proposal.state.is_settled() {
+            // A proposal settled at its vote close keeps an unconsumed key at
+            // `executable_from` that would hold a slot of that height's cap for
+            // nothing. Keys at or below this height the pass has consumed.
+            if !before.state.is_settled()
+                && let Some(id) = key
+                    .get(PROPOSAL_PREFIX.len()..)
+                    .and_then(|tail| <[u8; 32]>::try_from(tail).ok())
+            {
+                Self::release_due_keys_after(overlay, &id, &record.proposal, context.height);
+            }
             self.release_deposit(overlay, &mut record)?;
         }
 
@@ -748,8 +782,12 @@ impl StateDB {
         };
         let sunsets = self.effective_schedule_through(overlay)?.sunsets;
         let changes_ok = record.changes.iter().all(|(tag, value)| {
+            // `validate` too: `apply_changes` re-checks the range, and a value
+            // a release tightened out of range must expire the proposal here,
+            // not fail the block.
             ParameterKey::from_tag(*tag).is_ok_and(|key| {
-                crate::crypto::suites::check_parameter(key, *value, &sunsets).is_ok()
+                ParameterChange { key, value: *value }.validate().is_ok()
+                    && crate::crypto::suites::check_parameter(key, *value, &sunsets).is_ok()
             })
         });
         Ok(schedule_ok && changes_ok)
@@ -770,23 +808,103 @@ impl StateDB {
         Ok(())
     }
 
-    /// Writes a passed proposal's changes into the parameter table.
+    /// Writes a passed proposal's changes into the parameter table, or, for a
+    /// block-validity rule, into `g:pending:` to bind
+    /// [`VALIDITY_RULE_LEAD_BLOCKS`] after `height` (ADR-082 amendment 2026-11-15).
     ///
     /// Every value is range-checked again here. A release between the proposal
     /// and its execution could have tightened a bound, and a value that was
     /// legal when proposed must not become law after it stopped being legal.
-    fn apply_changes(&self, overlay: &mut Overlay, record: &ProposalRecord) -> Result<()> {
+    fn apply_changes(
+        &self,
+        overlay: &mut Overlay,
+        record: &ProposalRecord,
+        height: u64,
+    ) -> Result<()> {
         let sunsets = self.effective_schedule_through(overlay)?.sunsets;
         let mut table = self.parameters_through(overlay)?;
+        // Write the table only if a key in force from E + 1 moved, as the
+        // promotion pass does; an unchanged table stays unmaterialised.
+        let mut changed = false;
         for (tag, value) in &record.changes {
             let key = ParameterKey::from_tag(*tag).map_err(governance_error)?;
             ParameterChange { key, value: *value }
                 .validate()
                 .map_err(governance_error)?;
             crate::crypto::suites::check_parameter(key, *value, &sunsets)?;
-            table = table.with(key, *value);
+            if key.is_validity_rule() {
+                // One waiting change per key: a later decision replaces it.
+                let pending = PendingParameter {
+                    activation: height.saturating_add(VALIDITY_RULE_LEAD_BLOCKS),
+                    value: *value,
+                };
+                Self::put_record(
+                    overlay,
+                    pending_parameter_key(*tag),
+                    pending.encode().to_vec(),
+                );
+            } else {
+                table = table.with(key, *value);
+                changed = true;
+            }
         }
-        Self::put_record(overlay, PARAMETERS_KEY.to_vec(), table.encode());
+        if changed {
+            Self::put_record(overlay, PARAMETERS_KEY.to_vec(), table.encode());
+        }
+        Ok(())
+    }
+
+    /// Promotes every waiting validity change whose activation height is the
+    /// next block's or earlier into the parameter table.
+    ///
+    /// Runs at the end of every block, after [`Self::settle_governance`], so
+    /// the table committed at the tip is the one the next block is judged by
+    /// and a builder never fills a block under a ceiling the importer has
+    /// already moved. One point read per validity key, in tag order: no prefix
+    /// scan, so the cost per block is fixed. A value a later release no longer
+    /// accepts is deleted, not applied, and is not a block error: refusing the
+    /// block would stop the chain over a vote that passed. The table is
+    /// written only when a value was promoted.
+    pub(crate) fn activate_parameters(
+        &self,
+        overlay: &mut Overlay,
+        context: BlockContext,
+    ) -> Result<()> {
+        let next = context.height.saturating_add(1);
+        let mut table: Option<ParameterTable> = None;
+        for key in ALL_KEYS
+            .iter()
+            .copied()
+            .filter(|key| key.is_validity_rule())
+        {
+            let record_key = pending_parameter_key(key.tag());
+            let Some(bytes) = self.record(overlay, &record_key)? else {
+                continue;
+            };
+            let pending = PendingParameter::decode(&bytes)?;
+            if pending.activation > next {
+                continue;
+            }
+            Self::delete_record(overlay, record_key);
+            let sunsets = self.effective_schedule_through(overlay)?.sunsets;
+            let accepted = ParameterChange {
+                key,
+                value: pending.value,
+            }
+            .validate()
+            .is_ok()
+                && crate::crypto::suites::check_parameter(key, pending.value, &sunsets).is_ok();
+            if accepted {
+                let current = match table.take() {
+                    Some(current) => current,
+                    None => self.parameters_through(overlay)?,
+                };
+                table = Some(current.with(key, pending.value));
+            }
+        }
+        if let Some(table) = table {
+            Self::put_record(overlay, PARAMETERS_KEY.to_vec(), table.encode());
+        }
         Ok(())
     }
 
