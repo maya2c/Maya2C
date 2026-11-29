@@ -1799,9 +1799,9 @@ domain = "Cryptography and key management"
 paths = "`crates/node/src/network/pq`, `crates/crypto-pq/src/kem_suite`"
 tier = "core"
 class = "REAL"
-status = "working"
+status = "verified"
 tests = ["crates/node/tests/pq_transport_tests.rs", "crates/node/tests/dualkem_negotiation_tests.rs"]
-note = "ADR-051 option 1. /maya/mlkem1024/1.0.0 offered first, /maya/mlkem/1.0.0 kept so 768-only peers connect. MlKem1024Policy::Required is not yet wired to operator configuration. Not externally reviewed; no benchmark claim made."
+note = "ADR-051 option 1. /maya/mlkem1024/1.0.0 offered first, /maya/mlkem/1.0.0 kept so 768-only peers connect. P2 red team 2026-11-17: each policy's offer list is pinned exactly (a stripped or reordered list is the downgrade surface), and Required refuses a level-3 peer in both directions, each behind a positive control. MlKem1024Policy::Required is not yet wired to operator configuration. Not externally reviewed; no benchmark claim made."
 
 [[subsystem]]
 id = "ml-dsa-65-fips-204"
@@ -1842,7 +1842,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crate:maya-zk-stark", "crates/node/tests/shielded_tests.rs", "crates/node/tests/exploit_replays.rs", "crates/zk-stark/tests/pqc_zk_tests.rs"]
-note = "Replaced the Groth16/BLS12-381 pool (crates/zk-privacy, removed 2026-09-21; ADR-008). 2-in-2-out joinsplit AIR, 128 rows (joinsplit.rs ROWS); proof ~383 KB (382,689 and 382,703 B measured; hiding randomness varies it), 113 bits conjectured / 99 proven. Mainnet stays blocked on CIRCUIT_IS_AUDITED = false: no independent audit of the AIR yet."
+note = "Replaced the Groth16/BLS12-381 pool (crates/zk-privacy, removed 2026-09-21; ADR-008). 2-in-2-out joinsplit AIR, 128 rows (joinsplit.rs ROWS); proof ~383 KB (382,689 and 382,703 B measured; hiding randomness varies it), 113 bits conjectured / 99 proven. Commitments and nullifiers use Poseidon2 truncated-permutation compression (8-element digest): ~2^124 classical / ~2^83 quantum (BHT) collision resistance, below Category 5. Mainnet stays blocked on CIRCUIT_IS_AUDITED = false: no independent audit of the AIR yet."
 
 [[subsystem]]
 id = "zero-knowledge-proofs-halo2-kzg"
@@ -2018,7 +2018,7 @@ paths = "`crates/vm`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
+tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
 
 [[subsystem]]
 id = "historical-pruning-archive-bootstrap"
@@ -2045,6 +2045,7 @@ note = "PRICE_SCALE is 1e24 (ADR-068, #279): a pool price resolves to one base u
 id = "governance-lifecycle-and-bounds"
 name = "Governance lifecycle and bounds"
 domain = "Consensus and execution"
+note = "Block-validity parameters (tags 2-8, 17, 18) bind MIN_UPGRADE_LEAD_BLOCKS after execution via g:pending:<tag> (ADR-082 amendment 2026-11-15; governance_tests.rs a_block_validity_parameter_takes_effect_only_at_its_scheduled_height, a_later_passed_change_to_a_waiting_validity_rule_replaces_it, a_replacement_executed_the_block_before_activation_keeps_the_old_value_out, a_mixed_proposal_applies_its_price_at_once_and_waits_for_its_ceiling, a_waiting_change_is_under_the_state_root_and_one_out_of_range_is_dropped; for the ADR-142 gas caps a_passed_block_gas_cap_binds_only_after_the_validity_rule_lead, a_waiting_block_gas_cap_out_of_range_at_promotion_is_dropped). Tags 5-8 (shielded per-block cap, VM memory pages, module bytes, default gas) have no reader in crates/node/src yet, so their lead governs no behaviour today."
 paths = "`crates/governance`"
 tier = "core"
 class = "REAL"
@@ -2071,17 +2072,18 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crate:maya-fee-market", "crates/node/tests/fee_market_tests.rs", "crates/node/tests/fee_market_live_tests.rs"]
-note = "Live where genesis sets bft.fees (ADR-029). ADR-071 (Proposed on master): the base-fee rise is at most parent/denominator per block, and the fee is capped at MAX_BASE_FEE_PER_BYTE (7,567,158,531,971,244,797 base units: option B, 0.1 MAYA per 13,215-byte transfer, the value in limits.rs). The ceiling value awaits the economics decision; PR #293 would accept the option. Clamp tests: crates/fee-market/tests/base_fee_clamp_tests.rs."
+note = "Live where genesis sets bft.fees (ADR-029). The node burns 100% of the base fee and pools tips for stakers (spec 04-fees v0.2.0 FEE-1 with bps 0, FEE-7; no treasury share exists to vote in). ADR-071 (Proposed on master): the base-fee rise is at most parent/denominator per block, and the fee is capped at MAX_BASE_FEE_PER_BYTE (7,567,158,531,971,244,797 base units: option B, 0.1 MAYA per 13,215-byte transfer, the value in limits.rs). The ceiling value awaits the economics decision; PR #293 would accept the option. Clamp tests: crates/fee-market/tests/base_fee_clamp_tests.rs."
 
 [[subsystem]]
 id = "neural-base-fee-gain"
 name = "Neural base-fee gain"
 domain = "Consensus and execution"
-paths = "`crates/fee-market/src/model/`, `crates/node/src/neural_gas/`, `bins/neural-gas-trainer`"
+paths = "`crates/neural-fee`, `bins/neural-gas-trainer`"
 tier = "extended"
 class = "RESEARCH"
 status = "working"
-tests = ["crate:maya-neural-gas-trainer", "bins/neural-gas-trainer/tests/evaluation_tests.rs", "crates/node/tests/neural_fee_tests.rs"]
+tests = ["crate:maya-neural-fee", "crate:maya-neural-gas-trainer", "bins/neural-gas-trainer/tests/evaluation_tests.rs", "crates/node/tests/fee_market_tests.rs"]
+note = "Not linked by the node (ADR-029 amendment 2026-11-14, Eric: founder audit Q19 A). Model + rule moved out of maya-fee-market; the node's feature extractor was deleted. Guard: fee_market_tests::the_launch_binary_carries_no_neural_fee_model walks Cargo.lock from custom-l1-node and maya2c-node. `cargo tree -e normal,build -p <pkg> | rg -i neural` prints zero lines for both (2026-11-23); `-i maya-neural-fee` only errors \"did not match any packages\", which is not the proof. Green 2026-11-23: maya-neural-fee 18 tests, maya-neural-gas-trainer 12, node fee_market_tests 9. FAILING: the trainer `-- --check` weight-drift check (same at 3735252d, before the move; BACKLOG P6), so 'working' covers the model crate and the trainer tests, not the committed weights. Reviving it is a hard fork."
 
 [[subsystem]]
 id = "multi-shard-asynchronous-dag-narwhal-tusk"
@@ -2747,6 +2749,17 @@ tests = ["crate:maya-wallet-core"]
 note = "ADR-083 decision 4 (2026-11-10, feat/hub-launch): `maya2c-wallet://` registered via tauri-plugin-deep-link 2.6.3 (tauri.conf.json plugins.deep-link.desktop.schemes) with single-instance 2.5.5 (deep-link feature). Strict parser in apps/wallet-gui/src-tauri/src/deeplink.rs, unit tests in that file: `open`, and `pay?to=<maya1…>&amount=<decimal>` that only prefills Send; the UI polls take_pending_pay on the Wallet screen only. Nothing is signed or sent from a link. Not verified: installed-build registration (NSIS/MSI, .desktop) and a live link. See docs/app-link-schemes.md."
 
 [[subsystem]]
+id = "android-wallet"
+name = "Android wallet (P-10 skeleton)"
+domain = "Tooling and formal verification"
+paths = "`apps/wallet-gui/src-tauri/gen/android`, `apps/wallet-gui/ANDROID.md`, `apps/wallet-gui/ui/tests/overflow.mjs`"
+tier = "extended"
+class = "REAL"
+status = "stub"
+tests = ["apps/wallet-gui/ui/tests/overflow.mjs"]
+note = "P-10 (feat/p10-android-wallet). The desktop wallet's Tauri 2 Android project (gen/android: allowBackup off, FLAG_SECURE, optional camera), single-instance gated to desktop, and a Playwright check that no element of any screen passes the left or right edge at 360 and 390 px (text clipped inside its own box is not checked). Stub because key storage does not work on Android yet: keyring 4's v1 API has no Android store, so wallet creation fails closed (vault.rs `entry`, no plain-file fallback); the Android Keystore store and its threat model are a written TODO in ANDROID.md. No mining code. `cargo check --target aarch64-linux-android` of src-tauri passes (2026-11-17, NDK 30); no APK has been built or run on a device; signing a release needs an upload key Eric holds."
+
+[[subsystem]]
 id = "leptos-block-explorer-and-dashboard"
 name = "Leptos block explorer and dashboard"
 domain = "Tooling and formal verification"
@@ -2787,10 +2800,10 @@ domain = "Tooling and formal verification"
 paths = "`sdks/rust`, `sdks/go/address.go`, `sdks/go/wallet.go`"
 tier = "extended"
 class = "REAL"
-status = "working"
-tests = ["crate:maya2c-sdk", "crates/address/tests/shared_vectors.rs", "sdks/go/address_test.go", "sdks/go/wallet_test.go", "sdks/python/tests/test_wallet_password.py"]
-gate = "Go and Python unit tests run in the `sdks` workflow (.github/workflows/sdks.yml): `go test ./...` in sdks/go and `python -m unittest discover -s tests` in sdks/python. The live-node tests skip there and run only in nightly.yml's devnet job."
-note = "Typed blocking client over the gateway's REST /v1: retries GET only on 429/503 (max 3, Retry-After honoured up to 60 s, jittered), POSTs never retried, amounts exact 256-bit. Tests run against an in-process mock gateway, not a live node: no live run is recorded yet, so this is not `verified`. Not published (publish needs Eric's APPROVED)."
+status = "verified"
+tests = ["crate:maya2c-sdk", "sdks/rust/tests/gateway_contract_tests.rs", "crates/address/tests/shared_vectors.rs", "sdks/go/address_test.go", "sdks/go/wallet_test.go", "sdks/python/tests/test_wallet_password.py"]
+gate = "The Rust crate's tests (client_tests.rs, and gateway_contract_tests.rs against the real `maya_api_gateway::app` router with a recorded node) run in ci.yml's whole-workspace nextest step on every PR. Go and Python unit tests run in the `sdks` workflow (.github/workflows/sdks.yml): `go test ./...` in sdks/go and `python -m unittest discover -s tests` in sdks/python. The live-node tests skip there and run only in nightly.yml's devnet job."
+note = "Typed blocking client over the gateway's REST /v1: retries GET only on 429/503 (max 3, Retry-After honoured up to 60 s, jittered), POSTs never retried, amounts exact 256-bit. client_tests.rs runs against a hand-written HTTP server; gateway_contract_tests.rs runs against the real gateway router (`maya_api_gateway::app`) over loopback with a recorded node, so routes, field names and status codes are the gateway's own. Verified to the same bar as the gateway entry (axum-rest-graphql-gateway, a recorded node behind the real router); the live-node tests (sdks/go/live_node_test.go, sdks/python/tests/test_live_node.py) skip without a node and no live run is recorded. Not published (publish needs Eric's APPROVED)."
 
 [[subsystem]]
 id = "latex-technical-reference-generator"
@@ -2822,6 +2835,17 @@ class = "REAL"
 status = "working"
 tests = ["crate:maya-status"]
 note = "Uptime and every halt derived from the chain's own block timestamps (get_headers, 2,000 per call), so anyone can recompute it. Serves status.maya2c.dev and /api/status; optional push alert on a halt (--ntfy). Live on maya-testnet-1 since 2026-10-04."
+
+[[subsystem]]
+id = "status-incident-history"
+name = "Incident history, gate progress and SLO view"
+domain = "Tooling and formal verification"
+paths = "`apps/status/src/incident_store.rs`, `apps/status/src/incidents.rs`, `apps/status/src/gates.rs`, `apps/status/src/slo.rs`, `apps/status/src/operator.rs`, `apps/status/src/bin/maya-incident.rs`, `apps/status/src/history.html`"
+tier = "extended"
+class = "REAL"
+status = "working"
+tests = ["crate:maya-status"]
+note = "Append-only incident log (one hash-chained JSON line per record). Halts drafted automatically from the chain's Timeline; only a record signed by a listed ML-DSA-65 operator key is published. Tamper and signature checks are unit-tested. Gate states are recorded from docs/mainnet-v1-plan.md, not computed. Finality p50/p99 read from maya_finality_latency_seconds on the node; MISSING when not measured. Served at /history (not yet deployed)."
 
 [[subsystem]]
 id = "lean-4-mathematical-proof-engine"
@@ -2874,9 +2898,21 @@ paths = "`apps/chat`, `apps/chat-gui`"
 tier = "extended"
 class = "RESEARCH"
 status = "working"
-tests = ["crate:maya-chat", "apps/chat/tests/session_tests.rs", "apps/chat/tests/send_failure_tests.rs", "apps/chat/tests/relay_tests.rs", "apps/chat/tests/net_e2e_tests.rs", "apps/chat/tests/outbox_tests.rs", "apps/chat/tests/envelope_wire_tests.rs", "apps/chat-gui/src-tauri/src/delivery.rs"]
+tests = ["crate:maya-chat", "apps/chat/tests/session_tests.rs", "apps/chat/tests/send_failure_tests.rs", "apps/chat/tests/relay_tests.rs", "apps/chat/tests/net_e2e_tests.rs", "apps/chat/tests/outbox_tests.rs", "apps/chat/tests/envelope_wire_tests.rs", "apps/chat/tests/session_cap_tests.rs", "apps/chat-gui/src-tauri/src/delivery.rs"]
 gate = "ci.yml chat-gui (windows) and chat-gui (linux): cargo test --locked --lib --manifest-path apps/chat-gui/src-tauri/Cargo.toml (apps/chat-gui is outside the workspace)"
-note = "ADR-031. ADR-083 decision 4 (feat/hub-launch, 2026-11-10): `maya2c-chat://open` registered via tauri-plugin-deep-link 2.6.3 and single-instance 2.5.5 in apps/chat-gui; the only route is `open` (strict parser and tests in apps/chat-gui/src-tauri/src/deeplink.rs). Installed-build registration not yet run; see docs/app-link-schemes.md. #285: a failed send no longer rewinds an established ratchet (the advanced chain is saved; the receiver skips up to MAX_SKIP 1000), pinned by apps/chat/tests/send_failure_tests.rs. ML-DSA-65 identities (chain addresses), signed X-Wing prekeys, per-direction symmetric chains, libp2p store-and-forward relays. ADR-074: sender outbox (sealed envelopes kept until a signed receipt, backoff retry, 1,000-entry bound, no eviction), delivery receipts signed by the recipient's ML-DSA-65 key and batched per pass with an opt-out, envelope v2 canonical byte strings with v1 kept readable, Request::Version negotiation. Transport stays on the v1-shaped encoding (cbor4ii). Unaudited; no groups, no metadata privacy, PoW postage per deposit; CLI sessions saved encrypted between runs; relays dialled by name (/dns4). Desktop app apps/chat-gui (Tauri 2, outside the workspace): seed in the OS keychain, contacts and history encrypted under a seed-derived key. Each sent message shows its outbox state (sending, waiting for receipt, delivered, expired; Dismiss for expired) through read-only `deliveries` and `dismiss_delivery`, mapped and tested in apps/chat-gui/src-tauri/src/delivery.rs; `Client::standing` in apps/chat/src/client.rs."
+note = "ADR-031. ADR-083 decision 4 (feat/hub-launch, 2026-11-10): `maya2c-chat://open` registered via tauri-plugin-deep-link 2.6.3 and single-instance 2.5.5 in apps/chat-gui; the only route is `open` (strict parser and tests in apps/chat-gui/src-tauri/src/deeplink.rs). Installed-build registration not yet run; see docs/app-link-schemes.md. #285: a failed send no longer rewinds an established ratchet (the advanced chain is saved; the receiver skips up to MAX_SKIP 1000), pinned by apps/chat/tests/send_failure_tests.rs. ML-DSA-65 identities (chain addresses), signed X-Wing prekeys, per-direction symmetric chains, libp2p store-and-forward relays. ADR-074: sender outbox (sealed envelopes kept until a signed receipt, backoff retry, 1,000-entry bound, no eviction), delivery receipts signed by the recipient's ML-DSA-65 key and batched per pass with an opt-out, envelope v2 canonical byte strings with v1 kept readable, Request::Version negotiation. Transport stays on the v1-shaped encoding (cbor4ii). Unaudited; no groups, no metadata privacy, PoW postage per deposit; CLI sessions saved encrypted between runs; at most 4,096 sessions per client; past that, peers the client never wrote to are evicted first, then the least recently active (APP-13, apps/chat/tests/session_cap_tests.rs); recovery from an eviction is manual (a fresh handshake), with no notice to either side yet; relays dialled by name (/dns4). Desktop app apps/chat-gui (Tauri 2, outside the workspace): seed in the OS keychain, contacts and history encrypted under a seed-derived key. Each sent message shows its outbox state (sending, waiting for receipt, delivered, expired; Dismiss for expired) through read-only `deliveries` and `dismiss_delivery`, mapped and tested in apps/chat-gui/src-tauri/src/delivery.rs; `Client::standing` in apps/chat/src/client.rs."
+
+[[subsystem]]
+id = "chat-pay"
+name = "Maya Chat payments: signed request, wallet hand-off, on-chain settlement (ADR-088)"
+domain = "Supplement (not in architecture-vision.md)"
+paths = "`apps/chat/src/pay/mod.rs`, `apps/chat/src/pay/binding.rs`, `apps/wallet-gui/core/src/chat_pay.rs`, `apps/chat/src/pay/ledger.rs`, `apps/chat/src/pay/chain.rs`, `apps/chat/src/pay_link.rs`, `apps/chat/src/client/payments.rs`, `apps/chat/tests/pay_tests.rs`"
+tier = "extended"
+class = "RESEARCH"
+status = "working"
+tests = ["crate:maya-chat", "apps/chat/tests/pay_tests.rs"]
+gate = "cargo test -p maya-chat (125 tests: 49 lib, 5 cli, 1 bot_e2e, 7 envelope_wire, 5 net_e2e, 14 outbox, 15 pay, 9 relay, 3 send_failure, 17 session; all pass, 2026-11-13)"
+note = "ADR-088. Payee-signed request (chain tag, receiving account, amount, memo, expiry, nonce) and payer-signed receipt (chain tag signed) inside the chat session. Settlement needs chain evidence from pay::chain::find_final (get_chain_info genesis, get_checkpoint finality, get_block_by_height) and Ledger::settle checks payer, tx id, sender, height above issue, finality, amount to pay_to, tx not reused. Payer ledger refuses double pay; pay inbox and ledger persist; per-contact caps. HttpRpc not run against a live node; checkpoint signatures not verified by chat. Amendment 1 (H2): requests and receipts carry a wallet-signed binding (hybrid ML-DSA-65+SLH-DSA key of the account; chain, chat id, expiry <= 90 d; newest per chat id kept, revocation frame); pay_to and the settling sender are bound wallet accounts, never chat addresses. Wallet core signs bindings (chat_pay) and keeps a paid list; wallet pay route takes request+chain. Desktop Pay card and a wallet binding screen are not built. Unaudited."
 
 [[subsystem]]
 id = "chat-stickers"
@@ -3008,8 +3044,8 @@ paths = "`crates/node/src/state/mining.rs`, `crates/node/src/state/mining_exec.r
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:custom-l1-node", "crates/node/tests/mining_rewards_tests.rs"]
-note = "ADR-044. Miners never order blocks; shares are MiningShare transactions checked by hashimoto_light against a per-epoch target and paid from MINING_RESERVE, never minted. get_mining_work RPC hands each miner its header. The CLI miner (--mine) hashes on CPU in light mode; the GPU dataset path is not wired. Off on a chain whose genesis has no bft.mining; not yet on the testnet. A share is base-fee exempt only with no inputs and no outputs (spec FEE-7, ADR-144), one predicate for executor and mempool."
+tests = ["crate:custom-l1-node", "crates/node/tests/mining_rewards_tests.rs", "crates/node/tests/mempool_resubmission_tests.rs"]
+note = "ADR-044. Miners never order blocks; shares are MiningShare transactions checked by hashimoto_light against a per-epoch target and paid from MINING_RESERVE, never minted. get_mining_work RPC hands each miner its header. The CLI miner (--mine) hashes on CPU in light mode; the GPU dataset path is not wired. Off on a chain whose genesis has no bft.mining; not yet on the testnet. A share is base-fee exempt only with no inputs and no outputs (spec FEE-8, ADR-144), one predicate for executor and mempool."
 
 [[subsystem]]
 id = "maya2c-hub"
@@ -3124,7 +3160,7 @@ paths = "`crates/crypto-pq/src/envelope.rs`, `crates/crypto-pq/src/agility/`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-crypto-pq", "crates/crypto-pq/tests/agility_migration_tests.rs", "crates/node/tests/suite_parity_tests.rs", "crates/node/tests/suite_envelope_live_tests.rs"]
+tests = ["crate:maya-crypto-pq", "crates/crypto-pq/tests/agility_migration_tests.rs", "crates/node/tests/suite_parity_tests.rs", "crates/node/tests/verify_differential_tests.rs", "crates/node/tests/suite_envelope_live_tests.rs"]
 note = "Wire v7, live from genesis (ADR-013): consensus verifies under crypto::suites::verification_policy() (genesis schedule, mainnet rules, no state read); the mempool reads DefaultSignatureSuite. 1,000,000-account emergency migration is a SIM (keyed-hash authorization); real signatures cover the same paths in unit tests."
 
 [[subsystem]]
@@ -3202,7 +3238,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crate:maya-dag-bft", "crates/dag-bft/tests/modes_sim.rs", "crates/dag-bft/tests/auth_and_restart.rs", "crates/dag-bft/tests/adversarial_schedules.rs", "crates/node/tests/bft_node_tests.rs", "crates/node/tests/bft_follower_tests.rs", "crates/node/tests/block_bytes_tests.rs"]
-note = "ADR-015. Node vote signatures are ML-DSA-87 validator signatures over VOTE_DOMAIN (ADR-051 option 3; crates/node/src/consensus/bft/auth.rs). Block byte cap (ADR-072, Proposed): MAX_BLOCK_BYTES 5 MiB, block_bytes_tests.rs. All three modes run under maya-sim. Ordering figures only (no signatures, execution or disk) — not TPS. Wired into the node by ADR-027: blocks derived from committed anchors, signed votes, a safety log (bft_node_tests.rs; cargo xtask localnet). Catch-up by certificate replay (ADR-052): paged, verified, streamed; release cost 98.5 s for a 3,600-block epoch at n=7 (cert_replay_measure.rs, ignored); cross-epoch and forged-evidence tests in bft_follower_tests.rs. Adversarial schedules (adversarial_schedules.rs): the real engine against a network that reorders, drops and duplicates, and a Byzantine seat that equivocates and certifies any quorum it harvests; agreement, certificate uniqueness and post-GST liveness checked, three engine mutations shown caught (2026-10-28). Bounded random search, not a proof."
+note = "ADR-015. Node vote signatures are ML-DSA-87 validator signatures over VOTE_DOMAIN (ADR-051 option 3; crates/node/src/consensus/bft/auth.rs). Every validator and council key names its suite (ADR-153, spec CRY-7): a new signature family is an upgrade to a compiled list, not a format change. Block byte cap (ADR-072, Proposed): MAX_BLOCK_BYTES 5 MiB, block_bytes_tests.rs. All three modes run under maya-sim. Ordering figures only (no signatures, execution or disk) — not TPS. Wired into the node by ADR-027: blocks derived from committed anchors, signed votes, a safety log (bft_node_tests.rs; cargo xtask localnet). Catch-up by certificate replay (ADR-052): paged, verified, streamed; release cost 98.5 s for a 3,600-block epoch at n=7 (cert_replay_measure.rs, ignored); cross-epoch and forged-evidence tests in bft_follower_tests.rs. Adversarial schedules (adversarial_schedules.rs): the real engine against a network that reorders, drops and duplicates, and a Byzantine seat that equivocates and certifies any quorum it harvests; agreement, certificate uniqueness and post-GST liveness checked, three engine mutations shown caught (2026-10-28). Bounded random search, not a proof."
 
 [[subsystem]]
 id = "vm-execution-tiers"
@@ -3290,7 +3326,7 @@ tier = "core"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/smart-account/tests/account_tests.rs"]
-note = "Master Prompts 13 §2 and 22 §1-5. Real ML-DSA-65 signatures in every test. Launch-blocking per ADR-016; not yet a node transaction type. Recovery corrected 2026-11-10 (ADR-086 §4 F1-F6, see ADR-056 Corrections): queued guardian changes, bounded sets, per-key requests with WithdrawApproval, finish drops every key and cancels pending transfers; a proptest pins below-threshold guardians and value conservation. F7 (policy day length) open."
+note = "Master Prompts 13 §2 and 22 §1-5. Real ML-DSA-65 signatures in every test. Launch-blocking per ADR-016; not yet a node transaction type. Recovery corrected 2026-11-10 (ADR-086 §4 F1-F6, see ADR-056 Corrections): queued guardian changes, bounded sets, per-key requests with WithdrawApproval, finish drops every key and cancels pending transfers; a proptest pins below-threshold guardians and value conservation. F7 (policy day length) decided: BLOCKS_PER_DAY = 86,400 (Eric 2026-11-14 MCQ, ADR-082 amendment 2026-11-15), pinned by policy_day_is_one_day_at_one_block_per_second."
 
 [[subsystem]]
 id = "data-availability"
@@ -3368,7 +3404,7 @@ tier = "core"
 class = "REAL"
 status = "working"
 tests = ["crates/signer/tests/signer_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
-note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (round, author) slot, signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed."
+note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (round, author) slot, signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
 
 [[subsystem]]
 id = "sealed-validator-keys"
@@ -3378,8 +3414,8 @@ paths = "`crates/signer/src/sealed.rs`, `bins/maya2c-node/src/validator_key.rs`,
 tier = "core"
 class = "REAL"
 status = "working"
-tests = ["crate:maya-signer", "crate:maya2c-node", "crate:l1-wallet"]
-note = "ADR-049. Argon2id + ChaCha20-Poly1305 with every cleartext field bound as AAD; production builds refuse plaintext keys. The live testnet keys are not migrated yet; the passphrase file is not yet DPAPI/TPM-protected. Not externally reviewed."
+tests = ["crates/signer/tests/sealed_tests.rs", "crate:maya-signer", "crate:maya2c-node", "crate:l1-wallet"]
+note = "ADR-049. Argon2id + ChaCha20-Poly1305 with every cleartext field bound as AAD; production builds refuse plaintext keys. P2 red team 2026-11-14 (tests re-run 2026-11-17): sealed_tests.rs fails closed on a relabelled kind, format/KDF swap, nonce tamper, ciphertext transplant, truncation and non-file input; dropping kind from the AAD turns it red. The production refusal tests (validator_key.rs, cfg(feature = \"production\")) are not in any CI test job; CI builds that feature only in release-binaries.yml, so the entry is held at working until a CI test job runs `--features production`. The live testnet keys are not migrated yet; the passphrase file is not yet DPAPI/TPM-protected. Not externally reviewed."
 
 [[subsystem]]
 id = "dos-guard"
@@ -3388,9 +3424,9 @@ domain = "Kernel, networking and transport"
 paths = "`crates/dos-guard`"
 tier = "core"
 class = "RESEARCH"
-status = "working"
-tests = ["crates/dos-guard/tests/attack_sim.rs", "crates/dos-guard/tests/units.rs"]
-note = "Master Prompt 16 §4. [SIM] scenarios pass; not wired into the node's libp2p stack."
+status = "verified"
+tests = ["crates/dos-guard/tests/attack_sim.rs", "crates/dos-guard/tests/units.rs", "crates/dos-guard/tests/edges.rs"]
+note = "Master Prompt 16 §4. [SIM] scenarios pass; not wired into the node's libp2p stack, so verified means the crate does what it says, not that the node is defended (class stays RESEARCH). P2 red team 2026-11-14 (tests re-run 2026-11-17) found and fixed two levers in the defences themselves: a full inbound table recorded every refused subnet (unbounded memory under IPv6 rotation), and a same-nonce replacement could grow a transaction 100x for a 10% fee bump. The diversity table has no release path for closed connections yet."
 
 [[subsystem]]
 id = "exchange-deposit-watcher"
@@ -3432,9 +3468,9 @@ domain = "Cryptography and key management"
 paths = "`crates/clear-sign`"
 tier = "extended"
 class = "REAL"
-status = "working"
-tests = ["crates/clear-sign/tests/phishing_set.rs", "apps/wallet-gui/core/tests/confirm_tests.rs"]
-note = "Master Prompt 22 §4. 220 synthesized drainer cases in 11 families all flagged, plus 20 Bech32m look-alikes (same first 6 payload + last 6 characters, built from the Bech32 generator) and 5 ground to a contact's displayed first and last group (review fix H1: the check compares exactly those groups) all flagged; false alarms measured on 10,000 unrelated recipients (phishing_set.rs the_bech32m_look_alike_false_alarm_rate_is_measured). Drain check within 256 bits (the_drain_check_holds_at_the_90_percent_boundary_within_256_bits). Called by the desktop wallet's confirm screen since ADR-086 P0 (confirm_tests.rs the_confirm_screen_shows_review_warnings_most_severe_first); the wallet simulates no contract calls, so claim and simulation are both the wallet's own reading of the transaction."
+status = "verified"
+tests = ["crates/clear-sign/tests/phishing_set.rs", "crates/clear-sign/tests/red_team_tests.rs", "apps/wallet-gui/core/tests/confirm_tests.rs"]
+note = "Master Prompt 22 §4. 220 synthesized drainer cases in 11 families all flagged, plus 20 Bech32m look-alikes (same first 6 payload + last 6 characters, built from the Bech32 generator) and 5 ground to a contact's displayed first and last group (review fix H1: the check compares exactly those groups) all flagged; false alarms measured on 10,000 unrelated recipients (phishing_set.rs the_bech32m_look_alike_false_alarm_rate_is_measured). Drain check within 256 bits (the_drain_check_holds_at_the_90_percent_boundary_within_256_bits). Called by the desktop wallet's confirm screen since ADR-086 P0 (confirm_tests.rs the_confirm_screen_shows_review_warnings_most_severe_first); the wallet simulates no contract calls, so claim and simulation are both the wallet's own reading of the transaction. red_team_tests.rs: claim and simulation compared as multisets (a repeated transfer was a set match before), drain summed per token over every transfer (ten 10% transfers drained unflagged before), saturating at 2^256."
 
 [[subsystem]]
 id = "contract-safety-runtime"
@@ -3455,8 +3491,8 @@ paths = "`bins/maya2c-mcp`"
 tier = "extended"
 class = "REAL"
 status = "working"
-tests = ["bins/maya2c-mcp/tests/mcp_tasks.rs", "crate:maya2c-mcp"]
-note = "Master Prompt 24 §5, ADR-084. Read-only: 6 fixed node methods behind one allowlist, client-side rate limit at the node's default. draft_transfer returns an unsigned transaction and a summary; no tool signs or submits (test pins it). Generic rpc_call removed. get_tx needs a block height (the node has no lookup by id). Key-safety review pending."
+tests = ["bins/maya2c-mcp/tests/mcp_tasks.rs", "bins/maya2c-mcp/tests/debug_tools_tests.rs", "crate:maya2c-mcp"]
+note = "Master Prompt 24 §5, ADR-084. Read-only: 8 fixed node methods (READ_METHODS in bins/maya2c-mcp/src/node.rs) behind one allowlist, client-side rate limit at the node's default. draft_transfer returns an unsigned transaction and a summary; no tool signs or submits (test pins it). Generic rpc_call removed. get_tx needs a block height (the node has no lookup by id). Key-safety review pending. v3 P6 (gap S6): read-only debugging tools replay_block (maya2c_cli::fork::replay), trace_transaction (maya2c_cli::record_spec), explain_refusal (parsed from crates/node/src/error.rs at build time) and compare_account (get_balance_at_height twice, through the allowlist), tested against an in-process dev chain served by the node RPC. Trace starts from empty contract storage. Node replies are size- and deadline-capped (#593) for every tool; contract- and chain-written text comes back as untrusted_* fields, control characters removed and length capped. maya2c-cli is linked with default-features = false: no keystore, clap or CLI RPC client (ADR-084 consequences)."
 
 [[subsystem]]
 id = "interop-proof-routes"
@@ -3604,8 +3640,8 @@ paths = "`crates/mesh-api`, `crates/node/src/state/balance_changes.rs`"
 tier = "extended"
 class = "REAL"
 status = "working"
-tests = ["crate:maya-mesh-api", "crates/node/tests/consensus_tests.rs"]
-note = "Master Prompt 17. scripts/mesh_check.py runs mesh-cli check:data against a devnet. No Construction API: Mesh defines no post-quantum signature type."
+tests = ["crate:maya-mesh-api", "crates/mesh-api/tests/data_api_tests.rs", "crates/node/tests/consensus_tests.rs"]
+note = "Master Prompt 17. `cargo xtask mesh-check` runs mesh-cli check:data against a devnet. No Construction API: Mesh defines no post-quantum signature type. Not `verified`: until 2026-11-14 the service decoded balances as u64 JSON numbers while the node has sent 256-bit decimal strings since ADR-046, so every balance read failed against a real node, and it declared 0 decimals instead of 24 (ADR-068); both fixed, and data_api_tests.rs now runs the router over HTTP JSON-RPC in the node's exact wire shapes. No mesh-check run against a devnet is recorded since the fix."
 
 [[subsystem]]
 id = "maya2c-dev-cli"
@@ -3614,9 +3650,9 @@ domain = "Developer experience"
 paths = "`bins/maya2c-cli`, `crates/vm/src/trace.rs`, `editors/vscode`"
 tier = "extended"
 class = "REAL"
-status = "working"
-tests = ["crate:maya2c-cli", "bins/maya2c-cli/tests/dev_tests.rs", "bins/maya2c-cli/tests/debugger_tests.rs", "bins/maya2c-cli/tests/dap_tests.rs", "bins/maya2c-cli/tests/source_lines_tests.rs", "bins/maya2c-cli/tests/fork_replay_tests.rs", "crates/vm/tests/trace_site_tests.rs"]
-note = "Master Prompt 24. Debugger steps host calls, not source lines; fork/replay copy eagerly and do not verify DAG-BFT certificates per header."
+status = "verified"
+tests = ["crate:maya2c-cli", "bins/maya2c-cli/tests/dev_tests.rs", "bins/maya2c-cli/tests/debugger_tests.rs", "bins/maya2c-cli/tests/debugger_red_team_tests.rs", "bins/maya2c-cli/tests/dap_tests.rs", "bins/maya2c-cli/tests/source_lines_tests.rs", "bins/maya2c-cli/tests/fork_replay_tests.rs", "crates/vm/tests/trace_site_tests.rs"]
+note = "Master Prompt 24. Debugger steps host calls, not source lines; fork/replay copy eagerly and do not verify DAG-BFT certificates per header. debugger_red_team_tests.rs: the last step equals the real post-state, next/back/goto agree, no command moves the cursor out of the recording, out-of-gas and non-wasm modules are reported failures."
 
 [[subsystem]]
 id = "vault-accounts"
@@ -3707,6 +3743,39 @@ class = "REAL"
 status = "working"
 tests = ["crate:maya-sentinel"]
 note = "ADR-077 live layer; runbook docs/runbooks/sentinel.md. Read-only: getter RPC calls, never signs or submits. Detects halt, fork, supply mismatch and split, supply fall (warning), peer floor, unreachable node, stranding, and (ADR-101 phase 1) sentinel blind, finality lag (get_checkpoint), per-validator liveness (get_bft_status, watched nodes only), plus a dead-man heartbeat file checked by --check-heartbeat. Stranding reads get_mempool_info size (before ADR-101 it read a pending field the node never served); a node that does not serve it is logged as idle, not silently skipped. Netfault (#453) cases are modelled RPC replays in tests/fault_scenarios.rs, not relay runs. The #454 supply-audit detector is not built (#454 unmerged). Equivocation is not detected: no RPC exposes evidence. The ntfy topic comes from MAYA2C_SENTINEL_NTFY_TOPIC and has no default."
+
+[[subsystem]]
+id = "supply-audit"
+name = "Supply audit: maya2c-audit supply (no-mint, emission and fee-sink checks from public RPC)"
+domain = "Security and macro engines"
+paths = "`bins/maya2c-audit`"
+tier = "extended"
+class = "REAL"
+status = "working"
+tests = ["crate:maya2c-audit"]
+note = "ADR-098. Standalone: depends on maya-amount, maya-ledger-math and maya-spec-ref, never on the node. Checks: total supply equals the genesis total at the tip; reserve reconciles to its genesis allocation from height 1; per-epoch reserve decrease lies in [committee, committee + miner budget] (spec/09 MINE-1, MINE-2, MINE-4); fee burn <= fees collected and collector accounting exact off boundary. Unavailable data is NOT VERIFIED, never a pass. Fixture tests cover each fault. A devnet run is recorded in the PR report; without one it is NOT RUN. Not checked: genesis id, account enumeration, committee/miner split inside an epoch, base fee."
+
+[[subsystem]]
+id = "public-invariant-monitor"
+name = "Public invariant monitor (third-party checks over public RPC)"
+domain = "Operations"
+paths = "`apps/invariant-monitor`"
+tier = "extended"
+class = "REAL"
+status = "working"
+tests = ["crate:maya-invariant-monitor"]
+note = "CATALOG W1. Reuses apps/sentinel's transport, detectors (halt, fork, supply adds up, supply split, supply fell) and incident layer, and adds checks a public gateway allows: height never goes backwards per source, newest checkpoint never goes backwards, finality never reverts (two block ids at one attested height, or a source serving a block other than its checkpoint), finalized block within MAX_BLOCK_BYTES (invariant 33). Not checked from outside: checkpoint signatures (committee keys not public), quorum weight, the invariant guard (28), peers and stranding (get_peers and get_mempool_info are not on the gateway allowlist). Revert window is the newest 4,096 attested heights seen, in memory. Not yet run against the live testnet."
+
+[[subsystem]]
+id = "validator-ledger"
+name = "Public validator ledger (checkpoint signers per epoch)"
+domain = "Operations"
+paths = "`apps/validator-ledger`"
+tier = "extended"
+class = "REAL"
+status = "working"
+tests = ["crate:maya-validator-ledger"]
+note = "CATALOG W1, R0 part only. Built from get_bft_status and get_checkpoint [epoch], both public: per epoch, which committee indices signed the final checkpoint, and for the current epoch which did not. Every output carries a MISSING list instead of estimates: stake (get_validators not public; no epoch-frozen weights RPC), identity per index (keys not public, signatures counted not verified), rounds per validator (get_certificates not public), uptime, equivocation evidence, epochs the endpoint no longer holds. CLI only (text and --json); the page is not built. Not yet run against the live testnet."
 
 [[subsystem]]
 id = "release-log-anchor"

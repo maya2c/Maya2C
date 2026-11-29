@@ -14,7 +14,7 @@ use custom_l1_node::consensus::U256;
 use custom_l1_node::consensus::chain::{Chain, ChainConfig};
 use custom_l1_node::core::mining_payload::MiningShare;
 use custom_l1_node::core::payload::TxKind;
-use custom_l1_node::core::transaction::{Transaction, TxInput};
+use custom_l1_node::core::transaction::{Transaction, TxInput, TxOutput};
 use custom_l1_node::crypto::dag::Params;
 use custom_l1_node::crypto::dag::hashimoto::hashimoto_light;
 use custom_l1_node::crypto::dag::registry::{CacheRegistry, DagConfig};
@@ -27,6 +27,7 @@ use custom_l1_node::genesis::{
 };
 use custom_l1_node::network::mempool::Mempool;
 use custom_l1_node::state::db::StateDB;
+use custom_l1_node::state::fees::FEE_COLLECTOR;
 use custom_l1_node::state::mining::{DagProfile, MINING_RESERVE, MiningGenesis, share_header};
 use tempfile::TempDir;
 
@@ -460,6 +461,96 @@ fn a_tail_needs_a_reserve_that_pays_it_until_the_last_height() {
     config.seed_state(&state).unwrap();
 }
 
+/// One share's work signed under many transaction nonces is still one share:
+/// only the first copy can ever be paid, so only the first may be pooled.
+/// Before, every copy was admitted fee-free and outside the per-sender cap.
+#[test]
+fn one_shares_work_under_many_tx_nonces_is_pooled_once() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    to_epoch_one(&mut c);
+    let pool = Mempool::new(Arc::clone(c.state()));
+    let good = find_shares(&c, 1, 0, 2);
+
+    assert!(pool.insert(share(1, good[0], 0)).unwrap());
+    for tx_nonce in 1..4 {
+        let err = pool.insert(share(1, good[0], tx_nonce)).unwrap_err();
+        assert!(matches!(err, NodeError::MempoolRejected(_)), "{err:?}");
+    }
+    // Different work under the next nonce is a different share.
+    assert!(pool.insert(share(1, good[1], 1)).unwrap());
+    assert_eq!(pool.len(), 2);
+}
+
+/// A share is executed at its exact nonce like any transaction, so one that
+/// leaves a gap can never run and would only be re-proposed fee-free: it
+/// waits, unproposed, until the gap fills, and past the window it is refused.
+#[test]
+fn a_share_whose_nonce_leaves_a_gap_waits_unproposed() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    to_epoch_one(&mut c);
+    let pool = Mempool::new(Arc::clone(c.state()));
+    let good = find_shares(&c, 1, 0, 2);
+
+    assert!(pool.insert(share(1, good[0], 1)).unwrap());
+    assert_eq!((pool.len(), pool.queued_len()), (0, 1));
+    let far = custom_l1_node::network::mempool::MAX_NONCE_AHEAD + 1;
+    let err = pool.insert(share(1, good[0], far)).unwrap_err();
+    assert!(matches!(err, NodeError::MempoolRejected(_)), "{err:?}");
+
+    assert!(pool.insert(share(1, good[1], 0)).unwrap());
+    assert_eq!((pool.len(), pool.queued_len()), (2, 0), "the gap is filled");
+}
+
+/// A pooled share's work was hashed at admission and cannot go bad, so the
+/// per-round prune on the BFT consensus task must not hash it again: a pool
+/// of shares past the block's share cap would otherwise cost every validator
+/// ~2 ms per share every round (review of #653).
+#[test]
+fn pruning_dropped_shares_does_not_hash_their_work_again() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    to_epoch_one(&mut c);
+    let pool = Mempool::new(Arc::clone(c.state()));
+    let good = find_shares(&c, 1, 0, 3);
+    let txs: Vec<Transaction> = (0u64..)
+        .zip(&good)
+        .map(|(tx_nonce, &work)| share(1, work, tx_nonce))
+        .collect();
+    for tx in &txs {
+        assert!(pool.insert(tx.clone()).unwrap());
+    }
+
+    let before = c.state().share_proofs();
+    let ids: Vec<_> = txs.iter().map(Transaction::txid).collect();
+    assert_eq!(pool.prune_invalid(&ids), 0, "every share can still pay");
+    assert_eq!(c.state().share_proofs(), before, "the prune re-hashed work");
+    assert_eq!(pool.len(), 3);
+}
+
+/// The cheap share rules still prune: once the epoch closes, a pooled share
+/// for it can never pay, and it goes without its work being hashed.
+#[test]
+fn a_dropped_share_from_a_closed_epoch_is_pruned_without_hashing() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    to_epoch_one(&mut c);
+    let pool = Mempool::new(Arc::clone(c.state()));
+    let work = find_shares(&c, 1, 0, 1)[0];
+    let tx = share(1, work, 0);
+    assert!(pool.insert(tx.clone()).unwrap());
+    for h in H1..=2 * EPOCH_BLOCKS {
+        mine(&mut c, h, Vec::new()).unwrap();
+    }
+    assert_eq!(c.state().committed_mining().unwrap().unwrap().epoch, 2);
+
+    let before = c.state().share_proofs();
+    assert_eq!(pool.prune_invalid(&[tx.txid()]), 1);
+    assert_eq!(c.state().share_proofs(), before);
+    assert!(pool.is_empty());
+}
+
 #[test]
 fn the_mempool_charges_a_share_that_names_an_input_the_base_fee() {
     // Valid epoch and work, but an input the share spends: it is not
@@ -513,4 +604,105 @@ fn a_block_refuses_a_share_that_names_an_input_without_its_base_fee() {
 
     let err = c.candidate_block(1_000_000 + H1, vec![tx]).unwrap_err();
     assert!(matches!(err, NodeError::FeeTooLow { .. }), "{err:?}");
+}
+
+/// A share that pays `outputs`, so it is not fee-free (FEE-8).
+fn paying_share(epoch: u64, nonce: u64, tx_nonce: u64, outputs: Vec<TxOutput>) -> Transaction {
+    let mut tx = Transaction::new(vec![], outputs, tx_nonce);
+    tx.kind = TxKind::MiningShare(MiningShare { epoch, nonce });
+    tx.sign(&miner(), &common::test_chain()).unwrap();
+    tx
+}
+
+fn to_collector(amount: u64) -> TxOutput {
+    TxOutput {
+        amount: primitive_types::U256::from(amount),
+        recipient: FEE_COLLECTOR,
+    }
+}
+
+/// The base fee a one-output paying share owes at this chain's base fee of 1
+/// per byte. The encoding's size does not depend on the amount.
+fn paying_share_due() -> u64 {
+    u64::try_from(paying_share(1, 0, 1, vec![to_collector(0)]).to_bytes().len()).unwrap()
+}
+
+/// Funds the miner by paying it one free share at `H1`, and returns the work
+/// nonces found for epoch 1 (the first already spent).
+fn fund_miner(c: &mut Chain) -> Vec<u64> {
+    to_epoch_one(c);
+    let good = find_shares(c, 1, 0, 64);
+    mine(c, H1, vec![share(1, good[0], 0)]).unwrap();
+    assert_eq!(balance(c, &miner().address()), per_share());
+    good
+}
+
+/// A share that pays its fee takes the general admission path, but it is
+/// only worth pooling if it would pay: one with junk work could never
+/// execute and would be re-proposed every round (#584 review).
+#[test]
+fn a_share_that_pays_a_fee_is_still_refused_at_admission_for_junk_work() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    let good = fund_miner(&mut c);
+    let pool = Mempool::new(Arc::clone(c.state()));
+    let miss = (0..).find(|n| !good.contains(n)).unwrap();
+    let due = paying_share_due();
+
+    let paid = paying_share(1, good[1], 1, vec![to_collector(due)]);
+    pool.validate(&paid).unwrap();
+    let junk = paying_share(1, miss, 1, vec![to_collector(due)]);
+    let err = pool.validate(&junk).unwrap_err();
+    assert!(matches!(err, NodeError::Mining(_)), "{err:?}");
+    let spent = paying_share(1, good[0], 1, vec![to_collector(due)]);
+    let err = pool.validate(&spent).unwrap_err();
+    assert!(matches!(err, NodeError::Mining(_)), "{err:?}");
+}
+
+/// The prune applies the share rules to a paying share too: once its epoch
+/// closes it can never pay, though its fee and balance still pass.
+#[test]
+fn a_pooled_paying_share_from_a_closed_epoch_is_pruned() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    let good = fund_miner(&mut c);
+    let pool = Mempool::new(Arc::clone(c.state()));
+    let tx = paying_share(1, good[1], 1, vec![to_collector(paying_share_due())]);
+    assert!(pool.insert(tx.clone()).unwrap());
+    for h in H1 + 1..=2 * EPOCH_BLOCKS {
+        mine(&mut c, h, Vec::new()).unwrap();
+    }
+    assert_eq!(c.state().committed_mining().unwrap().unwrap().epoch, 2);
+
+    let before = c.state().share_proofs();
+    assert_eq!(pool.prune_invalid(&[tx.txid()]), 1);
+    assert_eq!(c.state().share_proofs(), before);
+    assert!(pool.is_empty());
+}
+
+/// `charge_fee` itself, which the FEE-8 vectors do not replay: a paying share
+/// one unit short of its base fee, or paying it to anyone but the collector,
+/// fails its block; one paying exactly the base fee is executed and paid.
+#[test]
+fn a_block_charges_a_paying_share_exactly_its_base_fee_at_the_collector() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    let good = fund_miner(&mut c);
+    let due = paying_share_due();
+    let at = 1_000_000 + H1 + 1;
+
+    let short = paying_share(1, good[1], 1, vec![to_collector(due - 1)]);
+    let err = c.candidate_block(at, vec![short]).unwrap_err();
+    assert!(matches!(err, NodeError::FeeTooLow { .. }), "{err:?}");
+    let elsewhere = TxOutput {
+        amount: primitive_types::U256::from(due),
+        recipient: [0x77; 32],
+    };
+    let misdirected = paying_share(1, good[1], 1, vec![elsewhere]);
+    let err = c.candidate_block(at, vec![misdirected]).unwrap_err();
+    assert!(matches!(err, NodeError::FeeTooLow { .. }), "{err:?}");
+
+    let exact = paying_share(1, good[1], 1, vec![to_collector(due)]);
+    mine(&mut c, H1 + 1, vec![exact]).unwrap();
+    assert_eq!(balance(&c, &miner().address()), 2 * per_share() - due);
 }

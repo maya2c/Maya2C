@@ -116,8 +116,10 @@ one, is ~383 KB. On a block with ten thousand transfers, one per transfer would
 be **gigabytes** every node downloads and verifies, forever, for a check whose
 answer changes rarely.
 
-So the proof is verified once in its own transaction and cached in `r:elg:`; the
-transfer path reads a record and a height. The cache expires — an eligibility
+So the design verifies the proof once in its own transaction and caches the
+result in `r:elg:`; the transfer path reads a record and a height. Today no
+proof is verified: `RecordEligibility` carries none, so the record is the
+holder's own claim, and it must not be enabled for a live asset until it does. The cache expires — an eligibility
 that never went stale would be a jurisdiction check answered by a proof from
 years ago — and the expiry is in **block height**, never a timestamp
 (invariant 9). A miner may write any `header.timestamp`, so a freshness rule
@@ -161,7 +163,7 @@ issuance is byte-identical to one built before the subsystem.
 
 Promoting it means: a decision about who may issue (today anyone can), the
 disclosure-proof verification wired into `RecordEligibility` rather than
-recorded on the issuer's word, and a view on whether `MAX_DISTRIBUTION_PAGES`
+recorded on the holder's own word, and a view on whether `MAX_DISTRIBUTION_PAGES`
 belongs in the governed parameter table rather than a `const` — invariant 17
 says a governed value is read from state, and 40 is currently neither governed
 nor obviously permanent.

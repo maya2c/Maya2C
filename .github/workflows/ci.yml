@@ -42,6 +42,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      vm: ${{ steps.diff.outputs.vm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -51,10 +52,16 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; echo "push: full run"; exit 0
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "vm=true" >> "$GITHUB_OUTPUT"
+            echo "push: full run"; exit 0
           fi
           files=$(git diff --name-only "$BASE"...HEAD)
           echo "$files"
+          if echo "$files" | grep -qE '^(crates/vm/|spec/tests/vm_gas\.json|crates/node/src/state/vm_exec\.rs|Cargo\.lock)'; then
+            echo "vm=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "vm=false" >> "$GITHUB_OUTPUT"
+          fi
           if echo "$files" | grep -qvE '^(docs/(site|brand|master-prompts|releases)/|README\.md$)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "code changed: full run"
           else
@@ -103,10 +110,25 @@ jobs:
       - name: Guide commands
         run: cargo xtask guides-check
 
+      # The public roadmap is generated from the ecosystem catalog's waves;
+      # a catalog edit without a regenerated roadmap fails here.
+      - name: Roadmap matches the catalog
+        run: cargo xtask devlog roadmap --check
+
+      # The README's status table is generated from features.toml.
+      - name: README counts match the ledger
+        run: cargo xtask devlog counts --check
+
       # Every relative link in a tracked Markdown file names an existing file
       # (issue #530; ADR-081 and ADR-082 shipped two renamed targets).
       - name: Markdown links
         run: cargo xtask md-links
+
+      # Owner directive 2026-11-29: nightly only, never a stable download.
+      # Fails if a workflow, Dockerfile, compose or devcontainer file, script or
+      # nested toolchain file selects anything but rust-toolchain.toml's pin.
+      - name: Nightly-only toolchain
+        run: cargo xtask toolchain-check
 
   # The protocol spec's conformance suite (spec/README.md). The node side,
   # crates/node/tests/conformance.rs, runs in the `test` job with the rest of
@@ -140,6 +162,41 @@ jobs:
         run: node spec/verifier-ts/verify.ts
       - name: Rule coverage (gaps are listed, not fatal)
         run: cargo xtask spec-coverage
+
+  # Contract gas is consensus (ADR-142): the same call must use the same gas
+  # on every validator's CPU. The golden values in spec/tests/vm_gas.json
+  # were produced on x86-64; this replays them, the gas hardening tests
+  # (stack overflow included) and the Cranelift/Pulley differential on
+  # aarch64. Only when the VM, its vectors or the lockfile change.
+  vm-gas-aarch64:
+    name: vm gas (aarch64)
+    needs: changes
+    if: needs.changes.outputs.vm == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install clang (RocksDB's build)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: vm-gas-aarch64
+      - name: VM gas, hardening and tier differential
+        run: >-
+          cargo test --locked -p maya-vm
+          --test gas_hardening_tests --test gas_pricing_tests
+          --test tier_differential_tests
+      - name: Golden gas vectors
+        run: cargo test --locked -p custom-l1-node --test vm_gas_tests the_spec_vectors_hold
+      # A measurement, not a check: prints where this build's stack overflows
+      # (re-freeze review R-6), so ADR-142 can record the aarch64 figure.
+      - name: Stack-overflow depth (R-6 measurement)
+        run: >-
+          cargo test --locked -p maya-vm --test gas_hardening_tests --
+          --ignored --nocapture measure_the_deepest_recursion_this_isa_completes
 
   # Screenshot diffs of the design-system specimen (Master Prompt 29). Pinned
   # to one Playwright image because font rasterisation differs between hosts:
@@ -376,12 +433,22 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Beats rust-toolchain.toml, so rustup does not also fetch miri, rust-src
+      # and three cross targets just so cargo-deny can run `cargo metadata`.
+      RUSTUP_TOOLCHAIN: nightly-2026-07-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+      # Not EmbarkStudios/cargo-deny-action: its image is built FROM a stable
+      # Rust (owner directive 2026-11-29, nightly only). Same cargo-deny
+      # binary and arguments the action ran; see scripts/install_cargo_deny.sh.
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          command: check
-          arguments: --workspace
+          toolchain: nightly-2026-07-15
+      - name: Install cargo-deny (pinned binary, SHA-256 checked)
+        run: bash scripts/install_cargo_deny.sh
+      - name: cargo deny check
+        run: cargo-deny --log-level warn --manifest-path ./Cargo.toml --workspace check
 
   # ---------------------------------------------------------------------
   # The Hub is its own workspace (apps/hub/src-tauri), so the root `test`

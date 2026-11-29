@@ -17,7 +17,7 @@ where the others went.
 
 ## Decision
 
-### 1. A fee-free mining share carries nothing (spec FEE-7)
+### 1. A fee-free mining share carries nothing (spec FEE-8)
 
 ADR-044 exempts a mining share from the base fee because it moves nothing: a
 new miner holds no coin. The executor and the mempool tested only that the
@@ -30,18 +30,26 @@ executor (`charge_fee`) and by the mempool (admission, sender accounting), so
 the two cannot drift. Any other share pays the base fee on its size like any
 other transaction (FEE-5). When the chain charges fees, a share with an
 input and no output cannot pay, so the block that carries it is invalid
-(`FeeTooLow`) and the mempool refuses it before relaying. When fees are off
-(`committed_fees()` is `None`) nothing is charged and such a share is valid;
-in the mempool it then takes the general admission path rather than the cheap
-share checks, as a share with outputs already did.
+(`FeeTooLow`) and the mempool refuses it before relaying. A chain with mining
+always charges fees (genesis refuses `bft.mining` without `bft.fees`), so a
+fee-less chain carries no payable share at all.
+
+In the mempool every share, free or not, runs the share rules (nonce, epoch,
+budget, spent set and the proof of work) before its signature, and every
+pooled share is pruned by the share rules; a share that is not free also runs
+the general state checks (fee, balance, empty sender). Before the #584 review
+only a free share was share-checked, so a share with a fee-collector output
+and junk work was admitted, re-proposed every round and never executed.
 
 The exemption looks at inputs and outputs only. A fee-free share can still
-carry an authorization (`multisig`, up to `MAX_SIGNERS` = 16 hybrid keys and
-signatures, or a `suite_auth` signature), so its auth bytes are bounded by
+carry an authorization (`multisig`, up to `MAX_SIGNERS` = 16 keys and
+approvals of any mainnet-allowed suite, SLH-DSA-SHAKE-256f's 49,856-byte
+signatures included, or a `suite_auth` signature), so its auth bytes are bounded by
 `MAX_SIGNERS`, the block byte cap (invariant 33) and the per-block share cap
 (`max_shares_per_block`), not by the base fee. Requiring `multisig.is_none()`
-for the exemption would be a further consensus rule; it is not part of this
-change.
+for the exemption, or capping a free share's encoded size, would be a further
+consensus rule; it is not part of this change and is an open decision for Eric
+before genesis (BACKLOG, "Fee-free share authorization size").
 
 The base fee itself, its floor and its price are unchanged: this narrows who
 is exempt and moves no economic parameter.
@@ -119,7 +127,7 @@ entropy per round remains a caller requirement and is now stated on
   with an input) is refused by this one, and a block that a previous binary
   refused (a batch on a pool that cannot carry the governed rate) is accepted.
   Both land before genesis in the re-freeze, so no live chain is affected.
-- Spec: FEE-7 in `spec/04-fees.md`, reference `maya_spec_ref::fees::share_fee_exempt`,
+- Spec: FEE-8 in `spec/04-fees.md`, reference `maya_spec_ref::fees::share_fee_exempt`,
   vectors in `spec/tests/fees.json`, replayed by `crates/node/tests/conformance.rs`
   and `spec/verifier-ts/verify.ts`: `share_exempt` cases replay the node's
   predicate, and `share_fee` cases (with refused ones) replay the node's

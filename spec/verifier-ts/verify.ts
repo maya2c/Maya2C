@@ -165,10 +165,10 @@ function fees(): number {
       const ok = BigInt(c.max_fee) >= BigInt(c.base_fee) * BigInt(c.size_bytes); // FEE-5
       check(ok === (c.expect.result === "ok"), `${c.id}`);
     } else if (c.fn === "share_exempt") {
-      const exempt = BigInt(c.inputs) === 0n && BigInt(c.outputs) === 0n; // FEE-7
+      const exempt = BigInt(c.inputs) === 0n && BigInt(c.outputs) === 0n; // FEE-8
       check(exempt === c.expect.exempt, `${c.id}`);
     } else if (c.fn === "share_fee") {
-      const exempt = BigInt(c.inputs) === 0n && BigInt(c.outputs) === 0n; // FEE-7
+      const exempt = BigInt(c.inputs) === 0n && BigInt(c.outputs) === 0n; // FEE-8
       const due = exempt ? 0n : BigInt(c.base_fee) * BigInt(c.size_bytes);
       check(due === BigInt(c.expect.due), `${c.id} due`);
       check((BigInt(c.offered) >= due) === (c.expect.result === "ok"), `${c.id}`);

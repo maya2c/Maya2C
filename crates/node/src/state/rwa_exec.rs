@@ -24,9 +24,10 @@
 //! A disclosure proof is a STARK (ADR-008); the joinsplit, the nearest measured
 //! one, is ~383 KB. On a block with ten thousand transfers, one per transfer
 //! would be gigabytes every node downloads and verifies, forever, for a check
-//! whose answer changes rarely. So the proof is
-//! verified once in its own transaction and cached in `r:elg:`; the transfer
-//! reads a record and a height.
+//! whose answer changes rarely. So the design verifies the proof once in its
+//! own transaction and caches the result in `r:elg:`; the transfer reads a
+//! record and a height. Today `RecordEligibility` carries no proof, so the
+//! record is the holder's claim (`record_eligibility`).
 //!
 //! The cache expires, in **block height** rather than time (invariant 9): a
 //! miner may write any `header.timestamp`, so a freshness rule measured in

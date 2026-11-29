@@ -24,6 +24,7 @@ mod ceremony_rehearsal;
 mod check_brand_refs;
 mod claims_check;
 mod coverage;
+mod devlog;
 mod devnet;
 mod disk;
 mod eco_metrics;
@@ -56,9 +57,11 @@ mod sdk_e2e;
 mod site_integrity;
 mod slo_check;
 mod spec_coverage;
+mod stamp;
 mod starter_stickers;
 mod status;
 mod sweep;
+mod toolchain_check;
 mod trust_facts;
 mod up;
 mod verify_release;
@@ -113,6 +116,7 @@ fn main() -> ExitCode {
         "verify-release" => verify_release::run(rest),
         "site-integrity" => site_integrity::run(rest),
         "md-links" => md_links::run(rest),
+        "toolchain-check" => toolchain_check::run(rest),
         "bench-gate" => return bench_gate::run(rest),
         "bench-report" => return bench_report::run(rest),
         "gap-register" => return gap_register::run(rest),
@@ -125,6 +129,7 @@ fn main() -> ExitCode {
         "starter-stickers" => starter_stickers::run(rest),
         "brand-assets" => brand_assets::run(rest),
         "og-card" => og_card::run(rest),
+        "devlog" => devlog::run(rest),
         "kheavyhash" => kheavyhash::run(rest),
         "help" | "--help" | "-h" => {
             usage();
@@ -169,6 +174,9 @@ cargo xtask <command>
   brand-assets [--check]
                         Copy the logo pack favicons and wordmarks into each app.
   og-card [--check]     Compose the 1200x630 social card into the explorer and dashboard.
+  devlog changelog | week [--since DATE] | roadmap [--check]
+                        CHANGELOG.md and a dev-log post body from merged PRs (via gh);
+                        docs/ecosystem/ROADMAP.md from the catalog's waves.
   kheavyhash [--fetch]  Regenerate the kHeavyHash reference module and fixture from upstream.
   coverage [--quiet]    Read features.toml, print the ledger, and fail if an
                         entry claims `working` or `verified` without naming a
@@ -192,7 +200,9 @@ cargo xtask <command>
   go-no-go              Compute every mainnet launch gate from evidence:
                         PASS (with its evidence), FAIL, or NEEDS HUMAN.
   genesis-check FILE    Mainnet genesis policy: >=7 validators, no operator above
-                        20% of stake, stake-weighted, real difficulty.
+                        20% of stake, stake-weighted, real difficulty, and a
+                        launch (--launch UNIX_SECS, default now) inside the
+                        unbonding window of the genesis timestamp.
   eco-metrics           Ecosystem metrics computable from this repository
                         (active developers, retention, contracts), with a
                         named gap for each one that needs chain data.
@@ -203,6 +213,10 @@ cargo xtask <command>
                         [--out <dir>].
   md-links              Fail if a relative link in a tracked Markdown file names
                         a file that does not exist (issue #530).
+  toolchain-check       Fail if a workflow, action, Dockerfile, compose or
+                        devcontainer file, script, build.rs, package manager
+                        call or nested toolchain file installs or selects a
+                        Rust toolchain other than rust-toolchain.toml's nightly.
   claims-check          Fail if a public surface calls a feature \"first\",
                         \"only\" or \"unprecedented\" without citing a completed
                         docs/prior-art/ search that permits the claim.
