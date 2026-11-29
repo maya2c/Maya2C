@@ -15,7 +15,7 @@ use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
 use maya_spec_ref::stf::{Account, Transfer, apply_block};
 use maya_spec_ref::wire::{self, Frame};
-use maya_spec_ref::{Address, consensus, fees, header, mining, root};
+use maya_spec_ref::{Address, consensus, fees, header, mining, root, sparse};
 use serde_json::{Value, json};
 
 fn hex(bytes: &[u8]) -> String {
@@ -1058,6 +1058,85 @@ fn share_header_and_target_cases(cases: &mut Vec<Value>) {
     }
 }
 
+/// ROOT-6: the sparse accounts root over fixed account sets. The `four-*` and
+/// `last-bit-pair` cases are the ones `maya-stateless-core`'s
+/// `the_blake3_sparse_root_has_its_pinned_values` pins (`blake3(index_le)` as
+/// the address, `index` as the balance, nonce 0).
+fn sparse_vectors() -> Value {
+    let indexed = |index: u64| -> (Address, Account) {
+        (
+            *blake3::hash(&index.to_le_bytes()).as_bytes(),
+            Account {
+                balance: Balance::from(index),
+                nonce: 0,
+            },
+        )
+    };
+    let mut low = [0x11; 32];
+    low[31] = 0x10;
+    let mut high = low;
+    high[31] = 0x11;
+    let mut top = [0x00; 32];
+    top[31] = 0x01;
+    let mut bottom = [0xFF; 32];
+    bottom[0] = 0x80;
+    let sets: Vec<(&str, Vec<(Address, Account)>)> = vec![
+        ("empty", Vec::new()),
+        ("one-account", vec![indexed(7)]),
+        ("four-indexed", (0..4).map(indexed).collect()),
+        (
+            "last-bit-pair",
+            vec![
+                (
+                    low,
+                    Account {
+                        balance: Balance::from(1),
+                        nonce: 0,
+                    },
+                ),
+                (
+                    high,
+                    Account {
+                        balance: Balance::from(2),
+                        nonce: 0,
+                    },
+                ),
+            ],
+        ),
+        (
+            "split-at-the-first-bit-with-a-large-balance-and-nonce",
+            vec![
+                (
+                    top,
+                    Account {
+                        balance: Balance::MAX,
+                        nonce: u64::MAX,
+                    },
+                ),
+                (
+                    bottom,
+                    Account {
+                        balance: Balance::from(1),
+                        nonce: 3,
+                    },
+                ),
+            ],
+        ),
+    ];
+    let cases: Vec<Value> = sets
+        .into_iter()
+        .map(|(id, set)| {
+            let accounts: BTreeMap<Address, Account> = set.into_iter().collect();
+            let listed: Vec<Value> = accounts
+                .iter()
+                .map(|(a, acc)| json!({"address": hex(a), "balance": acc.balance.to_string(), "nonce": acc.nonce.to_string()}))
+                .collect();
+            json!({"id": id, "rules": ["ROOT-6"], "fn": "sparse_accounts_root", "accounts": listed, "expect": {"result": "ok", "root": hex(&sparse::accounts_root(&accounts))}})
+        })
+        .collect();
+    json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
+
 fn main() {
     let check = std::env::args().any(|a| a == "--check");
     let k = keys();
@@ -1068,6 +1147,7 @@ fn main() {
         ("headers.json", header_vectors(&k)),
         ("consensus.json", consensus_vectors()),
         ("mining.json", mining_vectors()),
+        ("sparse_roots.json", sparse_vectors()),
     ];
     let mut stale = Vec::new();
     for (name, doc) in outputs {

@@ -30,6 +30,19 @@ fn sender() -> HybridSigningKey {
 }
 
 fn config() -> GenesisConfig {
+    config_at(ACTIVATION)
+}
+
+/// The ceremony's shape: sparse from block zero, no schedule entry.
+fn sparse_genesis() -> GenesisConfig {
+    GenesisConfig {
+        protocol_upgrades: Vec::new(),
+        sparse_accounts: true,
+        ..config()
+    }
+}
+
+fn config_at(activation: u64) -> GenesisConfig {
     GenesisConfig {
         chain_id: "root-cache-chain".into(),
         timestamp: 1_000_000,
@@ -44,11 +57,12 @@ fn config() -> GenesisConfig {
         treasury: None,
         protocol_upgrades: vec![ProtocolUpgrade {
             version: SUPPORTED_PROTOCOL_VERSION,
-            activation_height: ACTIVATION,
+            activation_height: activation,
             features: FeatureSet(FeatureSet::STATELESS),
         }],
         suite_deprecations: Vec::new(),
         security_council: None,
+        sparse_accounts: false,
         shielded_activation_height: None,
         bft: None,
     }
@@ -57,7 +71,10 @@ fn config() -> GenesisConfig {
 /// Opens the chain in `dir`, seeding genesis state only into a fresh
 /// database (invariant 26: re-seeding an evolved one overwrites it).
 fn open(dir: &TempDir) -> Chain {
-    let config = config();
+    open_with(dir, &config())
+}
+
+fn open_with(dir: &TempDir, config: &GenesisConfig) -> Chain {
     let state = Arc::new(StateDB::open(dir.path()).unwrap());
     if state.chain_meta().unwrap().is_none() {
         config.seed_state(&state).unwrap();
@@ -190,4 +207,72 @@ fn chain_open_rebuilds_a_damaged_cache_before_the_first_block() {
     next(&mut chain, 0);
     assert_cache_holds(&chain);
     assert_eq!(chain.state().root_cache_stats().repaired, 1);
+}
+
+#[test]
+fn a_chain_sparse_from_genesis_keeps_the_cache_equal_to_the_full_rebuild() {
+    // BRIEF-4 (Eric 2026-11-24, spec ROOT-6): the genesis field makes block
+    // zero sparse, so there is no dense block to switch from and no schedule
+    // entry is needed.
+    let config = sparse_genesis();
+    let dir = TempDir::new().unwrap();
+    let mut chain = open_with(&dir, &config);
+    let genesis = chain.get(&chain.tip()).unwrap();
+    assert_eq!(genesis.header.state_root, config.state_root().unwrap());
+    assert_eq!(
+        chain.state().state_root().unwrap(),
+        genesis.header.state_root
+    );
+    // `assert_cache_holds` alone would pass with no cache at all (an absent
+    // cache verifies, and `state_root` is the full rebuild), so the counters
+    // pin that block 1 built it once and every later block walked it.
+    next(&mut chain, 0);
+    assert_cache_holds(&chain);
+    let first = chain.state().root_cache_stats();
+    assert_eq!(first.built, 1, "block 1 built the cache: {first:?}");
+    for _ in 1..SHARED {
+        next(&mut chain, 0);
+        assert_cache_holds(&chain);
+    }
+    let last = chain.state().root_cache_stats();
+    assert_eq!(
+        last.built, 1,
+        "no block after the first rebuilt it: {last:?}"
+    );
+    assert!(
+        last.walked >= first.walked + SHARED - 1,
+        "every block after the first walked it: {first:?} -> {last:?}"
+    );
+    assert_eq!(last.repaired, 0);
+}
+
+#[tokio::test]
+async fn the_witness_rpc_is_refused_unless_the_operator_serves_it() {
+    // A sparse genesis makes `transaction_witness` live, and it scans every
+    // account and record layer per call: an unauthenticated O(state) call.
+    // Refused by default, before any decoding; served when the operator opts in.
+    use custom_l1_node::network::Mempool;
+    use custom_l1_node::rpc::{RpcContext, build_module};
+    use jsonrpsee::rpc_params;
+    use std::sync::Mutex;
+
+    let dir = TempDir::new().unwrap();
+    let chain = open_with(&dir, &sparse_genesis());
+    let state = Arc::clone(chain.state());
+    let tx = hex::encode(transfer(0, 0, 1).to_bytes());
+    let context = RpcContext::new(Arc::new(Mutex::new(chain)), Mempool::new(state));
+
+    let public = build_module(context.clone()).unwrap();
+    let refused = public
+        .call::<_, String>("stateless_transaction_witness", rpc_params![tx.clone()])
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("not served"), "{refused}");
+
+    let private = build_module(context.with_witnesses()).unwrap();
+    let witness: String = private
+        .call("stateless_transaction_witness", rpc_params![tx])
+        .await
+        .unwrap();
+    assert!(!witness.is_empty());
 }

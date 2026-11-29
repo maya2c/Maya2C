@@ -2135,7 +2135,18 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/stateless-core/tests/light_node_memory.rs", "crates/stateless-core/tests/transition_tests.rs", "crates/stateless-core/tests/tree_tests.rs", "crates/node/tests/stateless_equivalence.rs", "crates/node/tests/root_cache_chain_tests.rs"]
-note = "ADR-062a (2026-11-14, revised after the PR #540 review): the sparse accounts root is maintained incrementally from a local-only `smt:` cache of branches (N - 1 entries for N accounts, whatever the addresses), equal to the full rebuild; unit tests in crates/node/src/state/root_cache_tests.rs, chain-level test named above. Dark with the sparse tree: at genesis accounts are the dense tree and no cache is kept, so mainnet per-block accounts cost is unchanged until STATELESS activates. Accounts layer only; record layers are still rebuilt each block."
+note = "ADR-062a (2026-11-14, revised after the PR #540 review): the sparse accounts root is maintained incrementally from a local-only `smt:` cache of branches (N - 1 entries for N accounts, whatever the addresses), equal to the full rebuild; unit tests in crates/node/src/state/root_cache_tests.rs, chain-level test named above. Active from genesis on every ceremony genesis (Eric 2026-11-24, BRIEF-4, spec ROOT-6): the genesis field `sparse_accounts = true` (written by genesis-ceremony and maya2c-genesis, required by `cargo xtask genesis-check`) seeds the sparse marker, so the accounts root is sparse from block zero and no protocol version is spent; chains built without it (test fixtures) keep the dense tree as the reference. RPC `stateless_transaction_witness` is off on every shipped binary (`RpcContext::with_witnesses` exists for embedders; maya2c-node and maya2c-cli neither call it nor expose a flag): it scans all state per call. The light client SPV path and RPC account proof still use the dense path and are refused on a sparse state (open). Accounts layer only; record layers are still rebuilt each block."
+
+[[subsystem]]
+id = "sparse-accounts-root"
+name = "Sparse accounts root and its root cache"
+domain = "Consensus and execution"
+paths = "`crates/stateless-core/src/sparse.rs`, `crates/node/src/state/stateless.rs`, `crates/node/src/state/root_cache.rs`, `crates/node/src/genesis.rs`"
+tier = "core"
+class = "REAL"
+status = "working"
+tests = ["crates/stateless-core/tests/tree_tests.rs", "crates/node/tests/root_cache_chain_tests.rs", "crates/node/tests/genesis_tests.rs", "crates/node/tests/conformance.rs"]
+note = "Split from stateless-transfer-verification (PR #703 review): mainnet's accounts root is the keyed sparse tree from block zero (`sparse_accounts = true`, Eric 2026-11-24, BRIEF-4, spec ROOT-6), so this half is in consensus. Pinned by known answers (tree_tests `the_blake3_sparse_root_has_its_pinned_values`, spec/tests/sparse_roots.json from crates/spec-ref/src/sparse.rs, genesis_tests and genesis-ceremony pinned ids). The `smt:` root cache (ADR-062a) keeps it incremental. Open: the periodic confirm (`root_cache::holds`, every 256 heights on the preview and follow paths) and Chain::open each run a full build whose cost grows with single-child levels, which addresses chosen as last-bit pairs inflate; not yet measured or moved off the consensus path. The hash-migration rehearsal covers ROOT-1..4 only."
 
 [[subsystem]]
 id = "universal-evm-svm-move-transpilation"
@@ -2186,6 +2197,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crates/light-client/tests/spv_tests.rs", "crates/light-client/tests/stateless_memory.rs", "crates/node/tests/consensus_tests.rs"]
+note = "Verified on dense-tree states only. Every ceremony genesis is sparse from block zero (BRIEF-4, spec ROOT-6), and there `StateDB::account_proof` is refused, so `LightClient::verify_account` has no proof to check: on mainnet as built no light client can verify a balance until the sparse-witness SPV path exists (genesis-train G20; owner decision open on whether that path is required before genesis). Header and PoW checks are unaffected."
 
 [[subsystem]]
 id = "finality-light-client"

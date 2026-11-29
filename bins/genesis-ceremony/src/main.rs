@@ -458,6 +458,9 @@ fn launch_config(
         protocol_upgrades: Vec::new(),
         suite_deprecations: Vec::new(),
         security_council: None,
+        // BRIEF-4 (Eric 2026-11-24): the sparse accounts tree from block zero,
+        // so no account count is a ceiling for this network's state root.
+        sparse_accounts: true,
         shielded_activation_height: if args.shielded_never {
             Some(u64::MAX)
         } else {
@@ -1472,5 +1475,86 @@ mod contribution_tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(write_secret(&link, b"root").is_err());
         assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+}
+
+/// `cargo xtask genesis-check`, the launch gate, compiled into the tests so the
+/// ceremony's own mainnet output is judged by the real rules: xtask does not
+/// link the node, and this binary does not link xtask.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../xtask/src/genesis_check.rs"]
+mod genesis_check;
+
+#[cfg(test)]
+mod ceremony_output_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::{Args, committee, genesis_check, launch_config};
+    use custom_l1_node::crypto::validator_keys as keys;
+    use custom_l1_node::state::mining::MiningGenesis;
+    use primitive_types::U256;
+
+    const MINING: &str = include_str!("../../../deploy/genesis/mainnet/mining.json");
+    /// The mainnet staking epoch the mining schedule was priced for.
+    const EPOCH_BLOCKS: u64 = 3_600;
+
+    /// A mainnet-shaped ceremony genesis: seven validators bonded at the
+    /// floor, the keyless mining reserve, the sparse accounts tree.
+    fn mainnet_shaped(timestamp: Option<u64>) -> custom_l1_node::genesis::GenesisConfig {
+        let floor = U256::from(genesis_check::MIN_SELF_BOND);
+        let members: Vec<_> = (1..=7u8)
+            .map(|i| committee::Member {
+                label: format!("op{i}"),
+                key: hex::encode(
+                    keys::signing_key_from_seed(&[i; 32])
+                        .unwrap()
+                        .verifying_key()
+                        .to_bytes(),
+                ),
+                bond: Some((hex::encode([i; 32]), floor)),
+            })
+            .collect();
+        let mining: MiningGenesis = serde_json::from_str(MINING).unwrap();
+        let reserve = genesis_check::mining_reserve(MINING, EPOCH_BLOCKS).unwrap();
+        let args = Args {
+            chain_id: "maya-mainnet".into(),
+            epoch_blocks: EPOCH_BLOCKS,
+            mining: Some((mining, U256::from_dec_str(&reserve).unwrap())),
+            min_self_bond: Some(floor),
+            min_delegation: Some(U256::from(maya_amount::ONE_COIN)),
+            timestamp,
+            ..Args::default()
+        };
+        launch_config(&args, Vec::new(), None, Some(&members))
+    }
+
+    #[test]
+    fn a_mainnet_genesis_from_the_ceremony_passes_genesis_check() {
+        // BRIEF-4: the ceremony's sparse tree must not cost the launch gate.
+        // It once arrived as a schedule entry, which genesis-check refuses
+        // ("none may be pending at launch"); it is a genesis field now, and
+        // the gate requires it.
+        let config = mainnet_shaped(None);
+        config.validate().unwrap();
+        let text = config.to_json().unwrap();
+        let found = genesis_check::problems_at(&text, config.timestamp, config.timestamp).unwrap();
+        assert!(found.is_empty(), "{found:?}");
+        assert!(config.sparse_accounts && config.protocol_upgrades.is_empty());
+    }
+
+    /// The genesis id of [`mainnet_shaped`] at a fixed timestamp. A golden
+    /// value: it moves with anything that moves mainnet's block 0 (the sparse
+    /// tree's hashing, `Account::encode`, the `sl:` marker, the reserve, the
+    /// bonds), and every other test holds through such a change.
+    const PINNED_MAINNET_SHAPED_ID: &str =
+        "5f9f972a55af40725c6d35e92f21b6d5e495917b8a790ff0085d60382a202e98";
+
+    #[test]
+    fn a_mainnet_shaped_ceremony_genesis_has_its_pinned_id() {
+        let config = mainnet_shaped(Some(1_798_329_600));
+        assert!(config.sparse_accounts);
+        let id = config.genesis_block().unwrap().header.id();
+        assert_eq!(hex::encode(id), PINNED_MAINNET_SHAPED_ID);
     }
 }
