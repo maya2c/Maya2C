@@ -277,8 +277,13 @@ phase that did it.
     `COUNCIL_ROTATION_LEAD_BLOCKS` (86,400) after it lands, needs a quorum of
     the council in force and a signed acceptance from every new member, names
     a strict-majority set of 1 to 32 distinct valid keys, and replaces any
-    pending rotation; its handover advances the council's nonce, so no
-    approval given before it counts after it, and keeps both cooldowns. A
+    pending rotation. Every approval signs the digest of the member set in
+    force, so after a handover that changes the members no approval given
+    under the old set counts, whatever nonce it names; the handover also
+    advances the council's nonce, so one that changes only the threshold
+    voids the approvals at the nonce in force before it; and it keeps both
+    cooldowns. Every member key, rotation key, approval and acceptance
+    carries its council suite byte (CRY-7). A
     genesis council's `max_pause_blocks` is 1 to `MAX_COUNCIL_PAUSE_BLOCKS`
     (86,400), or the cooldown bounds nothing. Not covered: a council resume
     can still lift an automatic invariant trip on a module until #627. The
@@ -301,3 +306,9 @@ phase that did it.
     `state::council` unit test
     `an_automatic_trip_does_not_reset_the_council_renewal_cooldown`
     — ADR-082.
+    A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
+    tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
+    (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block
+    ceiling moves on the notice a version gets (ADR-082 amendment 2026-11-15; pinned by
+    `crates/node/tests/governance_tests.rs`
+    `a_block_validity_parameter_takes_effect_only_at_its_scheduled_height`).

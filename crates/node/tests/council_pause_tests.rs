@@ -87,17 +87,30 @@ fn signed(kind: TxKind, outputs: Vec<TxOutput>, nonce: u64) -> Transaction {
     tx
 }
 
-fn council(kind: CouncilKind, nonce: u64, signers: &[u8], sender_nonce: u64) -> Transaction {
-    let pairs: Vec<(u8, u8)> = signers.iter().map(|i| (*i, *i)).collect();
-    council_with(kind, nonce, &pairs, sender_nonce)
+/// The genesis council's key seeds, in member order.
+const GENESIS_SET: [u8; 3] = [0, 1, 2];
+
+/// The public keys of the members with these key seeds, in order.
+fn keys_of(seeds: &[u8]) -> Vec<[u8; keys::PUBLIC_KEY_LEN]> {
+    seeds
+        .iter()
+        .map(|i| member(*i).verifying_key().to_bytes())
+        .collect()
 }
 
-/// A council action approved by `(member index, key seed)` pairs: after a
-/// rotation, index 0 is a different key from `member(0)`.
+fn council(kind: CouncilKind, nonce: u64, signers: &[u8], sender_nonce: u64) -> Transaction {
+    let pairs: Vec<(u8, u8)> = signers.iter().map(|i| (*i, *i)).collect();
+    council_with(kind, nonce, &pairs, &GENESIS_SET, sender_nonce)
+}
+
+/// A council action approved by `(member index, key seed)` pairs, each
+/// signing under the member set `set` (key seeds): after a rotation, index 0
+/// is a different key from `member(0)`, and the set signed is the new one.
 fn council_with(
     kind: CouncilKind,
     nonce: u64,
     approvals: &[(u8, u8)],
+    set: &[u8],
     sender_nonce: u64,
 ) -> Transaction {
     let mut action = CouncilAction {
@@ -105,7 +118,7 @@ fn council_with(
         nonce,
         approvals: vec![],
     };
-    let message = action.signing_message(&common::test_chain());
+    let message = action.signing_message(&common::test_chain(), &keys_of(set));
     action.approvals = approvals
         .iter()
         .map(|(index, seed)| (*index, Box::new(member(*seed).sign(&message).unwrap())))
@@ -294,7 +307,7 @@ fn approvals_signed_for_another_chain_are_refused() {
         approvals: vec![],
     };
     let elsewhere = custom_l1_node::core::ChainTag::from_genesis([0xEE; 32]);
-    let message = action.signing_message(&elsewhere);
+    let message = action.signing_message(&elsewhere, &keys_of(&GENESIS_SET));
     action.approvals = [0u8, 1]
         .iter()
         .map(|i| (*i, Box::new(member(*i).sign(&message).unwrap())))
@@ -639,7 +652,7 @@ fn a_rotation_takes_effect_at_its_height_and_not_before() {
     let early = at(
         &db,
         activation - 1,
-        vec![council_with(resume(), 1, &new_set[..2], 1)],
+        vec![council_with(resume(), 1, &new_set[..2], &[3, 4, 5], 1)],
     )
     .unwrap_err();
     assert!(early.contains("approvals"), "{early}");
@@ -653,7 +666,7 @@ fn a_rotation_takes_effect_at_its_height_and_not_before() {
     at(
         &db,
         activation,
-        vec![council_with(resume(), 3, &new_set[1..], 2)],
+        vec![council_with(resume(), 3, &new_set[1..], &[3, 4, 5], 2)],
     )
     .unwrap();
     let record = db.committed_council(activation).unwrap().unwrap();
@@ -833,7 +846,13 @@ fn an_approval_given_before_a_rotation_does_not_count_after_it() {
     let carried = at(
         &db,
         activation,
-        vec![council_with(pause(Module::Dex, 3), 1, &[(0, 0), (1, 3)], 1)],
+        vec![council_with(
+            pause(Module::Dex, 3),
+            1,
+            &[(0, 0), (1, 3)],
+            &GENESIS_SET,
+            1,
+        )],
     )
     .unwrap_err();
     assert!(carried.contains("nonce"), "{carried}");
@@ -842,7 +861,58 @@ fn an_approval_given_before_a_rotation_does_not_count_after_it() {
     at(
         &db,
         activation,
-        vec![council_with(pause(Module::Dex, 3), 2, &[(0, 0), (1, 3)], 1)],
+        vec![council_with(
+            pause(Module::Dex, 3),
+            2,
+            &[(0, 0), (1, 3)],
+            &[0, 3, 4],
+            1,
+        )],
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_old_set_approval_for_the_post_handover_nonce_does_not_count_after_it() {
+    // Review of PR #544, 2026-11-30: member 0 stays in the new set. Before
+    // the handover it signs a pause for the nonce the new set will be at (2),
+    // one the old quorum declined. Its key is the same at the same index, so
+    // only the member-set digest in the signed message can refuse it.
+    let dir = TempDir::new().unwrap();
+    let db = bare(&dir);
+    let activation = 1 + COUNCIL_ROTATION_LEAD_BLOCKS;
+    at(
+        &db,
+        1,
+        vec![council(rotation(activation, 2, &[0, 3, 4]), 0, &[0, 1], 0)],
+    )
+    .unwrap();
+    let kind = pause(Module::Dex, 3);
+    let mut action = CouncilAction {
+        kind: kind.clone(),
+        nonce: 2,
+        approvals: vec![],
+    };
+    let chain = common::test_chain();
+    let old = action.signing_message(&chain, &keys_of(&GENESIS_SET));
+    let new = action.signing_message(&chain, &keys_of(&[0, 3, 4]));
+    assert_ne!(old, new);
+    action.approvals = vec![
+        (0, Box::new(member(0).sign(&old).unwrap())),
+        (1, Box::new(member(3).sign(&new).unwrap())),
+    ];
+    let carried = at(
+        &db,
+        activation,
+        vec![signed(TxKind::Council(Box::new(action)), vec![], 1)],
+    )
+    .unwrap_err();
+    assert!(carried.contains("1 valid approvals, 2 needed"), "{carried}");
+    // Member 0 signing again under the council in force: the pause lands.
+    at(
+        &db,
+        activation,
+        vec![council_with(kind, 2, &[(0, 0), (1, 3)], &[0, 3, 4], 1)],
     )
     .unwrap();
 }
@@ -884,7 +954,7 @@ fn the_renewal_cooldowns_survive_a_rotation() {
     let paused = at(
         &db,
         activation,
-        vec![council_with(pause(Module::Dex, 3), 4, &new_set, 3)],
+        vec![council_with(pause(Module::Dex, 3), 4, &new_set, &[3, 4, 5], 3)],
     )
     .unwrap_err();
     assert!(paused.contains("cooldown"), "{paused}");
@@ -895,6 +965,7 @@ fn the_renewal_cooldowns_survive_a_rotation() {
             sunset(activation, SuiteId::SlhDsaSha2_128s),
             4,
             &new_set,
+            &[3, 4, 5],
             3,
         )],
     )

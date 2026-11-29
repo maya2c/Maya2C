@@ -3,20 +3,27 @@
 //! rotate the council's own keys (ADR-082 amendment, 2026-11-14).
 //!
 //! ```text
-//! action   = kind nonce:u64 n:u64 (member:u8 sig[3309])*n
+//! action   = kind nonce:u64 n:u64 (member:u8 suite:u8 sig[3309])*n
 //! kind     = 0 module:u8 blocks:u64      pause
 //!          | 1 module:u8                 resume
 //!          | 2 announced_at:u64 n:u64 (suite:u8 sunset:u64 emergency:u8)*n
-//!          | 3 rotation acceptance[3309]*n   rotate (n = the rotation's members)
-//! rotation = activation:u64 threshold:u8 n:u64 key[1952]*n
+//!          | 3 rotation (suite:u8 acceptance[3309])*n   rotate (n = the rotation's members)
+//! rotation = activation:u64 threshold:u8 n:u64 (suite:u8 key[1952])*n
 //! ```
+//!
+//! Every key and every signature names its suite (CRY-7, ADR-153): the
+//! decoder knows each length from the payload alone, and a council that moves
+//! to another family rotates to it with this format, not a new one.
 //!
 //! Authority is the approvals, never the sender: any account may carry a
 //! council action, and it lands only with `threshold` distinct members'
 //! ML-DSA-65 signatures over [`CouncilAction::signing_message`], which binds
-//! the council's current nonce so an approval cannot be replayed, and the
+//! the council's current nonce so an approval cannot be replayed, the
 //! chain's genesis (ADR-036 tag) so it cannot be replayed on another chain
-//! whose council shares a key (ADR-050 review finding, 2026-10-19).
+//! whose council shares a key (ADR-050 review finding, 2026-10-19), and the
+//! member set in force ([`council_digest`]) so an approval given under one
+//! set never counts under another after a rotation (review of PR #544,
+//! 2026-11-30).
 //!
 //! A rotation also carries one acceptance per new member: that member's
 //! signature over [`Rotation::acceptance_message`]. It proves each new key has
@@ -31,9 +38,54 @@ use crate::state::upgrades::SunsetSpec;
 
 /// Domain of the council's signatures.
 ///
-/// v2 since 2026-10-19: the message gained the chain tag. A new domain, not
-/// only a longer message, so no v1 approval can be read as a v2 one.
-pub const COUNCIL_DOMAIN: &[u8] = b"maya2c/security-council/v2";
+/// v2 since 2026-10-19: the message gained the chain tag. v3 since
+/// 2026-11-30: it gained the digest of the member set in force. Each a new
+/// domain, not only a longer message, so no older approval reads as a newer.
+pub const COUNCIL_DOMAIN: &[u8] = b"maya2c/security-council/v3";
+
+/// Key-derivation context of [`council_digest`].
+const MEMBERS_DIGEST_CONTEXT: &str = "maya2c/security-council/members/v1";
+
+/// Appends `n:u64 (suite:u8 key)*n`: the member list as the record, a
+/// rotation and [`council_digest`] all hold it.
+pub fn encode_suite_keys(buf: &mut Vec<u8>, members: &[[u8; PUBLIC_KEY_LEN]]) {
+    buf.extend_from_slice(&(members.len() as u64).to_le_bytes());
+    for key in members {
+        buf.push(crate::state::council::COUNCIL_SUITES[0].to_byte());
+        buf.extend_from_slice(key);
+    }
+}
+
+/// Reads `n:u64 (suite:u8 key)*n`, every suite a council suite.
+///
+/// # Errors
+///
+/// [`NodeError::Decode`] for more than [`MAX_COUNCIL_MEMBERS`], a suite
+/// outside `COUNCIL_SUITES`, or truncation.
+pub fn read_suite_keys(r: &mut ByteReader<'_>) -> Result<Vec<[u8; PUBLIC_KEY_LEN]>> {
+    let n = r.read_collection_len(1 + PUBLIC_KEY_LEN)?;
+    if n > MAX_COUNCIL_MEMBERS {
+        return Err(NodeError::Decode(format!(
+            "a council of {n} members exceeds {MAX_COUNCIL_MEMBERS}"
+        )));
+    }
+    (0..n)
+        .map(|_| {
+            crate::state::council::council_suite(r.read_u8()?)?;
+            r.read_array()
+        })
+        .collect()
+}
+
+/// The digest of a member set, in member order, as every approval signs it.
+#[must_use]
+pub fn council_digest(members: &[[u8; PUBLIC_KEY_LEN]]) -> [u8; 32] {
+    let mut bytes = Vec::with_capacity(8 + members.len() * (1 + PUBLIC_KEY_LEN));
+    encode_suite_keys(&mut bytes, members);
+    let mut h = blake3::Hasher::new_derive_key(MEMBERS_DIGEST_CONTEXT);
+    h.update(&bytes);
+    *h.finalize().as_bytes()
+}
 
 /// Domain of a new member's acceptance of a rotation: never a valid approval,
 /// and no approval is ever a valid acceptance.
@@ -104,15 +156,14 @@ impl Rotation {
     pub fn encode_into(&self, buf: &mut Vec<u8>) {
         buf.extend_from_slice(&self.activation.to_le_bytes());
         buf.push(self.threshold);
-        buf.extend_from_slice(&(self.members.len() as u64).to_le_bytes());
-        for key in &self.members {
-            buf.extend_from_slice(key);
-        }
+        encode_suite_keys(buf, &self.members);
     }
 
     /// What each new member signs to accept a seat: the domain, the chain's
-    /// tag and the rotation. No nonce: an acceptance is of this exact set at
-    /// this exact height, and only a council quorum can land it.
+    /// tag and the rotation, whose keys carry their suite bytes, so the
+    /// acceptance binds the suite each new member signs with. No nonce: an
+    /// acceptance is of this exact set at this exact height, and only a
+    /// council quorum can land it.
     #[must_use]
     pub fn acceptance_message(&self, chain: &crate::core::ChainTag) -> Vec<u8> {
         let mut m = ROTATION_ACCEPT_DOMAIN.to_vec();
@@ -126,18 +177,12 @@ impl Rotation {
     ///
     /// # Errors
     ///
-    /// [`NodeError::Decode`] for more than [`MAX_COUNCIL_MEMBERS`] or
-    /// truncation.
+    /// [`NodeError::Decode`] for more than [`MAX_COUNCIL_MEMBERS`], a suite
+    /// outside `COUNCIL_SUITES`, or truncation.
     pub fn decode(r: &mut ByteReader<'_>) -> Result<Self> {
         let activation = r.read_u64()?;
         let threshold = r.read_u8()?;
-        let n = r.read_collection_len(PUBLIC_KEY_LEN)?;
-        if n > MAX_COUNCIL_MEMBERS {
-            return Err(NodeError::Decode(format!(
-                "a council of {n} members exceeds {MAX_COUNCIL_MEMBERS}"
-            )));
-        }
-        let members = (0..n).map(|_| r.read_array()).collect::<Result<_>>()?;
+        let members = read_suite_keys(r)?;
         Ok(Self {
             activation,
             threshold,
@@ -189,6 +234,7 @@ impl CouncilAction {
                 buf.push(ROTATE);
                 rotation.encode_into(buf);
                 for sig in acceptances {
+                    buf.push(crate::state::council::COUNCIL_SUITES[0].to_byte());
                     buf.extend_from_slice(sig.as_slice());
                 }
             }
@@ -196,12 +242,21 @@ impl CouncilAction {
         buf.extend_from_slice(&self.nonce.to_le_bytes());
     }
 
-    /// What every approving member signs: domain, the chain's tag, then the
-    /// action and nonce.
+    /// What every approving member signs: domain, the chain's tag, the
+    /// [`council_digest`] of the member set in force, then the action and
+    /// nonce. The digest is what makes a rotation's handover final: an
+    /// approval a kept member gave under the old set, even for a nonce the
+    /// new set will reach, names the old set and does not verify under the
+    /// new one.
     #[must_use]
-    pub fn signing_message(&self, chain: &crate::core::ChainTag) -> Vec<u8> {
+    pub fn signing_message(
+        &self,
+        chain: &crate::core::ChainTag,
+        members: &[[u8; PUBLIC_KEY_LEN]],
+    ) -> Vec<u8> {
         let mut m = COUNCIL_DOMAIN.to_vec();
         m.extend_from_slice(chain.as_bytes());
+        m.extend_from_slice(&council_digest(members));
         self.encode_kind(&mut m);
         m
     }
@@ -212,6 +267,9 @@ impl CouncilAction {
         buf.extend_from_slice(&(self.approvals.len() as u64).to_le_bytes());
         for (member, sig) in &self.approvals {
             buf.push(*member);
+            // NEW-2: each approval names its suite, so the signature's length
+            // is known before any state is read.
+            buf.push(crate::state::council::COUNCIL_SUITES[0].to_byte());
             buf.extend_from_slice(sig.as_slice());
         }
     }
@@ -255,7 +313,10 @@ impl CouncilAction {
             ROTATE => {
                 let rotation = Rotation::decode(r)?;
                 let acceptances = (0..rotation.members.len())
-                    .map(|_| Ok(Box::new(r.read_array()?)))
+                    .map(|_| {
+                        crate::state::council::council_suite(r.read_u8()?)?;
+                        Ok(Box::new(r.read_array()?))
+                    })
                     .collect::<Result<_>>()?;
                 CouncilKind::Rotate {
                     rotation,
@@ -265,12 +326,16 @@ impl CouncilAction {
             t => return Err(NodeError::Decode(format!("council action kind {t}"))),
         };
         let nonce = r.read_u64()?;
-        let n = r.read_collection_len(1 + SIGNATURE_LENGTH)?;
+        let n = r.read_collection_len(2 + SIGNATURE_LENGTH)?;
         if n > MAX_APPROVALS {
             return Err(NodeError::Decode(format!("{n} council approvals")));
         }
         let approvals = (0..n)
-            .map(|_| Ok((r.read_u8()?, Box::new(r.read_array()?))))
+            .map(|_| {
+                let member = r.read_u8()?;
+                crate::state::council::council_suite(r.read_u8()?)?;
+                Ok((member, Box::new(r.read_array()?)))
+            })
             .collect::<Result<_>>()?;
         Ok(Self {
             kind,
@@ -346,10 +411,26 @@ mod tests {
             let mut later = a.clone();
             later.nonce = 8;
             let chain = crate::core::ChainTag::from_genesis([1; 32]);
-            assert_ne!(a.signing_message(&chain), later.signing_message(&chain));
+            let set = [[1; PUBLIC_KEY_LEN], [2; PUBLIC_KEY_LEN]];
+            assert_ne!(
+                a.signing_message(&chain, &set),
+                later.signing_message(&chain, &set)
+            );
             // The same action on another chain is another message.
             let other = crate::core::ChainTag::from_genesis([2; 32]);
-            assert_ne!(a.signing_message(&chain), a.signing_message(&other));
+            assert_ne!(
+                a.signing_message(&chain, &set),
+                a.signing_message(&other, &set)
+            );
+            // And under another member set, or the same set in another order.
+            let rotated = [[1; PUBLIC_KEY_LEN], [3; PUBLIC_KEY_LEN]];
+            let swapped = [[2; PUBLIC_KEY_LEN], [1; PUBLIC_KEY_LEN]];
+            for other_set in [&rotated[..], &swapped[..]] {
+                assert_ne!(
+                    a.signing_message(&chain, &set),
+                    a.signing_message(&chain, other_set)
+                );
+            }
         }
     }
 
@@ -359,7 +440,7 @@ mod tests {
         buf.extend_from_slice(&9u64.to_le_bytes());
         buf.push(17);
         buf.extend_from_slice(&((MAX_COUNCIL_MEMBERS + 1) as u64).to_le_bytes());
-        buf.resize(buf.len() + (MAX_COUNCIL_MEMBERS + 1) * PUBLIC_KEY_LEN, 7);
+        buf.resize(buf.len() + (MAX_COUNCIL_MEMBERS + 1) * (1 + PUBLIC_KEY_LEN), 7);
         buf.extend_from_slice(&0u64.to_le_bytes());
         buf.extend_from_slice(&0u64.to_le_bytes());
         let err = CouncilAction::decode(&mut ByteReader::new(&buf)).unwrap_err();
@@ -389,12 +470,46 @@ mod tests {
         let chain = crate::core::ChainTag::from_genesis([1; 32]);
         assert_ne!(
             rotation.acceptance_message(&chain),
-            action.signing_message(&chain)
+            action.signing_message(&chain, &rotation.members)
         );
         assert!(
             rotation
                 .acceptance_message(&chain)
                 .starts_with(ROTATION_ACCEPT_DOMAIN)
         );
+    }
+
+    #[test]
+    fn every_rotation_key_and_acceptance_names_a_council_suite() {
+        let action = CouncilAction {
+            kind: CouncilKind::Rotate {
+                rotation: Rotation {
+                    activation: 9,
+                    threshold: 1,
+                    members: vec![[4; PUBLIC_KEY_LEN]],
+                },
+                acceptances: vec![Box::new([5; SIGNATURE_LENGTH])],
+            },
+            nonce: 0,
+            approvals: vec![],
+        };
+        let mut buf = Vec::new();
+        action.encode_into(&mut buf);
+        let suite = crate::state::council::COUNCIL_SUITES[0].to_byte();
+        // kind(1) + activation(8) + threshold(1) + n(8): the key's suite at 18,
+        // the acceptance's after the key.
+        let key_suite = 18;
+        let acceptance_suite = key_suite + 1 + PUBLIC_KEY_LEN;
+        assert_eq!((buf[key_suite], buf[acceptance_suite]), (suite, suite));
+        assert_eq!(
+            CouncilAction::decode(&mut ByteReader::new(&buf)).unwrap(),
+            action
+        );
+        for at in [key_suite, acceptance_suite] {
+            let mut bad = buf.clone();
+            bad[at] = 0xEE;
+            let err = CouncilAction::decode(&mut ByteReader::new(&bad)).unwrap_err();
+            assert!(err.to_string().contains("not a council suite"), "{err}");
+        }
     }
 }
