@@ -102,8 +102,10 @@ ADR-039/ADR-040), not from a test here. Recovery stays the social re-genesis in
 amendment of 2026-11-21 above, is the rule: the floor is counted before the slash, and a
 validator the floor keeps stays eligible. Option B (a genesis bond margin, the 2026-11-22
 draft) is not taken, so every mainnet seat still bonds exactly the minimum. STK-11 in
-`spec/06-staking.md` states the rule. The guarantee: **punishment alone never shrinks the
-committee below four seats.**
+`spec/06-staking.md` states the rule. The guarantee: **downtime punishment alone never
+shrinks the committee below four seats.** A double-sign is different: the tombstone is
+immediate and the floor holds at most one (STK-14), so two equivocators in a four-seat
+committee leave three (`the_floor_never_holds_more_tombstones_than_the_one_fault_it_survives`).
 
 **CON-07 (Eric 2026-11-24, recommendation B, pros and cons seen).** The downtime path was
 the only one floored. Two others could still take the set below `MIN_COMMITTEE`:
@@ -151,4 +153,13 @@ committee_exits` gave `FAILED. 2 passed; 4 failed`):
   exit is above the floor and starts at once, as those tests assume.
 
 Not covered: the floor counts validators, not stake. On a stake-weighted chain a held
-tombstone votes with what is left of its stake after the slash.
+tombstone votes with what is left of its stake after the slash, and the `n = 4`, `f = 1`
+account above is in seats, not weight. The quorum is `W − f` by weight, so at the four-seat
+floor the held tombstone's post-slash stake may exceed `f` on its own: three members at `m`
+and the tombstone at `11m`, slashed 50% to `5.5m`, give `W = 8.5m`, `f ≈ 2.83m`, quorum
+`≈ 5.67m`, and the tombstone with any one other member (`6.5m`) is a quorum. Two such quorums
+share only the tombstone, so on that chain the proven equivocator alone can sign conflicting
+certificates. That was the hold before STK-22: since it, a stake-weighted chain gives a held
+tombstone weight 0 and no seat (ADR-040, `spec/06-staking.md` STK-22), so the three members
+that still vote are the whole quorum and the example above no longer arises. A
+one-seat-one-vote chain has no weights to zero and keeps the seat account above.
