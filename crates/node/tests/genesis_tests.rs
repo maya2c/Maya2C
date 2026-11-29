@@ -110,6 +110,22 @@ fn different_chain_ids_produce_different_genesis_blocks() {
 }
 
 #[test]
+fn a_genesis_that_names_no_shielded_activation_keeps_the_pool_off() {
+    // P4 (Eric 2026-11-24): the pool runs only where a genesis turns it on by
+    // name. A genesis file that lost the field, or a tool that never wrote it,
+    // fails closed: no join-split executes at any height.
+    let unnamed = config();
+    assert_eq!(unnamed.shielded_activation_height, None);
+    assert_eq!(
+        unnamed.shielded_activation(),
+        custom_l1_node::state::context::SHIELDED_NEVER
+    );
+    let context = custom_l1_node::state::context::BlockContext::at_height(1)
+        .with_shielded_activation(unnamed.shielded_activation());
+    assert!(!context.shielded_active(), "an unnamed pool must not run");
+}
+
+#[test]
 fn the_shielded_activation_is_bound_into_the_genesis_only_when_named() {
     // ADR-037. Absent, the id is what it was before the field existed, so
     // the running testnet keeps its genesis; named, it is committed, so two
@@ -121,7 +137,7 @@ fn the_shielded_activation_is_bound_into_the_genesis_only_when_named() {
     let mut never = config();
     never.shielded_activation_height = Some(u64::MAX);
 
-    assert_eq!(unnamed.shielded_activation(), 0);
+    assert_eq!(zero.shielded_activation(), 0);
     assert_eq!(never.shielded_activation(), u64::MAX);
     assert_ne!(id(&unnamed), id(&never));
     assert_ne!(id(&zero), id(&never));
@@ -455,6 +471,32 @@ fn a_genesis_names_only_valid_suite_deprecations() {
         config.suite_sunsets().expect("sunsets").entries().count(),
         1
     );
+}
+
+#[test]
+fn a_genesis_names_only_implemented_feature_bits() {
+    // Admission and stored records accept bits this binary cannot execute
+    // (ADR-082 amendment), but a genesis is written for this binary: an entry
+    // naming one is a mistake, refused at boot rather than halting later.
+    let entry = |features| ProtocolUpgrade {
+        version: 2,
+        activation_height: 100,
+        features: FeatureSet(features),
+    };
+    for bad in [
+        FeatureSet::ZKML,
+        1 << 63,
+        FeatureSet::IOT | FeatureSet::ZKML,
+    ] {
+        let mut config = config();
+        config.protocol_upgrades = vec![entry(bad)];
+        assert!(config.validate().is_err(), "{bad:#x} validated");
+        assert!(config.seeded_records().is_err(), "{bad:#x} seeded");
+    }
+    let mut config = config();
+    config.protocol_upgrades = vec![entry(FeatureSet::IMPLEMENTED)];
+    assert!(config.validate().is_ok());
+    assert!(config.seeded_records().is_ok());
 }
 
 /// Genesis id of a DAG-BFT genesis with no upgrade levers (ADR-082). A golden
