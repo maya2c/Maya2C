@@ -62,10 +62,23 @@ work on it:
 
 ## Set up
 
-All platforms: install [rustup](https://rustup.rs). The toolchain is pinned in
-`rust-toolchain.toml` (a dated nightly) and rustup fetches it on the first
-`cargo` command. RocksDB is C++ and its bindings need libclang, which is why
-clang appears below.
+All platforms: install [rustup](https://rustup.rs) with no default toolchain,
+because its default is stable and this repository builds with the dated
+nightly in `rust-toolchain.toml` only:
+
+```bash
+# Linux and macOS
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+```
+
+```powershell
+# Windows
+winget install --id Rustlang.Rustup -e --override "-y --default-toolchain none"
+```
+
+Then, in the clone, `rustup toolchain install` installs the pinned nightly with
+its components and targets (the first `cargo` command would fetch it too).
+RocksDB is C++ and its bindings need libclang, which is why clang appears below.
 
 | OS | Install |
 |---|---|
