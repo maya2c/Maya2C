@@ -26,4 +26,4 @@ scheduled protocol upgrade with its own ADR, never a runtime switch.
 
 - FEE-5 and FEE-7 have no vector in `spec/tests/`; `fee_market_live_tests::an_unpaid_transfer_is_refused_and_a_paid_one_burns_its_base_fee` checks both on the node (refused unpaid, exact burn, tip kept for the epoch).
 - v0.1.0 described `crates/fee-market`'s standalone executor (a `max_fee` field, tips to the producer) as if it were the node's rule. v0.2.0 states what the node does (Eric 2026-11-24, FEE-1).
-- The neural gain rule (`FeeRule::Neural`, `MODEL_V1`) is dark behind a second activation height and is specified by `crates/fee-market/src/model/` and its pinned weight digest.
+- No neural gain rule is part of this spec. The RESEARCH model (`FeeRule::Neural`, `MODEL_V1`, now in `crates/neural-fee` with its pinned weight digest) is not linked by the node (ADR-029 amendment 2026-11-14); adopting it would be a hard fork with its own section and vectors.

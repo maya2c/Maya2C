@@ -43,16 +43,18 @@
           - pkg-config
         state: present
 
-    - name: Install the pinned Rust toolchain
-      # The version is pinned, not "stable": edition 2024 needs 1.85, and the
-      # code uses `u64::is_multiple_of` (1.87) and `slice::as_chunks` (1.88).
-      # A host that silently tracked stable would eventually build a different
-      # binary from its neighbours.
+    - name: Install rustup, with no default toolchain
+      # The compiler is the dated nightly the checked-out ref's
+      # rust-toolchain.toml names, installed in the next-but-one step. This used
+      # to install stable 1.88 (`maya_rust_version`), which never built
+      # anything: cargo runs inside the checkout, where rust-toolchain.toml
+      # overrides the default. Nightly only, never stable (owner directive
+      # 2026-11-29, DECISIONS.md).
       ansible.builtin.shell:
         cmd: >-
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs
-          | sh -s -- -y --default-toolchain {{ maya_rust_version }} --profile minimal
-        creates: "{{ ansible_env.HOME }}/.cargo/bin/rustc"
+          | sh -s -- -y --default-toolchain none --profile minimal
+        creates: "{{ ansible_env.HOME }}/.cargo/bin/rustup"
 
     - name: Check out the source
       ansible.builtin.git:
@@ -60,6 +62,14 @@
         dest: "{{ maya_build_dir }}"
         version: "{{ maya_repo_ref }}"
       register: maya_checkout
+
+    - name: Install the toolchain rust-toolchain.toml pins
+      # With no argument, `rustup toolchain install` installs the toolchain file's
+      # channel, components and targets; a no-op when they are present.
+      ansible.builtin.command:
+        cmd: "{{ ansible_env.HOME }}/.cargo/bin/rustup toolchain install"
+        chdir: "{{ maya_build_dir }}"
+      changed_when: false
 
     - name: Build with release optimisations
       # `--locked`, so the fleet builds the dependency versions in Cargo.lock
