@@ -908,6 +908,14 @@ Eric chose "all format fixes" in the 2026-11-14 MCQ. Two of them land here, befo
 
 - **Signed header (TX-6):** every transaction signature now covers `domain ‖ chain_tag ‖ wire_version ‖ suite ‖ body`. The suite is `0x30` for v5/v6, the frame's suite for v7, and `0x00` for v8 (each multisig key names its own suite in the signed policy). The domains moved to `tx.v5`, `tx.suite.v3` and `tx.multisig.v3`. No replay was possible before: domains and the payload tag kept v5 to v8 apart. What changes is that a later version reusing a domain cannot open one by accident. Every signature, and every real txid, changes; re-genesis is planned.
 - **Header hash id (CON-16):** the high nibble of the header's version byte names the hash used for the block id, the PoW seed, `tx_root` and `state_root`. 0 is BLAKE3, and any other value is refused. No byte was added, because a 146th header byte would have touched the XDP relay, the GPU and pool miners, Stratum V2 and the light client. Txids and addresses get no byte of their own: the signed wire version and suite already select their hash, and adding a new one of either is already a scheduled upgrade.
+
+## 2026-11-24 — The header reserves an extension root; wire version 14 is held for access lists (Eric 2026-11-24)
+
+Eric 2026-11-24: every limit liftable without a hard fork, each fix a guarantee from block 0. ADR-155 §4 and §6 (C12, B5, B6, B17). Stacked on #573.
+
+- **Extension root.** The header grows once, to 177 bytes: a 32-byte root after the version byte, inside the bytes the id and the proof of work cover, all zeros and refused otherwise until an activation defines it (ADR-053 ordered-set root, body-chunk root, certificate root). #573 kept the header at 145 to spare the miners, Stratum V2, XDP and the light client a 146th byte; this pays the width once, before genesis, so adding a root later changes a value, not the header's width, id or proof-of-work input. Header decoders (light client, pool, bootstrap client) and Stratum V2, whose jobs carry neither the root nor the version byte, still need a release when a root is defined. No earlier range moved; three BLAKE3 blocks as before.
+- **Access lists.** Wire version 14 (the next after the v4 umbrella's claims) is reserved and refused by name, rather than a field added to versions 5 to 8 that every encoder would carry empty.
+- **Not done:** chunked gossip and sync framing. Node-local, and #702 asserts that a block at the highest votable cap fits one frame and one sync response.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -1038,6 +1046,11 @@ Raised with Eric, not decided here: one gas-filling call per block crowds out ot
 - Trade-offs accepted: a NAT shared with an offender waits out its quarantine with it; relaying now waits for the BFT loop, and multi-machine latency is not measured. Left open, with reasons in the ADR: fetch replies against the author share (unmeasured), per-source caps behind a tunnel, block-sync reads off the swarm task.
 ## 2026-11-15 — Block-validity parameters wait a full upgrade lead; 15 s-era constants rescaled to 1 block/s (Eric 2026-11-14 MCQ)
 
+## 2026-11-24 — Peers authenticate with static ML-KEM keys, not signatures (ADR-152, Eric 2026-11-24)
+
+- **Guarantee (once wired):** a pinned peer cannot be impersonated even by an attacker who breaks X25519 and ed25519 while the connection is being made. The pinned peers are bootnodes, validator private links and sentries. Only the holder of the pinned static ML-KEM-1024 key can decapsulate the handshake secret and produce its confirmation tag.
+- **Why KEM authentication:** it needs no signature, so a transcript is no transferable proof of who talked to whom, which serves user anonymity. It is smaller than ML-DSA-87, and it reuses the FIPS 203 code the transport already runs. The catalog row proposed signing the transcript with the validator key; ADR-152 records why that was rejected.
+- **State:** a sans-IO core in `maya-crypto-pq` with tests. Wiring it into the libp2p stack, the pin syntax and the TOFU store come next. This is not consensus: the protocol is negotiated per connection, so it ships in any release.
 ## 2026-11-24 — A mainnet node starts only from a checkpoint it trusts (audit CON-08, Eric 2026-11-24, option A)
 
 - **Guarantee:** the production binary has no `--allow-unconfirmed-start`. A fresh mainnet node that a source tells is behind a running chain joins only through `--trusted-block`, at start-up and in every follow round. No source decides which chain a new node follows. ADR-043 amendment 2026-11-24.

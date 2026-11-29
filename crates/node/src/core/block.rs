@@ -170,8 +170,33 @@ const POW_SEED_CONTEXT: &str = "custom-l1-node 2026-08-31 dag pow seed v1";
 /// account leaf from the state tree, which shares the internal-node rule.
 const TX_LEAF_CONTEXT: &str = "custom-l1-node tx leaf v1";
 
-/// Serialized length of a [`BlockHeader`]: 32 + 32 + 8 + 8 + 32 + 32 + 1.
-pub const HEADER_LEN: usize = 145;
+/// Serialized length of a [`BlockHeader`]: 32 + 32 + 8 + 8 + 32 + 32 + 1, then
+/// the 32-byte extension root ([`EXTENSION_ROOT_RANGE`]).
+pub const HEADER_LEN: usize = 177;
+
+/// Byte range of the header's reserved extension root (ADR-155 §4: C12, B5,
+/// B6): inside the bytes the block id and the proof of work cover.
+///
+/// All zeros, and a header with any other value is refused, until an
+/// activation height defines it as the root of a versioned extension record:
+/// the ADR-053 ordered-set root, the body chunk root, the certificate root.
+/// Reserved now so the header's width, its id and its proof-of-work input are
+/// final from genesis: the GPU kernels and the block store keep their layout
+/// when a root is defined. Tools that decode or build headers still need a
+/// release then: [`BlockHeader::from_bytes`] refuses any non-zero root (so the
+/// light client, the pool and the bootstrap client must learn the new rule),
+/// and Stratum V2's `NewMiningJob` carries neither this root nor the version
+/// byte, so an SV2 miner builds both as zero. Appended after the version byte
+/// for the reason `tx_root` was: no earlier range moved, and 177 bytes still
+/// hash in three BLAKE3 blocks.
+pub const EXTENSION_ROOT_RANGE: std::ops::Range<usize> = 145..177;
+
+// The extension root is the header's tail: it starts just past the version
+// byte and ends at the header's end. A layout change that broke either would
+// leave the zero check reading the wrong bytes.
+const _: () = assert!(
+    EXTENSION_ROOT_RANGE.start == VERSION_OFFSET + 1 && EXTENSION_ROOT_RANGE.end == HEADER_LEN
+);
 
 /// Header layout version a node of this build produces and accepts (ADR-063).
 ///
@@ -221,9 +246,10 @@ impl HashId {
 
 /// Byte the header version occupies in a serialized header.
 ///
-/// Appended last, after every pre-existing field, for the reason `tx_root` was:
-/// [`NONCE_RANGE`] and [`TX_ROOT_RANGE`] did not move, so a GPU kernel that
-/// rewrites the nonce in place needed no change.
+/// Appended after every field that existed before it, for the reason `tx_root`
+/// was: [`NONCE_RANGE`] and [`TX_ROOT_RANGE`] did not move, so a GPU kernel
+/// that rewrites the nonce in place needed no change. Only the reserved
+/// extension root ([`EXTENSION_ROOT_RANGE`], ADR-155) follows it.
 pub const VERSION_OFFSET: usize = 144;
 
 /// Byte range the transaction root occupies in a serialized header.
@@ -293,6 +319,7 @@ impl BlockHeader {
         buf[80..112].copy_from_slice(&self.difficulty_target);
         buf[TX_ROOT_RANGE].copy_from_slice(&self.tx_root);
         buf[VERSION_OFFSET] = self.version;
+        // EXTENSION_ROOT_RANGE stays zero: nothing defines it yet (ADR-155).
         buf
     }
 
@@ -309,6 +336,12 @@ impl BlockHeader {
             tx_root: reader.read_array::<HASH_LEN>()?,
             version: reader.read_u8()?,
         };
+        // Read now, judged last: the length is CON-10's first question, and
+        // the layout must be judged before any byte after the version, since
+        // a later layout may define those bytes differently. An old build
+        // meeting such a header then says "unsupported header version", not
+        // that a root it does not know is reserved.
+        let extension_root = reader.read_array::<HASH_LEN>()?;
         // Strict: a header of a layout this build does not know is not read as
         // if it were one it does (ADR-063). Layout first, so a byte wrong in
         // both nibbles keeps the error CON-10's vectors name.
@@ -323,6 +356,14 @@ impl BlockHeader {
             return Err(crate::error::NodeError::Decode(format!(
                 "unknown header hash id {id}"
             )));
+        }
+        // The reserved extension root (ADR-155): zero is the only value this
+        // build accepts, so a header naming a root no rule defines yet is not
+        // read as one that names none.
+        if extension_root != [0; HASH_LEN] {
+            return Err(crate::error::NodeError::Decode(
+                "header extension root is reserved and must be zero".to_string(),
+            ));
         }
         Ok(header)
     }

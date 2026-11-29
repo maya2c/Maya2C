@@ -27,12 +27,16 @@ Stratum V2's mining messages assume a Bitcoin header. They carry a
 `merkle_root`, a compact `nbits`, a rollable `version`, and a coinbase
 transaction to hide an extranonce in.
 
-Maya2C's header is 145 bytes and keeps only the root, as `tx_root`
-([`crates/node/src/core/block.rs:9-41`](../crates/node/src/core/block.rs)):
+Maya2C's header is 177 bytes and keeps only the root, as `tx_root`
+([`crates/node/src/core/block.rs`](../crates/node/src/core/block.rs), spec CON-1):
 
 ```text
-prev_hash[32] ‖ state_root[32] ‖ timestamp[8] ‖ nonce[8] ‖ difficulty_target[32] ‖ tx_root[32]
+prev_hash[32] ‖ state_root[32] ‖ timestamp[8] ‖ nonce[8] ‖ difficulty_target[32] ‖ tx_root[32] ‖ version[1] ‖ extension_root[32]
 ```
+
+The version byte and the extension root (ADR-155) are zero today and no
+mining message carries them: a miner builds both as zero. When an activation
+defines either, the messages and the miners need a release.
 
 No stock SV2 client — SRI, Braiins, anything else — could mine this chain even
 against a byte-perfect implementation of the specification. It would need an
