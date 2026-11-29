@@ -2586,6 +2586,34 @@
       ]
     },
     {
+      "expect": {
+        "error": "NoCommittee",
+        "result": "error"
+      },
+      "fn": "quorum",
+      "id": "quorum-empty-committee-refused",
+      "rules": [
+        "CON-20"
+      ],
+      "seats": [],
+      "signers": [],
+      "weights": []
+    },
+    {
+      "expect": {
+        "error": "NoCommittee",
+        "result": "error"
+      },
+      "fn": "validity",
+      "id": "validity-empty-committee-refused",
+      "rules": [
+        "CON-20"
+      ],
+      "seats": [],
+      "signers": [],
+      "weights": []
+    },
+    {
       "chain_value": true,
       "expect": {
         "result": "ok",

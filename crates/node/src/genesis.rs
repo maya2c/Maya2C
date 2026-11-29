@@ -35,7 +35,9 @@ use crate::state::{Account, Address, StateDB};
 use crate::upgrade::{ProtocolUpgrade, UpgradeSchedule};
 
 mod staking_rules;
-pub use staking_rules::{MIN_VALUE_BEARING_VALIDATORS, StakingRules, is_value_bearing};
+pub use staking_rules::{
+    MIN_VALUE_BEARING_OPERATORS, MIN_VALUE_BEARING_VALIDATORS, StakingRules, is_value_bearing,
+};
 
 /// A 256-bit amount as the 32 little-endian bytes the genesis id hashes.
 fn amount_bytes(value: U256) -> [u8; 32] {

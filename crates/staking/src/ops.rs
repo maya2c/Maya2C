@@ -82,7 +82,7 @@ impl Staking {
     /// # Errors
     ///
     /// Unknown, not the operator, more than bonded, a remainder below the
-    /// minimum, or an exit already waiting.
+    /// minimum, an exit already waiting, or a release epoch past `u64`.
     pub fn unbond(
         &mut self,
         operator: Address,
@@ -106,6 +106,9 @@ impl Staking {
             return Err(StakeError::Leaving);
         }
         if rest.is_zero() && self.holds_the_floor(&id) {
+            // Checked now, not first at the boundary that starts the exit: an
+            // error there would refuse every block at that height.
+            self.release_epoch()?;
             self.exits.insert(id);
             return Ok(Vec::new());
         }

@@ -22,7 +22,9 @@ pub const MIN_COMMITTEE: usize = 4;
 /// consensus weight on a stake-weighted chain (STK-22), so it is neither a
 /// voter nor a seat (CON-20, STK-24): it keeps only its place in the
 /// committee and its leader slot. The other three must then all be online,
-/// and one honest outage halts the chain until a replacement bonds.
+/// and one honest outage halts the chain until the offline voter returns,
+/// for good if it never does (social re-genesis, S-033): a halted chain
+/// cannot land the `Register` of a replacement.
 pub const MAX_HELD_TOMBSTONES: usize = (MIN_COMMITTEE - 1) / 3;
 
 /// Most validators that may join a committee in which members of the ending
@@ -170,7 +172,9 @@ impl Staking {
     /// stake-weighted chain the held member has zero weight (STK-22), so it
     /// is neither a voter nor a seat and votes in no quorum: the three voters
     /// beside it must all be online, and one honest outage halts the chain
-    /// until a replacement bonds. The equivocator is never trusted again.
+    /// until the offline voter returns, for good if it never does (social
+    /// re-genesis, S-033): a halted chain cannot land the `Register` of a
+    /// replacement. The equivocator is never trusted again.
     ///
     /// STK-23: of validators not in the ending committee, at most
     /// [`entry_limit`] join, the highest stakes first. Its argument is the
@@ -238,8 +242,10 @@ impl Staking {
         let mut unpaid = Vec::new();
         let threshold = u128::from(self.params.downtime_threshold_bps);
         let until = self
-            .epoch
-            .checked_add(1 + self.params.jail_epochs)
+            .params
+            .jail_epochs
+            .checked_add(1)
+            .and_then(|term| self.epoch.checked_add(term))
             .ok_or(StakeError::Overflow)?;
         // (id, authored, expected) of every validator down this epoch.
         let mut down: Vec<(ValidatorId, u64, u64)> = Vec::new();

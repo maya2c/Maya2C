@@ -26,9 +26,11 @@ const BPS: u64 = 10_000;
 /// that unit is far below one coin.
 ///
 /// With fewer than `BPS ÷ cap` = 5 operators no weights can satisfy the cap,
-/// so they are returned unchanged; a value-bearing genesis seats at least
-/// seven validators (`genesis.rs`). Operator is the address the stake pays
-/// out to, so one operator running many keys is one operator here.
+/// so they are returned unchanged; a value-bearing genesis bonds at least
+/// five distinct operators (`MIN_VALUE_BEARING_OPERATORS`, checked on load in
+/// `genesis/staking_rules.rs`), so it starts with the cap in force. Operator
+/// is the address the stake pays out to, so one operator running many keys
+/// is one operator here.
 #[must_use]
 pub fn cap_operator_weights(weights: &[u64], operators: &[[u8; 32]]) -> Vec<u64> {
     let mut totals: BTreeMap<[u8; 32], u128> = BTreeMap::new();

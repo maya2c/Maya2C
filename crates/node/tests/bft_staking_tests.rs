@@ -919,7 +919,8 @@ fn the_staking_rules_are_part_of_the_genesis_id_and_are_the_rules_run() {
 
 /// C4 and C5 (Eric 2026-11-24): the node refuses a genesis with more
 /// validators than `max_validators`, and a value-bearing one with fewer than
-/// seven or without written staking rules, whatever tool wrote the file.
+/// seven, without written staking rules, or bonded by fewer than five
+/// distinct operators (CON-06), whatever tool wrote the file.
 #[test]
 fn the_loader_refuses_a_committee_outside_its_bounds() {
     let mut over = genesis();
@@ -959,7 +960,22 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
         .as_mut()
         .unwrap()
         .rules = Some(StakingRules::DEVNET);
-    mainnet.validate().expect("seven seats and written rules");
+    // CON-06: the cap returns weights unchanged below five operators, so a
+    // value-bearing genesis must name five. Addresses are compared decoded:
+    // the genesis's fourth operator spelled with `0x` and in upper case is
+    // still that operator, so these seven seats have four operators.
+    let mut four = mainnet.clone();
+    let bonds = &mut four.bft.as_mut().unwrap().staking.as_mut().unwrap().bonds;
+    for bond in &mut bonds[GENESIS_VALIDATORS..] {
+        bond.operator = genesis_operator(3);
+    }
+    bonds[GENESIS_VALIDATORS].operator = format!("0x{}", genesis_operator(3).to_uppercase());
+    let err = four.validate().unwrap_err().to_string();
+    assert!(err.contains("at least 5 distinct"), "{err}");
+    // The four genesis operators and `operator()` are five.
+    mainnet
+        .validate()
+        .expect("seven seats, five operators and written rules");
 
     // STK-24: on a stake-weighted chain the seven are seven seats, at most one
     // per operator. The three validators added above share `operator()`.

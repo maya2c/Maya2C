@@ -305,6 +305,11 @@ impl FinalityClient {
         )?;
 
         let ids = decode_committee(&handoff.committee.value).map_err(rotation_from)?;
+        // No members means zero thresholds: the empty set of signatures
+        // would verify every later checkpoint.
+        if ids.is_empty() {
+            return Err(rotation("the committee is empty"));
+        }
         let distinct: BTreeSet<[u8; 32]> = ids.iter().copied().collect();
         if distinct.len() != ids.len() {
             return Err(rotation("the committee names a validator twice"));
