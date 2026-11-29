@@ -902,6 +902,21 @@ Eric decided the open items from the pre-freeze review. These are decisions only
 - **Watchdog alerts:** sent through ntfy.sh.
 - **BitLocker:** turned on for the validator PC before genesis.
 
+## 2026-11-14 — The neural fee model is deleted from the launch binary
+
+Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
+recommended option A). The neural base-fee gain sat in `maya-fee-market`
+and the node's `neural_gas` module at activation `u64::MAX`: dormant, but
+compiled into the binary genesis freezes, against the rule that models never
+sit on consensus. The model and its rule moved to `crates/neural-fee`
+(RESEARCH, linked only by `neural-gas-trainer`); `FeeConfig` lost its neural
+switch; the node's feature extractor, its join test and its bench are
+deleted. Fee behaviour is unchanged on every network: no network set the
+height and `FeeConfig` has no serialized form. Checked 2026-11-14 by `cargo
+tree -i maya-neural-fee` on `custom-l1-node` and `maya2c-node` (not in either
+graph), a `Cargo.lock` walk in `fee_market_tests`, and the fee-market,
+neural-fee, trainer and node fee test runs recorded in the ADR-029 amendment.
+The trainer's weight-drift check fails, as it already did at `3735252d`.
 ## 2026-11-14 — Contract gas is capped per transaction and per block, and native work is priced (Eric 2026-11-14 MCQ, ADR-142)
 
 Eric chose "cap + price now" in the 2026-11-14 MCQ. A call's `gas_limit` was sender-chosen up to `u64::MAX`, nothing bounded a block's contract work, host functions and the per-call module compile were unmetered, and every call loaded the contract's whole storage. Now:

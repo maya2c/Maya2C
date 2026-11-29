@@ -2078,11 +2078,12 @@ note = "Live where genesis sets bft.fees (ADR-029). The node burns 100% of the b
 id = "neural-base-fee-gain"
 name = "Neural base-fee gain"
 domain = "Consensus and execution"
-paths = "`crates/fee-market/src/model/`, `crates/node/src/neural_gas/`, `bins/neural-gas-trainer`"
+paths = "`crates/neural-fee`, `bins/neural-gas-trainer`"
 tier = "extended"
 class = "RESEARCH"
 status = "working"
-tests = ["crate:maya-neural-gas-trainer", "bins/neural-gas-trainer/tests/evaluation_tests.rs", "crates/node/tests/neural_fee_tests.rs"]
+tests = ["crate:maya-neural-fee", "crate:maya-neural-gas-trainer", "bins/neural-gas-trainer/tests/evaluation_tests.rs", "crates/node/tests/fee_market_tests.rs"]
+note = "Not linked by the node (ADR-029 amendment 2026-11-14, Eric: founder audit Q19 A). Model + rule moved out of maya-fee-market; the node's feature extractor was deleted. Guard: fee_market_tests::the_launch_binary_carries_no_neural_fee_model walks Cargo.lock from custom-l1-node and maya2c-node. `cargo tree -e normal,build -p <pkg> | rg -i neural` prints zero lines for both (2026-11-23); `-i maya-neural-fee` only errors \"did not match any packages\", which is not the proof. Green 2026-11-23: maya-neural-fee 18 tests, maya-neural-gas-trainer 12, node fee_market_tests 9. FAILING: the trainer `-- --check` weight-drift check (same at 3735252d, before the move; BACKLOG P6), so 'working' covers the model crate and the trainer tests, not the committed weights. Reviving it is a hard fork."
 
 [[subsystem]]
 id = "multi-shard-asynchronous-dag-narwhal-tusk"
