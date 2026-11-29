@@ -370,12 +370,13 @@ pub fn validity_thresholds(weights: &[u64], seats: &[bool]) -> (u128, u128) {
     (total.saturating_sub(1) / 3 + 1, n.saturating_sub(1) / 3 + 1)
 }
 
-/// CON-20: a committee is refused when its seats do not match its members,
-/// a seat sits on a member of weight 0, every weight is 0, or members of
-/// positive weight exist and none holds a seat.
+/// CON-20: a committee is refused when it has no members, its seats do not
+/// match its members, a seat sits on a member of weight 0, every weight is
+/// 0, or members of positive weight exist and none holds a seat.
 fn no_committee(weights: &[u64], seats: &[bool]) -> bool {
     let any_voter = weights.iter().any(|w| *w > 0);
-    seats.len() != weights.len()
+    weights.is_empty()
+        || seats.len() != weights.len()
         || weights.iter().zip(seats).any(|(w, s)| *s && *w == 0)
         || (!weights.is_empty() && !any_voter)
         || (any_voter && !seats.contains(&true))

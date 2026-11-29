@@ -937,6 +937,16 @@ fn quorum_cases() -> Vec<Value> {
             &[false, false, false],
             &[0, 1, 2],
         ),
+        // Refused: no members, so every threshold would be zero and the
+        // empty set of signers a quorum.
+        seated("quorum-empty-committee-refused", "quorum", &[], &[], &[]),
+        seated(
+            "validity-empty-committee-refused",
+            "validity",
+            &[],
+            &[],
+            &[],
+        ),
     ]
 }
 

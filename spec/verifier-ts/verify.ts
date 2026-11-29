@@ -380,12 +380,14 @@ function consensus(): number {
     if (c.fn !== "quorum" && c.fn !== "validity") continue;
     replayed++;
     // A member of weight 0 is no voter and holds no seat; a voter without a
-    // seat adds its weight only. A committee with no weight, a seat on a
-    // zero-weight member, or voters none of which is seated is refused.
+    // seat adds its weight only. A committee with no members, no weight, a
+    // seat on a zero-weight member, or voters none of which is seated is
+    // refused.
     const weights: bigint[] = c.weights.map((w: string) => bigOf(w));
     const seated: boolean[] = c.seats;
     const anyVoter = weights.some((w) => w > 0n);
     const refused =
+      weights.length === 0 ||
       seated.length !== weights.length ||
       weights.some((w, i) => seated[i] && w === 0n) ||
       (weights.length > 0 && !anyVoter) ||

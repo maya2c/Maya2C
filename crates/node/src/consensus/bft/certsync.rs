@@ -519,4 +519,98 @@ mod tests {
             "after a crossing the peer was ahead"
         );
     }
+
+    /// Seven equal-weight validators of which only four hold a seat (STK-24:
+    /// three share an operator's one seat), with each certificate signed by
+    /// real keys so only the quorum rule decides.
+    mod weighted {
+        use super::*;
+        use crate::crypto::validator_keys::{SigningKey, signing_key_from_seed};
+        use maya_dag_bft::{Authenticator, SignContext, SignKind, Vertex};
+
+        const SIZE: u8 = 7;
+
+        fn signers() -> Vec<Arc<SigningKey>> {
+            (1..=SIZE)
+                .map(|i| Arc::new(signing_key_from_seed(&[i; 32]).unwrap()))
+                .collect()
+        }
+
+        fn keys(signers: &[Arc<SigningKey>]) -> Arc<[VerifyingKey]> {
+            signers.iter().map(|s| s.verifying_key()).collect()
+        }
+
+        /// Member `i` holds a seat for `i < 4`; 4, 5 and 6 vote by weight only.
+        fn four_seats() -> CommitteeVotes {
+            let seats = (0..SIZE).map(|i| i < 4).collect();
+            CommitteeVotes::new(vec![1; usize::from(SIZE)], seats).unwrap()
+        }
+
+        fn certificate(signers: &[Arc<SigningKey>], votes: &[u16], tag: ChainTag) -> Certificate {
+            let keys = keys(signers);
+            let mut c = Certificate {
+                vertex: Vertex::genesis_in(0, 0),
+                votes: votes.to_vec(),
+                signatures: Vec::new(),
+            };
+            let digest = c.digest();
+            c.signatures = votes
+                .iter()
+                .map(|v| {
+                    let ctx = SignContext {
+                        kind: SignKind::Vote,
+                        round: 0,
+                        author: 0,
+                    };
+                    MlDsaAuthenticator::validator(
+                        Arc::clone(&signers[usize::from(*v)]),
+                        Arc::clone(&keys),
+                        tag,
+                    )
+                    .sign(ctx, &digest)
+                })
+                .collect();
+            c
+        }
+
+        #[test]
+        fn a_weight_quorum_short_of_the_seat_quorum_is_refused() {
+            let signers = signers();
+            let keys = keys(&signers);
+            let tag = ChainTag([3; 32]);
+            // Weight 5 of 7 reaches W − f = 5, but only members 0 and 1 hold
+            // seats: two of four, below n − f = 3.
+            let c = certificate(&signers, &[0, 1, 4, 5, 6], tag);
+            let every = CommitteeVotes::every_voter_seated(vec![1; usize::from(SIZE)]);
+            verify_certificate(&c, 0, &keys, Some(&every), tag)
+                .expect("a quorum if every validator held a seat");
+            let err = verify_certificate(&c, 0, &keys, Some(&four_seats()), tag).unwrap_err();
+            assert!(err.to_string().contains("insufficient evidence"), "{err}");
+        }
+
+        #[test]
+        fn the_dual_quorum_is_accepted() {
+            let signers = signers();
+            let keys = keys(&signers);
+            let tag = ChainTag([3; 32]);
+            // Weight 5 and seats 0, 1, 2: three of four.
+            let c = certificate(&signers, &[0, 1, 2, 4, 5], tag);
+            verify_certificate(&c, 0, &keys, Some(&four_seats()), tag).expect("both quorums");
+        }
+
+        #[test]
+        fn votes_of_another_length_than_the_committee_are_refused() {
+            let signers = signers();
+            let keys = keys(&signers);
+            let tag = ChainTag([3; 32]);
+            let c = certificate(&signers, &[0, 1, 2, 4, 5], tag);
+            let short = CommitteeVotes::new(vec![1; 6], vec![true, true, true, true, false, false])
+                .unwrap();
+            let err = verify_certificate(&c, 0, &keys, Some(&short), tag).unwrap_err();
+            assert!(
+                err.to_string().contains("do not match the committee"),
+                "{err}"
+            );
+        }
+    }
 }

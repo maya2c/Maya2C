@@ -642,3 +642,28 @@ fn votes_with_no_seat_are_refused_at_the_rotation_and_in_an_anchor() {
         Err(LightClientError::TrustConfig(_))
     ));
 }
+
+/// A committee with no members has zero thresholds, so the empty set of
+/// signatures would be a quorum of it and every later checkpoint would
+/// verify. The rotation refuses it, weighted or not.
+#[test]
+fn an_empty_next_committee_is_refused_at_the_rotation() {
+    let (signing0, keys0) = members(1..=4);
+    for weighted in [false, true] {
+        let mut node = Node::new();
+        let none = CommitteeVotes::every_voter_seated(Vec::new());
+        node.commit_epoch_with(1, &[], weighted.then_some(&none));
+        let h1 = node.header(10);
+        let cp1 = checkpoint(&signing0, &CHAIN, 0, 10, h1.id(), &[0, 1, 2, 3]);
+        let ho1 = node.handoff(h1, cp1, 1);
+        let weights = weighted.then(|| vec![1; 4]);
+        let mut client =
+            FinalityClient::new(CHAIN, policy(), anchor(keys0.clone(), weights)).unwrap();
+        let err = client.advance(&ho1, 10).unwrap_err();
+        assert!(
+            matches!(&err, LightClientError::RotationRejected(r) if r.contains("empty")),
+            "weighted {weighted}: {err:?}"
+        );
+        assert_eq!(client.epoch(), 0);
+    }
+}

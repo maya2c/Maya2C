@@ -71,16 +71,17 @@ impl Committee {
     /// every peer the same weights and seats (ADR-040 part 2); they are
     /// frozen together at the epoch boundary.
     ///
-    /// `None` for more members than a `u16` validator id can name, for
-    /// `seats` of another length, for a seat on a member of weight zero,
-    /// for weights that are all zero, and for voters none of which holds a
-    /// seat: each would make some threshold vacuous, so every set of
-    /// signers would carry it.
+    /// `None` for no members, for more members than a `u16` validator id can
+    /// name, for `seats` of another length, for a seat on a member of weight
+    /// zero, for weights that are all zero, and for voters none of which
+    /// holds a seat: each would make some threshold vacuous, so every set of
+    /// signers would carry it (with no members, the empty set).
     #[must_use]
     pub fn seated(weights: Vec<u64>, seats: Vec<bool>) -> Option<Self> {
         u16::try_from(weights.len()).ok()?;
         let any_voter = weights.iter().any(|w| *w > 0);
-        let refused = seats.len() != weights.len()
+        let refused = weights.is_empty()
+            || seats.len() != weights.len()
             || weights.iter().zip(&seats).any(|(w, s)| *s && *w == 0)
             || (!weights.is_empty() && !any_voter)
             || (any_voter && !seats.contains(&true));
@@ -633,10 +634,9 @@ mod tests {
     fn a_committee_with_no_weight_is_refused() {
         // Every set would be a quorum of zero.
         assert!(Committee::weighted(vec![0; 4]).is_none());
-        assert!(
-            Committee::weighted(Vec::new()).is_some(),
-            "empty stays as it was"
-        );
+        // Nor is a committee with no members: its thresholds are zero, so
+        // the empty set of signers would certify anything.
+        assert!(Committee::weighted(Vec::new()).is_none(), "empty");
     }
 
     /// STK-24 (Eric 2026-11-28, rule (c)): four honest operators online and
@@ -743,7 +743,10 @@ mod tests {
             Committee::seated(vec![5, 5], vec![false, false]).is_none(),
             "voters without a seat: every set would carry the seat measure"
         );
-        assert!(Committee::seated(Vec::new(), Vec::new()).is_some());
+        assert!(
+            Committee::seated(Vec::new(), Vec::new()).is_none(),
+            "no members: every threshold is zero"
+        );
         let n = usize::from(u16::MAX) + 1;
         assert!(Committee::seated(vec![1; n], vec![true; n]).is_none());
     }
