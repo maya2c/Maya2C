@@ -124,6 +124,12 @@ jobs:
       - name: Markdown links
         run: cargo xtask md-links
 
+      # Owner directive 2026-11-29: nightly only, never a stable download.
+      # Fails if a workflow, Dockerfile, compose or devcontainer file, script or
+      # nested toolchain file selects anything but rust-toolchain.toml's pin.
+      - name: Nightly-only toolchain
+        run: cargo xtask toolchain-check
+
   # The protocol spec's conformance suite (spec/README.md). The node side,
   # crates/node/tests/conformance.rs, runs in the `test` job with the rest of
   # the workspace; this job checks the vectors are what the reference
@@ -185,6 +191,12 @@ jobs:
           --test tier_differential_tests
       - name: Golden gas vectors
         run: cargo test --locked -p custom-l1-node --test vm_gas_tests the_spec_vectors_hold
+      # A measurement, not a check: prints where this build's stack overflows
+      # (re-freeze review R-6), so ADR-142 can record the aarch64 figure.
+      - name: Stack-overflow depth (R-6 measurement)
+        run: >-
+          cargo test --locked -p maya-vm --test gas_hardening_tests --
+          --ignored --nocapture measure_the_deepest_recursion_this_isa_completes
 
   # Screenshot diffs of the design-system specimen (Master Prompt 29). Pinned
   # to one Playwright image because font rasterisation differs between hosts:
@@ -421,12 +433,22 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Beats rust-toolchain.toml, so rustup does not also fetch miri, rust-src
+      # and three cross targets just so cargo-deny can run `cargo metadata`.
+      RUSTUP_TOOLCHAIN: nightly-2026-07-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+      # Not EmbarkStudios/cargo-deny-action: its image is built FROM a stable
+      # Rust (owner directive 2026-11-29, nightly only). Same cargo-deny
+      # binary and arguments the action ran; see scripts/install_cargo_deny.sh.
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          command: check
-          arguments: --workspace
+          toolchain: nightly-2026-07-15
+      - name: Install cargo-deny (pinned binary, SHA-256 checked)
+        run: bash scripts/install_cargo_deny.sh
+      - name: cargo deny check
+        run: cargo-deny --log-level warn --manifest-path ./Cargo.toml --workspace check
 
   # ---------------------------------------------------------------------
   # The Hub is its own workspace (apps/hub/src-tauri), so the root `test`

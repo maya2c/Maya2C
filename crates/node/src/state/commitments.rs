@@ -258,6 +258,9 @@ impl StateDB {
                 contracts_root::cross_check_failed();
             }
             self.contracts_root.withdraw("disagrees with a full fold");
+            // A root this cache gave may already be in a committed header
+            // (PR #540 review, net 4 of ADR-062a, for both caches).
+            self.committed_roots_hold()?;
             return Ok(full);
         }
         Ok(cached)
@@ -265,12 +268,13 @@ impl StateDB {
 
     /// Whether the cache gives `overlay` a contracts root the full fold
     /// refutes, withdrawing it if so: `check_declared_root`'s question once
-    /// the full rebuild has matched a block the computed root did not.
+    /// the full rebuild has differed from the computed root, whatever the
+    /// block declares.
     pub(crate) fn contracts_cache_refuted(&self, overlay: &Overlay) -> Result<bool> {
         let refuted = self.contracts_root_cached(overlay)? != self.contracts_root_full(overlay)?;
         if refuted {
             self.contracts_root
-                .withdraw("gave a root that the full fold and the block refute");
+                .withdraw("gave a root that the full fold refutes");
         }
         Ok(refuted)
     }

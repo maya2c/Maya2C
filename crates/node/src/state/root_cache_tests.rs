@@ -294,22 +294,30 @@ fn a_wrong_cache_costs_a_rebuild_not_the_block() {
     let (full, _) = db.root_from(&overlay, RootSource::Full).expect("full");
     assert_ne!(from_cache, full, "the damage reaches the root");
 
-    // A block declaring some third root is still refused.
+    // A block declaring some third root is still refused, and on the
+    // reference root, not the damaged cache's. The rebuild that decided it
+    // has proven the cache wrong too, so the cache is withdrawn whatever the
+    // block declared: keeping it would put its wrong root in this node's
+    // next preview (PR #540 review, finding 3).
     let mut refused = overlay.clone();
-    assert!(
-        db.check_declared_root(&mut refused, from_cache, &[0x11; 32])
-            .is_err()
-    );
-    assert_eq!(db.root_cache_stats().repaired, 0);
+    match db.check_declared_root(&mut refused, from_cache, &[0x11; 32]) {
+        Err(crate::error::NodeError::StateRootMismatch { actual, .. }) => {
+            assert_eq!(actual, hex::encode(full), "refused on the full root");
+        }
+        other => panic!("a third root must be refused: {other:?}"),
+    }
+    assert_eq!(marker(db.raw_db()).unwrap(), None, "the cache is withdrawn");
+    assert_eq!(db.root_cache_stats().repaired, 1);
 
     // A block declaring the full rebuild's root is accepted on it, and the
-    // cache is withdrawn, so the commit rebuilds it.
+    // commit rebuilds the withdrawn cache.
     let accepted = db
         .check_declared_root(&mut overlay, from_cache, &full)
         .expect("accepted on the full rebuild");
     assert_eq!(accepted, full);
     assert_eq!(marker(db.raw_db()).unwrap(), None);
-    assert_eq!(db.root_cache_stats().repaired, 1);
+    assert_eq!(db.root_cache_stats().repaired, 2);
+    assert!(overlay.root_plan.is_none(), "the walked plan is not staged");
     db.commit_journaled(&overlay, &[0x77; 32], |_| ())
         .expect("commit");
     assert_eq!(db.state_root().expect("root"), full);
@@ -447,7 +455,7 @@ const OUTPUT_BYTES: u64 = 64;
 
 /// A full block's worth of outputs to `(x, x ^ 1)` pairs at random `x`.
 fn neighbour_pairs(rng: &mut ChaCha20Rng) -> Overlay {
-    let outputs = maya_fee_market::limits::MAX_BLOCK_BYTES / OUTPUT_BYTES;
+    let outputs = crate::state::fees::MAX_BLOCK_BYTES / OUTPUT_BYTES;
     let mut overlay = Overlay::new();
     for _ in 0..outputs / 2 {
         let mut x = [0; 32];
@@ -725,6 +733,128 @@ fn a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root
         "a block declaring the damaged cache's root must be refused: {applied:?}"
     );
     assert_eq!(db.root_cache_stats().repaired, 1);
+    UNCHECKED.with(|unchecked| unchecked.set(false));
+}
+
+/// An empty block at `prev`, declaring `state_root`.
+fn empty_block(state_root: [u8; 32]) -> crate::core::Block {
+    crate::core::Block::new(
+        crate::core::BlockHeader {
+            version: 0,
+            prev_hash: [1; 32],
+            state_root,
+            timestamp: 1_790_000_000,
+            nonce: 0,
+            difficulty_target: [0xFF; 32],
+            tx_root: [0; 32],
+        },
+        Vec::new(),
+    )
+}
+
+/// Previews an empty block at `height` and applies it declaring the
+/// preview's root, as a builder does with its own block: the root it
+/// accepts is the one its cache gave.
+fn build_own_block(db: &StateDB, height: u64, id: u8) -> [u8; 32] {
+    use crate::state::context::BlockContext;
+    let context = BlockContext::at_height(height);
+    let root = db
+        .preview_root(&empty_block([0; 32]), context)
+        .expect("preview");
+    db.apply_journaled_with(&empty_block(root), &[id; 32], context, |_| ())
+        .expect("its own block");
+    root
+}
+
+#[test]
+fn a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_confirm_height() {
+    use super::CONFIRM_EVERY;
+    use crate::error::NodeError;
+    use crate::state::context::BlockContext;
+
+    let dir = TempDir::new().expect("tempdir");
+    let db = sparse_db(&dir);
+    let mut rng = ChaCha20Rng::seed_from_u64(47);
+    let mut known = Vec::new();
+    for step in 0..4_u8 {
+        commit(&db, random_overlay(&mut rng, &mut known), &[step; 32]);
+    }
+    // A wrong root in the marker, which an empty block walks to unchanged.
+    let (_, accounts) = marker(db.raw_db()).expect("marker io").expect("marker");
+    let mut damaged = [0xCD; MARKER_LEN];
+    damaged[HASH_LEN..].copy_from_slice(&accounts.to_le_bytes());
+    UNCHECKED.with(|unchecked| unchecked.set(true));
+    db.raw_put_for_test(MARKER, &damaged).expect("damage");
+
+    // Between confirm heights the node builds on its cache's root and
+    // accepts it itself, through the kept preview: a wrong root committed.
+    let wrong = build_own_block(&db, CONFIRM_EVERY + 1, 0x47);
+    assert_ne!(
+        db.state_root().expect("full"),
+        wrong,
+        "a wrong root committed"
+    );
+
+    // At the confirm height the repair alone would put the right root in
+    // the next header, on top of blocks that carry wrong ones, and every
+    // later restart would pass `check_tip_state`. The node stops instead
+    // (PR #540 review, finding 2).
+    let stopped = db.preview_root(
+        &empty_block([0; 32]),
+        BlockContext::at_height(2 * CONFIRM_EVERY),
+    );
+    assert!(
+        matches!(&stopped, Err(NodeError::Storage(why)) if why.contains("re-sync")),
+        "a node that committed wrong roots must stop: {stopped:?}"
+    );
+    // And stays stopped: between confirm heights too, and on apply.
+    let later = BlockContext::at_height(2 * CONFIRM_EVERY + 1);
+    assert!(db.preview_root(&empty_block([0; 32]), later).is_err());
+    assert!(
+        db.apply_journaled_with(&empty_block(wrong), &[0x48; 32], later, |_| ())
+            .is_err()
+    );
+    UNCHECKED.with(|unchecked| unchecked.set(false));
+}
+
+#[test]
+fn a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped() {
+    use super::CONFIRM_EVERY;
+    use crate::state::context::BlockContext;
+
+    let dir = TempDir::new().expect("tempdir");
+    let db = sparse_db(&dir);
+    let mut rng = ChaCha20Rng::seed_from_u64(53);
+    let mut known = Vec::new();
+    for step in 0..4_u8 {
+        commit(&db, random_overlay(&mut rng, &mut known), &[step; 32]);
+    }
+    // Every branch damaged, the marker right: an empty block still walks to
+    // the right root, so the block this node commits carries it.
+    UNCHECKED.with(|unchecked| unchecked.set(true));
+    for (key, _) in stored_nodes(&db) {
+        db.raw_put_for_test(&key, &[0xCD; 64]).expect("damage");
+    }
+    let root = build_own_block(&db, CONFIRM_EVERY + 1, 0x53);
+    assert_eq!(
+        db.state_root().expect("full"),
+        root,
+        "a right root committed"
+    );
+
+    // The confirm check finds the damage, and the committed roots are right,
+    // so it repairs and the node carries on.
+    db.preview_root(
+        &empty_block([0; 32]),
+        BlockContext::at_height(2 * CONFIRM_EVERY),
+    )
+    .expect("a repair, not a stop");
+    assert_eq!(db.root_cache_stats().repaired, 1);
+    db.preview_root(
+        &empty_block([0; 32]),
+        BlockContext::at_height(2 * CONFIRM_EVERY + 1),
+    )
+    .expect("still building");
     UNCHECKED.with(|unchecked| unchecked.set(false));
 }
 

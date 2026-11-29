@@ -153,12 +153,22 @@ phase that did it.
     accounts root may come from the local root cache, and a declaration the
     cache does not give is re-checked against the full rebuild before it is
     refused. The full rebuild (`state_root()`, `RootSource::Full`) is the
-    reference; the cache only ever computes the same value faster. Since
-    ADR-142 amendment 5 the contracts layer of every non-full root comes from
-    an in-memory cache of its leaves (`state::contracts_root`), on every
-    chain: a declaration the computed root does not match is re-checked
-    against the full rebuild whichever cache was used, and a cache the full
-    fold refutes is withdrawn (`a_wrong_cache_is_refuted_by_a_block_and_withdrawn`,
+    reference, but a declaration equal to the cache's root is accepted with
+    no reference check. The cache is checked against the full rebuild at
+    `Chain::open` (`verify_root_cache`) and once every `CONFIRM_EVERY` (256)
+    heights on preview and on apply; a wrong cache between two checks goes
+    undetected, and a node that committed its roots in that window stops at
+    the next check with a re-sync required (ADR-062a "When the cache is
+    wrong"; `a_damaged_cache_is_caught_at_a_confirm_height_before_a_header_carries_it`,
+    `a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`,
+    `a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_confirm_height`,
+    `chain_open_rebuilds_a_damaged_cache_before_the_first_block`).
+    Since ADR-142 amendment 5 the contracts layer of every non-full root
+    comes from an in-memory cache of its leaves (`state::contracts_root`), on
+    every chain, confirmed at the same heights: a declaration the computed
+    root does not match is re-checked against the full rebuild whichever
+    cache was used, and a cache the full rebuild refutes is withdrawn
+    whatever the block declares (`a_wrong_cache_is_refuted_by_a_block_and_withdrawn`,
     `the_cache_matches_the_full_fold_over_random_histories`).
 25. **Every persisted consensus record is under the state root; everything
     else is on an explicit local-only list.** `state::commitments` holds the

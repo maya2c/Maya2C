@@ -26,18 +26,48 @@ for Eric; the other two are engineering.
   failed contract call with its fee and a nonce bump (STF-8 change, Eric's
   decision);** a pool eviction of transactions that failed in a committed
   block helps but does not close it (the sender re-signs).
-- **G4 — the stack-overflow boundary depends on the ISA and the build (re-freeze review R-6).**
-  One recursion shape completes to depth 10,915 in a release build and 10,901
-  in a dev build of the same source, same x86-64 machine (ADR-142 amendment 4);
-  aarch64 frames differ again. A contract recursing to between two nodes'
-  limits succeeds on one and fails on the other, and the state roots split.
-  No vector can pin the boundary itself (it fails across profiles); a 5,000-deep
-  vector pins gas short of it, replayed on aarch64 by `vm-gas-aarch64`.
-  Fix options: a deterministic call-depth bound (instrument function entry and
-  exit with a counter: a module rewriter, which is a new VM dependency or a
-  hand-written one), or consensus execution on a fixed-frame tier (Pulley,
-  every price re-calibrated). **Decision for Eric before any aarch64 validator
-  joins:** build one, or launch x86-64-only and say so.
+- **G4 — the stack-overflow boundary belongs to each binary (re-freeze review R-6). A genesis blocker, Eric's decision.**
+  Where deep recursion overflows the 512 KiB guest stack depends on the
+  validator's binary, not only on its ISA. Measured with one recursion shape
+  on one CPU (ADR-142 amendment 6): the deepest completing depth is 10,915 in
+  an x86_64-pc-windows-msvc release build and 10,919 in an
+  x86_64-unknown-linux-gnu release build (10,901 and 10,909 in dev). A
+  contract call recursing to depth 10,916–10,919 applies on the Linux node and
+  fails on the Windows one: different state roots, and under DAG-BFT
+  different derived blocks (GAS-9). Any sender who can pay a fee can send it.
+  Not measured: aarch64 (CI's `vm-gas-aarch64` now prints its depth), and the
+  shipped `maya2c-node` binaries themselves (the figures are the maya-vm test
+  binary in each profile). No vector can pin a boundary; a 5,000-deep vector
+  pins gas short of every one seen.
+  Done in PR #549: Cranelift's ISA flags are no longer inferred from the host
+  CPU (`maya_vm::config` names the build's target), so one binary on two CPUs
+  compiles a contract alike. What holds only if operated so: **every validator
+  runs the same published release binary, one target triple.** "x86-64 only"
+  is not enough: Windows and Linux x86-64 are two binaries.
+  `release-binaries.yml` publishes five node binaries (x86-64 and aarch64
+  Linux, x86-64 Windows, two macOS), and a Windows PC validator beside Linux
+  hosts is the mixed case measured above. Nothing enforces one binary today.
+  Options:
+  (a) operate one binary: every genesis validator runs the
+  x86_64-unknown-linux-gnu release binary (a Windows PC under WSL2 or a VM),
+  written into the genesis runbook, with the other targets published as
+  non-validator builds until (b) lands;
+  (b) a deterministic call-depth bound: instrument each function's entry and
+  exits with a counter charged a per-function stack cost, limited far enough
+  below the native stack that no binary reaches its own limit first, so a call
+  that is too deep fails identically everywhere. Prior art: parity's
+  `wasm-instrument` stack limiter (formerly `pwasm-utils` `stack_height`),
+  which Substrate's contracts pallet applied to every module for this reason.
+  Needs a module rewriter in the VM (a new dependency, which is Eric's call,
+  or one hand-written beside the hand-written shape scan in `shape.rs`),
+  vectors, and re-measured compile prices; a hard fork if it lands after
+  genesis;
+  (c) consensus execution on the fixed-frame Pulley tier `crates/vm/src/tier.rs`
+  already builds: one bytecode for every host, about an order of magnitude
+  slower (`reports/05-vm.md`), so every ADR-142 price is re-calibrated, and
+  Pulley's fuel already differs from Cranelift's on Windows (the FINDING in
+  `crates/vm/tests/tier_differential_tests.rs`, re-seen 2026-11-22), which
+  must be understood first.
 - **G1b — producer time at the gas ceiling.** The two-cap builder budget puts
   a producer's worst case at about 978 ms of priced work at the 300 M
   `VM_GAS_CEILING` (816 ms at the 250 M default), at 1 ns/unit. Lower the
@@ -54,7 +84,7 @@ for Eric; the other two are engineering.
   that writes none. Still one pass over all leaves per contract-writing block
   (positional tree; a sparse layer would change ROOT-5). **Open, for Eric:**
   growth is unbounded and unpriced (per-block cap, total ceiling or per-byte
-  state price): the `[needs-eric]` draft #644 (ADR-142 claim 142d).
+  state price): the `[needs-eric]` draft #644, ADR-142 claim 142d.
 - **G3 — end-of-block bisection re-runs contract work** up to ~9 selections
   and 32 builds per anchor (`consensus/bft/builder.rs`, ~12 G gas, ~12 s).
   Fix: cache staged results per prefix, or charge each probe's contract work
@@ -125,6 +155,24 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
 - **Packed state words:** balance (about 104 bits) + nonce + flags in one 256-bit leaf,
   for fewer reads and smaller proofs (ADR-062 territory).
 
+## P2 — pool entries that fail on their payload (review of #653, 2026-11-22, MEDIUM)
+
+- **Bound re-proposal of payload-failing entries (CT-01 residual).** #653
+  prunes stale, gapped and unaffordable entries after each BFT round.
+  `Mempool::still_executable` checks only state rules, so an entry that
+  passes them but always fails `stage_transaction` on its payload stays
+  pooled and is ordered, staged and dropped fee-free every round, up to
+  `MAX_PER_SENDER` per account (pre-existing; not a consensus result).
+  A plain per-entry strike counter is not safe: `Step.dropped`
+  (`release_unincluded`, `consensus/bft/driver.rs`) also holds entries the
+  builder left out for block room (ADR-072 first-fit), so under sustained
+  load it would evict valid transactions. Needed first: the builder reports
+  which own entries failed staging and which were left out for room; then
+  evict an entry after a small named number of staging failures while its
+  sender's committed nonce did not move, with a red-then-green test (a
+  `CancelOrder` of an unknown id). Touches the BFT driver output, so it is a
+  node change: post-genesis or the next re-freeze.
+
 ## P2 — found in the 2026-11-01 hardening wave (post-freeze)
 
 - **Pay the lint ratchet back from 844 to 790 or below (after genesis).** It rose by 54 between
@@ -142,6 +190,11 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   bound (#278).
 - **macOS Hub sidecar hash check** on the first tagged release that ships macOS.
 - **Kani `exact_out_never_undercharges`** stalls the nightly (ledger B40).
+- **Owner-only validator key file on Windows** (`[re-freeze]`, node path).
+  `bins/maya2c-node/src/validator_key.rs` `create_new` sets `0o600` on Unix
+  only; on Windows the file inherits its directory's ACL. Apply the same
+  owner-only `icacls` step as `bins/l1-wallet/src/keystore.rs`, with a test.
+  Found in review of #652 (2026-11-22).
 
 ## P1 — mainnet launch gates (docs/mainnet-v1-plan.md)
 
@@ -211,6 +264,22 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   ciphertext fields would halve every message and double the sticker limit,
   but it changes the chat wire format for the relay and every client: do it
   with a version byte, while users are few.
+- [ ] **Chat client session table is unbounded** (PR #638 review, 2026-11-21).
+  Each stranger handshake costs the sender one postage stamp, so a public
+  bot's memory grows with an attacker's hash rate. A fixed cap that refuses
+  when full (audit commit 1456ac17) would lock new contacts out for good, so
+  it was not taken. Wanted: LRU eviction by last activity, the evicted peer
+  re-handshaking on its next message, and a test that 4,096+N strangers
+  still let a known contact through.
+- [ ] **Chat size-aware postage** (ADR-149, not decided there). Price, or
+  shorten the retention of, large envelopes so holding a relay full for long
+  costs more; a wire and client change, within the 24-bit mint cap.
+- **Chat: re-handshake after a session eviction (APP-13 follow-up).** Past
+  `MAX_SESSIONS` (4,096) a session is evicted silently; a `Chat` from that
+  peer then fails with `NoSession` and the peer's outbox resends under the
+  dead session until expiry. Record evicted peers in a small bounded set,
+  surface them (or a distinct error) to the CLI and GUI, and re-open with a
+  fetched prekey bundle. Today recovery is manual.
 
 - **Measure line coverage of the core crates** with `cargo llvm-cov`
   (installed, 0.8.7; never run). M1 criterion 8. Source: EMPIRE.md.
@@ -289,6 +358,12 @@ Eric 2026-10-29: build all of these after mainnet (each needs a dated `docs/prio
   chain-account identity (docs/prior-art/p2p-chat.md).
 
 ## P6 — deferred and frontier (untouched until their milestone)
+
+- **Neural gas trainer weight drift (PR #542 review, 2026-11-23).**
+  `cargo run -p maya-neural-gas-trainer -- --check` reports drift between the
+  committed weight file and the simulator, and did the same at `3735252d`,
+  before the model left the node. RESEARCH, not linked by the node; regenerate
+  the weights or fix the simulator before anyone proposes reviving the rule.
 
 - **Next evolution brief (Eric, 2026-10-30), after mainnet.** The full feature list is in
   [docs/master-prompts/next-evolution.md](docs/master-prompts/next-evolution.md): privacy by default,

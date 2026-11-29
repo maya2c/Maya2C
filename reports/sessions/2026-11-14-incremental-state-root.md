@@ -309,3 +309,80 @@ accounts= 1000000 max block (81920 neighbour outputs): walk=1.9371057s rebuild=2
 - The 1M `verify-at-open` was 4.53 s this run (3.9 s in the first revision's
   run): one sample each on a shared machine.
 - Release profile: NOT MEASURED.
+
+## Third revision after the PR #540 independent review (2026-11-29)
+
+Review at `502840e9`, verdict fix-first, six findings, none for Eric. First
+`origin/master` merged in (merge commit): one conflict, `state/db.rs`, three
+hunks (an `Overlay` field, a `StateDB` field, its initialiser), both sides
+kept.
+
+Changed:
+
+1. `root_cache_tests.rs` named `maya_fee_market` directly, which the gate
+   `the_fee_market_is_reached_only_through_its_genesis_gate` forbids (CI
+   `nextest (core)` red, 1489 passed, 1 failed). It now uses the re-export
+   `crate::state::fees::MAX_BLOCK_BYTES`.
+2. A repair at a confirm height put the right root in the next header on top
+   of this node's own wrong-root blocks, after which every restart passed
+   `check_tip_state`. Every repair now goes through `StateDB::cache_refuted`:
+   when no state write has landed since the last checked commit
+   (`declared_tip`, recorded under the write guard with the generation the
+   commit left), the full rebuild of committed state is compared with the
+   root that block declared. A difference stops the node for the life of the
+   process (`Storage` error, "re-sync required"), with nothing written, so
+   `check_tip_state` refuses to open it afterwards.
+3. `check_declared_root` withdraws the cache whenever the full rebuild
+   differs from the cache's root, whatever the block declares, and refuses on
+   the full rebuild's root.
+4. ADR-062a and invariant 24 restated to what the code does.
+5. `stage_root_cache` takes the change list as a closure, called only for a
+   sparse post-state, so a dense (genesis-chain) commit or revert no longer
+   re-encodes every touched account under the write guard to drop it.
+6. The PR body rewritten to this design.
+
+### Red (`state/db.rs` and `state/root_cache.rs` at the merge, new tests in place)
+
+```
+cargo test -p custom-l1-node --lib root_cache
+test state::root_cache::tests::a_wrong_cache_costs_a_rebuild_not_the_block ... FAILED
+test state::root_cache::tests::a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_confirm_height ... FAILED
+panicked at crates\node\src\state\root_cache_tests.rs:305:13:
+assertion `left == right` failed: refused on the full root
+  left: "0ce0a17f7dfea57ea583728f2fb995fd1f366696f43cd888931f2b0ff46f5dba"
+ right: "d4e1e6c764c574a04c00f99f29a4c8cb95d5b5067cc3e743297ff818d7b2ffe8"
+panicked at crates\node\src\state\root_cache_tests.rs:806:5:
+a node that committed wrong roots must stop: Ok([146, 29, 207, 224, ...])
+test result: FAILED. 15 passed; 2 failed; 1 ignored; 0 measured; 609 filtered out; finished in 6.79s
+```
+
+`a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped` passes
+on both sides on purpose: it pins that the new stop does not fire on a cache
+damaged under right committed roots.
+
+### Green
+
+```
+cargo test -p custom-l1-node --lib
+test result: ok. 625 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 13.51s
+
+cargo test -p custom-l1-node --test fee_market_tests --test root_cache_chain_tests \
+  --test stateless_equivalence --test restart_tests --test pruned_node_tests \
+  --test consensus_tests --test block_bytes_tests
+block_bytes_tests      test result: ok. 10 passed; 0 failed
+consensus_tests        test result: ok. 31 passed; 0 failed
+fee_market_tests       test result: ok. 9 passed; 0 failed
+pruned_node_tests      test result: ok. 19 passed; 0 failed
+restart_tests          test result: ok. 4 passed; 0 failed
+root_cache_chain_tests test result: ok. 2 passed; 0 failed
+stateless_equivalence  test result: ok. 11 passed; 0 failed
+```
+
+`fee_market_tests` includes the gate finding 1 broke.
+
+NOT VERIFIED: a red run for the second revision's R-4 change alone
+(`stage_checked` choosing `RootSource::Confirmed` at confirm heights) was not
+re-run here: the build slots on this PC were saturated for about three hours,
+and the run above already rebuilt the node twice. CI at `502840e9` shows
+`a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`
+passing; its red side is unrecorded.

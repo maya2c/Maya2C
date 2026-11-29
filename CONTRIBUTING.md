@@ -3,7 +3,7 @@
 Thank you for looking. Bug reports, docs fixes, tests and ideas all help, and
 every one is read in full.
 
-- Questions and ideas: [Discussions](https://github.com/EricWijesinghe/Maya2C/discussions)
+- Questions and ideas: [Discussions](https://github.com/maya2c/Maya2C/discussions)
 - Bugs, features, docs: an issue, using its template
 - Vulnerabilities: privately, never in public: [SECURITY.md](SECURITY.md)
 - Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
@@ -46,7 +46,7 @@ the change, CI, and the maintainer's review before merge.
 ## Your first contribution
 
 Start with an issue labelled
-[good first issue](https://github.com/EricWijesinghe/Maya2C/labels/good%20first%20issue):
+[good first issue](https://github.com/maya2c/Maya2C/labels/good%20first%20issue):
 each names the files, the context and the check that proves it done, and none
 touches consensus or cryptography. Comment on it before you start so two
 people do not build the same thing. Beyond that list, a path that always has
@@ -62,10 +62,23 @@ work on it:
 
 ## Set up
 
-All platforms: install [rustup](https://rustup.rs). The toolchain is pinned in
-`rust-toolchain.toml` (a dated nightly) and rustup fetches it on the first
-`cargo` command. RocksDB is C++ and its bindings need libclang, which is why
-clang appears below.
+All platforms: install [rustup](https://rustup.rs) with no default toolchain,
+because its default is stable and this repository builds with the dated
+nightly in `rust-toolchain.toml` only:
+
+```bash
+# Linux and macOS
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+```
+
+```powershell
+# Windows
+winget install --id Rustlang.Rustup -e --override "-y --default-toolchain none"
+```
+
+Then, in the clone, `rustup toolchain install` installs the pinned nightly with
+its components and targets (the first `cargo` command would fetch it too).
+RocksDB is C++ and its bindings need libclang, which is why clang appears below.
 
 | OS | Install |
 |---|---|

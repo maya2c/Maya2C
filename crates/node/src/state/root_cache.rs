@@ -81,7 +81,7 @@
 //! The full rebuild (`StateDB::state_root`) stays the reference, and the root
 //! value is the full rebuild's, bit for bit.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use maya_stateless_core::params::KEY_BITS;
 use maya_stateless_core::{Key, Value};
@@ -199,6 +199,9 @@ pub(crate) struct Counters {
     repaired: AtomicU64,
     /// The last height `confirm_due` answered yes for.
     confirmed: AtomicU64,
+    /// Set once a repair found that blocks this node committed carry roots
+    /// the full rebuild refutes; never cleared in this process.
+    diverged: AtomicBool,
 }
 
 impl Counters {
@@ -214,6 +217,20 @@ impl Counters {
     pub(crate) fn note_repair(&self, what: &str) {
         let count = self.repaired.fetch_add(1, Ordering::Relaxed) + 1;
         eprintln!("state: sparse root cache {what}; rebuilding it (repair #{count}, ADR-062a)");
+    }
+
+    /// Records that this node committed roots a full rebuild refutes.
+    pub(crate) fn diverge(&self) {
+        self.diverged.store(true, Ordering::SeqCst);
+        eprintln!(
+            "state: FATAL: blocks this node committed carry state roots a full rebuild \
+             refutes; it stops building and applying; re-sync required (ADR-062a)"
+        );
+    }
+
+    /// Whether [`Self::diverge`] has been called.
+    pub(crate) fn diverged(&self) -> bool {
+        self.diverged.load(Ordering::SeqCst)
     }
 
     /// Whether a preview or an import at `height` checks the cache: once per
