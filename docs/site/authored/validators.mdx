@@ -161,17 +161,18 @@ setting: set it to "Do nothing" on AC. Details:
   slots it led in an epoch loses 1% of its bond and is jailed for two epochs.
 - **Double signing is slashed hard.** 50% of the bond, and the key is retired.
   Signing two blocks at one height (attestations) counts the same as signing
-  two vertices for one slot. Evidence can be filed for `unbonding_epochs + 1`
-  epochs after the offence.
+  two vertices for one slot. Evidence of an offence in epoch `e` (the epoch the
+  two signed frames name) can be filed through the end of epoch
+  `e + unbonding_epochs − 1` and no later (STK-21), and it reaches stake that
+  is still unbonding: leaving does not escape it.
 - **Downtime penalties and exits never shrink the committee below four
   seats.** A full unbond at the floor waits until a replacement bonds. A
   double-sign retires the key at once; at the floor one retired key at a time
   keeps its seat until a replacement bonds, so two double-signers in a
   four-seat committee leave three. The slash for an offence is never delayed.
-  Holding that seat keeps the chain moving at the cost of the floor's fault
-  margin, which the retired key has already used. On a stake-weighted chain
-  a held retired key votes with zero weight (STK-22), so every quorum needs
-  the three that still vote: one of them offline halts the chain until it
+  A held retired key votes with zero weight (STK-22), so the floor keeps four
+  seats and the safety of the three that still vote: every quorum needs all
+  three, whatever their stakes. One of them offline halts the chain until it
   returns, and for good if it never does (a halted chain cannot register a
   replacement; recovery is a social re-genesis).
 - **No operator address holds more than a fifth of the vote** while five or

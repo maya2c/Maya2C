@@ -46,9 +46,11 @@ When a peer restores from a snapshot, give it `--trusted-block HEIGHT:ID` from t
 paths that are not the bootstrap source, at or above the snapshot height. Without
 it the source alone decides which chain the node starts on.
 
-The same flag guards a rejoin (B49). A node is stale when a source reports a head more than
-`unbonding_epochs` epochs past its committed epoch, or when its tip is older than the window
-AND a source reports a head more than the window of blocks past its tip. A time-old tip with
+The same flag guards a rejoin (B49). A node is stale when a source reports a head
+`unbonding_epochs` (U) epochs or more past its committed epoch, or when its tip is older than
+U − 1 epochs of time AND a source reports a head more than U − 1 epochs of blocks past its
+tip. U, not U + 1: evidence of a double-sign in epoch `e` is admissible only through epoch
+`e + U − 1` (STK-21), so a node U epochs behind could not have one in its own epoch proven. A time-old tip with
 no newer head is not stale: a halted network, or a fresh node on an old genesis, starts with a
 loud warning. A stale node refuses to start without `--trusted-block`, because validators
 that unbonded can sign a forged chain. Heads reported by sources are unverified.
