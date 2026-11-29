@@ -146,12 +146,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          # Matches `rust-version` across the workspace. Edition 2024 needs
-          # 1.85; the code also uses `u64::is_multiple_of` (1.87) and
-          # `slice::as_chunks` (1.88).
-          toolchain: "1.88"
+          # The rust-toolchain.toml pin. This was "1.88", meant to match
+          # `rust-version`, but it could not have compiled anything: cibuildwheel
+          # runs cargo inside the checkout, where rust-toolchain.toml overrides
+          # the rustup default, so 1.88 would be downloaded and the pinned
+          # nightly would build the wheel (this workflow has not run yet; see
+          # the header). `rust-version = "1.88"` stays a declaration, checked by
+          # clippy's `incompatible_msrv` in the ci.yml clippy job. Nightly only,
+          # never stable (owner directive 2026-11-29).
+          toolchain: nightly-2026-07-15
 
       # RocksDB is C++ and is built from source by the `rocksdb` crate. On
       # manylinux this needs a toolchain the default image does not have, which
@@ -159,7 +164,8 @@ jobs:
       - name: Build wheels
         uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
         with:
-          package-dir: sdk-ffi
+          # The crate moved to sdks/ on 2026-09-20; `sdk-ffi` named nothing.
+          package-dir: sdks/sdk-ffi
         env:
           # 3.9 is the floor declared in pyproject.toml. PyPy is excluded: the
           # extension is a cdylib loaded through ctypes by uniffi, and PyPy's
@@ -167,8 +173,12 @@ jobs:
           # measured.
           CIBW_BUILD: "cp39-* cp310-* cp311-* cp312-* cp313-*"
           CIBW_SKIP: "*-musllinux_* pp*"
+          # rustup with no default toolchain, then the one rust-toolchain.toml
+          # names: the pin is read from the file, not restated here.
           CIBW_BEFORE_ALL_LINUX: >-
-            curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.88 --profile minimal
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs
+            | sh -s -- -y --default-toolchain none --profile minimal
+            && cd {project} && "$HOME/.cargo/bin/rustup" toolchain install
           CIBW_ENVIRONMENT_LINUX: 'PATH="$HOME/.cargo/bin:$PATH"'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
