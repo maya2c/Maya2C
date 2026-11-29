@@ -200,7 +200,10 @@ mod tests {
         assert!(
             scan.contains("manifest: ${{ fromJSON(needs.tauri-manifests.outputs.manifests) }}")
         );
-        assert!(scan.contains("command: check advisories"));
+        // cargo-deny is the pinned, checksummed binary (#715), run once per manifest.
+        assert!(scan.contains("bash scripts/install_cargo_deny.sh"));
+        assert!(scan.contains("--manifest-path \"$MANIFEST\""));
+        assert!(scan.contains("check advisories"));
         // The staleness check and the advisory scan must walk the same set.
         assert!(code(SECURITY_AUDIT, "  nested-lockfiles:").contains(TRACKED_NESTED_LOCKS));
     }
