@@ -4,7 +4,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use custom_l1_node::core::block::{BlockHeader, HEADER_LEN};
+use custom_l1_node::core::block::{
+    Block, BlockHeader, EXTENSION_ROOT_RANGE, HEADER_LEN, VERSION_OFFSET,
+};
 use custom_l1_node::core::transaction::Transaction;
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
 
@@ -62,4 +64,39 @@ fn the_access_list_wire_version_is_reserved_and_refused_by_name() {
     frame[0] = 14;
     let refused = Transaction::from_bytes(&frame).unwrap_err().to_string();
     assert!(refused.contains("access-list"), "{refused}");
+}
+
+/// The import paths (gossip, sync, BFT catch-up, the block store) decode
+/// through `Block::from_bytes`, not `BlockHeader::from_bytes`. A non-zero root
+/// must be refused there too, or a block id hashing a zero-filled
+/// re-serialization would name two wire encodings.
+#[test]
+fn a_block_whose_header_names_an_extension_root_is_refused() {
+    let mut bytes = Block::new(header(), vec![]).to_bytes();
+    assert!(Block::from_bytes(&bytes).is_ok(), "a zero root decodes");
+    for at in [EXTENSION_ROOT_RANGE.start, EXTENSION_ROOT_RANGE.end - 1] {
+        let mut wrong = bytes.clone();
+        wrong[at] = 0x01;
+        let refused = Block::from_bytes(&wrong).unwrap_err().to_string();
+        assert!(refused.contains("extension root"), "byte {at}: {refused}");
+    }
+    bytes[EXTENSION.start] = 0xff;
+    assert!(Block::from_bytes(&bytes).is_err());
+}
+
+/// The layout (CON-10) says how to read every byte after the version, so it
+/// is judged before the extension root: an old build meeting a later layout
+/// reports the layout, not a root it cannot interpret.
+#[test]
+fn a_header_wrong_in_its_layout_and_its_root_reports_the_layout() {
+    let mut bytes = header().serialize();
+    bytes[VERSION_OFFSET] = 0x01;
+    bytes[EXTENSION_ROOT_RANGE.start] = 0x01;
+    let refused = BlockHeader::from_bytes(&bytes).unwrap_err().to_string();
+    assert!(refused.contains("unsupported header version"), "{refused}");
+    let mut block = Block::new(header(), vec![]).to_bytes();
+    block[VERSION_OFFSET] = 0x01;
+    block[EXTENSION_ROOT_RANGE.start] = 0x01;
+    let refused = Block::from_bytes(&block).unwrap_err().to_string();
+    assert!(refused.contains("unsupported header version"), "{refused}");
 }

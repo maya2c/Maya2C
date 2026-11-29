@@ -370,6 +370,29 @@ fn header_vectors() {
     let doc = load("headers.json");
     for case in doc["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap();
+        if case["fn"] == "header_decode" {
+            // CON-1's refusal through the node's own decoder, and the error
+            // named by which rule refused it.
+            let bytes = unhex(case["bytes"].as_str().unwrap());
+            let expect = &case["expect"];
+            match BlockHeader::from_bytes(&bytes) {
+                Ok(_) => assert_eq!(expect["result"], "ok", "{id}"),
+                Err(e) => {
+                    let e = e.to_string();
+                    let named = if e.contains("extension root") {
+                        "ExtensionRootNotZero"
+                    } else if e.contains("hash id") {
+                        "UnknownHashId"
+                    } else if e.contains("unsupported header version") {
+                        "UnsupportedHeaderVersion"
+                    } else {
+                        "WrongHeaderLength"
+                    };
+                    assert_eq!(expect["error"], named, "{id}: {e}");
+                }
+            }
+            continue;
+        }
         let header = header_of(&case["header"]);
         let expect = &case["expect"];
         let Some(txs) = case["transactions"].as_array() else {

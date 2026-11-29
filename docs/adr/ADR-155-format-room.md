@@ -84,6 +84,16 @@ root, the certificate root. The header is 177 bytes; it stays inside three
 BLAKE3 blocks, so the GPU kernels' block count does not change, and no earlier
 byte range moved (the root follows the version byte).
 
+What the reservation fixes from genesis is the header's width, its id and its
+proof-of-work input: the GPU kernels and the block store keep their layout
+when a root is defined. It does not spare every tool a release. The node's
+header decoder refuses any non-zero root, so the light client, the pool and
+the bootstrap client, which decode through it, must learn the defining rule;
+and Stratum V2's `NewMiningJob` carries neither the extension root nor the
+version byte, so an SV2 miner builds both as zero until the messages gain the
+fields. The version byte is judged before the root (CON-10), so an old build
+meeting a later layout reports the layout, not the root.
+
 Chunked gossip and sync framing is not part of this set. Framing is
 node-local, not consensus, and item 3 asserts that a block at the highest cap
 a vote can set fits one gossip frame and one sync response, so no valid block

@@ -9,7 +9,7 @@ CON-9 to DAG-BFT chains only, and CON-1 to CON-4 and CON-8 to both.
 
 Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
 
-- **CON-1** A header is 177 bytes: `prev_hash[32] ‖ state_root[32] ‖ timestamp_u64 ‖ nonce_u64 ‖ difficulty_target[32] ‖ tx_root[32] ‖ version_u8 ‖ extension_root[32]`. The extension root is reserved (ADR-155: the ordered-set, body-chunk and certificate roots a later activation defines): it is all zeros, and a header with any other value is invalid until a rule defines it. *(external vectors: crates/node/tests/header_slot_tests.rs)*
+- **CON-1** A header is 177 bytes: `prev_hash[32] ‖ state_root[32] ‖ timestamp_u64 ‖ nonce_u64 ‖ difficulty_target[32] ‖ tx_root[32] ‖ version_u8 ‖ extension_root[32]`. The extension root is reserved (ADR-155: the ordered-set, body-chunk and certificate roots a later activation defines): it is all zeros, and a header with any other value is invalid (`ExtensionRootNotZero`) until a rule defines it. The version byte is judged (CON-10, CON-16) before the extension root, because a later layout may define the bytes after it differently.
 - **CON-2** A block's id is BLAKE3 in derive-key mode with context `"custom-l1-node header id v1"` over the 177 header bytes. *(positive only: defines a value)*
 - **CON-3** `tx_root` is ROOT-3's tree over leaves `blake3_derive_key("custom-l1-node tx leaf v1", txid)`; a block whose header disagrees is invalid.
 - **CON-4** A block's declared `state_root` must equal the root its execution produces (invariant 24); otherwise it is invalid and nothing is written.
@@ -36,7 +36,9 @@ Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
 
 ## Vectors and gaps
 
-CON-1 to CON-3 are in `spec/tests/headers.json`, CON-4 in
+CON-1 to CON-3 are in `spec/tests/headers.json` (CON-1's refusal of a
+non-zero extension root and of a header of another length as `header_decode`
+cases; the block-level import path in `crates/node/tests/header_slot_tests.rs`), CON-4 in
 `state_transitions.json` (a declared root that matches and one that does
 not) and CON-5 to CON-8, CON-10, CON-11, CON-12 and CON-16 in `consensus.json`. CON-6's vectors pin the
 comparison of a hash with a target; the proof-of-work hash itself

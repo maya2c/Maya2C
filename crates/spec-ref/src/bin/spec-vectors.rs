@@ -727,12 +727,43 @@ fn header_vectors(k: &BTreeMap<String, Address>) -> Value {
     let txs: Vec<String> = frames.iter().map(|f| hex(&wire::encode(f))).collect();
     let root = header::tx_root(&frames.iter().map(wire::txid).collect::<Vec<_>>());
     let fields = |tx_root: [u8; 32]| json!({"prev_hash": hex(&h.prev_hash), "state_root": hex(&h.state_root), "timestamp": h.timestamp.to_string(), "nonce": h.nonce.to_string(), "difficulty_target": hex(&h.difficulty_target), "tx_root": hex(&tx_root), "version": h.version});
-    let cases = vec![
+    let mut cases = vec![
         json!({"id": "header-layout-and-id", "rules": ["CON-1", "CON-2"], "header": fields(h.tx_root), "expect": {"result": "ok", "bytes": hex(&header::serialize(&h)), "id": hex(&header::block_id(&h))}}),
         json!({"id": "tx-root-matches", "rules": ["CON-3", "ROOT-3"], "header": fields(root), "transactions": txs, "expect": {"result": "ok", "tx_root": hex(&root)}}),
         json!({"id": "tx-root-mismatch", "rules": ["CON-3"], "header": fields([0; 32]), "transactions": txs, "expect": {"result": "error", "error": "TxRootMismatch"}}),
     ];
+    cases.extend(header_decode_cases(&header::serialize(&h)));
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/05-consensus.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
+
+/// CON-1: the reserved extension root is all zeros and a header with any other
+/// value is invalid; a header of another length is not a header (CON-10), and
+/// the layout is judged before the root.
+fn header_decode_cases(good: &[u8]) -> Vec<Value> {
+    let with = |edits: &[(usize, u8)]| {
+        let mut bytes = good.to_vec();
+        for (at, value) in edits {
+            bytes[*at] = *value;
+        }
+        bytes
+    };
+    let pre_slot = good[..145].to_vec();
+    [
+        ("header-decode-zero-extension-root", good.to_vec(), &["CON-1"][..]),
+        ("header-decode-extension-root-first-byte-set", with(&[(145, 1)]), &["CON-1"][..]),
+        ("header-decode-extension-root-last-byte-set", with(&[(176, 0x80)]), &["CON-1"][..]),
+        ("header-decode-145-byte-header-is-not-a-header", pre_slot, &["CON-1", "CON-10"][..]),
+        ("header-decode-layout-judged-before-root", with(&[(144, 1), (145, 1)]), &["CON-1", "CON-10"][..]),
+    ]
+    .into_iter()
+    .map(|(id, bytes, rules)| {
+        let expect = match header::decode(&bytes) {
+            Ok(_) => json!({"result": "ok"}),
+            Err(why) => json!({"result": "error", "error": why}),
+        };
+        json!({"id": id, "rules": rules, "fn": "header_decode", "bytes": hex(&bytes), "expect": expect})
+    })
+    .collect()
 }
 
 fn mining_vectors() -> Value {

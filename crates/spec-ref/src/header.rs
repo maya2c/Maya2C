@@ -38,6 +38,52 @@ pub fn serialize(h: &Header) -> Vec<u8> {
     out
 }
 
+/// CON-1: header bytes are exactly 177 long.
+pub const HEADER_LEN: usize = 177;
+
+/// CON-1 and CON-10: where the version byte sits; the reserved extension
+/// root is every byte after it.
+const VERSION_OFFSET: usize = 144;
+
+/// CON-1, CON-10, CON-16: decode a header, in the order the rules are judged:
+/// the length, then the version byte's layout and hash id (which say how the
+/// bytes after it are read), then the reserved extension root, which must be
+/// all zeros (ADR-155).
+///
+/// # Errors
+///
+/// `WrongHeaderLength`, `UnsupportedHeaderVersion`, `UnknownHashId` or
+/// `ExtensionRootNotZero`.
+pub fn decode(bytes: &[u8]) -> Result<Header, &'static str> {
+    if bytes.len() != HEADER_LEN {
+        return Err("WrongHeaderLength");
+    }
+    let arr = |at: usize| -> [u8; 32] {
+        let mut out = [0; 32];
+        out.copy_from_slice(&bytes[at..at + 32]);
+        out
+    };
+    let u64_at = |at: usize| {
+        let mut out = [0; 8];
+        out.copy_from_slice(&bytes[at..at + 8]);
+        u64::from_le_bytes(out)
+    };
+    let version = bytes[VERSION_OFFSET];
+    crate::consensus::header_version(version)?;
+    if bytes[VERSION_OFFSET + 1..].iter().any(|b| *b != 0) {
+        return Err("ExtensionRootNotZero");
+    }
+    Ok(Header {
+        prev_hash: arr(0),
+        state_root: arr(32),
+        timestamp: u64_at(64),
+        nonce: u64_at(72),
+        difficulty_target: arr(80),
+        tx_root: arr(112),
+        version,
+    })
+}
+
 /// CON-2: BLAKE3 derive-key mode, context `"custom-l1-node header id v1"`.
 #[must_use]
 pub fn block_id(h: &Header) -> [u8; 32] {
