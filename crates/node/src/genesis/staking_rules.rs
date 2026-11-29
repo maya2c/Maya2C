@@ -8,6 +8,8 @@
 //! them in `bft.staking.rules`, each required once the section is present,
 //! and the section is hashed into the id. A value-bearing chain must carry it.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{NodeError, Result};
@@ -18,6 +20,16 @@ use super::BftGenesis;
 /// seats survive two faults (n = 3f + 1 with f = 2), where the four-seat
 /// committee floor survives one.
 pub const MIN_VALUE_BEARING_VALIDATORS: usize = 7;
+
+/// Fewest distinct bond operators a value-bearing genesis may name (CON-06):
+/// the 20% operator cap can only hold among `10_000 ÷ MAX_OPERATOR_WEIGHT_BPS`
+/// = 5 or more operators, and below that `cap_operator_weights` returns the
+/// weights uncapped. Seven seats under one operator would be one party with
+/// the whole vote, so the floor is on operators, not seats.
+pub const MIN_VALUE_BEARING_OPERATORS: usize = 5;
+
+// The floor is the cap's own arithmetic: moving the cap without it fails here.
+const _: () = assert!(10_000 / crate::state::weight_cap::MAX_OPERATOR_WEIGHT_BPS == 5);
 
 /// Slashing, jail, unbonding, downtime and commission. No field has a
 /// default: a genesis that names the section names every value.
@@ -123,15 +135,34 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis) -> Result<()> {
              this genesis names {seats}"
         )));
     }
-    match &bft.staking {
-        Some(staking) if staking.rules.is_some() => Ok(()),
-        Some(_) => Err(NodeError::Decode(
-            "a value-bearing chain must write bft.staking.rules: no staking rule is inherited \
+    let staking = match &bft.staking {
+        Some(staking) if staking.rules.is_some() => staking,
+        Some(_) => {
+            return Err(NodeError::Decode(
+                "a value-bearing chain must write bft.staking.rules: no staking rule is inherited \
              from the devnet defaults"
-                .to_string(),
-        )),
-        None => Err(NodeError::Decode(
-            "a value-bearing chain must configure bft.staking".to_string(),
-        )),
+                    .to_string(),
+            ));
+        }
+        None => {
+            return Err(NodeError::Decode(
+                "a value-bearing chain must configure bft.staking".to_string(),
+            ));
+        }
+    };
+    // Decoded, as `xtask genesis-check` compares them: `0xAB…` and `ab…` are
+    // one address and so one operator.
+    let operators = staking
+        .bonds
+        .iter()
+        .map(|bond| super::decode_address(&bond.operator))
+        .collect::<Result<BTreeSet<_>>>()?;
+    if operators.len() < MIN_VALUE_BEARING_OPERATORS {
+        return Err(NodeError::Decode(format!(
+            "a value-bearing chain bonds at least {MIN_VALUE_BEARING_OPERATORS} distinct operators, \
+             below which the 20% operator weight cap cannot hold; this genesis names {}",
+            operators.len()
+        )));
     }
+    Ok(())
 }

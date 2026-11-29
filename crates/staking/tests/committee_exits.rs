@@ -153,6 +153,9 @@ fn the_floor_never_holds_more_tombstones_than_the_one_fault_it_survives() {
 fn a_waiting_exit_that_is_then_tombstoned_is_dropped_from_the_queue() {
     let mut s = seated(4);
     s.unbond(account(4), id(4), a(10_000)).unwrap();
+    // The exit waits at the floor: without this the test below would pass
+    // just as well for an unbond that never queued.
+    assert!(s.exits.contains(&id(4)), "the exit waits at the floor");
     s.slash_double_sign(id(4)).unwrap();
     assert!(s.exits.is_empty());
 }

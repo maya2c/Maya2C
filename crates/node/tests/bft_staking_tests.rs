@@ -655,7 +655,8 @@ fn the_staking_rules_are_part_of_the_genesis_id_and_are_the_rules_run() {
 
 /// C4 and C5 (Eric 2026-11-24): the node refuses a genesis with more
 /// validators than `max_validators`, and a value-bearing one with fewer than
-/// seven or without written staking rules, whatever tool wrote the file.
+/// seven, without written staking rules, or bonded by fewer than five
+/// distinct operators (CON-06), whatever tool wrote the file.
 #[test]
 fn the_loader_refuses_a_committee_outside_its_bounds() {
     let mut over = genesis();
@@ -695,8 +696,42 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
         .as_mut()
         .unwrap()
         .rules = Some(StakingRules::DEVNET);
-    mainnet.validate().expect("seven seats and written rules");
-    // A testnet keeps its four seats and its defaults.
+    // Seven seats under one operator: the CON-06 cap returns weights
+    // unchanged below five operators, so the genesis must name five.
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("at least 5 distinct"), "{err}");
+
+    // Addresses are compared decoded: one address spelled with `0x` and in
+    // upper case is still one operator, so four distinct are refused.
+    let distinct = |i: usize| hex::encode([u8::try_from(i).unwrap() + 1; 32]);
+    let bonds = &mut mainnet
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .bonds;
+    for (i, bond) in bonds.iter_mut().enumerate() {
+        bond.operator = distinct(i.min(3));
+    }
+    bonds[4].operator = format!("0x{}", distinct(3).to_ascii_uppercase());
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("at least 5 distinct"), "{err}");
+
+    mainnet
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .bonds[4]
+        .operator = distinct(4);
+    mainnet
+        .validate()
+        .expect("seven seats, five operators and written rules");
+    // A testnet keeps its four seats, its one operator and its defaults.
     genesis().validate().expect("a testnet genesis");
 }
 

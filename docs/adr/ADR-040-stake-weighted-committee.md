@@ -214,7 +214,10 @@ still earns in full; it just cannot dominate a vote.
 The cap is a property of every epoch's weights, whatever path the stake took. It needs at
 least five operators (five times 20% is all of it); with fewer, no weights can satisfy it and
 they are left as stakes. A value-bearing genesis seats at least seven validators
-(ADR-028 amendment 2026-11-24) and genesis-check holds each operator to 20% at launch.
+(ADR-028 amendment 2026-11-24) bonded by at least five distinct operator addresses, which
+the node checks on load (`check_committee`, STK-17; seven seats under one operator are
+refused), and genesis-check holds each operator to 20% at launch. Later, the cap holds
+while five or more operators sit.
 With equal bonds, as at mainnet launch, the cap moves nothing.
 
 What it guarantees, exactly: no single operator *address* holds more than 20% of an epoch's
