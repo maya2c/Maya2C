@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::config::StorageConfig;
 use crate::state::fees::MAX_BLOCK_BYTES;
@@ -64,6 +64,13 @@ pub(crate) const NULLIFIER_PREFIX: &[u8] = b"null:";
 /// Key holding the serialized shielded pool.
 pub(crate) const POOL_KEY: &[u8] = b"shld:pool";
 
+/// One block's staged contract storage, keyed by contract then key.
+pub(crate) type StagedContractStorage = BTreeMap<(ChannelId, Vec<u8>), Vec<u8>>;
+
+/// Committed contract storage keys this block's applied calls have read,
+/// keyed by contract then key: a later read of one is warm (GAS-4).
+pub(crate) type BlockStorageReads = BTreeSet<(ChannelId, Vec<u8>)>;
+
 /// Staged mutations for one block.
 ///
 /// Both maps are ordered so the Merkle root is a function of content rather
@@ -77,7 +84,13 @@ pub(crate) struct Overlay {
     /// Contract code deployed by this block.
     pub(crate) code: BTreeMap<ChannelId, Vec<u8>>,
     /// Contract storage written by this block, keyed by contract then key.
-    pub(crate) contract_storage: BTreeMap<(ChannelId, Vec<u8>), Vec<u8>>,
+    ///
+    /// Shared, not owned: a contract call's host reads this block's earlier
+    /// writes through it instead of copying them, and a builder trial's
+    /// clone of the overlay is one reference count (PR #549 review: both
+    /// copies were O(entries) work no gas price saw). Written through
+    /// `Arc::make_mut`, which copies only while another clone is alive.
+    pub(crate) contract_storage: Arc<StagedContractStorage>,
     /// Nullifiers spent by this block.
     ///
     /// Checked alongside the committed set, so two joinsplits in one block
@@ -166,6 +179,23 @@ pub(crate) struct Overlay {
     /// tree again. Set by `root_with_overlay`; checked against the write
     /// generation and the account changes before it is used.
     pub(crate) root_plan: Option<root_cache::Plan>,
+    /// Contract gas this block has spent, calls and deployments together,
+    /// against `vm.max_block_gas` (ADR-142, GAS-2).
+    pub(crate) vm_gas: u64,
+    /// Contracts already called in this block, compiled. A later call to one
+    /// is warm (GAS-3): it reuses this module rather than compiling again, so
+    /// the price follows the work regardless of any cache. Block-local.
+    pub(crate) vm_modules: BTreeMap<ChannelId, maya_vm::Compiled>,
+    /// Committed storage keys this block's applied calls have read. A later
+    /// read of one is warm; the block's first is cold and pays
+    /// `STORAGE_COLD_READ_FUEL` (GAS-4). Only calls that applied add to it,
+    /// so a builder and a validator of the same block agree on it. Shared
+    /// like `contract_storage`, so a call's host reads it without a copy.
+    pub(crate) vm_reads: Arc<BlockStorageReads>,
+    /// True while `settle_sealed` runs revealed actions. `vm_gas` then counts
+    /// the revealed actions' own budget, `sealed_gas_budget` (GAS-2), not
+    /// the plaintext transactions'.
+    pub(crate) revealing: bool,
 }
 
 impl Overlay {
@@ -176,6 +206,16 @@ impl Overlay {
 
 fn storage_err(e: rocksdb::Error) -> NodeError {
     NodeError::Storage(e.to_string())
+}
+
+/// What every preview and apply returns once a cache repair found that this
+/// node committed roots a full rebuild refutes (`StateDB::cache_refuted`).
+fn diverged() -> NodeError {
+    NodeError::Storage(
+        "sparse root cache: blocks this node committed carry state roots a full rebuild \
+         refutes; re-sync required (ADR-062a)"
+            .to_string(),
+    )
 }
 
 /// Where `StateDB::root_from` takes a sparse accounts root from (ADR-062a).
@@ -269,7 +309,13 @@ pub(crate) fn undo_key(block_id: &[u8; HASH_LEN]) -> Vec<u8> {
 
 /// Persistent account state.
 pub struct StateDB {
-    db: DB,
+    /// Shared so a contract call's host can read storage one key at a time
+    /// (ADR-142): wasmtime's store needs a `'static` host, which a borrow is not.
+    db: Arc<DB>,
+    /// The one VM every contract call and deployment on this state runs on,
+    /// built on first use. One engine, so a module compiled for one call in a
+    /// block can be run by the next (`Overlay::vm_modules`).
+    vm: OnceLock<maya_vm::Vm>,
     /// Signatures already verified, shared by mempool admission, the DAG-BFT
     /// builder and block application (`state::verified`).
     verified: crate::state::verified::VerifiedCache,
@@ -285,6 +331,14 @@ pub struct StateDB {
     pub(crate) mining_dag: OnceLock<std::sync::Arc<crate::crypto::dag::registry::CacheRegistry>>,
     /// What the sparse root cache did since open (ADR-062a).
     root_cache: root_cache::Counters,
+    /// The root the last checked block this process committed declared, and
+    /// the write generation its commit left: committed state is that block's
+    /// post-state while the generation has not moved since. What a cache
+    /// repair compares the full rebuild with (`StateDB::cache_refuted`).
+    declared_tip: std::sync::Mutex<Option<(u64, [u8; HASH_LEN])>>,
+    /// Share proofs of work hashed (`StateDB::share_proofs`): a diagnostic,
+    /// never read by consensus.
+    pub(crate) share_proofs: std::sync::atomic::AtomicU64,
 }
 
 impl StateDB {
@@ -329,6 +383,11 @@ impl StateDB {
         // the real ceiling rather than the ceiling plus an unbounded amount of
         // metadata.
         block_opts.set_cache_index_and_filter_blocks(true);
+        // No bloom filter. One was tried for absent-key reads (ADR-142
+        // review) and measured: with the cache too small to keep a whole-file
+        // filter, every lookup reread it, 580 us a hit against 73 us without
+        // (`cold_point_reads_against_the_read_price`). The cold-read price
+        // covers the read without one.
         opts.set_block_based_table_factory(&block_opts);
 
         opts.set_write_buffer_size(storage.write_buffer_mib * 1024 * 1024);
@@ -336,12 +395,15 @@ impl StateDB {
 
         let db = DB::open(&opts, path).map_err(storage_err)?;
         Ok(Self {
-            db,
+            db: Arc::new(db),
+            vm: OnceLock::new(),
             verified: crate::state::verified::VerifiedCache::default(),
             preview: crate::state::preview::PreviewCache::default(),
             chain_tag: OnceLock::new(),
             mining_dag: OnceLock::new(),
             root_cache: root_cache::Counters::default(),
+            declared_tip: std::sync::Mutex::new(None),
+            share_proofs: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -429,6 +491,32 @@ impl StateDB {
         self.raw_put(key, value)
     }
 
+    /// The database handle, for a contract host that reads storage lazily
+    /// (ADR-142). Reads only: every write still goes through an overlay.
+    pub(crate) fn shared_db(&self) -> Arc<DB> {
+        Arc::clone(&self.db)
+    }
+
+    /// The VM contract work on this state runs on, built on first use.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Storage`] if the deterministic engine cannot be built:
+    /// a fault of this node, never a verdict on a transaction, so GAS-8
+    /// cannot include a call as failed because one node's engine did not start.
+    pub(crate) fn vm(&self) -> Result<&maya_vm::Vm> {
+        if let Some(vm) = self.vm.get() {
+            return Ok(vm);
+        }
+        let vm = maya_vm::Vm::new().map_err(|e| NodeError::Storage(format!("contract VM: {e}")))?;
+        // A racing thread may have set one first; either is the same
+        // configuration, and every caller from here on uses the one stored.
+        let _ = self.vm.set(vm);
+        self.vm
+            .get()
+            .ok_or_else(|| NodeError::Storage("the contract VM was not stored".into()))
+    }
+
     pub(crate) fn raw_put(&self, key: &[u8], value: &[u8]) -> Result<()> {
         let _writing = self.preview.begin_write();
         let mut batch = WriteBatch::default();
@@ -451,6 +539,38 @@ impl StateDB {
             let (key, value) = item.map_err(storage_err)?;
             if !key.starts_with(prefix) {
                 break;
+            }
+            out.push((key.to_vec(), value.to_vec()));
+        }
+        Ok(out)
+    }
+
+    /// At most `limit` key/value pairs under `prefix` whose key, past the
+    /// prefix, sorts strictly after `after`, in key order. Seeks straight to
+    /// the page, so a page costs `limit` reads however many keys precede it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NodeError::Storage`] on an iteration failure.
+    pub(crate) fn scan_prefix_page(
+        &self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let start = [prefix, after.unwrap_or_default()].concat();
+        let mode = IteratorMode::From(&start, rocksdb::Direction::Forward);
+        let mut out = Vec::new();
+        for item in self.db.iterator(mode) {
+            if out.len() >= limit {
+                break;
+            }
+            let (key, value) = item.map_err(storage_err)?;
+            if !key.starts_with(prefix) {
+                break;
+            }
+            if after.is_some() && *key == *start {
+                continue;
             }
             out.push((key.to_vec(), value.to_vec()));
         }
@@ -495,30 +615,18 @@ impl StateDB {
     /// Returns [`NodeError::Storage`] on an iteration failure, or
     /// [`NodeError::InvalidLength`] if a stored record is corrupt.
     pub fn all_accounts(&self) -> Result<Vec<(Address, Account)>> {
-        let mode = IteratorMode::From(ACCOUNT_PREFIX, rocksdb::Direction::Forward);
-        let mut accounts = Vec::new();
+        decode_accounts(self.db.iterator(account_scan()))
+    }
 
-        for item in self.db.iterator(mode) {
-            let (key, value) = item.map_err(storage_err)?;
-
-            // Seeking positions the cursor at the prefix; stop once past it.
-            if !key.starts_with(ACCOUNT_PREFIX) {
-                break;
-            }
-
-            let raw = &key[ACCOUNT_PREFIX.len()..];
-            let Ok(address) = <Address>::try_from(raw) else {
-                return Err(NodeError::InvalidLength {
-                    what: "account key",
-                    expected: ACCOUNT_PREFIX.len() + 32,
-                    actual: key.len(),
-                });
-            };
-
-            accounts.push((address, Account::decode(&value)?));
+    /// A point-in-time view of committed state (a `RocksDB` snapshot), for a
+    /// long read that must not hold the chain lock. Taken while the caller
+    /// holds that lock, it describes exactly the tip the lock shows: a block
+    /// commits in one write batch, so later blocks are invisible to it.
+    #[must_use]
+    pub fn view(&self) -> StateView<'_> {
+        StateView {
+            snapshot: self.db.snapshot(),
         }
-
-        Ok(accounts)
     }
 
     /// Computes the Merkle state root of the committed state.
@@ -620,6 +728,9 @@ impl StateDB {
     /// on a root difference instead, so a cache bug fails them; a debug node
     /// repairs, as a release node does at its periodic check.
     fn checked_plan(&self, overlay: &Overlay, confirm: bool) -> Result<root_cache::Plan> {
+        if self.root_cache.diverged() {
+            return Err(diverged());
+        }
         // The generation is read before the plan's snapshot, and it moves on
         // entry to and exit from every write, so any write that lands after
         // the snapshot makes the plan unfit for the commit.
@@ -633,8 +744,7 @@ impl StateDB {
             return Ok(made);
         }
         if confirm && !root_cache::holds(&self.db)? {
-            self.root_cache
-                .note_repair("failed its periodic check against a full rebuild");
+            self.cache_refuted("failed its periodic check against a full rebuild")?;
             return made.rebuilt(&self.db, &self.root_cache);
         }
         // Every debug build, so every test that runs the sparse tree, checks
@@ -644,12 +754,53 @@ impl StateDB {
                 crate::state::stateless::sparse_accounts_root(&self.merged_accounts(overlay)?)?;
             if made.root() != full {
                 root_cache::cross_check_failed();
-                self.root_cache
-                    .note_repair("disagrees with a full rebuild (debug cross-check)");
+                self.cache_refuted("disagrees with a full rebuild (debug cross-check)")?;
                 return made.rebuilt(&self.db, &self.root_cache);
             }
         }
         Ok(made)
+    }
+
+    /// The cache just gave a root a full rebuild refutes (ADR-062a nets 2-4):
+    /// counts and logs the repair, then checks what this node already
+    /// committed. While no state write has landed since the last checked
+    /// commit, the full rebuild of committed state must be the root that
+    /// block declared. If it is not, the node committed its cache's wrong
+    /// roots, and a repair alone would put the right root in the next header
+    /// on top of them, where no restart's `check_tip_state` would see it (PR
+    /// #540 review). It stops instead, for the life of the process, without
+    /// writing: so `check_tip_state` refuses to open the database afterwards.
+    fn cache_refuted(&self, what: &str) -> Result<()> {
+        self.root_cache.note_repair(what);
+        let generation = self.preview.generation();
+        let recorded = *self
+            .declared_tip
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((at, declared)) = recorded else {
+            return Ok(());
+        };
+        if at != generation {
+            return Ok(());
+        }
+        let full = self.state_root()?;
+        // A write that landed during the rebuild makes it inconclusive.
+        if full != declared && self.preview.generation() == generation {
+            self.root_cache.diverge();
+            return Err(diverged());
+        }
+        Ok(())
+    }
+
+    /// Records, under the write guard that advanced from `generation`, that
+    /// committed state is the post-state of a block declaring `root`.
+    fn note_declared(&self, generation: u64, root: [u8; HASH_LEN]) {
+        // The guard's drop moves the generation once more (`state::preview`).
+        *self
+            .declared_tip
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((generation.wrapping_add(2), root));
     }
 
     /// Committed accounts with `overlay`'s written over them, in address order.
@@ -661,16 +812,20 @@ impl StateDB {
         Ok(merged)
     }
 
-    /// Stages the root cache for a commit whose account writes are `changes`
-    /// (sorted, distinct), in the same batch (ADR-062a): `planned` when it
+    /// Stages the root cache for a commit whose account writes `changes`
+    /// gives (sorted, distinct), in the same batch (ADR-062a): `planned` when it
     /// was made at `generation` for the same changes, else a fresh plan. A
     /// post-state that is not sparse has no cache, so a later activation
     /// starts from a rebuild. The caller holds the write guard `generation`
     /// came from, so nothing writes between the plan and the commit.
+    ///
+    /// `changes` is called only for a sparse post-state: on the dense genesis
+    /// chain the change list (every touched account re-encoded) would be
+    /// built under the write guard and dropped (PR #540 review).
     fn stage_root_cache(
         &self,
         batch: &mut WriteBatch,
-        changes: Vec<root_cache::Change>,
+        changes: impl FnOnce() -> Vec<root_cache::Change>,
         sparse_after: bool,
         planned: Option<&root_cache::Plan>,
         generation: u64,
@@ -679,6 +834,7 @@ impl StateDB {
             root_cache::stage_invalidate(batch);
             return Ok(());
         }
+        let changes = changes();
         if let Some(plan) = planned
             && plan.fits(generation, &changes)
         {
@@ -702,7 +858,7 @@ impl StateDB {
         self.write_overlay(batch, overlay);
         self.stage_root_cache(
             batch,
-            account_changes(overlay),
+            || account_changes(overlay),
             self.sparse_accounts(overlay)?,
             overlay.root_plan.as_ref(),
             generation,
@@ -745,10 +901,12 @@ impl StateDB {
 
     /// Compares the root a block declares with the one staging computed. When
     /// they differ and the accounts root came from the cache, the full rebuild
-    /// decides: if it matches the declaration, the cache was wrong, so it is
-    /// withdrawn and the block accepted on the rebuild's root. A wrong cache
-    /// then costs one rebuild, not a validator that refuses every honest block
-    /// (PR #540 review).
+    /// decides. If it differs from the cache's root, the cache is withdrawn,
+    /// whatever the block declares: kept, it would give this node's next
+    /// preview the same wrong root. If it matches the declaration the block is
+    /// accepted on it; otherwise it is refused on the rebuild's root. A wrong
+    /// cache then costs one rebuild, not a validator that refuses every honest
+    /// block (PR #540 review).
     ///
     /// The cost is asymmetric: accepting a valid block costs its touched
     /// paths, refusing one whose root the cache does not give costs a full
@@ -779,9 +937,10 @@ impl StateDB {
             .is_some_and(root_cache::Plan::walked)
         {
             let (full, _) = self.root_from(overlay, RootSource::Full)?;
-            if full == *declared {
-                self.root_cache
-                    .note_repair("gave a root that the full rebuild and the block refute");
+            if full != computed {
+                // Before the withdrawal: its write moves the generation the
+                // check of committed roots relies on.
+                self.cache_refuted("gave a root that the full rebuild refutes")?;
                 let mut batch = WriteBatch::default();
                 root_cache::stage_invalidate(&mut batch);
                 let writing = self.preview.begin_write();
@@ -789,8 +948,14 @@ impl StateDB {
                 drop(writing);
                 written?;
                 overlay.root_plan = None;
+            }
+            if full == *declared {
                 return Ok(full);
             }
+            return Err(NodeError::StateRootMismatch {
+                expected: hex::encode(declared),
+                actual: hex::encode(full),
+            });
         }
         Err(NodeError::StateRootMismatch {
             expected: hex::encode(declared),
@@ -941,7 +1106,7 @@ impl StateDB {
         for (id, code) in &overlay.code {
             batch.put(code_key(id), code);
         }
-        for ((contract, key), value) in &overlay.contract_storage {
+        for ((contract, key), value) in overlay.contract_storage.iter() {
             batch.put(contract_storage_key(contract, key), value);
         }
         for nullifier in &overlay.nullifiers {
@@ -1194,6 +1359,8 @@ impl StateDB {
         // transactions executing under two different sets of rules depending on
         // where they sat, which is a state divergence rather than a subtlety.
         self.settle_governance(&mut overlay, context)?;
+        // Right after: a validity change promoted here binds the next block.
+        self.activate_parameters(&mut overlay, context)?;
         // Burn the base fee before staking runs, so an epoch's reward pool is
         // the tips alone.
         self.settle_fees(&mut overlay)?;
@@ -1327,6 +1494,21 @@ impl StateDB {
             .verify(tx, height, policy, self.get_chain_tag()?)
     }
 
+    /// Full signature verifications run through [`StateDB::verify_cached`]
+    /// (cache misses and every v8 frame). Diagnostic only: tests use it to show
+    /// a path does not re-verify.
+    #[must_use]
+    pub fn signature_verifications(&self) -> u64 {
+        self.verified.verifications()
+    }
+
+    /// Mining-share proofs of work hashed so far (ADR-044). Diagnostic only,
+    /// like [`StateDB::signature_verifications`].
+    #[must_use]
+    pub fn share_proofs(&self) -> u64 {
+        self.share_proofs.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// The longest prefix-closed subsequence of `transactions` that executes,
     /// in the order given: each transaction is staged on top of the ones kept
     /// before it, and one that fails is dropped rather than failing the rest.
@@ -1391,6 +1573,20 @@ impl StateDB {
         self.prewarm_verification(&transactions[..warm], context.height, &policy)?;
         let mut kept = Vec::with_capacity(transactions.len());
         let mut wire = block_wire_len(std::iter::empty::<usize>());
+        // Senders whose contract call or deployment already failed in this
+        // selection. Their later transactions here would fail on the nonce
+        // anyway, except another version of the same nonce: a sub-DAG can
+        // carry several, from different proposers, and each one tried would be
+        // free contract work (PR #549 review). One failed trial per sender.
+        let mut failed_senders = std::collections::BTreeSet::new();
+        // Contract gas of the trials that failed, kept apart from
+        // `overlay.vm_gas` (what applied calls are admitted against, GAS-2):
+        // a failed call is never in the block, so its work must bound the
+        // builder without taking room from the calls that apply (PR #549
+        // review). Never in the block; `builder_may_try` bounds the two
+        // together. Both counts and `failed_senders` are GAS-9: under DAG-BFT
+        // they decide the derived block, so they are consensus, not policy.
+        let mut failed_gas: u64 = 0;
         for tx in transactions {
             let len = transaction_wire_len(tx.to_bytes().len());
             // First-fit (ADR-072): one too big for the room left is passed over
@@ -1399,11 +1595,30 @@ impl StateDB {
             if wire.saturating_add(len) > cap {
                 continue;
             }
-            let staged = if matches!(tx.kind, crate::core::TxKind::Transfer) {
+            let contract = matches!(
+                tx.kind,
+                crate::core::TxKind::CallContract(_) | crate::core::TxKind::DeployContract(_)
+            );
+            if contract
+                && (failed_senders.contains(&tx.sender())
+                    || !self.builder_may_try(&overlay, failed_gas, &tx.kind)?)
+            {
+                continue;
+            }
+            let gas_before = overlay.vm_gas;
+            let staged = if contract || matches!(tx.kind, crate::core::TxKind::Transfer) {
                 // A plain transfer writes only its sender's and recipients'
                 // accounts and the fee tallies, so those are saved and put
                 // back on failure instead of copying the whole overlay: the
                 // copy made building a 900-transaction block quadratic.
+                //
+                // A contract call or deployment writes the same, then stages
+                // its own writes only once it has succeeded, so it takes the
+                // same path. What a failed one leaves behind is the contract
+                // gas it spent (`Overlay::vm_gas`), moved to `failed_gas`
+                // below: every validator runs this selection on the same
+                // sub-DAG, so a failed call that cost nothing here let K of
+                // them cost K x the cap (PR #549 review).
                 self.stage_transfer_or_undo(&mut overlay, &tx, context, &policy)?
             } else {
                 let mut trial = overlay.clone();
@@ -1419,6 +1634,15 @@ impl StateDB {
             if staged {
                 wire = wire.saturating_add(len);
                 kept.push(tx);
+            } else if contract && overlay.vm_gas > gas_before {
+                // Only a failure that did contract work: one refused at the
+                // nonce (a replay of the sender's old transaction, which
+                // anyone can put in a sub-DAG) must not shut the sender out.
+                failed_senders.insert(tx.sender());
+                // Off the applied count, so the block's count is exactly what
+                // a validator of the kept transactions counts.
+                failed_gas = failed_gas.saturating_add(overlay.vm_gas - gas_before);
+                overlay.vm_gas = gas_before;
             }
         }
         Ok(kept)
@@ -1462,8 +1686,11 @@ impl StateDB {
         Ok(())
     }
 
-    /// Stages a plain transfer, restoring exactly what it could have written
-    /// if it fails. Returns whether it was kept; a storage failure is an error,
+    /// Stages a plain transfer, a contract call or a deployment, restoring
+    /// exactly what it could have written if it fails, except the contract
+    /// gas a failed call or deployment spent, which stays spent (ADR-142,
+    /// GAS-2). `call_contract` and `deploy_contract` write nothing else
+    /// before their last check. Returns whether it was kept; a storage failure is an error,
     /// not a reason to drop the transaction, or this node would build a block
     /// its peers' state does not match.
     fn stage_transfer_or_undo(
@@ -1576,7 +1803,7 @@ impl StateDB {
         extra: impl FnOnce(&mut WriteBatch),
     ) -> Result<[u8; HASH_LEN]> {
         let (overlay, new_root) = self.stage_checked(block, context)?;
-        self.commit_journaled(&overlay, block_id, extra)?;
+        self.commit_journaled_declaring(&overlay, block_id, extra, Some(new_root))?;
         Ok(new_root)
     }
 
@@ -1588,6 +1815,18 @@ impl StateDB {
         overlay: &Overlay,
         block_id: &[u8; HASH_LEN],
         extra: impl FnOnce(&mut WriteBatch),
+    ) -> Result<()> {
+        self.commit_journaled_declaring(overlay, block_id, extra, None)
+    }
+
+    /// [`StateDB::commit_journaled`], recording `declared` as the root of the
+    /// committed block when it is one a header declared (`note_declared`).
+    fn commit_journaled_declaring(
+        &self,
+        overlay: &Overlay,
+        block_id: &[u8; HASH_LEN],
+        extra: impl FnOnce(&mut WriteBatch),
+        declared: Option<[u8; HASH_LEN]>,
     ) -> Result<()> {
         let undo = self.capture_undo(overlay)?;
 
@@ -1608,6 +1847,9 @@ impl StateDB {
         );
         extra(&mut batch);
         let written = self.db.write(batch).map_err(storage_err);
+        if let (Ok(()), Some(root)) = (&written, declared) {
+            self.note_declared(generation, root);
+        }
         drop(writing);
         written
     }
@@ -1653,7 +1895,7 @@ impl StateDB {
     /// Returns [`NodeError::Storage`] if the checkpoint cannot be made, for
     /// example because `path` already exists.
     pub fn create_checkpoint(&self, path: impl AsRef<Path>) -> Result<()> {
-        rocksdb::checkpoint::Checkpoint::new(&self.db)
+        rocksdb::checkpoint::Checkpoint::new(&*self.db)
             .and_then(|checkpoint| checkpoint.create_checkpoint(path))
             .map_err(storage_err)
     }
@@ -1715,17 +1957,19 @@ impl StateDB {
 
         // The root cache follows the restored accounts. Sparse afterwards if
         // the `sl:` marker survives the revert: restored by it, or untouched.
-        let restored: BTreeMap<Address, Option<[u8; ACCOUNT_LEN]>> = undo
-            .entries
-            .iter()
-            .map(|entry| {
-                (
-                    entry.address,
-                    entry.previous.map(|account| account.encode()),
-                )
-            })
-            .collect();
-        let changes: Vec<root_cache::Change> = restored.into_iter().collect();
+        let changes = || {
+            let restored: BTreeMap<Address, Option<[u8; ACCOUNT_LEN]>> = undo
+                .entries
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.address,
+                        entry.previous.map(|account| account.encode()),
+                    )
+                })
+                .collect();
+            restored.into_iter().collect::<Vec<root_cache::Change>>()
+        };
         let sparse_after = match undo
             .records
             .iter()
@@ -1797,6 +2041,9 @@ impl StateDB {
         let mut batch = WriteBatch::default();
         self.stage_commit(&mut batch, &overlay, generation)?;
         let written = self.db.write(batch).map_err(storage_err);
+        if written.is_ok() {
+            self.note_declared(generation, new_root);
+        }
         drop(writing);
         written?;
 
@@ -1811,6 +2058,9 @@ impl StateDB {
         block: &Block,
         context: BlockContext,
     ) -> Result<(Overlay, [u8; HASH_LEN])> {
+        if self.root_cache.diverged() {
+            return Err(diverged());
+        }
         let (mut overlay, computed) = if let Some(kept) = self.preview.take(block, context) {
             kept
         } else {
@@ -1828,4 +2078,78 @@ impl StateDB {
             self.check_declared_root(&mut overlay, computed, &block.header.state_root)?;
         Ok((overlay, new_root))
     }
+}
+
+/// Committed state as of one moment ([`StateDB::view`]).
+pub struct StateView<'a> {
+    snapshot: rocksdb::Snapshot<'a>,
+}
+
+impl StateView<'_> {
+    /// [`StateDB::all_accounts`] as of this view.
+    ///
+    /// # Errors
+    ///
+    /// As [`StateDB::all_accounts`].
+    pub fn all_accounts(&self) -> Result<Vec<(Address, Account)>> {
+        decode_accounts(self.snapshot.iterator(account_scan()))
+    }
+
+    /// [`StateDB::stored_pool`] as of this view.
+    ///
+    /// # Errors
+    ///
+    /// A storage failure or a pool record that does not decode.
+    pub fn stored_pool(&self) -> Result<crate::state::shielded::ShieldedPool> {
+        use crate::state::shielded::ShieldedPool;
+        self.get(POOL_KEY)?
+            .map_or_else(|| Ok(ShieldedPool::new()), |b| ShieldedPool::decode(&b))
+    }
+
+    /// [`StateDB::committed_staking`] as of this view.
+    ///
+    /// # Errors
+    ///
+    /// A storage failure or a staking record that does not decode.
+    pub fn committed_staking(&self) -> Result<Option<crate::state::staking::StakingRecord>> {
+        self.get(crate::state::staking::STATE_KEY)?
+            .map(|b| crate::state::staking::StakingRecord::decode(&b))
+            .transpose()
+    }
+
+    fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.snapshot.get(key).map_err(storage_err)
+    }
+}
+
+/// Where a scan of every account starts.
+fn account_scan() -> IteratorMode<'static> {
+    IteratorMode::From(ACCOUNT_PREFIX, rocksdb::Direction::Forward)
+}
+
+/// The accounts an iterator from [`account_scan`] yields, in address order.
+///
+/// `RocksDB` iterates lexicographically, and the shared prefix preserves that
+/// order over raw addresses, so no explicit sort is needed.
+fn decode_accounts(
+    items: impl Iterator<Item = std::result::Result<(Box<[u8]>, Box<[u8]>), rocksdb::Error>>,
+) -> Result<Vec<(Address, Account)>> {
+    let mut accounts = Vec::new();
+    for item in items {
+        let (key, value) = item.map_err(storage_err)?;
+        // Seeking positions the cursor at the prefix; stop once past it.
+        if !key.starts_with(ACCOUNT_PREFIX) {
+            break;
+        }
+        let raw = &key[ACCOUNT_PREFIX.len()..];
+        let Ok(address) = <Address>::try_from(raw) else {
+            return Err(NodeError::InvalidLength {
+                what: "account key",
+                expected: ACCOUNT_PREFIX.len() + 32,
+                actual: key.len(),
+            });
+        };
+        accounts.push((address, Account::decode(&value)?));
+    }
+    Ok(accounts)
 }
