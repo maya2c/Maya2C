@@ -596,7 +596,10 @@ pub const MAX_LINKED_GAP_BYTES: u64 = 512 * 1024 * 1024;
 /// imports it and the next round goes on from there. A gap over the budget
 /// therefore takes several rounds, never a refusal. Node policy, not a
 /// consensus rule. The peak is above the budget by the responses in flight
-/// (up to `PREFETCH_WORKERS` requests of `BLOCKS_PER_REQUEST` blocks).
+/// (up to `PREFETCH_WORKERS` requests of `BLOCKS_PER_REQUEST` blocks). The
+/// transport holds too: 32 large blocks can outgrow the RPC response cap
+/// (32 MiB), and a range refused for that (-32008) is asked for again in
+/// halves, down to one block (`RpcBootstrapSource::blocks`).
 pub const MAX_ATTESTED_GAP_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Refuses a stale node's link across more than [`MAX_LINKED_GAP`] blocks.
