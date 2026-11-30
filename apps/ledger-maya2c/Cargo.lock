@@ -74,9 +74,9 @@ checksum = "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da"
 
 [[package]]
 name = "blake3"
-version = "1.8.7"
+version = "1.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d9e454fc11f76977dc803893aff6304ed33d6a26efae8696573bea74baa27ae"
+checksum = "64c0e36294adc8db531500e3f2b8ec75c4af9177271e9c6d33f93609d56e57cd"
 dependencies = [
  "arrayvec",
  "cc",
@@ -144,9 +144,12 @@ checksum = "a3c6565524986fe3225da0beb9b4aa55ebc73cd57ff8cb4ccf016ca4c8d006af"
 
 [[package]]
 name = "constant_time_eq"
-version = "0.4.2"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "cpufeatures"
@@ -310,9 +313,9 @@ dependencies = [
 
 [[package]]
 name = "include_gif"
-version = "1.3.2"
+version = "1.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea4eb136482331643291b2e5a41246e3df97d86076cda428dd0b65098a6309be"
+checksum = "b0b0ce2157f86279347129f2938cf8711dc1cc333d431d0645c77dc1765015cb"
 dependencies = [
  "flate2",
  "gif",
@@ -346,9 +349,9 @@ dependencies = [
 
 [[package]]
 name = "ledger_device_sdk"
-version = "1.44.2"
+version = "1.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4eefa4aee84260f40f6b5dbaa4a5078e955abf71aa8a07d6eb6ed066b59b2b76"
+checksum = "f5eabdf0e4b6bfdd69b783f5498b424431b1e340a6d1c3b7aed38d4e0e95b690"
 dependencies = [
  "const-zero",
  "include_gif",
@@ -362,9 +365,9 @@ dependencies = [
 
 [[package]]
 name = "ledger_secure_sdk_sys"
-version = "1.18.1"
+version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1cbb39ade2bae0d92e7d585f5cd9648960c83bee044a51314c6cfd8d2977f447"
+checksum = "c73100d179b936b6ab37105d9df63b6290eb4e4d70d838f151398bdadd8feec4"
 dependencies = [
  "bindgen",
  "cc",
@@ -556,6 +559,12 @@ name = "rustc-hash"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+
+[[package]]
+name = "rustversion"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "serde"
