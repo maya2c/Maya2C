@@ -60,9 +60,18 @@ fn block_bytes_and_transaction_count_are_governed_under_compiled_ceilings() {
 
 #[test]
 fn a_block_of_more_than_65536_transactions_decodes() {
-    let txs: Vec<Transaction> = (0..65_537u64)
-        .map(|n| Transaction::new(vec![], vec![], n))
-        .collect();
+    use custom_l1_node::core::suite_tx::SuiteAuth;
+    use maya_crypto_pq::suite::SuiteId;
+    // The smallest frame that decodes, an unsigned suite-tagged transaction
+    // with a 32-byte key: 65,537 of them fit the byte ceiling, which the
+    // decoder refuses past before reading a count (PR #702 review).
+    let mut small = Transaction::new(vec![], vec![], 0);
+    small.suite_auth = Some(Box::new(SuiteAuth {
+        suite: SuiteId::Ed25519,
+        public_key: vec![0; 32],
+        signature: None,
+    }));
+    let txs = vec![small; 65_537];
     // The decoder's count bound follows the byte ceiling, not a fixed 65,536;
     // whether a block this large is valid is the byte and count caps' call.
     let bytes = Block::new(header(), txs).to_bytes();
@@ -83,7 +92,10 @@ fn a_block_over_the_governed_transaction_count_is_refused_where_it_is_staged() {
         .collect();
     let refused = db.apply_block(&Block::new(header(), txs), BlockContext::at_height(1));
     assert!(
-        matches!(refused, Err(NodeError::BlockTooLarge { .. })),
+        matches!(
+            refused,
+            Err(NodeError::BlockTooManyTransactions { count: 3, cap: 2 })
+        ),
         "{refused:?}"
     );
 }
@@ -177,6 +189,19 @@ fn a_block_over_the_compiled_ceiling_is_refused_at_admission() {
     let mut chain: Chain =
         common::open_chain(state, genesis, ChainConfig::without_pow_verification()).unwrap();
     let genesis_id = chain.genesis();
+    // A tip already in place, so the block below is a side branch: without
+    // the arrival check it would be stored and never staged, and nothing
+    // after admission would refuse it (PR #702 review).
+    let mut tip_header = header();
+    tip_header.prev_hash = genesis_id;
+    tip_header.timestamp = 1_790_000_014;
+    tip_header.difficulty_target = chain.next_target(&genesis_id).unwrap();
+    let mut tip = Block::new(tip_header, vec![]);
+    tip.header.state_root = chain
+        .state()
+        .preview_root(&tip, BlockContext::at_height(1))
+        .unwrap();
+    chain.insert_block(tip).unwrap();
     let mut h = header();
     h.prev_hash = genesis_id;
     h.timestamp = 1_790_000_015;
@@ -196,11 +221,20 @@ fn a_block_over_the_compiled_ceiling_is_refused_at_admission() {
         .collect();
     let block = Block::new(h, txs);
     assert!(block.to_bytes().len() as u64 > BLOCK_BYTES_CEILING);
+    let id = block.header.id();
     let refused = chain.insert_block(block);
     assert!(
-        matches!(refused, Err(NodeError::BlockTooLarge { .. })),
+        matches!(
+            refused,
+            Err(NodeError::BlockTooLarge {
+                cap: BLOCK_BYTES_CEILING,
+                ..
+            })
+        ),
         "{refused:?}"
     );
+    assert!(!chain.contains(&id), "refused before it is stored");
+    assert!(!chain.state().has_body(&id).unwrap());
 }
 
 #[test]
@@ -241,4 +275,181 @@ fn the_lowest_byte_cap_a_vote_can_set_still_holds_the_largest_transaction() {
             .max
             .saturating_to_u64()
     );
+}
+
+/// Selection under governed caps (PR #702 review): every selection test ran
+/// on the default table, so a selection that read the compiled 5 MiB again,
+/// or ignored the count, would have passed. Under DAG-BFT the selection
+/// decides the block, so it is consensus.
+mod governed_selection {
+    use super::*;
+    use custom_l1_node::core::block::block_wire_len;
+    use custom_l1_node::core::transaction::TxOutput;
+    use custom_l1_node::crypto::hybrid::{HybridSigningKey, generate_signing_key};
+    use custom_l1_node::state::Account;
+    use primitive_types::U256;
+
+    const BOB: [u8; 32] = [0xB0; 32];
+    /// Outputs that take a transfer to about 1.5 MB: three of them are over
+    /// the byte floor and under the starting 5 MiB.
+    const WIDE: usize = 23_000;
+
+    fn senders(db: &StateDB, count: usize) -> Vec<HybridSigningKey> {
+        (0..count)
+            .map(|_| {
+                let key = generate_signing_key().unwrap();
+                db.put_account(
+                    &key.address(),
+                    &Account {
+                        balance: U256::from(1_000_000_000_000u64),
+                        nonce: 0,
+                    },
+                )
+                .unwrap();
+                key
+            })
+            .collect()
+    }
+
+    /// A signed transfer of `outputs` one-unit outputs: a wide one reaches a
+    /// megabyte with one signature, so a block over the byte floor is cheap.
+    fn transfer(key: &HybridSigningKey, nonce: u64, outputs: usize) -> Transaction {
+        let outputs = (0..outputs)
+            .map(|_| TxOutput {
+                amount: U256::from(1u64),
+                recipient: BOB,
+            })
+            .collect();
+        let mut tx = Transaction::new(vec![], outputs, nonce);
+        tx.sign(key, &common::test_chain()).unwrap();
+        tx
+    }
+
+    fn wire(txs: &[Transaction]) -> u64 {
+        block_wire_len(txs.iter().map(|t| t.to_bytes().len()))
+    }
+
+    fn ids(txs: &[Transaction]) -> Vec<[u8; 32]> {
+        txs.iter().map(Transaction::txid).collect()
+    }
+
+    fn set_caps(db: &StateDB, max_bytes: Option<Amount>, max_txs: Option<u64>) {
+        let mut table = ParameterTable::new();
+        if let Some(bytes) = max_bytes {
+            table = table.with(ParameterKey::BlockMaxBytes, bytes);
+        }
+        if let Some(count) = max_txs {
+            table = table.with(ParameterKey::BlockMaxTransactions, Amount::from_u64(count));
+        }
+        db.raw_put_for_test(b"g:params", &table.encode()).unwrap();
+    }
+
+    #[test]
+    fn selection_keeps_to_a_lowered_byte_cap_and_the_block_applies() {
+        let dir = TempDir::new().unwrap();
+        let db = StateDB::open(dir.path()).unwrap();
+        common::bind(&db);
+        let txs: Vec<Transaction> = senders(&db, 3)
+            .iter()
+            .map(|k| transfer(k, 0, WIDE))
+            .collect();
+        let floor = ParameterKey::BlockMaxBytes.bounds().min;
+        let all = wire(&txs);
+        assert!(
+            Amount::from_u64(all) > floor && all < MAX_BLOCK_BYTES,
+            "{all}"
+        );
+        let target = target_from_leading_zero_bits(0);
+
+        // At the starting cap all three fit.
+        let kept = db
+            .select_applicable(txs.clone(), BlockContext::at_height(1), target)
+            .unwrap();
+        assert_eq!(kept.len(), 3);
+
+        set_caps(&db, Some(floor), None);
+        let kept = db
+            .select_applicable(txs.clone(), BlockContext::at_height(1), target)
+            .unwrap();
+        assert_eq!(ids(&kept), ids(&txs[..2]), "the third waits");
+        assert!(Amount::from_u64(wire(&kept)) <= floor);
+        db.apply_block(&Block::new(header(), kept), BlockContext::at_height(1))
+            .unwrap();
+    }
+
+    #[test]
+    fn selection_stops_at_a_lowered_transaction_count_and_the_block_applies() {
+        let dir = TempDir::new().unwrap();
+        let db = StateDB::open(dir.path()).unwrap();
+        common::bind(&db);
+        let user = senders(&db, 1).remove(0);
+        let txs: Vec<Transaction> = (0..3).map(|n| transfer(&user, n, 1)).collect();
+        let target = target_from_leading_zero_bits(0);
+        set_caps(&db, None, Some(2));
+        let kept = db
+            .select_applicable(txs.clone(), BlockContext::at_height(1), target)
+            .unwrap();
+        assert_eq!(ids(&kept), ids(&txs[..2]));
+        db.apply_block(&Block::new(header(), kept), BlockContext::at_height(1))
+            .unwrap();
+    }
+
+    /// A one-vertex sub-DAG at `round` carrying `payloads` in order.
+    fn sub_dag_of(round: u64, payloads: Vec<Vec<u8>>) -> maya_dag_bft::SubDag {
+        use maya_dag_bft::{Certificate, Vertex};
+        let anchor = Certificate {
+            vertex: Vertex {
+                epoch: 0,
+                round,
+                author: 0,
+                timestamp_ms: (1_000_001 + round) * 1_000,
+                parents: Vec::new(),
+                batch: payloads,
+            },
+            votes: Vec::new(),
+            signatures: Vec::new(),
+        };
+        maya_dag_bft::SubDag {
+            anchor: anchor.clone(),
+            certificates: vec![anchor],
+        }
+    }
+
+    #[test]
+    fn a_dag_bft_block_follows_the_governed_byte_cap_and_its_decode_budget() {
+        use custom_l1_node::consensus::bft::builder::{
+            DECODE_BUDGET, decode_budget, decode_fair_within,
+        };
+        use custom_l1_node::consensus::{Chain, ChainConfig};
+        use std::sync::Arc;
+        let dir = TempDir::new().unwrap();
+        let state = Arc::new(StateDB::open(dir.path()).unwrap());
+        let mut genesis = Block::new(header(), vec![]);
+        genesis.header.timestamp = 1_000_000;
+        let mut chain: Chain = common::open_chain(state, genesis, ChainConfig::dag_bft()).unwrap();
+        let keys = senders(chain.state(), 3);
+        let a = transfer(&keys[0], 0, WIDE);
+        let b = transfer(&keys[1], 0, WIDE);
+        let small = transfer(&keys[2], 0, 1);
+        // Undecodable bytes ahead of them: charged to the decode budget, never
+        // in a block.
+        let junk = vec![0xff; 3_500_000];
+        let sub_dag = sub_dag_of(2, vec![junk, a.to_bytes(), b.to_bytes(), small.to_bytes()]);
+        let floor = ParameterKey::BlockMaxBytes.bounds().min;
+        set_caps(chain.state(), Some(floor), None);
+
+        // The starting budget decodes all three transfers, and the floor cap
+        // would then keep `a`, `b` and `small`; the floor's own budget stops
+        // the walk at `b`, so only `a` can be in the block.
+        let (at_start, _) = decode_fair_within(&sub_dag, 1, DECODE_BUDGET);
+        assert_eq!(at_start.len(), 3);
+        let (at_floor, _) =
+            decode_fair_within(&sub_dag, 1, decode_budget(floor.saturating_to_u64()));
+        assert_eq!(ids(&at_floor), ids(std::slice::from_ref(&a)));
+
+        let block = custom_l1_node::consensus::bft::build_block(&chain, &sub_dag, 1).unwrap();
+        assert_eq!(ids(&block.transactions), ids(std::slice::from_ref(&a)));
+        assert!(Amount::from_u64(block.to_bytes().len() as u64) <= floor);
+        chain.insert_block(block).unwrap();
+    }
 }

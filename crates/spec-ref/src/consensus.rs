@@ -81,6 +81,42 @@ pub const fn decodable_count(count: u64) -> bool {
     count <= BLOCK_TXS_CEILING
 }
 
+/// CON-12: a decoder refuses a block frame longer than the byte ceiling
+/// before it decodes any entry, whatever cap is in force. A count above
+/// [`BLOCK_TXS_CEILING`] cannot fit a frame that passes this.
+#[must_use]
+pub const fn decodable_frame(frame_len: u64) -> bool {
+    frame_len <= BLOCK_BYTES_CEILING
+}
+
+/// The most bytes one test entry is given when a vector splits a block into
+/// transactions: below every per-transaction bound (`MAX_TX_BYTES`, the
+/// contract-code bound), so a vector judged by a node is judged on the block
+/// rule alone.
+pub const VECTOR_ENTRY_BYTES: u64 = 256 * 1024;
+
+/// Encoded lengths, each at most [`VECTOR_ENTRY_BYTES`] and at least a quarter
+/// of it, whose block is exactly `wire` bytes. `wire` is at least the
+/// overhead plus one entry's prefix.
+#[must_use]
+pub fn lens_for_block_of(wire: u64) -> Vec<u64> {
+    let mut body = wire - BLOCK_OVERHEAD;
+    let mut lens = Vec::new();
+    while body > 0 {
+        let take = if body <= 8 + VECTOR_ENTRY_BYTES {
+            body
+        } else if body < 8 + VECTOR_ENTRY_BYTES + 8 + VECTOR_ENTRY_BYTES / 4 {
+            // Leave the last entry at least a quarter of the most.
+            body - 8 - VECTOR_ENTRY_BYTES / 4
+        } else {
+            8 + VECTOR_ENTRY_BYTES
+        };
+        lens.push(take - 8);
+        body -= take;
+    }
+    lens
+}
+
 /// CON-13: `DECODE_BUDGET = ⌊3 × block.max_bytes / 2⌋` for the cap in force.
 #[must_use]
 pub const fn decode_budget(max_bytes: u64) -> u64 {

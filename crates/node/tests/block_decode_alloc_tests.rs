@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use custom_l1_node::core::block::{Block, BlockHeader, HEADER_LEN};
 use custom_l1_node::core::transaction::Transaction;
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
-use maya_fee_market::limits::BLOCK_TXS_CEILING;
+use maya_fee_market::limits::{BLOCK_BYTES_CEILING, BLOCK_TXS_CEILING};
 
 struct Largest;
 
@@ -53,9 +53,13 @@ fn a_frame_claiming_the_most_entries_reserves_a_bounded_vector() {
     };
     let mut frame = Block::new(header, vec![]).to_bytes();
     frame.truncate(HEADER_LEN);
-    frame.extend_from_slice(&BLOCK_TXS_CEILING.to_le_bytes());
+    // The most 9-byte entries a frame within the byte ceiling holds: a longer
+    // frame is refused before its count is read.
+    let claim = (BLOCK_BYTES_CEILING - HEADER_LEN as u64 - 8) / 9;
+    assert!(claim <= BLOCK_TXS_CEILING);
+    frame.extend_from_slice(&claim.to_le_bytes());
     // Each entry: a length of 1, then one byte no transaction decodes from.
-    for _ in 0..BLOCK_TXS_CEILING {
+    for _ in 0..claim {
         frame.extend_from_slice(&1u64.to_le_bytes());
         frame.push(0xff);
     }
@@ -65,7 +69,8 @@ fn a_frame_claiming_the_most_entries_reserves_a_bounded_vector() {
     WATCHING.store(false, Ordering::Relaxed);
 
     assert!(decoded.is_err(), "a 1-byte entry is not a transaction");
-    let claimed = usize::try_from(BLOCK_TXS_CEILING).unwrap() * size_of::<Transaction>();
+    assert!(frame.len() as u64 <= BLOCK_BYTES_CEILING);
+    let claimed = usize::try_from(claim).unwrap() * size_of::<Transaction>();
     let largest = LARGEST.load(Ordering::Relaxed);
     assert!(
         largest * 64 < claimed,

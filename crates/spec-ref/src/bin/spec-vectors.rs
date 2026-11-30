@@ -627,8 +627,9 @@ fn governed_cap_cases() -> Vec<Value> {
             json!({"result": "error", "error": "BlockTooLarge"})
         }
     };
-    // Lengths whose block is exactly `cap` bytes: the overhead, one prefix, one body.
-    let exactly = |cap: u64| vec![cap - consensus::block_wire_bytes(&[0])];
+    // Lengths whose block is exactly `cap` bytes, each entry small enough that
+    // no per-transaction bound decides the case (PR #702 review).
+    let exactly = consensus::lens_for_block_of;
     let bytes_case = |id: &str, lens: Vec<u64>, cap: u64| {
         let pass = consensus::block_wire_bytes(&lens) <= cap;
         json!({"id": id, "rules": ["CON-12"], "fn": "block_within_cap",
@@ -647,6 +648,18 @@ fn governed_cap_cases() -> Vec<Value> {
             json!({"result": "error", "error": "Decode"})
         };
         json!({"id": id, "rules": ["CON-12"], "fn": "block_decode_count", "count": count.to_string(), "expect": expect})
+    };
+    // A well-formed block of exactly `frame_len` bytes, its entries as
+    // `lens_for_block_of` splits them.
+    let frame_case = |id: &str, frame_len: u64| {
+        let expect = if consensus::decodable_frame(frame_len) {
+            json!({"result": "ok"})
+        } else {
+            json!({"result": "error", "error": "Decode"})
+        };
+        json!({"id": id, "rules": ["CON-12"], "fn": "block_decode_frame",
+            "tx_lens": consensus::lens_for_block_of(frame_len).iter().map(u64::to_string).collect::<Vec<_>>(),
+            "expect": expect})
     };
     let budget_case = |id: &str, cap: u64| {
         json!({"id": id, "rules": ["CON-13"], "fn": "decode_budget", "cap": cap.to_string(),
@@ -692,7 +705,11 @@ fn governed_cap_cases() -> Vec<Value> {
             BLOCK_TXS_FLOOR + 1,
             BLOCK_TXS_FLOOR,
         ),
-        decode_case("block-decode-count-at-the-ceiling", BLOCK_TXS_CEILING),
+        frame_case("block-decode-frame-at-the-ceiling", BLOCK_BYTES_CEILING),
+        frame_case(
+            "block-decode-frame-over-the-ceiling-refused",
+            BLOCK_BYTES_CEILING + 1,
+        ),
         decode_case(
             "block-decode-count-over-the-ceiling-refused",
             BLOCK_TXS_CEILING + 1,

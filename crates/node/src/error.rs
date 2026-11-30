@@ -240,6 +240,16 @@ pub enum NodeError {
         cap: u64,
     },
 
+    /// A block carries more transactions than the count cap in force
+    /// (`block.max_transactions`, ADR-155), or than the compiled ceiling.
+    #[error("block carries {count} transactions, over the {cap}-transaction cap")]
+    BlockTooManyTransactions {
+        /// Transactions the block carries.
+        count: u64,
+        /// The cap, in transactions.
+        cap: u64,
+    },
+
     /// A channel already exists under the derived identifier.
     #[error("channel {0} already exists")]
     ChannelExists(String),

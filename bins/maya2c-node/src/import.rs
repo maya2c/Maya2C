@@ -13,7 +13,7 @@ use custom_l1_node::metrics::Metrics;
 use custom_l1_node::network::peer_health::classify_import;
 use custom_l1_node::network::{NodeEvent, NodeHandle, Offence};
 use custom_l1_node::rpc::BlockInfo;
-use custom_l1_node::state::fees::MAX_BLOCK_BYTES;
+use custom_l1_node::state::fees::BLOCK_BYTES_CEILING;
 use jsonrpsee::core::client::ClientT;
 use jsonrpsee::http_client::HttpClientBuilder;
 use jsonrpsee::rpc_params;
@@ -33,13 +33,13 @@ const MAX_ORPHANS: usize = 512;
 
 /// Wire bytes the orphan pool may hold in all. Together with the per-block
 /// size check before buffering, this bounds the memory held for unattached
-/// blocks whatever the gossip volume. Twelve maximum-size blocks fit.
+/// blocks whatever the gossip volume. Nine blocks at the compiled ceiling fit.
 ///
-/// Both this assertion and the pre-buffer `check_size` use the compile-time
-/// cap, as `insert_block` does. If the cap becomes a scheduled parameter
-/// (ADR-147), both must follow the scheduled maximum.
+/// Both this assertion and the pre-buffer `check_size` use the compiled
+/// ceilings, as `insert_block`'s arrival check does: the governed caps belong
+/// to the state a block extends, which an orphan's parent is not yet (ADR-155).
 const MAX_ORPHAN_BYTES: u64 = 64 * 1024 * 1024;
-const _: () = assert!(MAX_ORPHAN_BYTES >= MAX_BLOCK_BYTES);
+const _: () = assert!(MAX_ORPHAN_BYTES >= BLOCK_BYTES_CEILING);
 
 /// Buffered blocks allowed under one missing parent, so one parent id cannot
 /// hold the whole pool. Assumes honest DAG-BFT blocks form a linear
@@ -610,7 +610,7 @@ mod tests {
         let big = orphan(
             [7u8; 32],
             0,
-            usize::try_from(MAX_BLOCK_BYTES).unwrap() + 1024,
+            usize::try_from(BLOCK_BYTES_CEILING).unwrap() + 1024,
         );
         assert!(big.check_size().is_err(), "fixture is not over the cap");
 

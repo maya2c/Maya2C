@@ -10,7 +10,7 @@ use crate::crypto::dag::registry::CacheRegistry;
 use crate::crypto::pow::meets_target;
 use crate::error::{NodeError, Result};
 use crate::state::fees::MAX_BLOCK_BYTES;
-use crate::state::fees::{BLOCK_TXS_CEILING, MIN_TX_ENTRY_BYTES};
+use crate::state::fees::{BLOCK_BYTES_CEILING, BLOCK_TXS_CEILING, MIN_TX_ENTRY_BYTES};
 use crate::state::merkle::{PathStep, merkle_path, merkle_root};
 
 /// Wire bytes a block takes before its first transaction: the header and the
@@ -544,6 +544,17 @@ impl Block {
     /// Returns [`crate::error::NodeError::Decode`] for a truncated, over-long, or otherwise
     /// malformed frame.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        // A frame longer than the compiled byte ceiling is a block no node
+        // accepts (ADR-155), so it is refused before any entry is decoded:
+        // decoded entries cost far more memory than their wire bytes, and the
+        // transport frame (gossip, sync) is the only other bound on how many
+        // a frame holds (PR #702 review).
+        let frame_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if frame_len > BLOCK_BYTES_CEILING {
+            return Err(NodeError::Decode(format!(
+                "block frame of {frame_len} bytes over the ceiling {BLOCK_BYTES_CEILING}"
+            )));
+        }
         let mut reader = ByteReader::new(bytes);
 
         // Not checked against the body here: a decoder that refused a mismatch

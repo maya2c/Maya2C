@@ -163,10 +163,13 @@ const BLOCK_TXS_CEILING: u64 = BLOCK_BYTES_CEILING / 9;
 /// `maya_fee_market::limits::DEFAULT_BLOCK_TXS`.
 const DEFAULT_BLOCK_TXS: u64 = 65_536;
 
-/// The fewest transactions any vote may allow in a block: more than the
-/// smallest byte cap holds of today's smallest transaction (a hybrid-signed
-/// transfer, about 11.5 KB: 4.06 MiB / 11.5 KB is about 370), so at today's
-/// transaction sizes a vote can never make the count bind before the bytes.
+/// The fewest transactions any vote may allow in a block (Eric 2026-11-24).
+/// The byte floor holds about 370 hybrid-signed transfers (about 11.5 KB
+/// each), so for hybrid transfers the count never binds before the bytes.
+/// It can for smaller transactions: an ML-DSA-65 suite (v7) transfer is about
+/// 5.4 KB, so above a byte cap of about 5.3 MiB a count of 1,024 binds first
+/// (PR #702 review). A floor guaranteeing otherwise would be about 1,400,
+/// which would amend the recorded range.
 const MIN_BLOCK_TXS: u64 = 1_024;
 
 /// The permitted range and starting value of one parameter.

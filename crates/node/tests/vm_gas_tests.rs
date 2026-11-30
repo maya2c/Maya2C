@@ -1112,3 +1112,36 @@ fn a_module_over_the_voted_size_is_refused() {
     let at = padded(wasm(WRITER_WAT), usize::try_from(floor).unwrap());
     deploy(&db, &key, &at);
 }
+
+#[test]
+fn a_module_over_the_voted_size_is_refused_by_the_mempool() {
+    // The mempool half of `vm.max_module_bytes` (PR #702 review): a
+    // deployment no block under the voted size could hold never enters the
+    // pool, and one at the size does.
+    let floor = ParameterKey::VmMaxModuleBytes
+        .bounds()
+        .min
+        .saturating_to_u64();
+    let key = generate_signing_key().unwrap();
+    let (db, _dir) = open_state(&[key.address()]);
+    db.raw_put_for_test(b"g:params", &module_bytes_table(floor))
+        .unwrap();
+    let pool = Mempool::new(Arc::new(db));
+    let over = padded(wasm(WRITER_WAT), usize::try_from(floor).unwrap() + 1);
+    let refused = pool.insert(signed(
+        TxKind::DeployContract(ContractDeploy { code: over }),
+        0,
+        &key,
+    ));
+    assert!(
+        matches!(&refused, Err(NodeError::Vm(message)) if message.contains("vm.max_module_bytes")),
+        "{refused:?}"
+    );
+    let at = padded(wasm(WRITER_WAT), usize::try_from(floor).unwrap());
+    let admitted = pool.insert(signed(
+        TxKind::DeployContract(ContractDeploy { code: at }),
+        0,
+        &key,
+    ));
+    assert_eq!(admitted, Ok(true));
+}

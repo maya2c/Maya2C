@@ -92,11 +92,15 @@ The slider below shows any two quorums for any `n`, with the worst case drawn.
 
 ### Block size cap (ADR-072, Proposed)
 
-A committed sub-DAG becomes one block, and a block may hold at most
-`MAX_BLOCK_BYTES` = 5 MiB (`crates/fee-market/src/limits.rs`). Selection admits
-transactions in order and stops at the one that would exceed the cap; the
-rest are proposed again in a later block, and the nonce rule stops any double
-execution. Import refuses an over-cap block before anything is stored.
+A committed sub-DAG becomes one block. Its size and transaction count are
+governed (ADR-155): `block.max_bytes` starts at `MAX_BLOCK_BYTES` = 5 MiB
+(`crates/fee-market/src/limits.rs`) and a vote may move it within
+[4,259,840, 7 MiB]; `block.max_transactions` starts at 65,536 within
+[1,024, 815,559]. Selection admits transactions in order, first-fit, under the
+caps in force; the rest are proposed again in a later block, and the nonce
+rule stops any double execution. On arrival a block over the compiled ceilings
+(7 MiB, 815,559) is refused before anything is stored; the governed caps are
+judged when the block is applied, against its parent's state.
 
 The value is provisional. The apply cost per MiB on the launch host is not yet
 measured, and the cap takes effect at the re-genesis. Rule CON-12 has conformance

@@ -254,7 +254,7 @@ phase that did it.
     no vote can move either past its compiled ceiling (`BLOCK_BYTES_CEILING`
     7 MiB, `BLOCK_TXS_CEILING`); and the selection that builds a block passes
     over any transaction that would take it over (first-fit) and stops at the
-    count (ADR-155, `block_envelope_tests.rs`).** The
+    count (ADR-155, `block_envelope_tests.rs`, `governed_selection`).** The
     choice is a function of the order and the cap, so every node makes the same one, and what is left out stays with
     its proposer for a later block. Pinned by
     `crates/node/tests/block_bytes_tests.rs` (including
