@@ -1,4 +1,5 @@
-//! The transfer state transition — `spec/03-state.md` STF-1 .. STF-8.
+//! The transfer state transition — `spec/03-state.md` STF-1 .. STF-8 and
+//! STF-11.
 
 use std::collections::BTreeMap;
 
@@ -14,6 +15,28 @@ pub struct Account {
     /// Transactions sent.
     pub nonce: u64,
 }
+
+/// An ASCII tag zero-padded to an address, as spec/03 STF-11 writes the
+/// reserves.
+const fn tag(text: &[u8]) -> Address {
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < text.len() {
+        out[i] = text[i];
+        i += 1;
+    }
+    out
+}
+
+/// STF-11: the protocol addresses no key controls, which never send. Taken
+/// from the spec text, not from the node: the mining reserve, the fee
+/// collector, the fee sink (all zeros) and the promise-bond reserve.
+pub const KEYLESS: [Address; 4] = [
+    tag(b"maya2c/mining/reserve/v1"),
+    tag(b"maya2c/fee/collector/v1"),
+    [0; 32],
+    tag(b"maya2c/promise/bond/v1"),
+];
 
 /// A transfer as the state transition sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +62,8 @@ pub enum Rejection {
     BalanceOverflow,
     /// STF-3.
     InsufficientBalance,
+    /// STF-11.
+    KeylessSender,
 }
 
 impl Rejection {
@@ -50,6 +75,7 @@ impl Rejection {
             Self::InvalidNonce => "InvalidNonce",
             Self::BalanceOverflow => "BalanceOverflow",
             Self::InsufficientBalance => "InsufficientBalance",
+            Self::KeylessSender => "KeylessSender",
         }
     }
 }
@@ -63,6 +89,12 @@ pub fn apply_transfer(
     state: &mut BTreeMap<Address, Account>,
     tx: &Transfer,
 ) -> Result<(), Rejection> {
+    // STF-11 before everything: a keyless sender is refused whatever its
+    // nonce and signatures, so a valid signature for one (a broken scheme)
+    // still moves nothing.
+    if KEYLESS.contains(&tx.sender) {
+        return Err(Rejection::KeylessSender); // STF-11
+    }
     // STF-1 before TX-1: the nonce is one read, the signatures are two
     // verifications. The accepted set is the same in either order (the node's
     // `stage_transaction` does nonce first, audit finding 3).
@@ -115,4 +147,32 @@ pub fn apply_block(
         apply_transfer(&mut next, tx).map_err(|r| (index, r))?;
     }
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_funded_keyless_sender_with_valid_signatures_moves_nothing() {
+        for reserve in KEYLESS {
+            let mut state = BTreeMap::new();
+            let funded = Account {
+                balance: Balance::from(1_000u64),
+                nonce: 0,
+            };
+            state.insert(reserve, funded);
+            let tx = Transfer {
+                sender: reserve,
+                signature_valid: true,
+                nonce: 0,
+                outputs: vec![([7; 32], Balance::from(1u64))],
+            };
+            assert_eq!(
+                apply_transfer(&mut state, &tx),
+                Err(Rejection::KeylessSender)
+            );
+            assert_eq!(state.get(&reserve), Some(&funded));
+        }
+    }
 }

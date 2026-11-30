@@ -15,6 +15,7 @@ order, and the first rule that fails is the result:
 - **STF-6** The debit is written before any credit is read, so a self-transfer nets to zero and cannot mint. *(positive only: no input is rejected by this rule)*
 - **STF-7** An address with no record reads as balance 0, nonce 0; a credit creates the record.
 - **STF-8** A block applies all its transactions in order, each seeing the effects of those before it, or it applies none: one failing transaction makes the block invalid and leaves state untouched.
+- **STF-11** Before every other rule, TX-1 included, a transaction whose sender is a keyless protocol address is invalid (`KeylessSender`), whatever its nonce and signatures. The addresses are the mining reserve (ASCII `maya2c/mining/reserve/v1`), the fee collector (`maya2c/fee/collector/v1`), the promise-bond reserve (`maya2c/promise/bond/v1`), each zero-padded to 32 bytes, and the fee sink (32 zero bytes). None is the address of a known key; the rule keeps them unspendable even if a key or a valid signature for one is ever found. The list is compiled; adding an address is a consensus change. Paying a keyless address is unaffected. The mempool refuses the same senders (ADR-157).
 
 ## Shielded pool activation
 
