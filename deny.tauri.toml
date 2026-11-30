@@ -1,6 +1,8 @@
-# Advisory gate for the Tauri app manifests (apps/*/src-tauri). Each is its own
-# workspace, so the root deny.toml never resolves their Cargo.lock files.
-# Run by the `tauri-advisories` job in .github/workflows/security-audit.yml.
+# Advisory gate for every nested workspace with a tracked Cargo.lock (the
+# Tauri apps, their wasm UIs, contracts, firmware, fuzz/, offsec-sandbox/).
+# Each is its own workspace, so the root deny.toml never resolves their
+# Cargo.lock files. Run by the `tauri-advisories` job in
+# .github/workflows/security-audit.yml; the name predates the wider scope.
 
 [advisories]
 version = 2
