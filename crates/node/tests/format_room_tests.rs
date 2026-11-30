@@ -185,6 +185,40 @@ fn an_evidence_action_without_its_kind_byte_is_refused() {
     assert!(decode_action(&old).is_err());
 }
 
+/// Attestation frame: `0xA7 ‖ epoch ‖ height ‖ block ‖ validator_u32 ‖ sig`.
+const ATTESTER_AT: usize = 1 + 8 + 8 + 32;
+
+fn attestation_frame(validator: u16) -> Vec<u8> {
+    use custom_l1_node::consensus::bft::attest::Attestation;
+    let key = keys::signing_key_from_seed(&[7; 32]).unwrap();
+    Attestation::sign(&key, validator, &common::test_chain(), 3, 10, [9; 32])
+        .unwrap()
+        .encode()
+}
+
+#[test]
+fn an_attestation_frame_carries_a_four_byte_validator_index() {
+    use custom_l1_node::consensus::bft::attest::Attestation;
+    // Decision 6: the attester's index is four bytes on the wire, as in the
+    // bytes it signs (CON-21) and in every other BFT frame (CON-19).
+    let frame = attestation_frame(0x0A0B);
+    assert_eq!(frame.len(), ATTESTER_AT + 4 + keys::SIGNATURE_LENGTH);
+    assert_eq!(frame[ATTESTER_AT..ATTESTER_AT + 4], 0x0A0Bu32.to_le_bytes());
+    assert_eq!(Attestation::decode(&frame).unwrap().validator, 0x0A0B);
+}
+
+#[test]
+fn an_attestation_index_no_committee_of_this_build_can_hold_is_refused() {
+    use custom_l1_node::consensus::bft::attest::Attestation;
+    let frame = attestation_frame(0xFFFF);
+    assert_eq!(Attestation::decode(&frame).unwrap().validator, 0xFFFF);
+    for wide in [0x0001_0000u32, u32::MAX] {
+        let mut bad = frame.clone();
+        bad[ATTESTER_AT..ATTESTER_AT + 4].copy_from_slice(&wide.to_le_bytes());
+        assert!(Attestation::decode(&bad).is_err(), "index {wide:#x}");
+    }
+}
+
 fn certificate() -> Certificate {
     Certificate {
         vertex: Vertex {
