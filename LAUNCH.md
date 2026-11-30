@@ -71,9 +71,14 @@ ADR-027).
 ## Final commands (documented, not run)
 
 ```bash
-RUSTFLAGS="-C target-cpu=native -C opt-level=3" cargo build --release --bin maya2c-node --features production
+RUSTFLAGS='--cfg curve25519_dalek_backend="serial" -C target-cpu=native -C opt-level=3' cargo build --release --bin maya2c-node --features production
 maya2c-node --genesis /etc/maya2c/genesis.json --data-dir /var/lib/maya2c
 ```
+
+A `RUSTFLAGS` in the environment replaces `.cargo/config.toml`'s rustflags, so
+the curve25519-dalek serial-backend cfg has to be repeated in it
+(RUSTSEC-2026-0620); without it the build stops with a `compile_error!` in
+maya-vrf. See docs/build.md.
 
 The brief's `maya2c-node genesis launch --consensus dag-bft --pqc-level 5
 --enable-pouw --gpu-miner wgpu --verify-all-proofs --exascale-mode` names
