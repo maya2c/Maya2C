@@ -902,6 +902,14 @@ Eric decided the open items from the pre-freeze review. These are decisions only
 - **Watchdog alerts:** sent through ntfy.sh.
 - **BitLocker:** turned on for the validator PC before genesis.
 
+## 2026-11-24 — Upgrades name their release and have room for 128 features (Eric 2026-11-24)
+
+Eric 2026-11-24: every limit liftable without a hard fork, each fix a guarantee from block 0. ADR-155 §5 (G21, NEW-3), spec CON-14.
+
+- **Feature set 128 bits.** Bits 0-10 are taken on master and the v2/v3 branches and the v4 umbrella claims 40-47; a `u64` was a few dozen features from a new record kind. The proposal, the stored record and the genesis id carry 16 bytes.
+- **Release hash.** A version entry names the BLAKE3 hash of the release that implements it (zeros for none), in the proposal, the record and the genesis id. It is committed so a release can later be checked against what was voted for; no node compares it with its own executable. Not delivered yet: nothing displays it (no RPC returns schedule entries, the proposal description omits it) and no release artifact is BLAKE3-hashed, so its preimage is undefined (review of #700). Consensus never reads it, so both can follow genesis without a fork. A sunset-only entry names none.
+- **Versioned record.** `up:v` is `layout 1 ‖ version ‖ height ‖ features ‖ hash` (61 bytes); another layout or length is refused, so a wider set later is a new layout, not a new kind.
+- **Takes effect at the re-genesis** (proposal wire, record and genesis id change). Stacked on #506.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -1032,6 +1040,11 @@ Raised with Eric, not decided here: one gas-filling call per block crowds out ot
 - Trade-offs accepted: a NAT shared with an offender waits out its quarantine with it; relaying now waits for the BFT loop, and multi-machine latency is not measured. Left open, with reasons in the ADR: fetch replies against the author share (unmeasured), per-source caps behind a tunnel, block-sync reads off the swarm task.
 ## 2026-11-15 — Block-validity parameters wait a full upgrade lead; 15 s-era constants rescaled to 1 block/s (Eric 2026-11-14 MCQ)
 
+## 2026-11-24 — Peers authenticate with static ML-KEM keys, not signatures (ADR-152, Eric 2026-11-24)
+
+- **Guarantee (once wired):** a pinned peer cannot be impersonated even by an attacker who breaks X25519 and ed25519 while the connection is being made. The pinned peers are bootnodes, validator private links and sentries. Only the holder of the pinned static ML-KEM-1024 key can decapsulate the handshake secret and produce its confirmation tag.
+- **Why KEM authentication:** it needs no signature, so a transcript is no transferable proof of who talked to whom, which serves user anonymity. It is smaller than ML-DSA-87, and it reuses the FIPS 203 code the transport already runs. The catalog row proposed signing the transcript with the validator key; ADR-152 records why that was rejected.
+- **State:** a sans-IO core in `maya-crypto-pq` with tests. Wiring it into the libp2p stack, the pin syntax and the TOFU store come next. This is not consensus: the protocol is negotiated per connection, so it ships in any release.
 ## 2026-11-24 — A mainnet node starts only from a checkpoint it trusts (audit CON-08, Eric 2026-11-24, option A)
 
 - **Guarantee:** the production binary has no `--allow-unconfirmed-start`. A fresh mainnet node that a source tells is behind a running chain joins only through `--trusted-block`, at start-up and in every follow round. No source decides which chain a new node follows. ADR-043 amendment 2026-11-24.

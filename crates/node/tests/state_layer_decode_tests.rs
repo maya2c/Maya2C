@@ -193,6 +193,7 @@ fn a_witness_from_a_state_holding_stateless_and_upgrade_records_verifies() {
             version: 2,
             features: FeatureSet::default(),
             activation_height: 1_000_000,
+            binary_hash: [0; 32],
         }],
         suite_deprecations: Vec::new(),
         security_council: None,

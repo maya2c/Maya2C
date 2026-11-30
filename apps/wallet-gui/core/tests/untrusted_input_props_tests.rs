@@ -24,11 +24,14 @@ impl Rng {
         self.0
     }
     fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
+        // Exact conversions, not `as`: n fits a u64, and the remainder is
+        // below n, so it fits back into a usize.
+        let n = u64::try_from(n).expect("usize fits in u64");
+        usize::try_from(self.next() % n).expect("a remainder below a usize")
     }
     fn bytes(&mut self, max: usize) -> Vec<u8> {
         let len = self.below(max + 1);
-        (0..len).map(|_| self.next() as u8).collect()
+        (0..len).map(|_| self.next().to_le_bytes()[0]).collect()
     }
     fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
         items[self.below(items.len())]
@@ -162,7 +165,7 @@ fn airgap_frame_decode_never_panics_and_re_encodes_exactly() {
             if let Ok(frames) = split(&[payload, vec![1]].concat()) {
                 bytes = frames[0].encode();
                 let at = rng.below(bytes.len());
-                bytes[at] ^= rng.next() as u8;
+                bytes[at] ^= rng.next().to_le_bytes()[0];
             }
         }
         if let Ok(frame) = Frame::decode(&bytes) {

@@ -42,6 +42,7 @@ fn genesis(funded: [u8; 32]) -> GenesisConfig {
             version: 2,
             features: FeatureSet::default(),
             activation_height: 1_000_000,
+            binary_hash: [0; 32],
         }],
         suite_deprecations: Vec::new(),
         security_council: None,
