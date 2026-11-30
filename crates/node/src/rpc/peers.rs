@@ -5,10 +5,12 @@
 //! latency, never an address. Who dialed whom, the node's health score and
 //! its quarantine list are left out too: the inbound/outbound balance and
 //! which links the node distrusts tell an attacker when an eclipse attempt is
-//! working. Those three come back only on an RPC that is also wired with
-//! peer addresses (`RpcContext::with_peers`), which `serve` binds to loopback
-//! only. That is why this has its own context field rather than sharing that
-//! one.
+//! working. Those three come back only on an RPC wired with peer addresses
+//! (`RpcContext::with_peers`), which is meant for a loopback bind. No shipped
+//! binary wires that operator view yet (only tests do), so every production
+//! node serves the public view, and a dashboard must show the three fields as
+//! unknown, never as "outbound, unscored, not quarantined". That is why this
+//! has its own context field rather than sharing that one.
 
 use jsonrpsee::RpcModule;
 use jsonrpsee::types::ErrorObjectOwned;

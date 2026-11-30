@@ -54,7 +54,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "--rate" => {
                 o.rate = value("--rate")?
                     .parse()
-                    .map_err(|e| format!("--rate: {e}"))?
+                    .map_err(|e| format!("--rate: {e}"))?;
             }
             "--allow-debug" => o.allow_debug = true,
             other => return Err(format!("unknown argument {other}")),
@@ -93,6 +93,14 @@ pub(crate) struct Summary {
 }
 
 /// Nearest-rank percentile of an ascending slice (`None` when empty).
+// Benchmark statistics, not consensus. The rank is `ceil(p/100 * n)`, so for
+// `p` in 0..=100 it is in 0..=n, and the clamp below covers any other `p`; a
+// sample count is far below the 2^52 where `n as f64` stops being exact.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
 pub(crate) fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
     if sorted.is_empty() {
         return None;
@@ -132,6 +140,8 @@ struct Attempt {
 }
 
 /// Submits `raws[i]` at `start + i / rate` to node `i % (VALIDATORS - 1)`.
+// `i as f64` is exact: a run submits far fewer than 2^52 transactions.
+#[allow(clippy::cast_precision_loss)]
 fn submit_at_rate(raws: &[String], rate: f64) -> Vec<Attempt> {
     let start = Instant::now();
     let mut out = Vec::with_capacity(raws.len());
