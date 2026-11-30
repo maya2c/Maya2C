@@ -16,6 +16,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::cast_precision_loss)]
 
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use custom_l1_node::core::payload::{ContractCall, ContractDeploy, derive_contract_id};
@@ -167,7 +168,7 @@ fn calls(fixture: &Fixture, contract: [u8; 32], limit: u64, nonce: u64) -> Vec<T
     fixture
         .keys
         .iter()
-        .take(CALLS as usize)
+        .take(usize::try_from(CALLS).unwrap())
         .map(|key| {
             signed(
                 TxKind::CallContract(ContractCall {
@@ -192,7 +193,7 @@ fn assert_inside(label: &str, ms: f64) {
 #[test]
 #[ignore = "timing: run with --ignored --nocapture and record the figures in ADR-142"]
 fn a_block_of_host_calls_validates_inside_the_block_time() {
-    let fixture = fixture(CALLS as usize);
+    let fixture = fixture(usize::try_from(CALLS).unwrap());
     let limit = block_cap() / CALLS;
     let import = r#"(import "env" "get_balance_u256" (func $b (param i32 i32) (result i32)))"#;
     let body = "(drop (call $b (i32.const 0) (i32.const 64)))";
@@ -215,7 +216,7 @@ fn a_block_of_host_calls_validates_inside_the_block_time() {
 #[test]
 #[ignore = "timing: run with --ignored --nocapture and record the figures in ADR-142"]
 fn a_block_of_committed_storage_reads_validates_inside_the_block_time() {
-    let fixture = fixture(CALLS as usize);
+    let fixture = fixture(usize::try_from(CALLS).unwrap());
     let limit = block_cap() / CALLS;
     let import = r#"(import "env" "storage_read" (func $r (param i32 i32 i32 i32) (result i32)))"#;
     // Reads key `i` (4 bytes little-endian), a 1-byte value: the lookup
@@ -264,7 +265,7 @@ fn a_block_of_committed_storage_reads_validates_inside_the_block_time() {
 #[test]
 #[ignore = "timing: run with --ignored --nocapture and record the figures in ADR-142"]
 fn a_block_of_storage_writes_validates_inside_the_block_time() {
-    let fixture = fixture(CALLS as usize);
+    let fixture = fixture(usize::try_from(CALLS).unwrap());
     let limit = block_cap() / CALLS;
     let imports = r#"(import "env" "storage_write" (func $w (param i32 i32 i32 i32)))
                      (import "env" "caller" (func $c (param i32) (result i32)))"#;
@@ -307,17 +308,21 @@ fn a_block_of_storage_writes_validates_inside_the_block_time() {
 fn compile_heavy(target: usize, salt: u64) -> Vec<u8> {
     let mut body = String::new();
     for i in 0..200u64 {
-        body.push_str(&format!(
+        write!(
+            body,
             "(local.set $a (i64.add (i64.mul (local.get $a) (i64.const {})) (local.get $b)))\
              (local.set $b (i64.xor (local.get $b) (i64.rotl (local.get $a) (i64.const 7))))",
             i ^ salt
-        ));
+        )
+        .unwrap();
     }
     let mut funcs = String::new();
     for n in 0.. {
-        funcs.push_str(&format!(
+        write!(
+            funcs,
             "(func $f{n} (param $a i64) (param $b i64) (result i64) {body} (local.get $a))"
-        ));
+        )
+        .unwrap();
         let code = wasm(&format!(
             r#"(module (memory (export "memory") 1) {funcs}
                 (func (export "invoke") (param i32) (result i64) (i64.const 0)))"#
@@ -332,7 +337,7 @@ fn compile_heavy(target: usize, salt: u64) -> Vec<u8> {
 #[test]
 #[ignore = "timing: run with --ignored --nocapture and record the figures in ADR-142"]
 fn blocks_of_cold_compiles_validate_inside_the_block_time() {
-    let fixture = fixture(CALLS as usize);
+    let fixture = fixture(usize::try_from(CALLS).unwrap());
     // As large as ten cold calls fit in one block, by their whole cold price
     // (length and shape).
     let per_call = block_cap() / CALLS;

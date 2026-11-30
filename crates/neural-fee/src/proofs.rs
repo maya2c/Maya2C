@@ -15,7 +15,15 @@ fn any_amount() -> Amount {
 }
 
 /// The neural rule's envelope, for every gain — and so for every weight file.
+///
+/// In kani-heavy.yml, not nightly: it runs `next_base_fee` itself with
+/// full-width `u64` size, target and denominator, so the scale is a 128-bit
+/// symbolic divisor, plus the neural rule's own two `mul_div`s.
+// 513, as for the_base_fee_respects_its_floor_and_its_step: unbounded, CBMC
+// reached long_div iteration 5,545 and the runner died after 75 min (nightly
+// run 46176326114, job 141075765259).
 #[kani::proof]
+#[kani::unwind(513)]
 fn the_neural_rule_never_leaves_the_envelope() {
     let parent = any_amount();
     let size: u64 = kani::any();
