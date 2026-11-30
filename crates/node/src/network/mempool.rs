@@ -551,9 +551,11 @@ impl Mempool {
 
     /// Admission for a fee-free mining share (ADR-044). Cheapest first: a
     /// stale nonce, then the share rules against committed state (epoch, spent
-    /// set, the 2 ms proof of work), and only then the signature. A flood of
-    /// shares that do not pay is refused before any of it reaches a block
-    /// template, and getting one admitted costs real work.
+    /// set), the first nonce's 2 ms proof of work, the signature, and only
+    /// then the rest of the batch's work. A flood of shares that do not pay
+    /// is refused before any of it reaches a block template, getting one
+    /// admitted costs real work, and resending a batch under a forged
+    /// signature costs one hash, not one per nonce.
     fn validate_share(
         &self,
         tx: &Transaction,
@@ -561,11 +563,14 @@ impl Mempool {
         gaps: Gaps,
     ) -> Result<()> {
         let miner = self.check_share_nonce(tx, gaps)?;
-        self.state.check_mining_share(&miner, share)?;
+        self.state.check_mining_share_state(&miner, share)?;
+        let (first, rest) = share.nonces.split_at(share.nonces.len().min(1));
+        self.state.check_share_proofs(&miner, share, first)?;
         let height = self.admission_height()?;
         let sunsets = self.state.effective_schedule()?.sunsets;
         let policy = crate::crypto::suites::policy(&self.state.parameters()?, &sunsets)?;
         self.state.verify_cached(tx, height, &policy)?;
+        self.state.check_share_proofs(&miner, share, rest)?;
         self.check_breaker(&tx.kind)
     }
 

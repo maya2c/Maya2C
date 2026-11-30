@@ -1100,7 +1100,8 @@ the same root as the validator that derived it at every mining boundary (#642,
 red before the fix at height 5). The mainnet `target_shares` rises from 1,000 to
 3,600, one share a block on average, because with one signature per batch the
 target is no longer what bounds on-chain bytes. Consensus and state format
-change: spec 09 v0.2.0 (MINE-4, -5, -6, -7, -11 changed, MINE-12 new), record
+change: spec 09 v0.2.0 (MINE-4, -5, -6, -7, -11 changed, MINE-12 and MINE-13 new; the batch layout is
+MINE-13 because master's MINE-11, the kind byte from #570, keeps its number), record
 version 5, conformance vectors regenerated. Ships with the re-genesis.
 
 Review follow-up (same day, no consensus change): the miner sends batches of at
@@ -1108,3 +1109,20 @@ most a quarter of `max_shares_per_block` (`MiningShare::batch_limit`) and every
 find, so a miner with more finds than a busy block has room for is still
 credited in every block, instead of its cap-sized batch fitting no block that
 already holds another share. Any batch up to the cap stays valid.
+
+Independent review of #695 (2026-11-30, rebuilt on master): consensus changes
+before genesis. (1) A batch is credited up to its first nonce whose work misses
+and fails only on a first miss: failing whole let `k` good nonces and one bad
+cost `k + 1` hashes, credit nothing, and replay in every block of the epoch, so
+one validator could stuff seconds of hashing into every block. The mempool now
+hashes a batch's first nonce before the signature and the rest after it. (2) A
+claim takes one slot under `max_shares_per_block`: it is fee-free, and without
+a slot a stockpile of credits could fill blocks for free. (3) The executor
+re-checks that a batch's nonces ascend, since an in-memory transaction skips
+decode. The batch layout is spec MINE-13, after master's MINE-11 (the kind
+byte). Open for Eric: `target_shares` 3,600 against 1,000. The rationale above
+("with one signature per batch the target is no longer what bounds on-chain
+bytes") does not hold for the shipped miner, which sends a find as soon as it
+has one, so most shares ride a ~13 KB transaction of their own: arithmetic, not
+measured, ≈ 47 MB of fee-free share bytes an epoch at 3,600 against ≈ 13 MB at
+1,000.

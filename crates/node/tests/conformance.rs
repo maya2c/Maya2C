@@ -480,7 +480,8 @@ fn mining_vectors() {
                     case["header"].as_str().unwrap(),
                 ))
                 .unwrap();
-                assert_eq!(hex::encode(header.prev_hash), case["expect"], "{id}");
+                let anchor = custom_l1_node::state::mining::epoch_anchor(&header);
+                assert_eq!(hex::encode(anchor), case["expect"], "{id}");
             }
             "retarget" => {
                 let mut r = bare_record();

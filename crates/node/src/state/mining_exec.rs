@@ -2,10 +2,13 @@
 //!
 //! A batch of shares is checked in this order: mining enabled, right epoch, a
 //! budget to share, block cap, no nonce already credited, then each proof of
-//! work. The cheap refusals come first so the 2 ms DAG check only runs for
-//! work that could earn. Accepted work is credited, not paid: the epoch's
-//! budget is split pro rata when it closes and pulled by each miner later
-//! (MINE-01). A batch with no nonces is that pull, a claim.
+//! work in order. The cheap refusals come first so the 2 ms DAG check only
+//! runs for work that could earn. A batch is credited up to its first nonce
+//! that misses the target and fails only when that is its first nonce, so a
+//! miss costs one hash beyond the work credited. Accepted work is credited,
+//! not paid: the epoch's budget is split pro rata when it closes and pulled by
+//! each miner later (MINE-01). A batch with no nonces is that pull, a claim,
+//! and it takes one block slot like a share.
 
 use maya_ledger_math::Amount;
 use maya_stateless_core::amount::{to_amount, to_u256};
@@ -24,7 +27,7 @@ use crate::state::db::{Overlay, StateDB};
 use crate::state::fees::FEE_COLLECTOR;
 use crate::state::mining::{
     DagProfile, EpochPot, MINING_KEY, MINING_RESERVE, MinerCredit, MiningRecord, credit_key,
-    pot_key, seen_epoch_prefix, seen_key, share_header, share_payout,
+    epoch_anchor, pot_key, seen_epoch_prefix, seen_key, share_header, share_payout,
 };
 
 /// Marks a spent share. The key carries the meaning; the value is a byte.
@@ -145,8 +148,9 @@ impl StateDB {
 
     /// Every share rule that reads state, in execution order, short of the
     /// proof of work: mining enabled, right epoch, a budget to share, block
-    /// cap, no nonce already credited. For a claim (no nonces): a credit for
-    /// that closed epoch. What the proofs of work and the credit then need.
+    /// cap, no nonce already credited. For a claim (no nonces): a slot under
+    /// the block cap and a credit for that closed epoch. What the proofs of
+    /// work and the credit then need.
     fn share_payable(
         &self,
         overlay: &Overlay,
@@ -162,6 +166,12 @@ impl StateDB {
             return Err(refuse("this chain does not mine"));
         };
         if share.nonces.is_empty() {
+            // A claim is fee-free like a share (`charge_fee`), and that
+            // exemption is bounded only by the block cap: a claim takes one
+            // slot, or a stockpile of credits could fill blocks for free.
+            if overlay.mining_shares >= record.max_shares_per_block {
+                return Err(refuse("block share cap reached"));
+            }
             let claimable = self
                 .miner_credit(overlay, miner)?
                 .is_some_and(|c| c.epoch == share.epoch && c.epoch < record.epoch);
@@ -198,7 +208,12 @@ impl StateDB {
             &record.anchor,
             miner,
         );
-        // Nonces are strictly ascending (decode), so none repeats in a batch.
+        // Decode keeps nonces strictly ascending, but a transaction built in
+        // memory never went through decode: a repeat here would pass both
+        // seen-key lookups (none is written until the credit) and earn twice.
+        if share.nonces.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(refuse("nonces are not strictly ascending"));
+        }
         let mut keys = Vec::with_capacity(share.nonces.len());
         for &nonce in &share.nonces {
             let key = seen_key(record.epoch, &header, nonce);
@@ -215,12 +230,15 @@ impl StateDB {
     }
 
     /// Credits a batch of shares to the sender, or, with no nonces, pays its
-    /// credit of a closed epoch. Either way the transaction fails whole.
+    /// credit of a closed epoch. A batch is credited up to its first nonce
+    /// whose work misses the target; the nonces from there on are not, and
+    /// stay unspent. A refusal writes nothing.
     ///
     /// # Errors
     ///
     /// Mining off, a wrong epoch, a full block, a nonce already credited,
-    /// work that misses the target, or a claim with nothing to claim.
+    /// a first nonce whose work misses the target, or a claim with nothing to
+    /// claim.
     pub(crate) fn apply_mining_share(
         &self,
         overlay: &mut Overlay,
@@ -233,17 +251,20 @@ impl StateDB {
             keys,
         } = self.share_payable(overlay, miner, share)?;
         if share.nonces.is_empty() {
-            return self.collect_credit(overlay, miner).map(drop);
+            self.collect_credit(overlay, miner)?;
+            overlay.mining_shares = overlay.mining_shares.saturating_add(1);
+            return Ok(());
         }
-        let cache = self.share_cache(&record)?;
-        for &nonce in &share.nonces {
-            self.share_proofs
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let proof = hashimoto_light(&cache, &header, nonce);
-            if !meets_target(&proof.result, &record.target) {
-                return Err(refuse("work does not meet the share target"));
-            }
+        // Failing the whole batch on a later miss would let a batch of `k`
+        // good nonces and one bad cost `k + 1` hashes and credit nothing, so
+        // the same good nonces could be replayed in every block of the epoch
+        // (independent review of #695). Crediting the prefix spends them.
+        let met = self.leading_proofs(&record, &header, &share.nonces)?;
+        if met == 0 {
+            return Err(refuse("work does not meet the share target"));
         }
+        let mut keys = keys;
+        keys.truncate(met);
 
         let count = u64::try_from(keys.len()).unwrap_or(u64::MAX);
         let shares = match self.miner_credit(overlay, miner)? {
@@ -276,6 +297,29 @@ impl StateDB {
             .records
             .insert(MINING_KEY.to_vec(), Some(record.encode()));
         Ok(())
+    }
+
+    /// How many of `nonces`, from the first, meet `record`'s target against
+    /// `header`. Stops at the first miss, so it hashes at most one nonce that
+    /// is not counted.
+    fn leading_proofs(
+        &self,
+        record: &MiningRecord,
+        header: &[u8; 32],
+        nonces: &[u64],
+    ) -> Result<usize> {
+        if nonces.is_empty() {
+            return Ok(0);
+        }
+        let cache = self.share_cache(record)?;
+        Ok(nonces
+            .iter()
+            .take_while(|&&nonce| {
+                self.share_proofs
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                meets_target(&hashimoto_light(&cache, header, nonce).result, &record.target)
+            })
+            .count())
     }
 
     /// Pays `miner`'s credit from its epoch's pot, `⌊budget × mine / total⌋`
@@ -349,11 +393,8 @@ impl StateDB {
                 .epoch
                 .checked_add(1)
                 .ok_or_else(|| NodeError::Mining("epoch counter overflow".into()))?,
-            // The parent's id, never this header's: this header's id covers
-            // the state root the new record is part of, so a node that derived
-            // the block (root zeroed) and one that replays it (real root)
-            // would anchor differently and fork (#642).
-            anchor: header.prev_hash,
+            // The parent's id, never this header's (#642, MINE-12).
+            anchor: epoch_anchor(header),
             target: record.retarget(),
             shares: 0,
             miners: 0,
@@ -365,21 +406,35 @@ impl StateDB {
         Ok(())
     }
 
-    /// Admission check for the mempool: would `share` land if it were in the
-    /// next block? The same rules as execution, against committed state and a
-    /// throwaway overlay, so the mempool cannot drift from consensus.
+    /// Mempool admission's proof-of-work check: every one of `nonces` (a
+    /// part of `share`'s batch) meets the epoch's target, against committed
+    /// state. Stricter than execution, which credits a prefix: an honest
+    /// miner never sends a miss, and the pool takes a batch whole. The
+    /// mempool hashes the first nonce before the signature and the rest after
+    /// it, so a forged signature costs one hash.
     ///
     /// # Errors
     ///
-    /// As [`Self::apply_mining_share`].
-    pub(crate) fn check_mining_share(&self, miner: &Address, share: &MiningShare) -> Result<()> {
-        self.apply_mining_share(&mut Overlay::default(), miner, share)
+    /// As [`Self::apply_mining_share`], or any of `nonces` missing the target.
+    pub(crate) fn check_share_proofs(
+        &self,
+        miner: &Address,
+        share: &MiningShare,
+        nonces: &[u64],
+    ) -> Result<()> {
+        let Payable { record, header, .. } =
+            self.share_payable(&Overlay::default(), miner, share)?;
+        if self.leading_proofs(&record, &header, nonces)? < nonces.len() {
+            return Err(refuse("work does not meet the share target"));
+        }
+        Ok(())
     }
 
-    /// [`Self::check_mining_share`] without the proof of work, for a share
-    /// whose work was already checked at admission. The header it hashes and
-    /// the target it must meet change only with the epoch, which this still
-    /// checks, so a share that passed once can only go stale here.
+    /// Every share rule short of the proof of work, against committed state:
+    /// for admission before any hashing, and for a share whose work was
+    /// already checked at admission. The header it hashes and the target it
+    /// must meet change only with the epoch, which this still checks, so a
+    /// share that passed once can only go stale here.
     ///
     /// # Errors
     ///

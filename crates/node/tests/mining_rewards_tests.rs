@@ -743,43 +743,229 @@ fn an_extra_share_in_a_batch_costs_eight_bytes() {
     assert_eq!(hundred - one, 99 * 8);
 }
 
-/// A batch takes as many block slots as it carries shares, and one bad
-/// nonce fails the whole batch.
+/// A batch takes as many block slots as it carries shares. It is credited up
+/// to its first nonce whose work misses, and fails only when that is its first
+/// nonce: a later miss costs one hash past the work it credits, and the good
+/// nonces before it are spent, so they cannot be replayed (review of #695).
 #[test]
-fn a_batch_counts_every_share_against_the_block_cap_and_fails_whole() {
+fn a_batch_counts_every_share_against_the_block_cap_and_is_credited_up_to_its_first_miss() {
     let dir = TempDir::new().unwrap();
-    let mut c = chain(&dir, Some(mining()));
+    let mut c = chain(
+        &dir,
+        Some(MiningGenesis {
+            max_shares_per_block: 3,
+            ..mining()
+        }),
+    );
     to_epoch_one(&mut c);
-    let good = find_shares(&c, 1, 0, 3);
+    let good = find_shares(&c, 1, 0, 5);
 
     let err = c
-        .candidate_block(1_000_000 + H1, vec![batch_by(&miner(), 1, good.clone(), 0)])
+        .candidate_block(
+            1_000_000 + H1,
+            vec![batch_by(&miner(), 1, good[..4].to_vec(), 0)],
+        )
         .unwrap_err();
     assert!(
         matches!(err, NodeError::Mining(_)),
-        "three past a cap of two: {err:?}"
+        "four past a cap of three: {err:?}"
     );
 
-    let miss = (good[0] + 1..u64::MAX).find(|n| !good.contains(n)).unwrap();
-    let mut mixed = vec![good[0], miss];
-    mixed.sort_unstable();
+    let first_miss = (0..good[1]).find(|n| !good.contains(n)).unwrap();
     let err = c
-        .candidate_block(1_000_000 + H1, vec![batch_by(&miner(), 1, mixed, 0)])
+        .candidate_block(
+            1_000_000 + H1,
+            vec![batch_by(&miner(), 1, vec![first_miss, good[1]], 0)],
+        )
         .unwrap_err();
     assert!(
         matches!(err, NodeError::Mining(_)),
-        "one miss fails the batch: {err:?}"
+        "a first miss fails the batch: {err:?}"
     );
 
+    let later_miss = (good[0] + 1..).find(|n| !good.contains(n)).unwrap();
+    let after = *good.iter().find(|&&g| g > later_miss).unwrap();
     mine(
         &mut c,
         H1,
-        vec![batch_by(&miner(), 1, good[..2].to_vec(), 0)],
+        vec![batch_by(&miner(), 1, vec![good[0], later_miss, after], 0)],
     )
     .unwrap();
     let credit = c.state().committed_credit(&miner().address()).unwrap();
+    assert_eq!(credit.map(|k| k.shares), Some(1), "credited up to the miss");
+    assert_eq!(c.state().committed_seen_shares(1).unwrap(), 1);
+
+    // The nonce after the miss was not spent: it lands on its own.
+    mine(&mut c, H1 + 1, vec![batch_by(&miner(), 1, vec![after], 1)]).unwrap();
+    let credit = c.state().committed_credit(&miner().address()).unwrap();
     assert_eq!(credit.map(|k| k.shares), Some(2));
-    assert_eq!(c.state().committed_seen_shares(1).unwrap(), 2);
+}
+
+/// The attack the review of #695 described: one sender's many transactions,
+/// each the same good nonces then a different miss, all at one tx nonce, in
+/// one selection. Failing whole, each cost every hash and credited nothing,
+/// so the selection hashed `batches × (good + 1)` times, in every block of
+/// the epoch. Credited up to the miss, the first lands and spends its nonces,
+/// and the rest stop before any hash.
+#[test]
+fn a_selection_of_batches_that_end_in_a_miss_hashes_once_past_the_work_it_credits() {
+    const BATCHES: usize = 6;
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(
+        &dir,
+        Some(MiningGenesis {
+            max_shares_per_block: 16,
+            ..mining()
+        }),
+    );
+    to_epoch_one(&mut c);
+    let good = find_shares(&c, 1, 0, 64);
+    let misses: Vec<u64> = (good[2] + 1..)
+        .filter(|n| !good.contains(n))
+        .take(BATCHES)
+        .collect();
+    assert!(misses.iter().all(|m| m < good.last().unwrap()));
+    let pool: Vec<Transaction> = misses
+        .iter()
+        .map(|&miss| batch_by(&miner(), 1, vec![good[0], good[1], good[2], miss], 0))
+        .collect();
+
+    let before = c.state().share_proofs();
+    let picked = c
+        .state()
+        .select_applicable(
+            pool,
+            c.context_at(H1).unwrap(),
+            c.next_target(&c.tip()).unwrap(),
+        )
+        .unwrap();
+    let hashed = c.state().share_proofs() - before;
+    assert_eq!(picked.len(), 1, "one lands, at the one tx nonce");
+    assert!(
+        hashed <= 3 + u64::try_from(BATCHES).unwrap(),
+        "at most the credited work plus one per transaction: {hashed}"
+    );
+    mine(&mut c, H1, picked).unwrap();
+    let credit = c.state().committed_credit(&miner().address()).unwrap();
+    assert_eq!(credit.map(|k| k.shares), Some(3));
+}
+
+/// A claim is fee-free like a share, so it takes a slot under the block cap:
+/// otherwise a stockpile of credits, all collected at once, could fill blocks
+/// with fee-free transactions (review of #695).
+#[test]
+fn a_claim_takes_a_block_slot_like_a_share() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    to_epoch_one(&mut c);
+    let miners = [
+        miner(),
+        signing_key_from_seed(&[0x52; 32]).unwrap(),
+        signing_key_from_seed(&[0x53; 32]).unwrap(),
+    ];
+    let shares: Vec<Transaction> = miners
+        .iter()
+        .map(|k| batch_by(k, 1, vec![find_shares_for(&c, &k.address(), 1, 0, 1)[0]], 0))
+        .collect();
+    mine(&mut c, H1, shares[..2].to_vec()).unwrap();
+    mine(&mut c, H1 + 1, shares[2..].to_vec()).unwrap();
+    close_epoch(&mut c, H1 + 2, 1);
+
+    let claims: Vec<Transaction> = miners
+        .iter()
+        .map(|k| batch_by(k, 1, Vec::new(), 1))
+        .collect();
+    let h = 2 * EPOCH_BLOCKS + 1;
+    let err = c
+        .candidate_block(1_000_000 + h, claims.clone())
+        .unwrap_err();
+    assert!(
+        matches!(err, NodeError::Mining(_)),
+        "three claims past a cap of two: {err:?}"
+    );
+    mine(&mut c, h, claims[..2].to_vec()).unwrap();
+    mine(&mut c, h + 1, claims[2..].to_vec()).unwrap();
+    for key in &miners {
+        assert!(balance(&c, &key.address()) > 0, "every claim paid");
+    }
+}
+
+/// Decode keeps a batch's nonces strictly ascending, but a transaction built
+/// in memory never went through decode. A repeated nonce must not earn twice.
+#[test]
+fn a_batch_built_in_memory_with_a_repeated_nonce_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    to_epoch_one(&mut c);
+    let good = find_shares(&c, 1, 0, 1)[0];
+    let err = c
+        .candidate_block(
+            1_000_000 + H1,
+            vec![batch_by(&miner(), 1, vec![good, good], 0)],
+        )
+        .unwrap_err();
+    assert!(matches!(err, NodeError::Mining(_)), "{err:?}");
+}
+
+/// A batch resent under a forged signature costs the mempool one hash, not
+/// one per nonce: the first nonce's work is checked before the signature and
+/// the rest after it.
+#[test]
+fn the_mempool_hashes_one_nonce_before_a_forged_signature() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(
+        &dir,
+        Some(MiningGenesis {
+            max_shares_per_block: 16,
+            ..mining()
+        }),
+    );
+    to_epoch_one(&mut c);
+    let pool = Mempool::new(Arc::clone(c.state()));
+    let good = find_shares(&c, 1, 0, 4);
+    let mut forged = batch_by(&miner(), 1, good.clone(), 0);
+    forged.signature = batch_by(&miner(), 1, vec![good[0]], 0).signature;
+
+    let before = c.state().share_proofs();
+    let err = pool.validate(&forged).unwrap_err();
+    assert!(!matches!(err, NodeError::Mining(_)), "{err:?}");
+    assert_eq!(c.state().share_proofs() - before, 1);
+
+    let before = c.state().share_proofs();
+    pool.validate(&batch_by(&miner(), 1, good, 0)).unwrap();
+    assert_eq!(c.state().share_proofs() - before, 4, "a real batch: all four");
+}
+
+/// The mempool's one-entry-per-work rule (#653) covers every nonce of a
+/// batch, on both sides: a batch overlapping a pooled one in any nonce is
+/// refused, and the pooled batch's other nonces stay taken.
+#[test]
+fn a_batch_sharing_any_nonce_with_a_pooled_batch_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(
+        &dir,
+        Some(MiningGenesis {
+            max_shares_per_block: 16,
+            ..mining()
+        }),
+    );
+    to_epoch_one(&mut c);
+    let pool = Mempool::new(Arc::clone(c.state()));
+    let good = find_shares(&c, 1, 0, 4);
+
+    assert!(
+        pool.insert(batch_by(&miner(), 1, vec![good[0], good[2]], 0))
+            .unwrap()
+    );
+    for overlap in [vec![good[1], good[2]], vec![good[0]], vec![good[2], good[3]]] {
+        let err = pool.insert(batch_by(&miner(), 1, overlap, 1)).unwrap_err();
+        assert!(matches!(err, NodeError::MempoolRejected(_)), "{err:?}");
+    }
+    assert!(
+        pool.insert(batch_by(&miner(), 1, vec![good[1], good[3]], 1))
+            .unwrap()
+    );
+    assert_eq!(pool.len(), 2);
 }
 
 /// Two miners whose finds together exceed the block cap every round, in the
@@ -807,7 +993,14 @@ fn a_miner_with_more_finds_than_a_busy_block_has_room_for_is_still_credited() {
     let large_work = find_shares(&c, 1, 0, cap * rounds);
     let small_work = find_shares_for(&c, &small.address(), 1, 0, rounds);
     let limit = usize::try_from(MiningShare::batch_limit(CAP)).unwrap();
-    let (mut pending, mut large_nonce) = (Vec::new(), 0);
+    let batch = MiningShare::batch_limit(CAP);
+    let credited = |c: &Chain, key: &HybridSigningKey| {
+        c.state()
+            .committed_credit(&key.address())
+            .unwrap()
+            .map_or(0, |k| k.shares)
+    };
+    let (mut pending, mut large_nonce, mut large_before) = (Vec::new(), 0, 0);
     for (round, h) in (H1..H1 + ROUNDS).enumerate() {
         for nonces in large_work[round * cap..(round + 1) * cap].chunks(limit) {
             pending.push(batch_by(&large, 1, nonces.to_vec(), large_nonce));
@@ -827,13 +1020,17 @@ fn a_miner_with_more_finds_than_a_busy_block_has_room_for_is_still_credited() {
         let landed: Vec<[u8; 32]> = picked.iter().map(Transaction::txid).collect();
         pending.retain(|tx| !landed.contains(&tx.txid()));
         mine(&mut c, h, picked).unwrap();
+        // Credited in every block: the batches beside the small miner's
+        // share fill the rest of it.
+        let now = credited(&c, &large);
+        assert_eq!(
+            now - large_before,
+            (CAP - 1) / batch * batch,
+            "round {round}: the large miner's batches fill the block"
+        );
+        large_before = now;
     }
-    let credited = |key: &HybridSigningKey| {
-        c.state()
-            .committed_credit(&key.address())
-            .unwrap()
-            .map_or(0, |k| k.shares)
-    };
+    let credited = |key: &HybridSigningKey| credited(&c, key);
     assert_eq!(
         credited(&small),
         ROUNDS,

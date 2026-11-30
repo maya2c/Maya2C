@@ -78,7 +78,7 @@ finalize blocks. They earn issuance by publishing work:
 | `INITIAL_EPOCH_REWARD` | set so that half the cap is issued before the first halving | Bitcoin's shape |
 | `HALVING_EPOCHS` | ≈ 4 years of epochs at the *measured* block rate | Bitcoin's interval. Computed from the testnet, not assumed |
 | `MINER_SHARE_BPS` | 7000 (70% miners, 30% validators) | mining is the adoption path. Validators still earn fees |
-| `TARGET_CLAIMS_PER_EPOCH` | 3,600 (1,000 until the 2026-11-24 amendment) | one share a block on average; verification per block is bounded by the block cap, not by this |
+| `TARGET_CLAIMS_PER_EPOCH` | 3,600 (1,000 until the 2026-11-24 amendment) | one share a block on average. Verification per block is bounded by the block cap for credited work, plus one hash per share transaction whose work misses (a batch is credited up to its first miss), not by this. The on-chain bytes of fee-free shares still scale with it: an honest miner sends a find as soon as it has one, so most shares ride a transaction of their own |
 | `MAX_CLAIMS_PER_BLOCK` | 16 | bounds Argon2 work per block |
 | Premine | no premine; genesis holds only the keyless mining reserve and the disclosed minimum validator bonds (7 x min-self-bond) | Eric chose rewards only. The bonds are minted value (`zero_supply_mints_only_the_reserve_and_the_bonds`), so they are disclosed rather than called zero |
 
@@ -286,13 +286,19 @@ amendment and the "fixed per-share reward" text above.
    credit (audit M10).
 3. **Many shares, one signature.** `MiningShare` is now a batch:
    `kind ‖ epoch (u64 LE) ‖ count (u32 LE) ‖ nonces (u64 LE, strictly
-   ascending)` (spec MINE-11). One post-quantum signature covers every nonce,
+   ascending)` (spec MINE-13 after the MINE-11 kind byte). One post-quantum signature covers every nonce,
    so a share past the first costs 8 bytes on chain instead of a full signed
    transaction of about 13 KB (audit MINE-03). Ascending order gives a batch
    one encoding and rules out a repeated nonce at decode. The batch counts one
-   block slot per nonce against `max_shares_per_block`, and one bad nonce fails
-   the whole transaction. A batch with no nonces is the claim: it names a
-   closed epoch the sender holds a credit for. Shares and claims stay fee-free
+   block slot per nonce against `max_shares_per_block`. It is credited up to
+   its first nonce whose work misses the target, and the transaction fails
+   only when that is its first nonce (review of #695: failing whole let a
+   batch of `k` good nonces and one bad cost `k + 1` hashes, credit nothing
+   and leave the good nonces free to replay in every block of the epoch). A
+   batch with no nonces is the claim: it names a closed epoch the sender
+   holds a credit for, and it takes one block slot like a share, so the
+   fee-free lane stays bounded by the cap. The mempool hashes a batch's first
+   nonce before the signature and the rest after it. Shares and claims stay fee-free
    when they move nothing (FEE-7), and the mempool's one-entry-per-work rule
    (#653) applies to every nonce of a batch.
    **Batches fit beside each other.** A block admits a batch whole or not at
@@ -347,7 +353,12 @@ Tests: `crates/node/tests/mining_rewards_tests.rs`
 `a_fresh_replay_reproduces_every_root_across_mining_boundaries`,
 `an_epoch_is_anchored_to_its_boundary_blocks_parent`,
 `an_extra_share_in_a_batch_costs_eight_bytes`,
-`a_batch_counts_every_share_against_the_block_cap_and_fails_whole`,
+`a_batch_counts_every_share_against_the_block_cap_and_is_credited_up_to_its_first_miss`,
+`a_selection_of_batches_that_end_in_a_miss_hashes_once_past_the_work_it_credits`,
+`a_claim_takes_a_block_slot_like_a_share`,
+`a_batch_built_in_memory_with_a_repeated_nonce_is_refused`,
+`the_mempool_hashes_one_nonce_before_a_forged_signature`,
+`a_batch_sharing_any_nonce_with_a_pooled_batch_is_refused`,
 `a_miner_that_keeps_mining_is_paid_by_its_next_epochs_first_share`,
 `a_share_is_credited_then_its_claim_is_paid_from_the_reserve_with_no_fee`,
 `shares_past_target_still_land_split_the_budget_and_harden_the_target`),
@@ -355,5 +366,5 @@ Tests: `crates/node/tests/mining_rewards_tests.rs`
 (`a_share_batch_round_trips_and_refuses_repeats_disorder_and_short_counts`),
 `crates/node/src/state/mining.rs`
 (`a_payout_is_the_floor_of_budget_times_work_over_total`); vectors
-`spec/tests/mining.json` (MINE-4, MINE-5, MINE-6, MINE-11, MINE-12), replayed by
+`spec/tests/mining.json` (MINE-4, MINE-5, MINE-6, MINE-11, MINE-12, MINE-13), replayed by
 `crates/node/tests/conformance.rs` and `spec/verifier-ts`.

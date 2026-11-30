@@ -265,7 +265,7 @@ function shareAtTarget(reward: bigint, bps: bigint, ts: bigint): bigint {
   return ts === 0n ? 0n : bpsOf(reward, bps) / ts;
 }
 
-/** MINE-11: a share batch: kind 0, epoch, count (u32 LE), exactly count strictly ascending u64 nonces. */
+/** MINE-11 kind 0, then the MINE-13 batch: epoch, count (u32 LE), exactly count strictly ascending u64 nonces. */
 function sharePayloadOk(p: Uint8Array): boolean {
   if (p.length < 13 || p[0] !== 0) return false;
   const count = BigInt(p[9] | (p[10] << 8) | (p[11] << 16)) + (BigInt(p[12]) << 24n);
@@ -354,7 +354,7 @@ function mining(): number {
       const met = bigOf("0x" + c.digest) <= bigOf("0x" + c.target);
       check(met === (c.expect.result === "ok"), `${c.id}: meets target`);
     } else if (c.fn === "work_payload") {
-      // MINE-11: kind 0 only; a share batch by its count and order, a claim by its exact length.
+      // MINE-11: kind 0 only, a claim by its exact length; MINE-13: a share batch by its count and order.
       const p = fromHex(c.payload);
       const ok = c.payload_type === "mining_share" ? sharePayloadOk(p) : p.length === 1 + 32 && p[0] === 0;
       check(ok === (c.expect.result === "ok"), `${c.id}: work payload`);

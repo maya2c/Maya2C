@@ -1059,7 +1059,7 @@ fn share_header_and_target_cases(cases: &mut Vec<Value>) {
 }
 
 /// MINE-11: a share batch's and a work claim's payload under kind 0, 1 and
-/// 255, and the batch's count and order rules.
+/// 255; MINE-13: the batch's count and order rules.
 fn work_kind_cases(cases: &mut Vec<Value>) {
     let share = |nonces: &[u64], count: u32| {
         let mut p = vec![0u8];
@@ -1074,12 +1074,13 @@ fn work_kind_cases(cases: &mut Vec<Value>) {
                 id: String,
                 payload_type: &str,
                 payload: &[u8],
-                expect: Result<(), &str>| {
+                expect: Result<(), &str>,
+                rule: &str| {
         let expect = match expect {
             Ok(()) => json!({"result": "ok"}),
             Err(rule) => json!({"result": "error", "error": rule}),
         };
-        cases.push(json!({"id": id, "rules": ["MINE-11"], "fn": "work_payload", "payload_type": payload_type, "payload": hex(payload), "expect": expect}));
+        cases.push(json!({"id": id, "rules": [rule], "fn": "work_payload", "payload_type": payload_type, "payload": hex(payload), "expect": expect}));
     };
     let mut claim = vec![0u8];
     claim.extend_from_slice(&[0x33; 32]);
@@ -1100,7 +1101,7 @@ fn work_kind_cases(cases: &mut Vec<Value>) {
             } else {
                 format!("refuse-{payload_type}-kind-{kind}")
             };
-            push(cases, id, payload_type, &payload, expect);
+            push(cases, id, payload_type, &payload, expect, "MINE-11");
         }
     }
     // A claim's exact length: one byte short and one trailing.
@@ -1115,9 +1116,10 @@ fn work_kind_cases(cases: &mut Vec<Value>) {
             "work_claim",
             payload,
             expect,
+            "MINE-11",
         );
     }
-    // A share batch (MINE-03): many nonces under one signature, one encoding.
+    // A share batch (MINE-03, MINE-13): many nonces under one signature, one encoding.
     let mut trailing = share(&[9], 1);
     trailing.push(0);
     let rows: [(&str, Vec<u8>); 8] = [
@@ -1133,7 +1135,14 @@ fn work_kind_cases(cases: &mut Vec<Value>) {
     for (id, payload) in rows {
         let expect = mining::share_payload(&payload);
         assert_eq!(expect.is_ok(), !id.starts_with("refuse"), "{id}");
-        push(cases, id.to_string(), "mining_share", &payload, expect);
+        push(
+            cases,
+            id.to_string(),
+            "mining_share",
+            &payload,
+            expect,
+            "MINE-13",
+        );
     }
 }
 

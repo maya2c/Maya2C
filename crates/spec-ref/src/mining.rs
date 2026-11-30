@@ -1,4 +1,4 @@
-//! Mining reward schedule — `spec/09-mining.md` MINE-1 .. MINE-12 (ADR-044, ADR-068).
+//! Mining reward schedule — `spec/09-mining.md` MINE-1 .. MINE-13 (ADR-044, ADR-068).
 //!
 //! Written from the spec text, not from `custom_l1_node::state::mining`, which
 //! is what these functions are checked against.
@@ -180,19 +180,24 @@ pub fn meets_target(digest: &[u8; 32], target: &[u8; 32]) -> bool {
     digest <= target
 }
 
-/// MINE-11: a mining share's payload before its nonces: kind, epoch, count.
+/// MINE-11 and MINE-13: a mining share's payload before its nonces: the
+/// kind byte (MINE-11), then the batch's epoch and count (MINE-13).
 pub const SHARE_PAYLOAD_HEAD: usize = 1 + 8 + 4;
 
-/// MINE-11: a share batch's payload decodes only when its kind byte is 0, its
-/// `count` (u32 LE) is followed by exactly `count` nonces of 8 bytes, and the
-/// nonces are strictly ascending. `count` 0 is a claim.
+/// A share batch's payload decodes only when its kind byte is 0 (MINE-11),
+/// its `count` (u32 LE) is followed by exactly `count` nonces of 8 bytes, and
+/// the nonces are strictly ascending (MINE-13). `count` 0 is a claim.
 ///
 /// # Errors
 ///
-/// `"MINE-11"` otherwise.
+/// `"MINE-11"` for any other kind byte; `"MINE-13"` for a batch whose head,
+/// count or order is wrong.
 pub fn share_payload(payload: &[u8]) -> Result<(), &'static str> {
-    let bad = Err("MINE-11");
-    if payload.first() != Some(&0) || payload.len() < SHARE_PAYLOAD_HEAD {
+    if payload.first() != Some(&0) {
+        return Err("MINE-11");
+    }
+    let bad = Err("MINE-13");
+    if payload.len() < SHARE_PAYLOAD_HEAD {
         return bad;
     }
     let mut count = [0u8; 4];

@@ -459,6 +459,16 @@ fn batches(first: u64, found: &mpsc::Receiver<u64>, block_cap: u64) -> Vec<Vec<u
     nonces.chunks(limit).map(<[u64]>::to_vec).collect()
 }
 
+/// Sends every batch through `submit`, a refused one included, and says
+/// whether all were accepted. Stopping at the first refusal dropped the finds
+/// of every later batch of the drain (a transient RPC error, or a pool limit
+/// on one batch), which nothing requeued.
+fn submit_each(batches: Vec<Vec<u64>>, mut submit: impl FnMut(Vec<u64>) -> bool) -> bool {
+    batches
+        .into_iter()
+        .fold(true, |accepted, nonces| submit(nonces) && accepted)
+}
+
 impl Session {
     /// Reports the rate, submits found shares, and returns when work changes
     /// or a worker stops on its own (a GPU failure sets `stop`).
@@ -473,9 +483,9 @@ impl Session {
         let mut counted = 0u64;
         while !stop.load(Ordering::Relaxed) {
             if let Ok(first) = found.recv_timeout(Duration::from_millis(200))
-                && !batches(first, found, work.max_shares_per_block)
-                    .into_iter()
-                    .all(|nonces| self.submit(work, nonces))
+                && !submit_each(batches(first, found, work.max_shares_per_block), |nonces| {
+                    self.submit(work, nonces)
+                })
             {
                 // A refusal usually means the epoch closed (work for it is
                 // stale): look now rather than hashing stale work.
@@ -577,6 +587,22 @@ mod tests {
             batches(1, &rx, 0),
             vec![vec![1]],
             "no cap from the node: one share"
+        );
+    }
+
+    #[test]
+    fn a_refused_batch_does_not_stop_the_batches_after_it() {
+        let mut sent = Vec::new();
+        let accepted = submit_each(vec![vec![1, 2], vec![3], vec![4, 5]], |nonces| {
+            let first = sent.is_empty();
+            sent.push(nonces);
+            !first
+        });
+        assert!(!accepted, "one refusal is reported");
+        assert_eq!(
+            sent,
+            vec![vec![1, 2], vec![3], vec![4, 5]],
+            "every batch is sent after the first is refused"
         );
     }
 

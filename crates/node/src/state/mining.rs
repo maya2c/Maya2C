@@ -467,6 +467,17 @@ pub fn bps_of(value: Amount, bps: u64) -> Amount {
         .expect("floor(value·bps/BPS) ≤ value ≤ Amount::MAX")
 }
 
+/// The anchor the boundary block `header` sets for the next epoch (spec
+/// MINE-12): its parent's id, `prev_hash`. Never `header.id()`, which covers
+/// the state root the anchor is part of, so a node that derived the block
+/// (root zeroed) and one that replays it (real root) would anchor
+/// differently and fork (#642). `settle_mining` and the MINE-12 vectors both
+/// go through this.
+#[must_use]
+pub fn epoch_anchor(header: &crate::core::block::BlockHeader) -> [u8; 32] {
+    header.prev_hash
+}
+
 /// The header hash a share's DAG proof of work is computed over. Binds the
 /// chain, the epoch, the epoch's anchor and the payee, so a share can be
 /// neither precomputed, replayed elsewhere, nor stolen.
