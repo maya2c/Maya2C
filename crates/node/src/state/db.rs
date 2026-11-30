@@ -190,6 +190,17 @@ pub(crate) struct Overlay {
     /// the revealed actions' own budget, `sealed_gas_budget` (GAS-2), not
     /// the plaintext transactions'.
     pub(crate) revealing: bool,
+    /// Contract gas each sender's applied plaintext transactions have spent
+    /// in this block, against `vm.max_sender_block_gas` (GAS-12).
+    pub(crate) sender_gas: BTreeMap<Address, u64>,
+    /// What the plaintext contract transaction now running may still pay
+    /// for gas and new state (GAS-11, GAS-13). Set by `charge_fee`, taken
+    /// when the transaction settles; `None` where fees are off and while
+    /// revealed sealed actions run.
+    pub(crate) contract_fee: Option<crate::state::contract_fee::ContractFee>,
+    /// Bytes of new contract state the last applied call or deployment
+    /// staged (GAS-13). Taken when its transaction settles.
+    pub(crate) vm_growth: u64,
 }
 
 impl Overlay {
@@ -1349,8 +1360,9 @@ impl StateDB {
     /// Stages a plain transfer, a contract call or a deployment, restoring
     /// exactly what it could have written if it fails, except the contract
     /// gas a failed call or deployment spent, which stays spent (ADR-142,
-    /// GAS-2). `call_contract` and `deploy_contract` write nothing else
-    /// before their last check. Returns whether it was kept; a storage failure is an error,
+    /// GAS-2). `call_contract`, `deploy_contract` and `settle_contract_fee`
+    /// write nothing else before their last check: settle checks what is
+    /// owed before it counts the sender's gas (GAS-12) or books a burn. Returns whether it was kept; a storage failure is an error,
     /// not a reason to drop the transaction, or this node would build a block
     /// its peers' state does not match.
     fn stage_transfer_or_undo(

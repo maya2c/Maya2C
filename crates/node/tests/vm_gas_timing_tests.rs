@@ -550,11 +550,14 @@ const FOREVER_WAT: &str = r#"(module (memory (export "memory") 1)
 #[test]
 #[ignore = "timing: run with --ignored --nocapture and record the figures in ADR-142"]
 fn building_a_block_of_failing_max_gas_calls_stays_inside_the_block_time() {
-    // Every DAG-BFT validator runs selection on the same sub-DAG. A failing
-    // call is not included, so before the review fix its gas was never
-    // counted: K of them cost K x the cap in execution. Failed work now has
-    // its own count, so selection runs up to two caps of it (GAS-2): eight
-    // calls, each reporting a quarter of the cap (its limit plus its page).
+    // Every DAG-BFT validator runs selection on the same sub-DAG. Before the
+    // PR #549 review a failing call's gas was never counted: K of them cost
+    // K x the cap in execution. Under GAS-8 (PR #701) a failing call is
+    // included and its gas is the block's: eight calls, each reporting a
+    // quarter of the cap (its limit plus its page), so the first four are
+    // kept and take the block's contract gas, and GAS-2 refuses the other
+    // four before they run. What selection may still run past the cap is
+    // the failed count of the work GAS-8 does not include (GAS-9).
     const FAILING: usize = 8;
     let fixture = fixture(FAILING);
     let contract = deploy_one(&fixture.db, &fixture.keys[0], &wasm(FOREVER_WAT));
@@ -573,7 +576,7 @@ fn building_a_block_of_failing_max_gas_calls_stays_inside_the_block_time() {
         .unwrap();
     let ms = started.elapsed().as_secs_f64() * 1e3;
     eprintln!("TIMING selection, {FAILING} failing max-gas calls {ms:>9.1} ms");
-    assert!(kept.is_empty());
+    assert_eq!(kept.len(), FAILING / 2, "included as failed until the cap");
     assert_inside("failing calls in selection", ms);
 }
 
