@@ -12,6 +12,11 @@ use crate::types::{Address, Effect, StakeError, Staking, Status, ValidatorId};
 /// smallest committee that survives one fault (n = 3f + 1, f = 1).
 pub const MIN_COMMITTEE: usize = 4;
 
+/// Most tombstoned validators the floor may hold in one committee (CON-07):
+/// `f` of the `MIN_COMMITTEE = 3f + 1` seats. A held one spends that fault
+/// budget, so the floor then has no margin for a further Byzantine member.
+pub const MAX_HELD_TOMBSTONES: usize = (MIN_COMMITTEE - 1) / 3;
+
 /// How much each active validator took part in the ending epoch.
 ///
 /// The node counts *anchor slots*: every even round names a leader, and the
@@ -62,6 +67,9 @@ impl Staking {
         self.pay_rewards(&unpaid, reward_pool, &mut out)?;
         self.pending_self.clear();
         self.pending_delegations.clear();
+        // Before the epoch moves on, so an exit that waited releases
+        // `unbonding_epochs` after this boundary, like an unbond sent now.
+        self.process_exits()?;
         self.epoch = self.epoch.checked_add(1).ok_or(StakeError::Overflow)?;
         self.release(&mut out);
         // A record with funds still unbonding stays, even at zero stake: evidence
@@ -77,10 +85,74 @@ impl Staking {
         self.validators.retain(|id, v| {
             v.status == Status::Tombstoned || !v.total().is_zero() || unbonding.contains(id)
         });
-        let max = usize::from(self.params.max_validators);
-        self.active = self.ranked().into_iter().take(max).map(|s| s.id).collect();
+        self.active = self.next_committee();
         out.active.clone_from(&self.active);
         Ok(out)
+    }
+
+    /// Starts every waiting exit whose validator the floor no longer needs
+    /// (CON-07), in id order. An exit by a validator that is not eligible
+    /// starts at once: it holds no seat the floor counts.
+    fn process_exits(&mut self) -> Result<(), StakeError> {
+        if self.exits.is_empty() {
+            return Ok(());
+        }
+        let mut eligible = self.ranked().len();
+        for id in core::mem::take(&mut self.exits) {
+            let Some(v) = self.validators.get(&id) else {
+                continue;
+            };
+            // A tombstone's bond can never be unbonded (`operated_mut`).
+            if v.status == Status::Tombstoned {
+                continue;
+            }
+            let (operator, bond) = (v.operator, v.self_bond);
+            if self.is_eligible(v) {
+                if eligible <= MIN_COMMITTEE {
+                    self.exits.insert(id);
+                    continue;
+                }
+                eligible -= 1;
+            }
+            if !bond.is_zero() {
+                self.start_self_unbond(operator, id, bond)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The top `max_validators` eligible validators by stake, ties by id.
+    ///
+    /// CON-07: where fewer than [`MIN_COMMITTEE`] are eligible, a member of
+    /// the ending committee that was tombstoned keeps its seat until a
+    /// replacement bonds. At most [`MAX_HELD_TOMBSTONES`] are held. The hold
+    /// puts liveness before safety: four seats with a held equivocator have
+    /// `f = 1` already spent on it, so one more Byzantine member can break
+    /// safety, where three seats without it (`f = 0`) could only be halted.
+    fn next_committee(&self) -> Vec<ValidatorId> {
+        let max = usize::from(self.params.max_validators);
+        let mut next: Vec<ValidatorId> =
+            self.ranked().into_iter().take(max).map(|s| s.id).collect();
+        let held = self
+            .active
+            .iter()
+            .filter(|id| {
+                !next.contains(id)
+                    && self
+                        .validators
+                        .get(*id)
+                        .is_some_and(|v| v.status == Status::Tombstoned && !v.total().is_zero())
+            })
+            .take(MAX_HELD_TOMBSTONES)
+            .copied()
+            .collect::<Vec<_>>();
+        for id in held {
+            if next.len() >= MIN_COMMITTEE.min(max) {
+                break;
+            }
+            next.push(id);
+        }
+        next
     }
 
     fn punish_downtime(
@@ -92,8 +164,10 @@ impl Staking {
         let mut unpaid = Vec::new();
         let threshold = u128::from(self.params.downtime_threshold_bps);
         let until = self
-            .epoch
-            .checked_add(1 + self.params.jail_epochs)
+            .params
+            .jail_epochs
+            .checked_add(1)
+            .and_then(|term| self.epoch.checked_add(term))
             .ok_or(StakeError::Overflow)?;
         // (id, authored, expected) of every validator down this epoch.
         let mut down: Vec<(ValidatorId, u64, u64)> = Vec::new();
@@ -123,37 +197,41 @@ impl Staking {
         // Pre-audit S-033: jailing may not shrink the eligible set below
         // MIN_COMMITTEE. A halted chain reaches no epoch boundary, so a jailed
         // validator could never return, and a committee jailed down to three
-        // seats halts for good on one more failure. Kept members are seated and
-        // can restart; every down validator is still slashed. The worst
-        // participation is jailed first, ties by id.
+        // seats halts for good on one more failure. The worst participation is
+        // jailed first, ties by id, so the floor keeps the best of the down
+        // validators that are eligible now.
         down.sort_by(|a, b| {
             (u128::from(a.1) * u128::from(b.2))
                 .cmp(&(u128::from(b.1) * u128::from(a.2)))
                 .then(a.0.cmp(&b.0))
         });
-        // Slash first, then count: a slash can drop a thin bond below
-        // `min_self_bond`, and the floor must hold for the set that is left.
-        for (id, _, _) in &down {
-            let burned = self.slash(*id, self.params.downtime_slash_bps)?;
-            out.effects.push(Effect::Burn(burned));
-            unpaid.push(*id);
-        }
-        let allowed = self.ranked().len().saturating_sub(MIN_COMMITTEE);
-        let mut spent = 0;
+        let eligible_down: Vec<ValidatorId> = down
+            .iter()
+            .map(|d| d.0)
+            .filter(|id| self.validators.get(id).is_some_and(|v| self.is_eligible(v)))
+            .collect();
+        let others = self.ranked().len().saturating_sub(eligible_down.len());
+        let keep = MIN_COMMITTEE
+            .saturating_sub(others)
+            .min(eligible_down.len());
+        let kept = &eligible_down[eligible_down.len() - keep..];
         for (id, _, _) in down {
-            // Jailing an ineligible validator costs the committee nothing, so
-            // only eligible ones draw on the budget; the ineligible are always
-            // jailed, so a top-up cannot skip the term.
-            let eligible = self
-                .validators
-                .get(&id)
-                .is_some_and(|v| self.is_eligible(v));
-            if eligible {
-                if spent >= allowed {
-                    continue;
+            // Rewards skip every down validator, jailed or kept by the floor.
+            unpaid.push(id);
+            if kept.contains(&id) {
+                // ADR-070 amendment 2026-11-21: a kept validator is slashed only
+                // if it stays eligible. Mainnet bonds equal `min_self_bond`, so
+                // any slash would unseat it and the floor would keep no one.
+                if self.slash_keeps_eligible(&id) {
+                    let burned = self.slash(id, self.params.downtime_slash_bps)?;
+                    out.effects.push(Effect::Burn(burned));
                 }
-                spent += 1;
+                continue;
             }
+            // Jailed: eligible ones beyond the floor, and the ineligible always,
+            // so a top-up cannot skip the term.
+            let burned = self.slash(id, self.params.downtime_slash_bps)?;
+            out.effects.push(Effect::Burn(burned));
             // Never overwrite a tombstone: jailing would let a retired key return.
             if let Some(v) = self.validators.get_mut(&id)
                 && v.status != Status::Tombstoned
@@ -163,8 +241,17 @@ impl Staking {
             jailed.push(id);
         }
         out.jailed = jailed;
-        // Rewards skip every down validator, jailed or kept by the floor.
         Ok(unpaid)
+    }
+
+    /// Whether the downtime slash leaves `id`'s self bond at or above
+    /// `min_self_bond`.
+    fn slash_keeps_eligible(&self, id: &ValidatorId) -> bool {
+        self.validators.get(id).is_some_and(|v| {
+            v.self_bond
+                .checked_sub(bps_of(v.self_bond, self.params.downtime_slash_bps))
+                .is_some_and(|left| left >= self.params.min_self_bond)
+        })
     }
 
     fn pay_rewards(
@@ -232,6 +319,10 @@ impl Staking {
             let Some(v) = self.validators.get(id) else {
                 continue;
             };
+            // A tombstone the floor holds (CON-07) serves unpaid.
+            if v.status == Status::Tombstoned {
+                continue;
+            }
             let pending = self.pending_self.get(id).copied().unwrap_or(Amount::ZERO);
             let self_bond = v.self_bond.saturating_sub(pending);
             let delegated = by_validator.get(id).map_or(Ok(Amount::ZERO), |ds| {

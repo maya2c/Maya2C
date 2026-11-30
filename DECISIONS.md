@@ -902,6 +902,28 @@ Eric decided the open items from the pre-freeze review. These are decisions only
 - **Watchdog alerts:** sent through ntfy.sh.
 - **BitLocker:** turned on for the validator PC before genesis.
 
+## 2026-11-21 — S-033 committee floor holds at mainnet bonds (Eric 2026-11-14)
+
+Founder-brief audit question 17. Eric 2026-11-14 ("I approve everything, proceed") took the
+recommended option A, "merge the fix before the freeze".
+
+- **The merged floor did not protect a mainnet validator.** #246 (46a97a61, in the freeze
+  bb4e0940) counted the floor after the 1% downtime slash, and mainnet bonds equal
+  `min_self_bond` exactly (`xtask genesis-check`), so a down validator fell below the
+  minimum and was jailed whatever the floor said. The brief assumed a fix only needed
+  merging; it needed a rule change (Standing Order 9: reported in PR #524).
+- **Chosen: option (a)** of the ADR-070 amendment 2026-11-21. The floor is counted before
+  the slash; a kept validator is unpaid but slashed only if it stays at or above
+  `min_self_bond`. Not (b), which removes the downtime slash for everyone at mainnet bonds,
+  and not (c), which reverses the tiny-bond decision. Consensus-visible, so re-freeze work:
+  PR #524 is retitled `[re-freeze]` and waits for Eric's merge with the re-genesis.
+- **Economics note for Eric:** at mainnet bonds a kept validator loses its epoch reward but
+  no bond. This is the one place the change touches economics; say so if you want (b) or
+  (c) instead.
+- **Beyond any fix**: more than f seated validators gone for good leaves no quorum to reseat
+  anyone (the 2f + 1 rule); recovery is the social re-genesis (`docs/audit/KNOWN_ISSUES.md` #18).
+- **Not decided here**: `cargo xtask go-no-go` counts every self-run `high` row that is not
+  `closed` as a NO-GO; S-033 is `fixed`, not `closed`.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -985,6 +1007,20 @@ Raised with Eric, not decided here: one gas-filling call per block crowds out ot
 - **Shortcuts kept:** finality is the node's checkpoint with committee signatures unverified, and the chain tag comes from the node's `get_chain_info`.
 - **Open anomaly:** one early manual run never saw the stamp land; it was not reproduced and its cause is unknown.
 
+## 2026-11-24 — Staking and decentralization guarantees (Eric 2026-11-24)
+
+Eric 2026-11-24 approved the recommended option for each item; each is built and described as a guarantee.
+
+- **S-033: option A alone.** The floor is counted before the downtime slash and a validator it keeps stays eligible (ADR-070 amendment 2026-11-21, STK-11). Option B, the genesis bond margin of the 2026-11-22 draft, is not taken: mainnet seats still bond exactly the minimum. *The committee can never shrink below four seats by downtime punishment alone;* a double-sign retires the key at once, and at the floor one retired key at a time keeps its seat, so two equivocators in a four-seat committee leave three (STK-14).
+- **CON-07: exits wait for a replacement.** A whole-bond unbond at the four-seat floor is accepted and deferred; a tombstone keeps its seat (at most one) until a replacement bonds; the slash is never deferred (ADR-070 amendment 2026-11-24, STK-13, STK-14).
+- **CON-05: attestation double-signs are slashable at the proposal rate** (ADR-028 amendment 2026-11-24, STK-15).
+- **CON-06: no operator holds more than 20% of the committee's voting weight while five or more operators sit**, enforced inside `stake_weights` in integers; stake above the cap still earns (ADR-040 amendment 2026-11-24, STK-16). Below five operators no weights can meet the cap and they are left unchanged, so a value-bearing genesis must bond at least five distinct operator addresses (STK-17).
+- **C4, C5:** the node refuses a genesis with more validators than `max_validators`, and a value-bearing genesis with fewer than seven (STK-17). The ceremony floor is the same constant.
+- **Staking rules in the genesis id:** slashing, jail, unbonding, downtime and commission are written in `bft.staking.rules` and hashed into the id; a value-bearing genesis must carry them; the launch values equal today's compiled values (ADR-028 amendment 2026-11-24, STK-18).
+- **G6: governance weight is locked stake only**, in the weight function itself (ADR-044 amendment 2026-11-24, STK-19).
+- **G4:** `ShieldedMaxPerBlock` is wired; the three VM keys nothing reads are no longer offered to a vote (ADR-082 amendment 2026-11-24, STK-20).
+- **Recorded in:** the ADR amendments above, `spec/06-staking.md`, `features.toml`, `docs/architecture-vision.md`. Consensus-visible: re-freeze, re-genesis.
+- **Review of PR #704 (same day, within Eric 2026-11-24):** the CON-06 product `w × level` overflowed u128 at mainnet stakes (wrapping in release, panicking in checked builds); it is now exact in 256 bits (STK-16). `genesis-check` now refuses `staking.rules` other than the ceremony's launch values. The documents now state what the cap and the held tombstone trade (ADR-040, ADR-070 amendments, STK-14, STK-16). **Open for Eric, not covered by the 11-24 decisions:** (1) a dual-threshold quorum so the cap never lowers attack cost against many small addresses; (2) the evidence window, `unbonding_epochs` = 7 (about eight hours with pruning) in the launch rules; (3) whether a held tombstone keeps its weight or holds the seat at zero weight.
 ## 2026-11-17 — PR #577 narrowed to the wasmtime pin; host-surface bounds left to #549 (Claude, under Eric 2026-11-17 pre-approval)
 
 - **Proposed 11-17, superseded by #641:** `WASMTIME_VERSION` corrected to the pinned `48.0.8`; the pin test now reads `crates/vm/Cargo.toml` and `Cargo.lock` instead of comparing the constant with itself; `config_digest` hashes the constant instead of a stale `48.0.1` literal (module-cache key only, held in memory, never in a state root).

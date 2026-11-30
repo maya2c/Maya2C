@@ -19,7 +19,8 @@ At an epoch boundary every validator below the downtime threshold is still slash
 paid nothing, but at most `eligible − MIN_COMMITTEE` of them are jailed, with
 `MIN_COMMITTEE = 4`, the smallest committee that survives one fault (n = 3f + 1, f = 1).
 The worst participation is jailed first (authored ÷ expected, compared in integers),
-ties by id, so every node chooses the same ones.
+ties by id, so every node chooses the same ones. (Amended 2026-11-21, below: the floor is
+counted before the slash, and a kept validator is not slashed below `min_self_bond`.)
 
 ## Consequences
 
@@ -33,3 +34,130 @@ ties by id, so every node chooses the same ones.
   "running" until an attacknet passes on this rule.
 - Consensus-visible: the jailed set and therefore the committee and the state root change.
   Re-genesis only.
+
+## Amendment 2026-11-21: the floor holds at mainnet bonds
+
+Founder-brief audit question 17 (Eric 2026-11-14 chose option A, "merge the fix before
+the freeze", and "I approve everything, proceed") found the S-033 row still `open`. The
+floor had merged as #246 (46a97a61, 2026-10-30) and is in the frozen node commit bb4e0940.
+
+**The merged floor did not hold at mainnet parameters.** The downtime slash ran before the
+count ("Slash first, then count"), `GenesisStaking::params` keeps the DEVNET
+`downtime_slash_bps = 100`, and `xtask genesis-check` makes every mainnet bond exactly
+`min_self_bond` (Eric 2026-11-07, the tiny bond). A down validator fell to 99% of the
+minimum, was ineligible, and was jailed whatever the floor said. On seven seats, one down
+validator per epoch went 7, 6, 5, 4, 3, and one more failure is attack 7's permanent halt.
+
+**Decision.** The floor is counted before the slash, over the down validators that are
+eligible now. It keeps `MIN_COMMITTEE − (eligible validators that are not down)` of them,
+the best participation first, ties by id (the same order that jails the worst first). A
+kept validator is unpaid, not jailed, and slashed only when the slash leaves its self bond
+at or above `min_self_bond`. Every other down validator is slashed and jailed, as before;
+one that was already ineligible is always jailed, so a top-up cannot skip the term.
+
+Options weighed (the 2026-11-14 review):
+
+- (a) keep a floor-kept validator eligible after the slash. Chosen, in the form above: the
+  smallest change to the rule; unlike (b) and (c) it leaves the jailed validators' slash
+  and the tiny-bond genesis untouched;
+- (b) cap every downtime slash at `self_bond − min_self_bond`. Rejected: at mainnet bonds it
+  removes the downtime slash for everyone, not only while the floor binds;
+- (c) require a bond margin above the minimum in genesis-check. Rejected: it reverses the
+  tiny-bond decision, and a later top-down of bonds would reopen the hole.
+
+Consequences: at mainnet bonds a validator kept by the floor loses its epoch reward but no
+bond, so downtime while the committee is at four seats costs less than downtime above it.
+Which validator is kept can change: with thin bonds among the down ones, the best
+participant is kept even if its bond is thin, where before the thin bonds were jailed and
+the worst offender kept. Consensus-visible (the slashed amounts, the jailed set, the
+committee, the state root): re-genesis only, so this is re-freeze work.
+
+Tests:
+
+- `at_mainnet_bonds_downtime_never_shrinks_the_committee_below_four_seats`
+  (`crates/staking/tests/scenario.rs`): seven validators at exactly the minimum, one more
+  down each epoch. Failed before the change at epoch 4 with three seats; passes after.
+- `the_committee_floor_is_counted_after_the_slash`: updated to the new choice of kept
+  validator (thin bond 6 kept unslashed, the worst offender and thin bond 5 jailed).
+- Two in-process node tests with the shape of attack 7 (`crates/node/tests/bft_follower_tests.rs`;
+  not the attacknet harness, and no post-#246 attacknet attack-7 run is cited). One
+  validator of four is down for the whole first epoch, a second then fails, the chain
+  halts, and it resumes when the first restarts by certificate replay:
+  `a_validator_kept_by_the_committee_floor_ends_the_halt_when_it_restarts` (bonds ten times
+  the minimum; fails at the post-restart height with `MIN_COMMITTEE` set to 0 and the seat
+  asserts removed) and `at_mainnet_bonds_the_committee_floor_ends_the_halt_when_it_restarts`
+  (bonds equal to the minimum; failed before this change, three seats, passes after).
+
+Commands and output: `reports/sessions/2026-11-14-s033-floor.md`.
+
+Beyond any fix, the original "still open" line remains: if more than f seated
+validators are gone for good, no quorum exists that could sign a change of committee.
+That follows from the quorum rule (2f + 1 of n = 3f + 1, ADR-027; W − f by weight,
+ADR-039/ADR-040), not from a test here. Recovery stays the social re-genesis in
+`docs/runbooks/chain-halt.md` (`docs/audit/KNOWN_ISSUES.md` #18, "recovery open").
+
+## Amendment 2026-11-24: Eric chooses option A; no exit breaks the floor (CON-07)
+
+**S-033 decided (Eric 2026-11-24).** Option A of decision brief 1, the rule built in the
+amendment of 2026-11-21 above, is the rule: the floor is counted before the slash, and a
+validator the floor keeps stays eligible. Option B (a genesis bond margin, the 2026-11-22
+draft) is not taken, so every mainnet seat still bonds exactly the minimum. STK-11 in
+`spec/06-staking.md` states the rule. The guarantee: **downtime punishment alone never
+shrinks the committee below four seats.** A double-sign is different: the tombstone is
+immediate and the floor holds at most one (STK-14), so two equivocators in a four-seat
+committee leave three (`the_floor_never_holds_more_tombstones_than_the_one_fault_it_survives`).
+
+**CON-07 (Eric 2026-11-24, recommendation B, pros and cons seen).** The downtime path was
+the only one floored. Two others could still take the set below `MIN_COMMITTEE`:
+
+- **A whole-bond unbond waits for a replacement.** `Staking::unbond` of the whole self bond,
+  while the validator is eligible and at most four are, is accepted but deferred: the
+  validator joins `Staking::exits`, stays bonded, seated, slashable and paid, and its bond
+  starts the normal unbonding delay at the first epoch boundary where four others are
+  eligible (`process_exits`, before the epoch advances, so the release is
+  `unbonding_epochs` after that boundary). Nothing is refused, so no stake is trapped on a
+  small network; the exit only waits. A partial unbond (remainder at or above the minimum)
+  never waits. A second unbond while waiting is refused (`StakeError::Leaving`). STK-13.
+- **A tombstone keeps its seat until a replacement exists.** The slash and the tombstone are
+  immediate and permanent. Only the removal from the committee is deferred: while fewer than
+  four validators are eligible, `next_committee` refills from the ending committee's
+  tombstones, **at most one** (`MAX_HELD_TOMBSTONES = (MIN_COMMITTEE − 1) / 3`). A held
+  tombstone earns nothing. STK-14.
+- **What the hold trades (review of PR #704, 2026-11-24).** Holding even one tombstone puts
+  liveness before safety. The quorum is `W − f` (`crates/dag-bft/src/vertex.rs`). Without
+  the hold the committee has three seats, `f = 0`, quorum 3: one further Byzantine member
+  can halt it but cannot make it unsafe. With the hold it has four, `f = 1`, quorum 3: the
+  proven equivocator has spent the fault budget, so one further Byzantine or compromised key
+  can sign a conflicting certificate with it. The liveness gained also depends on the
+  equivocator still signing. Its slash is idempotent once tombstoned and its bond is locked,
+  so further equivocation costs it nothing more. Mid-epoch, `active` keeps every tombstone
+  while fewer than four are eligible (`slash_double_sign`), so it can name two until the
+  boundary; only one is carried into the next committee. **Raised with Eric:** keep the
+  hold as decided, or hold the seat at zero weight (it then counts for the seat floor but
+  toward no quorum, which is the three-seat safety with the four-seat bookkeeping).
+
+Waiting exits are state: the staking record is version 4, with an `exits` section, only
+while one waits; a record with none keeps its version-3 bytes, so no existing state root
+moves. Consensus-visible (committee, bonds, unbonding queue, state root): re-freeze work.
+
+Tests (red: with the deferral and the hold disabled, `cargo test -p maya-staking --test
+committee_exits` gave `FAILED. 2 passed; 4 failed`):
+
+- `crates/staking/tests/committee_exits.rs`: `a_whole_bond_exit_at_the_floor_waits_for_a_replacement`,
+  `an_exit_above_the_floor_leaves_at_once`, `a_partial_unbond_at_the_floor_is_not_delayed`,
+  `a_tombstone_at_the_floor_is_slashed_now_and_keeps_its_seat_until_a_replacement`,
+  `the_floor_never_holds_more_tombstones_than_the_one_fault_it_survives`,
+  `a_waiting_exit_that_is_then_tombstoned_is_dropped_from_the_queue`.
+- `crates/node/src/state/staking.rs`: `a_waiting_exit_round_trips_and_only_its_presence_changes_the_version`.
+- `crates/staking/tests/offender_unbond.rs` now seats four bystanders, so its lone offender's
+  exit is above the floor and starts at once, as those tests assume.
+
+Not covered: the floor counts validators, not stake. On a stake-weighted chain a held
+tombstone votes with what is left of its stake after the slash, and the `n = 4`, `f = 1`
+account above is in seats, not weight. The quorum is `W − f` by weight, so at the four-seat
+floor the held tombstone's post-slash stake may exceed `f` on its own: three members at `m`
+and the tombstone at `11m`, slashed 50% to `5.5m`, give `W = 8.5m`, `f ≈ 2.83m`, quorum
+`≈ 5.67m`, and the tombstone with any one other member (`6.5m`) is a quorum. Two such quorums
+share only the tombstone, so on that chain the proven equivocator alone can sign conflicting
+certificates. Recorded as a consequence, not a rule change (STK-14); whether to hold the
+seat at zero weight is the question raised with Eric above.
