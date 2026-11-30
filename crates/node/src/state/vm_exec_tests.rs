@@ -52,7 +52,7 @@ fn lazy_storage_reads_exactly_what_the_whole_storage_load_did() {
         for _ in 0..20 {
             let owner = owners[(next(&mut seed) % 3) as usize];
             let key = if next(&mut seed).is_multiple_of(2) {
-                probes[(next(&mut seed) % probes.len() as u64) as usize].clone()
+                probes[usize::try_from(next(&mut seed) % probes.len() as u64).unwrap()].clone()
             } else {
                 bytes(&mut seed, 5)
             };

@@ -89,7 +89,10 @@ RUN apk add --no-cache \
         git
 
 ENV LIBCLANG_PATH=/usr/lib
-ENV RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static-libstdc++ -C link-arg=-static-libgcc"
+# An environment RUSTFLAGS replaces .cargo/config.toml's rustflags, so the
+# curve25519-dalek serial-backend cfg from that file is repeated here; the
+# build refuses to compile without it (RUSTSEC-2026-0620, docs/build.md).
+ENV RUSTFLAGS="--cfg curve25519_dalek_backend=\"serial\" -C target-feature=+crt-static -C link-arg=-static-libstdc++ -C link-arg=-static-libgcc"
 ENV CARGO_BUILD_JOBS=0
 
 RUN cargo build --release --locked -p maya-pool-service --bin pool \
