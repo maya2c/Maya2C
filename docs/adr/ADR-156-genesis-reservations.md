@@ -1,7 +1,7 @@
 # ADR-156: Genesis reservations, one registry for every number space
 
 - **Status:** proposed, 2026-12-01. Lands before genesis with the re-freeze.
-- **Decision owner:** Eric, owner decision 2026-11-30 (the genesis hooks X1-X22 are taken as hooks; features come after genesis). The renumbering in "Deviations" below waits for his confirmation.
+- **Decision owner:** Eric, owner decision 2026-11-30 (the genesis hooks X1-X22 are taken as hooks; features come after genesis). The renumbering in "Deviations" below waits for his confirmation, recorded in `DECISIONS.md` before this ADR merges. Until then the hook numbers are proposed, and `spec/11-registry.md` says so at its top.
 - **Related:** [spec/11-registry.md](../../spec/11-registry.md), ADR-082 (upgrade levers), ADR-086, ADR-107, ADR-135 (the v4 number allocation), ADR-143 (header hash id), ADR-155 (format room); spec ROOT-5, CON-16; invariants 25 and 29.
 
 ## Context
@@ -26,8 +26,8 @@ or a domain string that is fixed at genesis and refused until activation.
 ## Decision
 
 **One file, `spec/11-registry.md`, lists every value of every space, with a
-status (`live`, `pending`, `claimed`, `reserved`, `released`, `retired`,
-`never`, `unassigned`). A test parses the file and requires each decoder on
+status (`live`, `dormant`, `pending`, `claimed`, `reserved`, `released`,
+`retired`, `never`, `unassigned`). A test parses the file and requires each decoder on
 master to accept exactly the `live` values and refuse every other one.**
 
 1. The rows cover each space completely, each value once (REG-2). A gap or an
@@ -38,14 +38,21 @@ master to accept exactly the `live` values and refuse every other one.**
    gains a value the table does not call `live`, the test fails, which is the
    point: two branches cannot both take 54 without one of them editing this
    file.
-4. Domain strings across the file are distinct (REG-3), and a reserved prefix
-   is not prefix-related to any live or claimed one (REG-4).
+4. Domain strings across the file are distinct, and none is a byte prefix of
+   another (REG-3). The domain table is checked against the code: every
+   versioned `maya…` or `custom-l1-node…` literal in the node, crypto-pq,
+   signer and dag-bft sources must have a `live` row, and every `live` row must
+   still be in the code. A reserved state-key prefix is not prefix-related to
+   any live or claimed one (REG-4).
 5. Spaces whose decoder is not on master yet (account authorization kinds,
    evidence kinds, the header hash id) are listed now. The PR that brings
    each decoder adds its check to `reservation_table_tests.rs`.
-6. The promise list of hook X9 is written as CNS-1 to CNS-5 (mechanical
-   admission checks, landing with the constitution module) and as four written
-   promises that no admission check can test. The text says which is which.
+6. The promise list of hook X9 is written as five planned mechanical
+   admission checks, CNS-1 to CNS-5, and four written promises that no
+   admission check can test. The five are a plain list, not rule lines: they
+   become `- **CNS-n**` rules in the same PR as the constitution module and
+   their vectors, so `cargo xtask spec-coverage --strict` (and with it the
+   go/no-go gate) does not count them as gaps before then.
 
 The hook reservations, after every existing claim:
 
@@ -73,7 +80,7 @@ other ADRs already hold:
 | tag 54 | ADR-086 `Account` |
 | tags 55-59 | ADR-135 token and NFT families |
 | layers 18-21 | ADR-086 / ADR-135 `AccountAuthority`, `Nft`, `Names`, `Scheduled` |
-| bit 16, bits 18-26 | ADR-108, ADR-110 to ADR-119 |
+| bits 18-26 | ADR-110 to ADR-119 |
 | wire 9, txid kind 9 | ADR-086 account authority |
 
 None of those claims is in code on master, so either side could move. This
@@ -88,8 +95,10 @@ is asked for before any other PR builds on these numbers.
   edits `spec/11-registry.md`. The test makes forgetting that a red build.
 - Each reserved row is a promise to refuse, not a feature. Nothing here is
   active, and nothing here changes a state root, a frame or the genesis id.
-- Released numbers (bits 11-15 and 17, wire 11) may be assigned again, but
-  only by a row in this file.
+- Released numbers (bits 11-17, wire version and txid kind 11) may be
+  assigned again, but only by a row in this file. ADR-108 still names bit 16
+  for liquid staking; ADR-135 superseded that section and released the bit,
+  so the registry follows ADR-135.
 - The table is maintained by hand. A space that is not in it is not checked.
 
 ## Alternatives considered

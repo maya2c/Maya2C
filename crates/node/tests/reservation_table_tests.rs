@@ -4,8 +4,9 @@
 //! The registry lists every value of every space with a status. These tests
 //! parse it and require the decoder on this branch to accept exactly the
 //! `live` values and refuse every other one (REG-1, REG-5), the rows to cover
-//! each space once (REG-2), domain strings to be distinct (REG-3), and
-//! reserved prefixes to stay clear of every live or claimed one (REG-4).
+//! each space once (REG-2), domain strings to be distinct, prefix-free and
+//! in step with the domain literals in the code (REG-3), and reserved
+//! prefixes to stay clear of every live or claimed one (REG-4).
 //!
 //! A PR that makes a value live flips its row in the same commit; one that
 //! takes a number without touching the registry fails here. Spaces whose
@@ -19,8 +20,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use custom_l1_node::core::codec::ByteReader;
 use custom_l1_node::core::{Transaction, TxKind};
@@ -33,6 +34,7 @@ use tempfile::TempDir;
 
 const STATUSES: &[&str] = &[
     "live",
+    "dormant",
     "pending",
     "claimed",
     "reserved",
@@ -235,26 +237,39 @@ fn wire_versions_decode_exactly_when_live() {
     }
 }
 
-/// Whether the schedule reader refuses a record under `up:<kind>` as an
-/// unknown kind (REG-5). A record of a live kind with a junk body may fail
-/// too, but on its body, never as unknown.
-fn schedule_refuses_kind(kind: u8) -> bool {
+/// Probes the schedule reader with one record under `up:<kind>` for every
+/// kind byte, on one database, and returns the bytes it refuses as an
+/// unknown kind (REG-5).
+///
+/// There is no public delete, so earlier probes stay in the database. The
+/// kinds go in descending order, which makes each new record the smallest key
+/// under `up:` and the first one the reader visits. Its body is empty, which
+/// no record decodes, so the reader stops on that record: a known kind fails
+/// on its body, an unknown kind fails as unknown, and the records left by
+/// earlier probes are never reached.
+fn kinds_the_schedule_refuses() -> BTreeSet<u8> {
     let dir = TempDir::new().unwrap();
     let db = StateDB::open(dir.path()).unwrap();
-    let mut key = UPGRADE_PREFIX.to_vec();
-    key.extend_from_slice(&[kind, 0x30]);
-    db.raw_put_for_test(&key, &[0u8; 20]).unwrap();
-    match db.effective_schedule() {
-        Ok(_) => false,
-        Err(e) => format!("{e}").contains("unknown upgrade-schedule record"),
+    let mut refused = BTreeSet::new();
+    for kind in (0..=u8::MAX).rev() {
+        let mut key = UPGRADE_PREFIX.to_vec();
+        key.extend_from_slice(&[kind, 0x30]);
+        db.raw_put_for_test(&key, &[]).unwrap();
+        let err = db
+            .effective_schedule()
+            .expect_err("an empty record body decodes as nothing");
+        if format!("{err}").contains("unknown upgrade-schedule record") {
+            refused.insert(kind);
+        }
     }
+    refused
 }
 
 #[test]
 fn upgrade_record_kinds_are_read_exactly_when_live() {
-    let rows = table("upkind");
+    let mut live = BTreeSet::new();
     let mut listed = BTreeSet::new();
-    for row in &rows {
+    for row in table("upkind") {
         let bytes = row[0].as_bytes();
         assert_eq!(bytes.len(), 1, "an up: kind is one byte: {:?}", row[0]);
         assert!(
@@ -262,44 +277,166 @@ fn upgrade_record_kinds_are_read_exactly_when_live() {
             "up: kind {:?} listed twice",
             row[0]
         );
+        if row[STATUS] == "live" {
+            live.insert(bytes[0]);
+        }
+    }
+    // Every byte the registry does not call live, listed or not, must be
+    // refused as unknown; every live one must get past the kind dispatch.
+    let refused = kinds_the_schedule_refuses();
+    for kind in 0..=u8::MAX {
         assert_eq!(
-            schedule_refuses_kind(bytes[0]),
-            row[STATUS] != "live",
-            "up: kind {:?} is `{}`",
-            row[0],
-            row[STATUS]
+            refused.contains(&kind),
+            !live.contains(&kind),
+            "up: kind {:?} ({kind}) is {} in the registry but the reader {}",
+            char::from(kind),
+            if live.contains(&kind) {
+                "live"
+            } else {
+                "not live"
+            },
+            if refused.contains(&kind) {
+                "refuses it"
+            } else {
+                "reads it"
+            }
         );
     }
-    // A sample of the unlisted bytes, which the registry calls unassigned.
-    for kind in [0u8, b'a', b'z', 0xff] {
-        assert!(!listed.contains(&kind));
-        assert!(schedule_refuses_kind(kind), "unassigned up: kind {kind}");
+}
+
+/// Source trees whose domain literals R11 lists, relative to `crates/`.
+const DOMAIN_SOURCE_TREES: &[&str] = &["node/src", "crypto-pq/src", "signer/src", "dag-bft/src"];
+
+/// Whether `s` has the shape of a domain string: it begins `maya` or
+/// `custom-l1-node` and ends in a version `v<n>` after a space, dot, slash or
+/// dash, optionally followed by `:`.
+fn is_domain_literal(s: &str) -> bool {
+    if !(s.starts_with("maya") || s.starts_with("custom-l1-node")) || s.contains('\\') {
+        return false;
+    }
+    let body = s.strip_suffix(':').unwrap_or(s);
+    let stem = body.trim_end_matches(|c: char| c.is_ascii_digit());
+    if stem.len() == body.len() {
+        return false;
+    }
+    stem.strip_suffix('v')
+        .is_some_and(|head| head.ends_with([' ', '.', '/', '-']))
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Every domain literal in [`DOMAIN_SOURCE_TREES`], outside `//` comment
+/// lines, with the first file it appears in.
+fn domains_in_code() -> BTreeMap<String, PathBuf> {
+    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for tree in DOMAIN_SOURCE_TREES {
+        rust_files(&crates.join(tree), &mut files);
+    }
+    files.sort();
+    let mut found = BTreeMap::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            // The odd pieces of a split on `"` are the string literals.
+            for literal in line.split('"').skip(1).step_by(2) {
+                if is_domain_literal(literal) {
+                    found
+                        .entry(literal.to_string())
+                        .or_insert_with(|| file.clone());
+                }
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn the_domain_scan_recognises_domain_shapes() {
+    for yes in [
+        "custom-l1-node.tx.v4",
+        "maya2c/dag-bft/vote/v1",
+        "maya-rwa-asset-v1:",
+        "maya staking state root v1",
+    ] {
+        assert!(is_domain_literal(yes), "{yes}");
+    }
+    for no in [
+        "maya2c",
+        "maya2c v",
+        "custom-l1-node",
+        "mayav1",
+        "other.v1",
+        "maya x v1x",
+    ] {
+        assert!(!is_domain_literal(no), "{no}");
     }
 }
 
 #[test]
-fn every_domain_string_is_distinct() {
-    let mut all = Vec::new();
-    for row in table("layer") {
-        if row[3] != "—" {
-            all.push(row[3].clone());
-        }
-    }
-    for row in table("domain") {
-        all.push(row[0].clone());
-    }
+fn every_domain_string_is_distinct_prefix_free_and_matches_the_code() {
+    // (domain, status) for every listed domain: R2's fold domains and R11.
+    let mut listed: Vec<(String, String)> = table("layer")
+        .into_iter()
+        .filter(|row| row[3] != "—")
+        .map(|row| (row[3].clone(), row[STATUS].clone()))
+        .collect();
+    listed.extend(
+        table("domain")
+            .into_iter()
+            .map(|row| (row[0].clone(), row[STATUS].clone())),
+    );
+
     let mut seen = BTreeSet::new();
-    for domain in &all {
+    for (domain, _) in &listed {
         assert!(!domain.is_empty());
         assert!(
             seen.insert(domain.as_str()),
             "domain {domain:?} appears twice"
         );
     }
-    // A reserved layer domain must differ from every compiled one too, even
-    // a compiled one the table has missed.
+    // A domain that is a byte prefix of another can sign or hash bytes that
+    // read as the longer one's input (REG-3); none may be.
+    for (a, _) in &listed {
+        for (b, _) in &listed {
+            assert!(
+                a == b || !b.as_bytes().starts_with(a.as_bytes()),
+                "domain {a:?} is a byte prefix of {b:?}"
+            );
+        }
+    }
+    // A reserved layer domain must differ from every compiled one too.
     for layer in LAYER_ORDER {
         assert!(seen.contains(layer.domain()), "{layer:?} domain not listed");
+    }
+
+    let code = domains_in_code();
+    let unlisted: Vec<String> = code
+        .iter()
+        .filter(|(d, _)| !seen.contains(d.as_str()))
+        .map(|(d, f)| format!("{d:?} ({})", f.display()))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "domains in the code with no row in spec/11 R2 or R11: {unlisted:#?}"
+    );
+    for (domain, status) in &listed {
+        let in_code = code.contains_key(domain);
+        if status == "live" {
+            assert!(in_code, "{domain:?} is live but no longer in the code");
+        } else {
+            assert!(!in_code, "{domain:?} is `{status}` but the code uses it");
+        }
     }
 }
 

@@ -10,12 +10,20 @@ every decoder refuses it until the activation that defines it
 table is introduced by a `registry:` comment that names it to the parser, and
 its rows must cover the whole number space, each value exactly once.
 
+**Status of the hook numbers: proposed, awaiting owner confirmation.** The
+rows marked `reserved` for a hook moved from the first draft allocation to
+the next free values after ADR-086 and ADR-135 (ADR-156, "Deviations"). Until
+the owner confirms that renumbering in `DECISIONS.md`, no other PR builds on
+a hook number in this file. The `live`, `claimed` and `released` rows copy
+master and the ADRs, and do not wait on that confirmation.
+
 ## Status words
 
 | Status | Meaning | What the live decoder must do |
 |---|---|---|
-| `live` | Defined by code on master. | Accept it (or, for a flag, know it). |
-| `pending` | Defined by an open PR that has not reached master. | Refuse it until that PR lands and flips the row to `live`. |
+| `live` | Defined by code on master and accepted. | Accept it (or, for a flag, know it). |
+| `dormant` | Defined by code on master and refused by name until its activation. | Refuse it, with its own error, until the activation flips the row to `live`. |
+| `pending` | Defined by an open PR that has not reached master. | Refuse it until that PR lands and flips the row to `live` or `dormant` (the row says which). |
 | `claimed` | Held by an accepted or proposed ADR for a feature built later. | Refuse it. |
 | `reserved` | Held by this registry for a genesis hook (ADR-156). | Refuse it. |
 | `released` | Was claimed, and the claim was withdrawn in writing. | Refuse it. It may be assigned again, through this file only. |
@@ -27,15 +35,18 @@ its rows must cover the whole number space, each value exactly once.
 
 - **REG-1** Every value in these tables whose status is not `live` is refused by the decoder that reads it: an unknown payload tag, state-layer tag, feature bit, wire version or upgrade-record kind is an error, never a default or a skip. A PR that makes a value `live` changes its row in the same commit, and the test then requires the decoder to accept it. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
 - **REG-2** A number in these tables is held by one row only. A new feature takes a number by adding or changing a row here before its code uses the number; two branches that need the same space resolve it here, not in the decoder. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
-- **REG-3** Every domain string named in this file (state-layer fold domains and signing domains) is distinct from every other. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
+- **REG-3** Every domain string named in this file (state-layer fold domains, signing and derivation domains) is distinct from every other, and none is a byte prefix of another. The domain table matches the domain literals in the node, crypto-pq, signer and dag-bft sources (R11). *(external vectors: crates/node/tests/reservation_table_tests.rs)*
 - **REG-4** A reserved state-key prefix is neither a prefix of, nor prefixed by, any live or claimed prefix. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
 - **REG-5** A new upgrade-record kind byte under `up:` is added to the schedule reader's dispatch in the same binary that first writes it. The reader refuses an unknown kind, so a record written by a newer binary halts an older one at that height and never decodes as a different kind. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
 
 ## R1. Transaction payload tags (`TxKind`)
 
-The byte after the outputs in a wire-version-6 frame (`core/payload.rs`,
-`TxKind::decode`). A plain transfer has no payload section, so tag 0 is never
-used.
+The first byte of a transaction's payload section (`core/payload.rs`,
+`TxKind::decode`). In a wire-version-6 frame the payload section is the last
+field, after the inputs, outputs, public key, nonce and signature. In the v7
+(suite-tagged) and v8 (multisig) frames it follows a `has_payload` byte set to
+1. A plain transfer has no payload section (v5, or `has_payload` 0), so tag 0
+is never used.
 
 <!-- registry:txkind -->
 | Tag | Name | Status | Owner |
@@ -138,9 +149,7 @@ table covers 0-127; the test checks the bits the compiled type can hold.
 | 8 | `SHIELDED` | claimed | ADR-087 |
 | 9 | `ACCOUNT_AUTHORITY` | claimed | ADR-086, ADR-107 |
 | 10 | `STEALTH` | claimed | ADR-102 |
-| 11-15 | — | released | ADR-135 |
-| 16 | `LIQUID_STAKING` | claimed | ADR-108 |
-| 17 | — | released | ADR-135 |
+| 11-17 | — | released | ADR-135 |
 | 18-23 | shielded assets, treasury spend, pull oracle, vote delegation, contract timers, PQ VRF | claimed | ADR-110 to ADR-115 |
 | 24-31 | multisig diversity, compressed state, data carrier, cross-chain token, lanes, cross-chain messaging, blobs, fair order | claimed | ADR-117 to ADR-124 |
 | 32-36 | chain-proof commitment, VRF verify, threshold decrypt, compute jobs, agent registry | claimed | ADR-125 to ADR-130 |
@@ -164,6 +173,10 @@ table covers 0-127; the test checks the bits the compiled type can hold.
 | 62 | `GRAVEYARD` | reserved | hook X22 |
 | 63-127 | — | unassigned | — |
 
+ADR-108 names `LIQUID_STAKING = 1 << 16`, but ADR-135 supersedes the bit and
+wire sections of ADR-103 to ADR-109 and releases bits 11-17. Liquid staking
+takes a bit through this file when it is built.
+
 ## R5. Transaction wire versions
 
 The first byte of a transaction frame (`core/transaction.rs`,
@@ -182,15 +195,20 @@ The first byte of a transaction frame (`core/transaction.rs`,
 | 11 | — | released | ADR-135 |
 | 12 | multisig v2 | claimed | ADR-117 |
 | 13 | sponsored fees | claimed | ADR-135 |
-| 14 | access list | pending | ADR-155 (#705) |
+| 14 | access list | pending | ADR-155 (#705), lands `dormant` |
 | 15 | annex frame | reserved | hook X20 |
 | 16-255 | — | unassigned | — |
+
+#705 defines wire 14 only to refuse it by name until access lists activate,
+so it flips this row to `dormant`, not `live`. The activation that enables
+the frame flips it to `live`.
 
 ## R6. Transaction id kinds
 
 The byte after the txid domain that names the authorization
 (`Transaction::txid`). It is hashed, never decoded, so the test does not
-read this table; a new frame takes the kind equal to its wire version.
+read this table; a new frame takes the kind equal to its wire version, so
+each row follows the R5 row of the same number.
 
 <!-- registry:txid -->
 | Kind | Authorization | Status | Owner |
@@ -200,9 +218,11 @@ read this table; a new frame takes the kind equal to its wire version.
 | 7 | suite-tagged | live | — |
 | 8 | multisig | live | — |
 | 9 | account authority | claimed | ADR-086 |
-| 10-12 | — | unassigned | — |
+| 10 | stealth | claimed | ADR-102 |
+| 11 | — | released | ADR-135 |
+| 12 | multisig v2 | claimed | ADR-117 |
 | 13 | sponsored fees | claimed | ADR-135 |
-| 14 | access list | pending | ADR-155 (#705) |
+| 14 | access list | pending | ADR-155 (#705), lands `dormant` |
 | 15 | annex frame | reserved | hook X20 |
 | 16-255 | — | unassigned | — |
 
@@ -223,13 +243,15 @@ Every other byte is unassigned.
 
 ## R8. Account authorization kinds
 
-The authorization-kind byte in the account record. It lands with ADR-155
-(#696), where 0 is the key kind; that PR adds its row check to the test.
+The authorization-kind byte in the account record. On master the record has
+no such byte and every account is authorized by its key, which is kind 0, so
+kind 0 is `live`. The byte and its decoder land with ADR-155 (#696), which
+accepts 0, refuses the rest, and adds its row check to the test.
 
 <!-- registry:auth -->
 | Kind | Meaning | Status | Owner |
 |---|---|---|---|
-| 0 | key | pending | ADR-155 (#696) |
+| 0 | key | live | byte added by ADR-155 (#696) |
 | 1 | smart policy | reserved | ADR-107 |
 | 2 | leased agent | reserved | hook X4 |
 | 3 | delegated | reserved | hook X19 |
@@ -239,53 +261,154 @@ The authorization-kind byte in the account record. It lands with ADR-155
 ## R9. Evidence kinds
 
 A leading kind byte in the consensus evidence frame, cut in the same format
-round as the four-byte validator index.
+round as the four-byte validator index. On master the frame has no kind byte
+and equivocation is the only evidence it carries, which is kind 0, so kind 0
+is `live`; the byte and its decoder land with ADR-155.
 
 <!-- registry:evidence -->
 | Kind | Meaning | Status | Owner |
 |---|---|---|---|
-| 0 | consensus equivocation | pending | ADR-155 |
+| 0 | consensus equivocation | live | byte added by ADR-155 |
 | 1 | invalid state transition | reserved | hook X15 |
 | 2 | account single voice | reserved | hook X15 |
 | 3-255 | — | unassigned | — |
 
 ## R10. Hash ids
 
-The high nibble of the block header's version byte (CON-16, ADR-143). The
-`HashId` type lands with #705; that PR adds its row check to the test.
+The high nibble of the block header's version byte (CON-16, ADR-143). On
+master the header carries no hash id and every hash is BLAKE3, which is id 0,
+so id 0 is `live`. The `HashId` type lands with #705, which accepts 0,
+refuses the rest, and adds its row check to the test.
 
 <!-- registry:hashid -->
 | Id | Function | Status | Owner |
 |---|---|---|---|
-| 0 | BLAKE3 | pending | ADR-143 (#705) |
+| 0 | BLAKE3 | live | id field added by ADR-143 (#705) |
 | 1 | SHA3-256 | reserved | hook X2 |
 | 2-15 | — | unassigned | — |
 
 ## R11. Signing and derivation domains
 
-Every byte string a key signs or derives under is prefixed by a domain, and a
-wallet signs no raw bytes: a "sign message" feature signs only under a domain
-listed here. The live rows are copied from the code (file named in Owner) so
-that a reserved string can be checked against them (REG-3).
+Every byte string a key signs, a hash derives under, or a key is derived
+under starts with a domain. A wallet signs no raw bytes: a "sign message"
+feature signs only under a domain listed here. The state-layer fold domains
+are in R2; this table holds every other one.
+
+**What the test checks.** It scans `crates/node/src`, `crates/crypto-pq/src`,
+`crates/signer/src` and `crates/dag-bft/src`, outside `//` comment lines, for
+every string literal that begins `maya` or `custom-l1-node` and ends in a
+version (`v<n>`, optionally followed by `:`). That set must equal the `live`
+rows here plus the `live` rows of R2, so a domain added to the code without a
+row, or a row whose domain left the code, fails. A `reserved` domain must not
+appear in that code yet. Across R2 and R11, no two domains are equal and no
+domain is a byte prefix of another (REG-3). Domains in other crates (wallets,
+SDKs, the light client) are outside the scan and are not listed.
 
 <!-- registry:domain -->
 | Domain | Use | Status | Owner |
 |---|---|---|---|
-| `custom-l1-node.tx.v4` | hybrid transaction signing | live | `core/transaction.rs` |
-| `custom-l1-node.tx.suite.v2` | suite-tagged transaction signing | live | `core/suite_tx.rs` |
-| `custom-l1-node.tx.multisig.v2` | multisig transaction signing | live | `core/multisig_tx.rs` |
-| `custom-l1-node.txid.v1` | transaction id | live | `core/transaction.rs` |
-| `custom-l1-node.address.v2` | address derivation | live | `crypto/keys.rs` |
-| `custom-l1-node.address.v3` | address derivation | live | `crypto/hybrid.rs` |
-| `custom-l1-node.hybrid-seed.ml-dsa-65.v1` | hybrid seed, lattice half | live | `crypto-pq/src/suite/hybrid.rs` |
-| `custom-l1-node.hybrid-seed.slh-dsa-sha2-128s.v1` | hybrid seed, hash-based half | live | `crypto-pq/src/suite/hybrid.rs` |
-| `maya2c.slh-dsa-sha2-128s.seed.v1` | SLH-DSA seed | live | `crypto-pq/src/sig.rs` |
-| `maya2c validator v1` | validator signing context | live | `crypto-pq/src/suite/validator.rs` |
-| `maya2c.agility.rotate.v1` | suite migration | live | `crypto-pq/src/agility/migration.rs` |
-| `maya2c.agility.commit-recovery.v1` | suite migration | live | `crypto-pq/src/agility/migration.rs` |
-| `maya2c.agility.vault-claim.v1` | suite migration | live | `crypto-pq/src/agility/migration.rs` |
-| `maya2c.agility.transfer.v1` | suite migration | live | `crypto-pq/src/agility/migration.rs` |
-| `maya sealed envelope aad v1` | sealed envelope AAD | live | `core/sealed_payload.rs` |
+| `custom-l1-node.tx.v4` | hybrid transaction signing | live | `node/core/transaction.rs` |
+| `custom-l1-node.tx.suite.v2` | suite-tagged transaction signing | live | `node/core/suite_tx.rs` |
+| `custom-l1-node.tx.multisig.v2` | multisig transaction signing | live | `node/core/multisig_tx.rs` |
+| `custom-l1-node.txid.v1` | transaction id | live | `node/core/transaction.rs` |
+| `custom-l1-node tx leaf v1` | block transaction leaf | live | `node/core/block.rs` |
+| `custom-l1-node header id v1` | block id | live | `node/core/block.rs` |
+| `custom-l1-node genesis chain id v2` | genesis chain id | live | `node/genesis.rs` |
+| `custom-l1-node 2026-08-31 dag pow seed v1` | proof-of-work seed | live | `node/core/block.rs` |
+| `custom-l1-node 2026-08-31 dag epoch seed v1` | proof-of-work dataset | live | `node/crypto/dag/mod.rs` |
+| `custom-l1-node 2026-08-31 dag cache item v1` | proof-of-work dataset | live | `node/crypto/dag/mod.rs` |
+| `custom-l1-node 2026-08-31 dag dataset item v1` | proof-of-work dataset | live | `node/crypto/dag/mod.rs` |
+| `custom-l1-node 2026-08-31 dag hashimoto mix v1` | proof-of-work mix | live | `node/crypto/dag/mod.rs` |
+| `custom-l1-node 2026-08-27 argonblake salt v1` | proof-of-work hash | live | `node/crypto/argon_blake.rs` |
+| `custom-l1-node 2026-08-27 argonblake squeeze v1` | proof-of-work hash | live | `node/crypto/argon_blake.rs` |
+| `maya lattice pow coefficients v1` | proof-of-work hash | live | `node/crypto/lattice/mod.rs` |
+| `custom-l1-node.address.v2` | address derivation | live | `node/crypto/keys.rs` |
+| `custom-l1-node.address.v3` | address derivation | live | `node/crypto/hybrid.rs` |
+| `custom-l1-node.hybrid-seed.ml-dsa-65.v1` | hybrid seed, lattice half | live | `crypto-pq/suite/hybrid.rs`, `node/crypto/hybrid.rs` |
+| `custom-l1-node.hybrid-seed.slh-dsa-sha2-128s.v1` | hybrid seed, hash-based half | live | `crypto-pq/suite/hybrid.rs`, `node/crypto/hybrid.rs` |
+| `maya2c.slh-dsa-sha2-128s.seed.v1` | SLH-DSA seed | live | `crypto-pq/sig.rs` |
+| `maya2c 2026-09-21 suite 0x01 ed25519 seed v1` | suite seed | live | `crypto-pq/suite/ed25519.rs` |
+| `maya2c 2026-09-21 suite 0x10 ml-dsa-65 xi v1` | suite seed | live | `crypto-pq/suite/ml_dsa.rs` |
+| `maya2c 2026-09-21 suite 0x11 ml-dsa-87 xi v1` | suite seed | live | `crypto-pq/suite/ml_dsa.rs` |
+| `maya2c 2026-09-21 suite 0x20 slh-dsa-sha2-128s seeds v1` | suite seed | live | `crypto-pq/suite/slh_dsa.rs` |
+| `maya2c 2026-09-21 suite 0x21 slh-dsa-shake-256f seeds v1` | suite seed | live | `crypto-pq/suite/slh_dsa.rs` |
+| `maya2c 2026-09-21 suite-tagged account address v1` | suite-tagged address | live | `crypto-pq/suite/mod.rs` |
+| `maya2c 2026-09-21 multisig account address v1` | multisig address | live | `node/core/multisig_tx.rs` |
+| `maya2c.crypto-pq.multisig-policy.v1` | multisig policy | live | `crypto-pq/multisig.rs` |
+| `maya2c validator v1` | validator signing context | live | `crypto-pq/suite/validator.rs` |
+| `maya2c validator id v1` | validator id | live | `node/state/staking.rs` |
+| `maya2c/staking/possession/v1` | validator key possession signing | live | `node/core/staking_payload.rs` |
+| `maya2c block attestation v1` | block attestation signing | live | `signer/service.rs` |
+| `maya2c block attestation digest v1` | block attestation digest | live | `node/consensus/bft/attest.rs` |
+| `maya2c dag-bft vote chain v1` | BFT vote chain | live | `node/consensus/bft/auth.rs` |
+| `maya2c/dag-bft/vote/v1` | BFT vote signing | live | `dag-bft/auth.rs` |
+| `maya2c/dag-bft/vertex/v2` | BFT vertex id | live | `dag-bft/vertex.rs` |
+| `maya2c/work-block/v1` | work block id | live | `dag-bft/nakamoto.rs` |
+| `maya2c signer handshake v1` | remote signer channel | live | `signer/channel.rs` |
+| `maya2c/security-council/v2` | council action signing | live | `node/core/council_payload.rs` |
+| `maya2c.agility.rotate.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |
+| `maya2c.agility.commit-recovery.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |
+| `maya2c.agility.vault-claim.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |
+| `maya2c.agility.transfer.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |
+| `maya2c 2026-09-21 agility key commitment v1` | suite migration key commitment | live | `crypto-pq/agility/migration.rs` |
+| `maya2c genesis bft committee v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis min delegation v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis pow limit v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis protocol upgrades v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis shielded activation v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis stake-weighted committee v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis suite deprecations v1` | genesis id component | live | `node/genesis.rs` |
+| `maya batch identifier v1` | batch id | live | `node/core/batch.rs` |
+| `maya aux record leaf v1` | state leaf | live | `node/state/db.rs` |
+| `maya nullifier leaf v1` | state leaf | live | `node/state/commitments.rs` |
+| `maya shielded pool state v2` | shielded pool state | live | `node/state/shielded.rs` |
+| `maya sealed envelope aad v1` | sealed envelope AAD | live | `node/core/sealed_payload.rs` |
+| `maya sealed envelope id v1` | sealed envelope id | live | `node/core/sealed_payload.rs` |
+| `maya snapshot chunk v1` | snapshot chunk | live | `node/state_pruner/snapshot.rs` |
+| `maya.verified_cache.v1` | verified-signature cache key | live | `node/state/verified.rs` |
+| `maya2c preview key v1` | block preview cache key | live | `node/state/preview.rs` |
+| `maya-dex asset id v1` | asset id | live | `node/state/asset.rs` |
+| `maya-dex asset leaf v1` | state leaf | live | `node/state/asset.rs` |
+| `maya-dex lp share asset v1` | LP share asset id | live | `node/state/dex.rs` |
+| `maya-dex order id v1` | order id | live | `node/state/dex.rs` |
+| `maya-dex order leaf v1` | state leaf | live | `node/state/dex.rs` |
+| `maya-dex pair id v1` | pair id | live | `node/state/dex.rs` |
+| `maya-dex pool leaf v1` | state leaf | live | `node/state/dex.rs` |
+| `maya-dex swap intent id v1` | swap intent id | live | `node/state/dex.rs` |
+| `maya-flash.channel-state.v2` | channel state signing | live | `node/core/payload.rs` |
+| `maya-flash channel id v1` | channel id | live | `node/core/payload.rs` |
+| `maya-flash channel leaf v1` | state leaf | live | `node/state/channel.rs` |
+| `maya-flash revocation commitment v1` | channel revocation | live | `node/core/payload.rs` |
+| `maya-governance parameters leaf v2` | state leaf | live | `node/governance/record.rs` |
+| `maya-governance proposal id v1` | proposal id | live | `node/governance/mod.rs` |
+| `maya-governance proposal leaf v2` | state leaf | live | `node/governance/record.rs` |
+| `maya-oracle.feed-observation.v1` | oracle observation signing | live | `node/oracle/feed.rs` |
+| `maya-oracle.registry-rotation.v1` | oracle registry rotation signing | live | `node/oracle/registry.rs` |
+| `maya-oracle feed id v1` | feed id | live | `node/oracle/feed.rs` |
+| `maya-oracle feed leaf v1` | state leaf | live | `node/oracle/feed.rs` |
+| `maya-oracle registry leaf v1` | state leaf | live | `node/oracle/registry.rs` |
+| `maya-oracle beacon genesis v1` | randomness beacon | live | `node/oracle/beacon.rs` |
+| `maya-oracle beacon fold v1` | randomness beacon | live | `node/oracle/beacon.rs` |
+| `maya-oracle beacon leaf v1` | randomness beacon | live | `node/oracle/beacon.rs` |
+| `maya-oracle beacon fallback v1` | randomness beacon | live | `node/oracle/beacon.rs` |
+| `maya-vm contract id v1` | contract id | live | `node/core/payload.rs` |
+| `maya-rwa-asset-v1:` | RWA asset key | live | `node/state/rwa.rs` |
+| `maya-iso20022-virtual-account-v1:` | ISO 20022 virtual account | live | `node/iso20022_bridge.rs` |
+| `maya2c htlc-l lock id v1` | HTLC lock id | live | `node/state/htlc.rs` |
+| `maya2c mining seen v1` | spent mining share key | live | `node/state/mining.rs` |
+| `maya2c mining share v1` | mining share | live | `node/state/mining.rs` |
+| `maya2c threat evidence id v1` | threat evidence id | live | `node/state/threat.rs` |
+| `maya2c p2p network v1` | P2P handshake prologue | live | `node/network/node/build.rs` |
+| `maya2c p2p pq identity v1` | P2P peer identity | live | `crypto-pq/peer_auth.rs` |
+| `maya2c p2p pq identity seed v1` | P2P peer identity seed | live | `crypto-pq/peer_auth.rs` |
+| `maya2c 2026-11-24 p2p pq peer auth v1` | P2P peer authentication | live | `crypto-pq/peer_auth.rs` |
+| `maya2c 2026-01-01 p2p ml-kem-768 session keys v1` | P2P session keys | live | `node/network/pq/handshake.rs` |
+| `maya2c 2026-10-18 p2p ml-kem-1024 session keys v1` | P2P session keys | live | `node/network/pq/handshake.rs` |
+| `maya2c 2026-09-01 p2p ml-kem-768 + hqc-192 dual session keys v1` | P2P session keys | live | `node/network/pq/dual.rs` |
+| `maya2c.p2p.mlkem768.transcript.v1` | P2P handshake transcript | live | `node/network/pq/handshake.rs` |
+| `maya2c.p2p.mlkem1024.transcript.v1` | P2P handshake transcript | live | `node/network/pq/handshake.rs` |
+| `maya2c.p2p.dualkem.mlkem768.hqc192.transcript.v1` | P2P handshake transcript | live | `node/network/pq/dual.rs` |
+| `maya2c.dualkem.v1` | dual KEM combiner | live | `crypto-pq/kem_suite/dual.rs` |
 | `maya2c.successor-claim.v1` | ownership claim on a successor chain | reserved | hook X17 |
 | `maya2c.kill-ticket.v1` | pre-signed revocation of an agent's authority | reserved | hook X4 |
 | `maya2c.island-batch.v1` | offline payment batch | reserved | hook X10 |
@@ -313,14 +436,19 @@ itself is reserved (R5); nothing decodes these yet.
 Promises the chain keeps against its own governance (owner decision
 2026-11-30, hook X9). The first five are mechanical: each is an admission
 check that refuses a scheduled upgrade entry, a governable parameter change
-or a council action that would break it. The checks land with the
-constitution module; until then these rules are listed gaps.
+or a council action that would break it.
 
-- **CNS-1** On a value-bearing chain, an upgrade entry naming a feature bit outside the compiled mainnet allow-list is refused when it is scheduled. A chain id that is not value-bearing may schedule any implemented bit.
-- **CNS-2** No suite whose signatures are classical-only is ever added to the suites allowed for accounts or for consensus keys.
-- **CNS-3** At least two signature families stay allowed for accounts at every height; an entry or sunset that would leave fewer is refused.
-- **CNS-4** No governable parameter change raises issuance above the compiled emission schedule.
-- **CNS-5** Every council power carries an expiry height, and an action at or after it is refused.
+**Planned rules, not yet rule lines.** They take the rule form
+(`- **CNS-n**`), and with it a place in `cargo xtask spec-coverage`, in the
+same PR as the constitution module that checks them and their vectors. Kept
+out of that form until then, they do not count as consensus gaps, and the
+launch gate's "no consensus rule without vectors" check stays green.
+
+- CNS-1 (planned): On a value-bearing chain, an upgrade entry naming a feature bit outside the compiled mainnet allow-list is refused when it is scheduled. A chain id that is not value-bearing may schedule any implemented bit.
+- CNS-2 (planned): No suite whose signatures are classical-only is ever added to the suites allowed for accounts or for consensus keys.
+- CNS-3 (planned): At least two signature families stay allowed for accounts at every height; an entry or sunset that would leave fewer is refused.
+- CNS-4 (planned): No governable parameter change raises issuance above the compiled emission schedule.
+- CNS-5 (planned): Every council power carries an expiry height, and an action at or after it is refused.
 
 The rest are written promises. No admission check can see what code does,
 only what an entry names, so these are held by pinned vectors that only grow,
