@@ -56,9 +56,15 @@ fn table(name: &str) -> Vec<Vec<String>> {
     let text = registry_text();
     let marker = format!("<!-- registry:{name} -->");
     let mut lines = text.lines().skip_while(|l| l.trim() != marker);
-    assert!(lines.next().is_some(), "no `{marker}` in spec/11-registry.md");
+    assert!(
+        lines.next().is_some(),
+        "no `{marker}` in spec/11-registry.md"
+    );
     let header = lines.next().expect("table header");
-    assert!(header.starts_with('|'), "{marker} is not followed by a table");
+    assert!(
+        header.starts_with('|'),
+        "{marker} is not followed by a table"
+    );
     let separator = lines.next().expect("table separator");
     assert!(separator.starts_with("|---"), "{marker}: no separator row");
     let rows: Vec<Vec<String>> = lines
@@ -109,7 +115,11 @@ fn statuses(name: &str, max: u32) -> Vec<(u32, String, Vec<String>)> {
     let mut out = Vec::new();
     for row in table(name) {
         let (lo, hi) = range(&row[0]);
-        assert!(hi <= max, "registry:{name}: {} is outside 0..={max}", row[0]);
+        assert!(
+            hi <= max,
+            "registry:{name}: {} is outside 0..={max}",
+            row[0]
+        );
         for v in lo..=hi {
             let slot = &mut seen[usize::try_from(v).unwrap()];
             assert!(!*slot, "registry:{name}: value {v} is held by two rows");
@@ -118,7 +128,10 @@ fn statuses(name: &str, max: u32) -> Vec<(u32, String, Vec<String>)> {
         }
     }
     let missing: Vec<usize> = (0..seen.len()).filter(|&i| !seen[i]).collect();
-    assert!(missing.is_empty(), "registry:{name}: no row for {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "registry:{name}: no row for {missing:?}"
+    );
     out
 }
 
@@ -185,7 +198,10 @@ fn feature_bits_are_known_exactly_when_live() {
     assert!(width >= 64);
     for (bit, status, _) in statuses("feature", 127) {
         if bit >= width {
-            assert_ne!(status, "live", "bit {bit} is live but the set has {width} bits");
+            assert_ne!(
+                status, "live",
+                "bit {bit} is live but the set has {width} bits"
+            );
             continue;
         }
         let known = FeatureSet(1 << bit).is_known();
@@ -241,7 +257,11 @@ fn upgrade_record_kinds_are_read_exactly_when_live() {
     for row in &rows {
         let bytes = row[0].as_bytes();
         assert_eq!(bytes.len(), 1, "an up: kind is one byte: {:?}", row[0]);
-        assert!(listed.insert(bytes[0]), "up: kind {:?} listed twice", row[0]);
+        assert!(
+            listed.insert(bytes[0]),
+            "up: kind {:?} listed twice",
+            row[0]
+        );
         assert_eq!(
             schedule_refuses_kind(bytes[0]),
             row[STATUS] != "live",
@@ -271,7 +291,10 @@ fn every_domain_string_is_distinct() {
     let mut seen = BTreeSet::new();
     for domain in &all {
         assert!(!domain.is_empty());
-        assert!(seen.insert(domain.as_str()), "domain {domain:?} appears twice");
+        assert!(
+            seen.insert(domain.as_str()),
+            "domain {domain:?} appears twice"
+        );
     }
     // A reserved layer domain must differ from every compiled one too, even
     // a compiled one the table has missed.
