@@ -94,9 +94,11 @@ is asked for before any other PR builds on these numbers.
 
 ## Alternatives considered
 
-- **Reserve in each feature's own PR.** That is how tag 54 and layer 18 came
-  to be claimed twice. Rejected.
-- **Keep the plan's numbers and renumber the ADRs.** It would edit more than
+- **Reserve in each feature's own PR.** That is how four v4 branches came to
+  reuse module 13, layer 18 and governance tag 12 (ADR-135), and how the
+  first draft of this allocation landed on numbers ADR-086 and ADR-135 hold.
+  Rejected.
+- **Keep the draft numbers and renumber the ADRs.** It would edit more than
   twenty proposed ADRs that other branches cite. Rejected unless the owner
   prefers it.
 - **Generate the table from code.** The code only knows `live` values; the
