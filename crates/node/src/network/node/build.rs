@@ -408,6 +408,7 @@ impl Node {
             relay: None,
             allow_private_addresses: false,
             dial_policy,
+            ignore_block_gossip: false,
         })
     }
 }
