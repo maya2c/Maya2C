@@ -144,7 +144,9 @@ fn a_remote_signer_keeps_signing_across_an_epoch_switch() {
     for round in [1, 900, 1_800, 2_700] {
         assert!(!auth.sign(vote_in(0, round, 0), &[1; 32]).is_empty());
     }
-    for round in [1, 2_700] {
+    // Both under epoch 0's floor (1,700), which used to refuse them. Within
+    // an epoch the signer still bounds how far one request may jump.
+    for round in [1, 2] {
         let digest = [2; 32];
         let sig = auth.sign(vote_in(1, round, 0), &digest);
         assert!(!sig.is_empty(), "epoch 1, round {round} signed");
