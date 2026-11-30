@@ -33,7 +33,8 @@ use custom_l1_node::oracle::feed::{FEED_NAME_LEN, derive_feed_id, observation_by
 use custom_l1_node::oracle::registry::{OracleAuthority, OracleRegistry};
 use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
 use maya_vrf::ecvrf::prove;
-use maya_vrf::keys::VrfSecretKey;
+use maya_vrf::keys::{VrfPublicKey, VrfSecretKey};
+use maya_vrf::scheme::VrfScheme;
 use tempfile::TempDir;
 
 mod common;
@@ -322,6 +323,78 @@ fn a_duplicate_authority_is_refused() {
         },
     ];
     assert!(OracleRegistry::new(authorities, 2, 0).is_err());
+}
+
+/// The identity point with the sign bit set: decompression accepts it, but it
+/// is not the canonical encoding (spec CRY-5) and the point has small order.
+fn unusable_vrf_key() -> VrfPublicKey {
+    let mut bytes = [0u8; 32];
+    bytes[0] = 0x01;
+    bytes[31] = 0x80;
+    VrfPublicKey::new(VrfScheme::Ed25519Sha512Tai, bytes)
+}
+
+#[test]
+fn a_registry_refuses_a_vrf_key_no_proof_can_verify_under() {
+    // Accepted, such a key would leave that authority's beacon slots on the
+    // fallback forever; the registry refuses it at genesis and rotation instead.
+    let mut authorities: Vec<OracleAuthority> = (0..3u8)
+        .map(|index| OracleAuthority {
+            address: [index; 32],
+            vrf_key: VrfSecretKey::from_seed([index + 1; 32]).public_key(),
+        })
+        .collect();
+    assert!(OracleRegistry::new(authorities.clone(), 2, 0).is_ok());
+
+    authorities[1].vrf_key = unusable_vrf_key();
+    assert!(matches!(
+        OracleRegistry::new(authorities, 2, 0),
+        Err(NodeError::InvalidOracleRegistry { reason }) if reason.contains("VRF key")
+    ));
+}
+
+#[test]
+fn a_registry_refuses_a_non_canonical_encoding_of_a_usable_key() {
+    // `unusable_vrf_key` is also small order, so it would be refused without
+    // the canonical check. Here the canonical form of the same point (y, sign)
+    // is accepted, so the refusal of `y + p` can only come from CRY-5's
+    // canonical-encoding rule.
+    let honest: Vec<OracleAuthority> = (0..3u8)
+        .map(|index| OracleAuthority {
+            address: [index; 32],
+            vrf_key: VrfSecretKey::from_seed([index + 1; 32]).public_key(),
+        })
+        .collect();
+    let with_key = |bytes: [u8; 32]| {
+        let mut authorities = honest.clone();
+        authorities[1].vrf_key = VrfPublicKey::new(VrfScheme::Ed25519Sha512Tai, bytes);
+        OracleRegistry::new(authorities, 2, 0)
+    };
+
+    let mut checked = 0;
+    for y in 2u8..19 {
+        for sign in [0x00, 0x80] {
+            let mut canonical = [0u8; 32];
+            canonical[0] = y;
+            canonical[31] = sign;
+            if with_key(canonical).is_err() {
+                continue; // not a point, or small order: proves nothing here
+            }
+            // p = 2^255 - 19, so y + p is `[0xED + y, 0xFF, .., 0x7F | sign]`.
+            let mut non_canonical = [0xFF; 32];
+            non_canonical[0] = 0xED + y;
+            non_canonical[31] = 0x7F | sign;
+            assert!(
+                matches!(
+                    with_key(non_canonical),
+                    Err(NodeError::InvalidOracleRegistry { reason }) if reason.contains("VRF key")
+                ),
+                "non-canonical encoding of y = {y}, sign {sign:#x} was installed"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no usable canonical key found, so nothing was tested");
 }
 
 // ---------------------------------------------------------------------------
@@ -807,6 +880,53 @@ fn a_rotation_to_the_wrong_epoch_is_refused() {
         fixture.apply(vec![tx], 1).unwrap_err(),
         NodeError::InvalidOracleRegistry { .. }
     ));
+}
+
+#[test]
+fn a_rotation_to_a_vrf_key_no_proof_can_verify_under_is_refused() {
+    // Signed by the full outgoing quorum and for the right epoch, so the key is
+    // the only thing wrong with it.
+    let fixture = fixture();
+    let newcomer = generate_signing_key().expect("key");
+    let incoming: Vec<(Address, [u8; 33])> = fixture
+        .authorities
+        .iter()
+        .take(2)
+        .map(|authority| (authority.address, authority.vrf.public_key().encode()))
+        .chain(std::iter::once((
+            newcomer.address(),
+            unusable_vrf_key().encode(),
+        )))
+        .collect();
+
+    let message = OracleRegistry::rotation_bytes(1, 2, &incoming);
+    let approvals = fixture
+        .authorities
+        .iter()
+        .take(QUORUM as usize)
+        .map(|authority| {
+            (
+                Box::new(authority.signing.public_key()),
+                Box::new(authority.signing.sign(&message).expect("sign")),
+            )
+        })
+        .collect();
+
+    let tx = signed(
+        TxKind::RotateAuthorities(Box::new(RegistryRotation {
+            epoch: 1,
+            authorities: incoming,
+            quorum: 2,
+            approvals,
+        })),
+        0,
+        &fixture.authorities[0].signing,
+    );
+    assert!(matches!(
+        fixture.apply(vec![tx], 1).unwrap_err(),
+        NodeError::InvalidOracleRegistry { reason } if reason.contains("VRF key")
+    ));
+    assert_eq!(fixture.registry().epoch, 0, "the set was not rotated");
 }
 
 // ---------------------------------------------------------------------------

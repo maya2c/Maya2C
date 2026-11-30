@@ -91,7 +91,7 @@ every block. For now, Eric approves each validator by hand.
 3. Send `maya2c-application.txt` to Eric any way you like: chat, email or the
    [application form](https://github.com/maya2c/Maya2C/issues/new?template=validator-application.yml).
    It holds only public information. **Never send** `validator.key`, `validator.pass` or `wallet.key`.
-   **Back up `validator.pass`** (the key's passphrase): without it the validator key cannot be opened.
+   **Back up `validator.pass`** (the key's passphrase): without it the validator key cannot be opened. A restored copy must be mode `0600` (owner-only); the node refuses one that others can read.
 
 4. When Eric approves you, he sends your wallet the bond plus a little for
    fees. Register with the bond he gives you. On the testnet it is at least

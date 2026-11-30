@@ -236,8 +236,12 @@ impl SlashingDb {
         }
         out.sync_all()?;
         drop(out);
+        // Opened before the rename, so a failed open leaves `self.file` on the
+        // still-linked old file. Reopening after the rename could fail and leave
+        // appends going to the replaced, unlinked file.
+        let appender = OpenOptions::new().append(true).open(&tmp)?;
         std::fs::rename(&tmp, &self.path)?;
-        self.file = OpenOptions::new().append(true).open(&self.path)?;
+        self.file = appender;
         self.lines = self.records.len();
         Ok(())
     }
@@ -354,7 +358,11 @@ impl SlashingDb {
     ///
     /// # Errors
     ///
-    /// [`DbError::Format`] for a foreign format version or malformed entry.
+    /// [`DbError::Format`] for a foreign format version or malformed entry, and
+    /// [`Refusal::OutOfRange`] for an author outside the committee bound. Every
+    /// entry is checked before any is written, so a refused file imports
+    /// nothing: a partial import would leave later history missing on a
+    /// machine that may then start signing.
     pub fn import(&mut self, file: &Interchange, pubkey: &[u8]) -> Result<usize, DbError> {
         if file.metadata.interchange_format_version != FORMAT {
             return Err(DbError::Format(format!(
@@ -362,7 +370,7 @@ impl SlashingDb {
                 file.metadata.interchange_format_version
             )));
         }
-        let mut added = 0;
+        let mut parsed = Vec::new();
         for v in file.data.iter().filter(|v| v.pubkey == to_hex(pubkey)) {
             for (kind, list) in [
                 (Kind::Vertex, &v.signed_vertices),
@@ -373,22 +381,30 @@ impl SlashingDb {
                         .round
                         .parse()
                         .map_err(|_| DbError::Format(format!("round {}", s.round)))?;
-                    let author = s
+                    let author: u16 = s
                         .author
                         .parse()
                         .map_err(|_| DbError::Format(format!("author {}", s.author)))?;
-                    let record = Record {
+                    // Same bound as approve: an out-of-committee author is never signed for.
+                    if author >= MAX_AUTHORS {
+                        return Err(Refusal::OutOfRange { round, author }.into());
+                    }
+                    parsed.push(Record {
                         kind,
                         round,
                         author,
                         root: from_hex(&s.signing_root)?,
-                    };
-                    if !self.records.contains(&(round, author, kind, record.root)) {
-                        self.persist(record)?;
-                        self.remember(record);
-                        added += 1;
-                    }
+                    });
                 }
+            }
+        }
+        let mut added = 0;
+        for record in parsed {
+            let key = (record.round, record.author, record.kind, record.root);
+            if !self.records.contains(&key) {
+                self.persist(record)?;
+                self.remember(record);
+                added += 1;
             }
         }
         Ok(added)
