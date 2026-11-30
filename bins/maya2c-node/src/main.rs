@@ -1098,13 +1098,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let setup = bft::setup(committee, signer)?;
         // Before certificate sync or the engine creates a fresh, empty `bft/`.
         safety_guard::check(&setup, &args.data_dir, &chain, args.never_signed)?;
-        // A snapshot lands outside the engine's window, so without catch-up
-        // the node sits at the snapshot height and says nothing (found in the
-        // 2026-10-19 recovery drill).
+        // A bootstrap stops at the trusted block (or, without one, the
+        // snapshot's tip), outside the engine's window, so without catch-up
+        // the node sits there and says nothing (found in the 2026-10-19
+        // recovery drill; ADR-060 amendment).
         if args.bootstrap_from.is_some() && args.catch_up_from.is_empty() {
             eprintln!(
                 "warning: --bootstrap-from without --catch-up-from: this DAG-BFT node \
-                 will stay at the snapshot height; add --catch-up-from <the same URL>"
+                 will stay at the trusted block's height (or the snapshot's without                  --trusted-block); add --catch-up-from <the same URL>"
             );
         }
         // The trust a catch-up may use (B49). A stale node is refused without a

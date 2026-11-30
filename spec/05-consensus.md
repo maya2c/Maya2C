@@ -47,6 +47,23 @@ activation boundary, a replacement at `E + MIN_UPGRADE_LEAD_BLOCKS - 1`, a
 mixed proposal, a dropped out-of-range value, and the record being under the
 state root).
 
+What a committed DAG-BFT sub-DAG holds is a function of the committed anchor
+sequence alone (ADR-150). When anchor `A` is committed after anchor `P` (the
+previous committed anchor, round 0 before any), its sub-DAG is every
+certificate in `A`'s causal history not ordered before and of round at least
+`P.round − GC_DEPTH` (`GC_DEPTH` = 50, saturating at 0), sorted by
+`(round, author)` and ending with `A`. The cutoff never depends on how many
+anchors a node committed in one step or on what its local DAG still holds.
+Before ADR-150 it was the node's own collection horizon, so two honest nodes
+that batched commits differently derived different blocks for one anchor.
+Pinned by `crates/dag-bft/tests/commit_determinism.rs`. A node that resumed
+after round `S` through an attested catch-up (ADR-038) holds no DAG history
+below `S`, so for it this holds only once `P.round − GC_DEPTH > S`: until then
+it imports attested blocks and builds none, and it builds the anchor after `P`
+only when its tip is `P`'s block (ADR-150 item 1). No rule ID and no
+language-neutral vector: the commit rule has no reference model in
+`crates/spec-ref` (gap, below).
+
 DAG construction, the commit rule, finality and fork choice under DAG-BFT
 are specified only by the node's code and `crates/dag-bft`, and have no rule
 IDs yet.
