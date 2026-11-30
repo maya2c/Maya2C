@@ -1,7 +1,8 @@
 //! Format room in the consensus wire (ADR-155): equivocation evidence that
 //! stays provable at any block size (NEW-1), and a certificate record that
 //! names its own format and carries validator ids wide enough for any
-//! committee (C2, NEW-7).
+//! committee (C2, NEW-7), and an evidence action whose second byte names the
+//! kind of evidence (CON-18, X15).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -11,7 +12,9 @@ use custom_l1_node::consensus::bft::auth::MlDsaAuthenticator;
 use custom_l1_node::consensus::bft::evidence;
 use custom_l1_node::consensus::bft::wire::{decode_certificate, encode_certificate};
 use custom_l1_node::consensus::bft::{BROADCAST, Envelope};
+use custom_l1_node::core::codec::ByteReader;
 use custom_l1_node::core::payload::TxKind;
+use custom_l1_node::core::staking_payload::StakingAction;
 use custom_l1_node::core::transaction::{MAX_TX_BYTES, Transaction};
 use custom_l1_node::crypto::hybrid::signing_key_from_seed;
 use custom_l1_node::crypto::validator_keys::{self as keys, VerifyingKey};
@@ -102,6 +105,84 @@ fn evidence_of_a_full_batch_and_of_an_empty_one_are_the_same_size() {
         out.len()
     };
     assert_eq!(size(vec![]), size(vec![vec![9; MAX_BATCH]]));
+}
+
+/// The staking sub-tag of an evidence action, then its kind byte.
+const EVIDENCE_TAG: u8 = 5;
+const KIND_AT: usize = 1;
+
+fn real_report() -> (StakingAction, Vec<u8>) {
+    let auth = authenticator();
+    let (mut a, mut b) = (full_vertex(1), full_vertex(2));
+    a.batch.clear();
+    b.batch.clear();
+    let e = equivocation(&a, signed(&auth, &a), &b, signed(&auth, &b));
+    assert!(e.is_valid(&auth));
+    let action = evidence::report(&e);
+    let mut bytes = Vec::new();
+    action.encode_into(&mut bytes);
+    (action, bytes)
+}
+
+fn decode_action(bytes: &[u8]) -> custom_l1_node::error::Result<StakingAction> {
+    let mut r = ByteReader::new(bytes);
+    let action = StakingAction::decode(&mut r)?;
+    r.finish()?;
+    Ok(action)
+}
+
+#[test]
+fn equivocation_evidence_is_kind_zero_and_decodes_as_before() {
+    let (action, bytes) = real_report();
+    assert_eq!(bytes[0], EVIDENCE_TAG);
+    assert_eq!(bytes[KIND_AT], 0, "evidence kind 0: equivocation");
+    assert_eq!(decode_action(&bytes).unwrap(), action);
+    // After the kind byte the body is unchanged: two length-prefixed headers.
+    let StakingAction::ReportEquivocation { first, second } = &action else {
+        panic!("not a report");
+    };
+    let mut body = Vec::new();
+    for header in [first, second] {
+        body.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        body.extend_from_slice(header);
+    }
+    assert_eq!(bytes[KIND_AT + 1..], body[..]);
+}
+
+#[test]
+fn reserved_evidence_kinds_are_refused_until_activated() {
+    // 1: invalid state transition, 2: account single voice (X15). Neither has
+    // a body format in this build, so both are refused, whatever follows.
+    let (_, bytes) = real_report();
+    for kind in [1u8, 2] {
+        let mut reserved = bytes.clone();
+        reserved[KIND_AT] = kind;
+        assert!(decode_action(&reserved).is_err(), "evidence kind {kind}");
+        assert!(
+            decode_action(&[EVIDENCE_TAG, kind]).is_err(),
+            "bare evidence kind {kind}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_evidence_kind_is_refused() {
+    let (_, bytes) = real_report();
+    for kind in [3u8, 0x7F, 0xFF] {
+        let mut unknown = bytes.clone();
+        unknown[KIND_AT] = kind;
+        assert!(decode_action(&unknown).is_err(), "evidence kind {kind}");
+    }
+}
+
+#[test]
+fn an_evidence_action_without_its_kind_byte_is_refused() {
+    // The pre-kind layout, `5 len header len header`, is not read as kind 0
+    // with a shifted length: the length's low byte lands on the kind.
+    let (_, bytes) = real_report();
+    let mut old = bytes.clone();
+    old.remove(KIND_AT);
+    assert!(decode_action(&old).is_err());
 }
 
 fn certificate() -> Certificate {
