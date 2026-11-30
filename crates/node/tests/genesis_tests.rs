@@ -479,6 +479,32 @@ fn a_genesis_names_only_valid_suite_deprecations() {
     );
 }
 
+#[test]
+fn a_genesis_names_only_implemented_feature_bits() {
+    // Admission and stored records accept bits this binary cannot execute
+    // (ADR-082 amendment), but a genesis is written for this binary: an entry
+    // naming one is a mistake, refused at boot rather than halting later.
+    let entry = |features| ProtocolUpgrade {
+        version: 2,
+        activation_height: 100,
+        features: FeatureSet(features),
+    };
+    for bad in [
+        FeatureSet::ZKML,
+        1 << 63,
+        FeatureSet::IOT | FeatureSet::ZKML,
+    ] {
+        let mut config = config();
+        config.protocol_upgrades = vec![entry(bad)];
+        assert!(config.validate().is_err(), "{bad:#x} validated");
+        assert!(config.seeded_records().is_err(), "{bad:#x} seeded");
+    }
+    let mut config = config();
+    config.protocol_upgrades = vec![entry(FeatureSet::IMPLEMENTED)];
+    assert!(config.validate().is_ok());
+    assert!(config.seeded_records().is_ok());
+}
+
 /// Genesis id of a DAG-BFT genesis with no upgrade levers (ADR-082). A golden
 /// value: a change here means every existing BFT genesis changed identity.
 const PINNED_BFT_EMPTY_LEVERS_ID: &str =

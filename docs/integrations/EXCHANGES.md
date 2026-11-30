@@ -189,7 +189,12 @@ safety incident, not as routine:
 
 If the committee stops committing, no new blocks appear and deposits stop
 arriving. Nothing final is lost. A node that meets a protocol upgrade it does
-not support halts with "upgrade required before height H: protocol version V
-activates there and this binary supports up to version S"
-(`crates/node/src/error.rs`). Upgrade the binary and restart, and it catches up.
+not support halts with a line that starts "upgrade required before height H:"
+(`crates/node/src/error.rs`, `upgrade_reason`). The rest is "protocol version V
+activates there and this binary supports up to version S" for a newer version,
+"protocol version V activates there with feature bits 0xB this binary does
+not implement" for an entry carrying a feature this binary cannot execute, and
+"protocol version V activates there with feature bits 0xB; this binary supports
+up to version S and does not implement those bits" when both apply. Match on
+the prefix. Upgrade the binary and restart, and it catches up.
 Pause withdrawals while your node's `get_chain_info.height` is not advancing.

@@ -122,8 +122,10 @@ impl EffectiveSchedule {
         self.upgrades.features()
     }
 
-    /// Refuses `height` if a version this binary does not implement is in
-    /// force there (ADR-082: the halt is driven by committed state).
+    /// Refuses `height` if the first entry this binary does not support is in
+    /// force there: a version above [`crate::upgrade::SUPPORTED_PROTOCOL_VERSION`],
+    /// or a feature bit outside [`crate::upgrade::FeatureSet::IMPLEMENTED`]
+    /// (ADR-082 and its amendment: the halt is driven by committed state).
     ///
     /// # Errors
     ///
@@ -140,8 +142,8 @@ impl EffectiveSchedule {
     /// and any sunset the genesis policy would refuse (a duplicate, the default
     /// suite, or a window shorter than the minimum).
     ///
-    /// Feature bits this binary does not define are admitted on a version
-    /// entry: the entry is then unsupported here and [`Self::check_halt`] stops
+    /// Feature bits this binary does not implement (undefined ones, and zkML)
+    /// are admitted on a version entry: the entry is then unsupported here and [`Self::check_halt`] stops
     /// the node at its activation (ADR-082 amendment). Refusing them would make
     /// every older binary reject the block that schedules a later binary's
     /// feature, a fork at the vote. Governance gains nothing it lacked: it can
