@@ -27,6 +27,51 @@ cargo machete                                   # unused-dependency *candidates*
 exists for invariant 2 rather than for any `use`. Check every hit against the
 invariants before removing it.
 
+## Toolchain: the dated nightly, nothing else
+
+`rust-toolchain.toml` pins one dated nightly (`channel = "nightly-2026-07-15"`
+at the time of writing; the file is the authority and says why it is nightly).
+Owner directive, 2026-11-29: **nightly only, never download stable**
+(DECISIONS.md). That holds for every place that installs a compiler:
+
+- CI jobs install the pin with `dtolnay/rust-toolchain` and `toolchain:` set
+  to the same channel. `cargo xtask toolchain-check`, in the always-run
+  `reality ledger` job, fails if any workflow, action, Dockerfile, compose or
+  devcontainer file, script, `build.rs`, Makefile, `package.json`,
+  `.cargo/config.toml`, site install step or nested toolchain file selects
+  anything else: stable, a version number, another nightly, a `rust` image, a
+  distribution's `cargo`/`rustc` package, rustup-init without
+  `--default-toolchain`, a `$variable` or `${{ }}` expression whose value the
+  file does not state, or a GitHub action nobody has read for the Rust it
+  installs (`REVIEWED_ACTIONS` in `xtask/src/toolchain_check.rs`; the
+  cargo-deny jobs use `scripts/install_cargo_deny.sh`, not
+  `EmbarkStudios/cargo-deny-action`, whose image is `FROM rust:1.85`). It
+  joins `\` continuations and folded YAML before reading a command. It does
+  not read Markdown, so a guide's install block is checked by review.
+- The production Dockerfiles start from a digest-pinned Alpine, verify
+  `rustup-init` by SHA-256, run it with `--default-toolchain none`, and then
+  `rustup toolchain install` with no argument, which installs exactly what
+  `rust-toolchain.toml` names. `docker-toolchain.yml` builds that stage and
+  the next, which copies the workspace and runs `cargo metadata --locked`.
+- Installing rustup by hand: `--default-toolchain none` (`sh -s -- -y
+  --default-toolchain none`, or winget with `--override "-y
+  --default-toolchain none"`), then `rustup toolchain install` in the clone.
+  Without it rustup-init installs stable.
+- The cargo-deny pin in `scripts/install_cargo_deny.sh` is not bumped by
+  Dependabot. `scripts/check_cargo_deny_pin.sh` (security-audit, scheduled)
+  fails once a newer release has been out 30 days.
+- `rust-version = "1.88"` in `Cargo.toml` is a declaration. Nothing compiles
+  with 1.88. Clippy's `incompatible_msrv` lint, on by default in the `clippy`
+  job, reads it and flags standard-library APIs stabilised after 1.88. It
+  does not catch newer language syntax or a dependency's own MSRV.
+- To move the pin: edit `rust-toolchain.toml` and
+  `hal/ebpf-net/programs/rust-toolchain.toml`, then every `toolchain:` and
+  `RUSTUP_TOOLCHAIN` value `toolchain-check` lists, in the same change.
+
+A GitHub-hosted runner image ships its own preinstalled stable toolchain.
+That one comes with the image and is not downloaded by any job, and nothing
+here can remove it. Inside the checkout, `rust-toolchain.toml` overrides it.
+
 **Disk is the standing hazard.** This volume has been filled to exactly zero
 bytes twice, and a full disk reports as `os error 112` or rustc `0xc0000409` —
 never as "out of space". Run `cargo xtask disk` *before* starting a long build,
@@ -118,6 +163,54 @@ together with `research` a compile error. So `--features production` alone
 fails at the guard. `cargo xtask release-check`, `scripts/repro_build.sh` and
 the ceremony rehearsal (`xtask/src/ceremony_rehearsal.rs`) all pass
 `--no-default-features`.
+
+## rustflags: the curve25519-dalek backend (RUSTSEC-2026-0620)
+
+`.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` to every
+build, through a `[target.'cfg(all())']` table. curve25519-dalek's AVX-512
+IFMA backend computes some scalar multiplications wrongly
+(dalek-cryptography/curve25519-dalek#934). 4.1.3, which maya-vrf, maya-mev,
+maya-custody-mpc, the node, snow and ed25519-dalek 2 use, selects that backend
+at run time when it is built on nightly, as this tree always is, and the CPU
+has avx512ifma and avx512vl. Validators on different CPUs could then disagree
+on a VRF output. 5.x (libp2p, via ed25519-dalek 3) is on the fixed 5.1.0 and
+pinned to serial as well. `serial` is the portable 64-bit field arithmetic; it
+returns the same results as any correct backend. Its speed against the AVX2
+backend has not been measured here.
+
+**Who replaces the flag.** Cargo takes the *first* of these that is set and
+ignores the rest: `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, the matching
+`[target]` rustflags (all matching tables joined), `[build] rustflags`. So
+anything that sets `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` must repeat the
+cfg. cargo-fuzz and OSS-Fuzz always set `RUSTFLAGS`, `cargo kani` sets
+`CARGO_ENCODED_RUSTFLAGS`, and a hand-typed `RUSTFLAGS="-C target-cpu=native"`
+is the same case:
+
+```bash
+RUSTFLAGS='--cfg curve25519_dalek_backend="serial" -C target-cpu=native' cargo build ...
+```
+
+The paths in this repository that set `RUSTFLAGS` themselves and carry the cfg
+are the fuzz steps in `nightly.yml` and `security-audit.yml`,
+`infra/oss-fuzz/build.sh`, `infra/docker/Dockerfile`,
+`infra/docker/Dockerfile.pool` and `cargo xtask pgo`. `scripts/repro_build.sh`
+uses `--config target.<triple>.rustflags`, which is joined with the table
+above, so it needs no copy. Kani builds only crates that do not link
+curve25519-dalek, and `scripts/ledger_speculos.sh` sets `RUSTFLAGS` for the
+Ledger device app, whose lockfile has no curve25519-dalek. rustdoc never receives rustflags, so `cargo doc` and
+doctests are exempt from the guard below and generate no code anyway.
+
+**What happens if it is dropped.** maya-vrf, maya-mev and maya-custody-mpc
+`compile_error!` when the cfg is missing, and their shared build script
+(`crates/build-guard/dalek_backend_build.rs`) fails unless
+`CARGO_CFG_CURVE25519_DALEK_BACKEND` is exactly `serial`. The second check
+exists because dalek's own build script honours the override only when it is
+the only value: `serial` plus any other value falls back to `simd`. The node
+links maya-vrf, so it cannot be built without the flag either. Every
+workspace member, fuzz target and app workspace that resolves curve25519-dalek
+4.1.3 does so through one of the three (`cargo tree -i curve25519-dalek@4.1.3
+-e normal`, 2026-11-30); snow's own dependency on it is not enabled anywhere. `crates/vrf/tests/dalek_backend_tests.rs` asserts the cfg and
+replays upstream's regression points.
 
 ## Reproducible release builds (ADR-054)
 
