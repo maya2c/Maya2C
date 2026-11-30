@@ -60,7 +60,8 @@ fn read_exact_len(reader: &mut ByteReader<'_>, expected: usize, what: &str) -> R
     }
 }
 
-/// The bytes a v7 transaction encodes without domain or chain tag.
+/// The bytes a v7 transaction encodes without domain or chain tag: io, suite,
+/// key, `nonce ‖ valid_until ‖ flags` (TX-7), kind.
 pub(crate) fn body_bytes(tx: &Transaction, auth: &SuiteAuth) -> Vec<u8> {
     let mut buf = Vec::with_capacity(32 + auth.public_key.len());
     tx.encode_io_into(&mut buf);
@@ -68,6 +69,7 @@ pub(crate) fn body_bytes(tx: &Transaction, auth: &SuiteAuth) -> Vec<u8> {
     write_len(&mut buf, auth.public_key.len());
     buf.extend_from_slice(&auth.public_key);
     buf.extend_from_slice(&tx.nonce.to_le_bytes());
+    tx.encode_terms_into(&mut buf);
     tx.kind.encode_into(&mut buf);
     buf
 }
@@ -95,6 +97,7 @@ pub(crate) fn encode(tx: &Transaction, auth: &SuiteAuth) -> Vec<u8> {
     write_len(&mut buf, auth.public_key.len());
     buf.extend_from_slice(&auth.public_key);
     buf.extend_from_slice(&tx.nonce.to_le_bytes());
+    tx.encode_terms_into(&mut buf);
     match &auth.signature {
         Some(signature) => {
             buf.push(1);
@@ -117,6 +120,7 @@ pub(crate) fn decode(reader: &mut ByteReader<'_>) -> Result<Transaction> {
     read_exact_len(reader, info.public_key_len, "public key")?;
     let public_key = reader.read_slice(info.public_key_len)?.to_vec();
     let nonce = reader.read_u64()?;
+    let (valid_until, flags) = Transaction::decode_terms(reader)?;
     let signature = match reader.read_u8()? {
         0 => None,
         1 => {
@@ -150,6 +154,8 @@ pub(crate) fn decode(reader: &mut ByteReader<'_>) -> Result<Transaction> {
         )));
     }
     let mut tx = Transaction::with_kind(kind, nonce);
+    tx.valid_until = valid_until;
+    tx.flags = flags;
     tx.inputs = inputs;
     tx.outputs = outputs;
     tx.suite_auth = Some(Box::new(SuiteAuth {
@@ -198,9 +204,13 @@ impl Transaction {
     ///
     /// # Errors
     ///
-    /// As [`Transaction::verify`] for hybrid transactions;
+    /// [`Transaction::check_signed_terms`]'s refusals for every version; then
+    /// as [`Transaction::verify`] for hybrid transactions;
     /// [`NodeError::SignatureSuite`] or [`NodeError::MissingSignature`] for v7.
     pub fn verify_at(&self, height: u64, policy: &SuitePolicy, chain: &ChainTag) -> Result<()> {
+        // TX-7 first, for every version: it is two comparisons, and an
+        // expired or flagged frame is refused before any signature work.
+        self.check_signed_terms(height)?;
         if let Some(multisig) = &self.multisig {
             // One authorization per transaction: a frame carrying two would
             // let the signed bytes and the checked authority disagree.

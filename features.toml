@@ -1979,7 +1979,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crates/node/tests/hybrid_parity_tests.rs", "crates/node/tests/hybrid_tests.rs", "crates/node/tests/malleability_tests.rs", "crates/node/tests/signed_header_tests.rs"]
-note = "ADR-143: every signed message names its wire version and suite after the chain tag (TX-6), defence in depth over the per-version domains. A v5 signature never verifies a v7 suite-0x30 frame or the reverse; domain separation already refuses that pair, and the tests pin it as a regression."
+note = "ADR-143: every signed message names its wire version and suite after the chain tag (TX-6), defence in depth over the per-version domains. A v5 signature never verifies a v7 suite-0x30 frame or the reverse; domain separation already refuses that pair, and the tests pin it as a regression. Every frame also signs valid_until and flags after the nonce (TX-7, ADR-143 amendment): refused above a non-zero valid_until at apply, in the mempool and past the verified-signature cache, and refused for any set flag."
 
 [[subsystem]]
 id = "ethash-style-dag-proof-of-work"

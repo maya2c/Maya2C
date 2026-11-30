@@ -397,6 +397,9 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
         ],
         public_key: pattern(wire::HYBRID_PK, 3),
         nonce: 9,
+        // TX-7: a real expiry, so its bytes are visible in the layout.
+        valid_until: 1_000_000,
+        flags: 0,
         signature: Some(pattern(wire::HYBRID_SIG, 101)),
     };
     let unsigned = Frame {
@@ -407,9 +410,10 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
     // fixed genesis id shows the layout.
     let chain_tag = [0x5A; 32];
     let good = |id: &str, f: &Frame| {
-        json!({"id": id, "rules": ["ENC-1", "ENC-2", "ENC-3", "ENC-4", "ENC-5", "ENC-6", "ENC-7", "ENC-8", "TX-2", "TX-3", "TX-5", "TX-6"], "bytes": hex(&wire::encode(f)),
+        json!({"id": id, "rules": ["ENC-1", "ENC-2", "ENC-3", "ENC-4", "ENC-5", "ENC-6", "ENC-7", "ENC-8", "TX-2", "TX-3", "TX-5", "TX-6", "TX-7"], "bytes": hex(&wire::encode(f)),
                "chain_tag": hex(&chain_tag),
                "expect": {"result": "ok", "txid": hex(&wire::txid(f)), "sender": hex(&wire::address_of(&f.public_key)), "nonce": f.nonce.to_string(),
+                          "valid_until": f.valid_until.to_string(), "flags": f.flags,
                           "signing_bytes_blake3": hex(blake3::hash(&wire::signing_bytes(f, &chain_tag)).as_bytes())}})
     };
     let bad = |id: &str, rules: &[&str], bytes: Vec<u8>| json!({"id": id, "rules": rules, "bytes": hex(&bytes), "expect": {"result": "error", "error": "Decode"}});
@@ -719,6 +723,8 @@ fn header_vectors(k: &BTreeMap<String, Address>) -> Value {
             outputs: vec![(k["k1"], Balance::from(5 + n))],
             public_key: pattern(wire::HYBRID_PK, 7),
             nonce: n,
+            valid_until: 0,
+            flags: 0,
             signature: (n == 0).then(|| pattern(wire::HYBRID_SIG, 9)),
         })
         .collect();

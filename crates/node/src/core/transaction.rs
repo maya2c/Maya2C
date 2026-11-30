@@ -135,6 +135,17 @@ pub const MAX_TX_BYTES: usize = 4 * 1024 * 1024;
 /// verify.
 const LAST_SINGLE_SIGNATURE_WIRE_VERSION: u8 = 4;
 
+/// Bit 0 of a transaction's signed `flags` byte, reserved for the claim window
+/// (owner decision 2026-11-30, hook X5): a payment its sender can pull back
+/// until the recipient first uses it. Nothing implements it yet, so a frame
+/// setting it is refused by [`Transaction::check_signed_terms`] (TX-7).
+pub const TX_FLAG_CLAIM_WINDOW: u8 = 0x01;
+
+/// The flag bits an activation has turned on: none. A bit enters this mask
+/// only in the binary that implements it, behind its activation height, so
+/// every other bit stays a refusal on every node.
+const TX_FLAGS_ACTIVE: u8 = 0;
+
 /// The bytes every transaction signature covers (TX-6, ADR-143):
 /// `domain ‖ chain_tag ‖ wire_version ‖ suite ‖ body`.
 ///
@@ -159,6 +170,9 @@ pub(crate) fn signed_message(
     buf.extend_from_slice(body);
     buf
 }
+
+/// Encoded size of the signed terms after the nonce: `valid_until_u64 || flags_u8` (TX-7).
+const TERMS_LEN: usize = 9;
 
 /// Encoded size of a [`TxInput`]: 32-byte hash plus a `u32` index.
 const INPUT_SIZE: usize = 36;
@@ -211,6 +225,14 @@ pub struct Transaction {
     pub public_key: Box<HybridPublicKey>,
     /// Replay-protection counter.
     pub nonce: u64,
+    /// The last height this transaction may execute at; `0` means no expiry
+    /// (TX-7). Signed, so a relayer cannot extend it, and it is what keeps a
+    /// signed transaction from landing months after its signer gave up on it.
+    pub valid_until: u64,
+    /// Signed flags (TX-7). Must be `0`: [`TX_FLAG_CLAIM_WINDOW`] is reserved
+    /// and no bit is active. Carried in every frame from genesis so that
+    /// turning a bit on later is an activation, not a new wire format.
+    pub flags: u8,
     /// What the transaction does. [`TxKind::Transfer`] adds nothing to the
     /// wire or signing encoding.
     pub kind: TxKind,
@@ -232,6 +254,8 @@ impl Transaction {
             signature: None,
             public_key: Box::new(HybridPublicKey::default()),
             nonce,
+            valid_until: 0,
+            flags: 0,
             kind: TxKind::Transfer,
             suite_auth: None,
             multisig: None,
@@ -247,6 +271,8 @@ impl Transaction {
             signature: None,
             public_key: Box::new(HybridPublicKey::default()),
             nonce,
+            valid_until: 0,
+            flags: 0,
             kind,
             suite_auth: None,
             multisig: None,
@@ -275,7 +301,8 @@ impl Transaction {
         }
     }
 
-    /// Canonical byte encoding of transaction fields (IO, key, nonce, kind).
+    /// Canonical byte encoding of transaction fields (IO, key, nonce, signed
+    /// terms, kind).
     ///
     /// Excludes `signature` and domains. This is hashed in both `txid` and `signing_bytes`
     /// computations, so the two use the same payload but with different domain
@@ -286,7 +313,8 @@ impl Transaction {
             16 + self.inputs.len() * INPUT_SIZE
                 + self.outputs.len() * OUTPUT_SIZE
                 + HYBRID_PUBLIC_KEY_LEN
-                + 8,
+                + 8
+                + TERMS_LEN,
         );
 
         self.encode_io_into(&mut buf);
@@ -301,6 +329,7 @@ impl Transaction {
         // partner key the attacker picked.
         self.public_key.encode_into(&mut buf);
         buf.extend_from_slice(&self.nonce.to_le_bytes());
+        self.encode_terms_into(&mut buf);
 
         // Transfers append nothing here, so a transfer's signed bytes are a
         // strict prefix of any payload'd transaction's. The two can never
@@ -338,7 +367,8 @@ impl Transaction {
     /// The chain tag is written immediately after the domain, binding the
     /// signature to a specific chain and preventing cross-chain replay (ADR-036).
     ///
-    /// Structure: `TX_DOMAIN || chain_tag || wire_version || 0x30 || body_bytes()`
+    /// Structure: `TX_DOMAIN || chain_tag || wire_version || 0x30 || body_bytes()`,
+    /// the body ending `nonce || valid_until || flags || kind` (TX-3, TX-7)
     /// ([`signed_message`]; the suite of an untagged frame is the hybrid).
     #[must_use]
     pub fn signing_bytes(&self, chain: &ChainTag) -> Vec<u8> {
@@ -413,6 +443,9 @@ impl Transaction {
                 "suite-tagged transactions verify only through verify_at".into(),
             ));
         }
+        // No height here, so only the flags half of TX-7; `verify_at` adds
+        // the expiry.
+        self.check_flags()?;
         let signature = self
             .signature
             .as_deref()
@@ -441,6 +474,7 @@ impl Transaction {
                 + self.outputs.len() * OUTPUT_SIZE
                 + HYBRID_PUBLIC_KEY_LEN
                 + 9
+                + TERMS_LEN
                 + HYBRID_SIGNATURE_LENGTH,
         );
 
@@ -449,6 +483,7 @@ impl Transaction {
 
         self.public_key.encode_into(&mut buf);
         buf.extend_from_slice(&self.nonce.to_le_bytes());
+        self.encode_terms_into(&mut buf);
 
         // One presence flag for the pair. There is no frame that carries only
         // one signature, so there is no flag that could describe one.
@@ -511,6 +546,7 @@ impl Transaction {
 
         let public_key = Box::new(HybridPublicKey::decode(&mut reader)?);
         let nonce = reader.read_u64()?;
+        let (valid_until, flags) = Self::decode_terms(&mut reader)?;
 
         let signature = match reader.read_u8()? {
             0 => None,
@@ -539,10 +575,62 @@ impl Transaction {
             signature,
             public_key,
             nonce,
+            valid_until,
+            flags,
             kind,
             suite_auth: None,
             multisig: None,
         })
+    }
+
+    /// Appends `valid_until_le64 || flags`, the signed terms every frame
+    /// carries right after its nonce, in its wire and its signed bytes alike
+    /// (TX-7).
+    pub(crate) fn encode_terms_into(&self, buf: &mut Vec<u8>) {
+        buf.extend_from_slice(&self.valid_until.to_le_bytes());
+        buf.push(self.flags);
+    }
+
+    /// Reads what [`Self::encode_terms_into`] wrote.
+    ///
+    /// Any flags value decodes: whether it is valid is a rule of the height
+    /// it is judged at ([`Self::check_signed_terms`]), not of the bytes, so
+    /// activating a bit later changes no decoder.
+    pub(crate) fn decode_terms(reader: &mut ByteReader<'_>) -> Result<(u64, u8)> {
+        Ok((reader.read_u64()?, reader.read_u8()?))
+    }
+
+    /// TX-7: refuses a transaction judged at `height` past its signed
+    /// `valid_until` (`0` is no expiry), or setting a flag bit that no
+    /// activation has turned on.
+    ///
+    /// Valid at `height == valid_until`, refused from `valid_until + 1`: the
+    /// field names the last height, so a wallet that writes `tip + n` gives
+    /// exactly `n` blocks. Every height-aware path runs it: `verify_at` (apply,
+    /// mempool admission, block pre-checks), and the verified-signature cache
+    /// before it answers from memory, because a cached signature says nothing
+    /// about the height.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::ReservedTxFlags`] or [`NodeError::SignedActionExpired`].
+    pub fn check_signed_terms(&self, height: u64) -> Result<()> {
+        self.check_flags()?;
+        if self.valid_until != 0 && height > self.valid_until {
+            return Err(NodeError::SignedActionExpired {
+                valid_until: self.valid_until,
+                height,
+            });
+        }
+        Ok(())
+    }
+
+    /// The height-free half of [`Self::check_signed_terms`].
+    fn check_flags(&self) -> Result<()> {
+        if self.flags & !TX_FLAGS_ACTIVE != 0 {
+            return Err(NodeError::ReservedTxFlags { flags: self.flags });
+        }
+        Ok(())
     }
 
     /// Appends the counted inputs and outputs, the section every wire and

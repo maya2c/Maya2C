@@ -571,7 +571,7 @@ impl Mempool {
     }
 
     /// Whether a pooled entry can still execute, judged by the rules committed
-    /// state can change: [`Mempool::check_against_state`], or for a share its
+    /// state can change: its signed expiry (TX-7), [`Mempool::check_against_state`], or for a share its
     /// nonce and share rules without the proof of work, then the circuit
     /// breaker. No signature is verified and no work is hashed: both were
     /// checked at admission and are fixed by the entry's bytes, and this runs
@@ -583,6 +583,10 @@ impl Mempool {
     /// evicted. Upgrade if sunsets become frequent: re-check suite
     /// admissibility, which is cheap.
     fn still_executable(&self, tx: &Transaction, gaps: Gaps) -> Result<()> {
+        // TX-7's expiry moves with the tip like the state does: a queued
+        // entry promoted, or a dropped one re-checked, after its last height
+        // is gone.
+        tx.check_signed_terms(self.admission_height()?)?;
         if let crate::core::TxKind::MiningShare(share) = &tx.kind
             && tx.outputs.is_empty()
         {
@@ -894,6 +898,9 @@ impl Mempool {
     /// committed, so the gap check already starts past those nonces and the
     /// two calls give the same result in either order.
     ///
+    /// Then every entry past its signed `valid_until` is evicted
+    /// ([`Mempool::evict_expired`]).
+    ///
     /// Then the queue: entries waiting longer than [`QUEUED_FOR_BLOCKS`] are
     /// dropped, and the rest are promoted where the commit, or the sibling
     /// pool, filled their gap. State reads only, as for the prune.
@@ -903,12 +910,23 @@ impl Mempool {
         // A failed read skips this round's queue pass; the next round retries,
         // and nothing queued is proposed meanwhile.
         if let Ok(height) = self.admission_height() {
+            self.evict_expired(height);
             let waiting = self.lock_queue().expire(height);
             for sender in &waiting {
                 self.promote(sender);
             }
         }
         pruned
+    }
+
+    /// Removes every pooled entry that `height` is past the signed
+    /// `valid_until` of (TX-7), and returns how many. [`Mempool::settle_round`]
+    /// runs it at the admission height each round, so an entry leaves the pool
+    /// the round no block can include it any more, not when a builder trips
+    /// over it. A comparison per entry: no state read and no signature.
+    pub fn evict_expired(&self, height: u64) -> usize {
+        let expired = self.scan(|hash, tx| tx.check_signed_terms(height).is_err().then_some(*hash));
+        self.remove_all(&expired)
     }
 
     /// Re-checks only `hashes`, the entries a committed round ordered but

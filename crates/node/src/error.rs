@@ -898,6 +898,25 @@ pub enum NodeError {
         /// Length actually supplied.
         actual: usize,
     },
+
+    /// A signed transaction judged past the last height its signer allowed
+    /// (TX-7). Named for the signed action rather than the transaction because
+    /// the council's expiring actions (STF-9) are the same rule.
+    #[error("signed action valid until height {valid_until}, judged at height {height}")]
+    SignedActionExpired {
+        /// The signed `valid_until`.
+        valid_until: u64,
+        /// The height it was judged at.
+        height: u64,
+    },
+
+    /// A transaction whose signed flags byte sets a bit no activation has
+    /// turned on (TX-7). Bit 0 is reserved for the claim window.
+    #[error("transaction flags {flags:#04x} set a reserved bit that is not active")]
+    ReservedTxFlags {
+        /// The signed flags byte.
+        flags: u8,
+    },
 }
 
 /// Convenience alias used throughout the crate.
