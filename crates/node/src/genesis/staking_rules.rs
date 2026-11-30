@@ -21,11 +21,13 @@ use super::BftGenesis;
 /// committee floor survives one.
 pub const MIN_VALUE_BEARING_VALIDATORS: usize = 7;
 
-/// Fewest distinct bond operators a value-bearing genesis may name (CON-06):
-/// the 20% operator cap can only hold among `10_000 ÷ MAX_OPERATOR_WEIGHT_BPS`
-/// = 5 or more operators, and below that `cap_operator_weights` returns the
-/// weights uncapped. Seven seats under one operator would be one party with
-/// the whole vote, so the floor is on operators, not seats.
+/// Fewest distinct bond operators a value-bearing chain may have from its
+/// format-freeze height (CON-06, STK-25): the 20% operator cap can only hold
+/// among `10_000 ÷ MAX_OPERATOR_WEIGHT_BPS` = 5 or more operators, and below
+/// that `cap_operator_weights` returns the weights uncapped. Seven seats under
+/// one operator would be one party with the whole vote, so the floor is on
+/// operators, not seats. Before the freeze height one operator may run the
+/// chain if the genesis names it (`launch_phase`).
 pub const MIN_VALUE_BEARING_OPERATORS: usize = 5;
 
 // The floor is the cap's own arithmetic: moving the cap without it fails here.
@@ -103,12 +105,13 @@ pub fn is_value_bearing(chain_id: &str) -> bool {
 
 /// The committee bounds every DAG-BFT genesis must meet (the certificate
 /// log's `MAX_COMMITTEE`, and C4), and the ones a value-bearing genesis must
-/// also meet (C5 and the written rules).
+/// also meet (C5, the written rules, and the operator floor as it stands at
+/// height zero under `format_freeze_height`, STK-25).
 ///
 /// # Errors
 ///
 /// [`NodeError::Decode`] naming the bound that failed.
-pub fn check_committee(chain_id: &str, bft: &BftGenesis) -> Result<()> {
+pub fn check_committee(chain_id: &str, bft: &BftGenesis, format_freeze_height: u64) -> Result<()> {
     let seats = bft.validators.len();
     if bft.staking.as_ref().is_some_and(|staking| {
         usize::from(staking.max_validators) > crate::consensus::bft::store::MAX_COMMITTEE
@@ -125,6 +128,23 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis) -> Result<()> {
             "bft.validators number {seats}, above bft.staking.max_validators {}",
             staking.max_validators
         )));
+    }
+    // On any chain a disclosure must be true: it names the operator of every
+    // bond, so the id never commits to a claim the bonds contradict.
+    if let Some(staking) = &bft.staking
+        && let Some(named) = &staking.single_operator
+    {
+        let named = super::decode_address(named)?;
+        for bond in &staking.bonds {
+            if super::decode_address(&bond.operator)? != named {
+                return Err(NodeError::Decode(format!(
+                    "bft.staking.single_operator {} is not the operator of every bond ({} is \
+                     another)",
+                    hex::encode(named),
+                    bond.operator
+                )));
+            }
+        }
     }
     if !is_value_bearing(chain_id) {
         return Ok(());
@@ -157,12 +177,17 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis) -> Result<()> {
         .iter()
         .map(|bond| super::decode_address(&bond.operator))
         .collect::<Result<BTreeSet<_>>>()?;
-    if operators.len() < MIN_VALUE_BEARING_OPERATORS {
-        return Err(NodeError::Decode(format!(
-            "a value-bearing chain bonds at least {MIN_VALUE_BEARING_OPERATORS} distinct operators, \
-             below which the 20% operator weight cap cannot hold; this genesis names {}",
-            operators.len()
-        )));
-    }
-    Ok(())
+    let disclosed = staking
+        .single_operator
+        .as_deref()
+        .map(super::decode_address)
+        .transpose()?;
+    // Genesis is height zero. Until the format-freeze height one disclosed
+    // operator may run the chain (owner decision 2026-11-30 #3, STK-25).
+    super::launch_phase::check_operator_floor(
+        0,
+        format_freeze_height,
+        &operators,
+        disclosed.as_ref(),
+    )
 }

@@ -112,6 +112,12 @@ struct Args {
     /// value-bearing chain refuses (they are dust at 24 decimals).
     min_self_bond: Option<primitive_types::U256>,
     min_delegation: Option<primitive_types::U256>,
+    /// `--format-freeze-height`: where the launch phase ends (CON-22). Zero,
+    /// no launch phase; a value-bearing chain must name one.
+    format_freeze_height: u64,
+    /// `--single-operator`: the one operator that bonds every seat, named in
+    /// the genesis so the file discloses it (STK-25). Only before the freeze.
+    single_operator: Option<String>,
 }
 
 impl Default for Args {
@@ -141,6 +147,8 @@ impl Default for Args {
             council_max_pause_blocks: None,
             min_self_bond: None,
             min_delegation: None,
+            format_freeze_height: 0,
+            single_operator: None,
         }
     }
 }
@@ -184,6 +192,10 @@ fn print_usage() {
          required on a value-bearing chain\n  \
          --min-delegation <UNITS>     least one delegation adds; required on a\n                               \
          value-bearing chain\n  \
+         --format-freeze-height <H>   height the launch phase ends (CON-22); required\n                               \
+         on a value-bearing chain\n  \
+         --single-operator <ADDR>     the one operator bonding every seat, named in\n                               \
+         the genesis; allowed only before the freeze (STK-25)\n  \
          --supply <UNITS>             total genesis supply, treasury included\n  \
          --timestamp <UNIX>           genesis timestamp; pin it for a real launch\n  \
          --difficulty-bits <N>        starting difficulty (default 22)\n  \
@@ -243,6 +255,8 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             "--min-delegation" => {
                 args.min_delegation = Some(units(&value()?, "--min-delegation")?);
             }
+            "--format-freeze-height" => args.format_freeze_height = value()?.parse()?,
+            "--single-operator" => args.single_operator = Some(value()?),
             "--council-max-pause-blocks" => {
                 args.council_max_pause_blocks = Some(value()?.parse()?);
             }
@@ -283,6 +297,11 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
         && (args.min_self_bond.is_none() || args.min_delegation.is_none())
     {
         return Err("a value-bearing chain needs --min-self-bond and --min-delegation".into());
+    }
+    // CON-22: the genesis says where its launch phase ends. The node refuses
+    // a value-bearing genesis without it; this says so before a ceremony.
+    if is_value_bearing(&args.chain_id) && args.format_freeze_height == 0 {
+        return Err("a value-bearing chain needs --format-freeze-height (CON-22)".into());
     }
     Ok(args)
 }
@@ -435,6 +454,11 @@ fn launch_config(
         // the node refuses a value-bearing genesis without them.
         staking.rules = Some(committee::LAUNCH_STAKING_RULES);
     }
+    // A one-operator launch names its operator (STK-25); the node checks the
+    // name against the bonds and the freeze height.
+    if let Some(staking) = bft.as_mut().and_then(|b| b.staking.as_mut()) {
+        staking.single_operator.clone_from(&args.single_operator);
+    }
     let difficulty_bits = if bft.is_some() {
         0
     } else {
@@ -469,6 +493,7 @@ fn launch_config(
                 maya_zk_stark::pool::circuit_is_audited(),
             ))
         },
+        format_freeze_height: args.format_freeze_height,
         bft,
     }
 }
@@ -482,6 +507,29 @@ fn consensus_section(committee: Option<&[committee::Member]>) -> String {
             committee::sheet_lines(members)
         ),
         None => "\nConsensus: proof of work\n".to_owned(),
+    }
+}
+
+/// How the commitment sheet states the launch phase (CON-22, STK-25): where
+/// it ends and, for a one-operator launch, who that operator is.
+fn launch_line(config: &GenesisConfig) -> String {
+    if config.format_freeze_height == 0 {
+        return "none: every rule binds from block zero".to_owned();
+    }
+    let operator = config
+        .bft
+        .as_ref()
+        .and_then(|b| b.staking.as_ref())
+        .and_then(|s| s.single_operator.as_deref());
+    match operator {
+        Some(op) => format!(
+            "ends at format-freeze height {}; until then one operator, {op}, runs every seat",
+            config.format_freeze_height
+        ),
+        None => format!(
+            "ends at format-freeze height {}",
+            config.format_freeze_height
+        ),
     }
 }
 
@@ -742,6 +790,7 @@ fn run() -> Result<(), Box<dyn Error>> {
          total supply   {total}\n\
          treasury       {} units ({} bps)\n\
          shielded pool  {}\n\
+         launch phase   {}\n\
          \n\
          state root     {}\n\
          genesis block  {}\n\
@@ -761,6 +810,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         treasury_balance,
         args.treasury_share_bps,
         shielded_line(&config),
+        launch_line(&config),
         hex::encode(state_root),
         hex::encode(block.header.id()),
         public_lines.join("\n"),
@@ -1136,6 +1186,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
          total supply   {total}\n\
          treasury       {} units ({} bps)\n\
          shielded pool  {}\n\
+         launch phase   {}\n\
          \n\
          state root     {}\n\
          genesis block  {}\n\
@@ -1158,6 +1209,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
         treasury_balance,
         args.treasury_share_bps,
         shielded_line(&config),
+        launch_line(&config),
         hex::encode(state_root),
         hex::encode(block.header.id()),
         public_lines.join("\n"),
@@ -1257,8 +1309,48 @@ mod mining_tests {
             mining: Some((mining(), primitive_types::U256::from(5_000_000))),
             min_self_bond: Some(primitive_types::U256::from(1_000_000)),
             min_delegation: Some(primitive_types::U256::from(1_000)),
+            format_freeze_height: FREEZE,
             ..Args::default()
         }
+    }
+
+    /// The fixtures' format-freeze height (CON-22): any non-zero height.
+    const FREEZE: u64 = 1_000;
+
+    /// Owner decision 2026-11-30 #3 (STK-25): seven seats run by one
+    /// operator mint a mainnet genesis when the genesis names that operator,
+    /// and are refused when it does not, or when it names no freeze height.
+    #[test]
+    fn a_one_operator_launch_names_its_operator_and_its_freeze_height() {
+        let one: Vec<committee::Member> = members()
+            .into_iter()
+            .map(|mut m| {
+                m.bond = m.bond.map(|(_, bond)| (hex::encode([1u8; 32]), bond));
+                m
+            })
+            .collect();
+        let mut args = mainnet_args(0);
+        let undisclosed = launch_config(&args, Vec::new(), None, Some(&one));
+        let err = undisclosed.validate().unwrap_err().to_string();
+        assert!(err.contains("must name it"), "{err}");
+
+        args.single_operator = Some(hex::encode([1u8; 32]));
+        let disclosed = launch_config(&args, Vec::new(), None, Some(&one));
+        disclosed
+            .validate()
+            .expect("one named operator before the freeze");
+        assert_ne!(
+            disclosed.chain_id_commitment(),
+            undisclosed.chain_id_commitment(),
+            "the disclosure is part of the genesis id"
+        );
+        let line = super::launch_line(&disclosed);
+        assert!(line.contains(&hex::encode([1u8; 32])), "{line}");
+
+        args.format_freeze_height = 0;
+        let unfrozen = launch_config(&args, Vec::new(), None, Some(&one));
+        let err = unfrozen.validate().unwrap_err().to_string();
+        assert!(err.contains("format_freeze_height"), "{err}");
     }
 
     #[test]

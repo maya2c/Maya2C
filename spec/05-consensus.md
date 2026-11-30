@@ -33,6 +33,8 @@ Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
 
 - **CON-17** A passed governance change to a block-validity parameter (`ParameterKey::is_validity_rule`: tags 2 to 8, 17 and 18, the DEX fill and order ceilings, the oracle and shielded per-block caps, the VM memory, module and default-gas bounds, and the per-transaction and per-block contract gas caps of ADR-142) is not in force at its proposal's execution height `E`. It is held in `g:pending:<tag>` and is in force from height `E + MIN_UPGRADE_LEAD_BLOCKS` (2,592,000): the end-of-block pass of height `E + MIN_UPGRADE_LEAD_BLOCKS − 1` writes it into `g:params`, so the committed table at that tip is the one the activation block is judged by. At most one change waits per key; a later passed change to the same key replaces it. Tags 1, 9 and 10 (protocol fee, proposal deposit, default suite) are in force from `E + 1` as before. A change whose value is outside its key's range at `E` expires the proposal and the block is valid; a waiting value outside the range at promotion is deleted and never applied. `g:params` is written at execution only when a key in force from `E + 1` changed, and at promotion only when a value was promoted (ADR-082 amendment 2026-11-15). *(external vectors: crates/node/tests/governance_tests.rs)*
 
+- **CON-22** The format-freeze height `F` is a genesis value, `format_freeze_height` (u64). It ends the launch phase: a rule written as applying "from freeze" binds at heights `h ≥ F` and not below. `F = 0`, the default, is no launch phase, and every such rule binds from genesis. A non-zero `F` is folded into the genesis id after every other genesis commitment as `blake3_derive_key("maya2c genesis format freeze height v1")` over the previous commitment followed by `F` little-endian; `F = 0` leaves the id unchanged. A genesis whose chain id contains `mainnet` (case and surrounding space ignored) with `F = 0` is refused. (Owner decision 2026-11-30 #1, ADR-082 amendment 2026-12-01.) *(external vectors: crates/node/tests/genesis_tests.rs)*
+
 ## Vectors and gaps
 
 CON-1 to CON-3 are in `spec/tests/headers.json`, CON-4 in
@@ -46,6 +48,11 @@ layer's records, pinned by `crates/node/tests/governance_tests.rs` (the
 activation boundary, a replacement at `E + MIN_UPGRADE_LEAD_BLOCKS - 1`, a
 mixed proposal, a dropped out-of-range value, and the record being under the
 state root).
+
+CON-22 has no language-neutral vector: no genesis id is computed outside the
+node yet. It is pinned by `crates/node/tests/genesis_tests.rs` (the id moves
+with `F`, an unset `F` keeps the pinned id, a value-bearing genesis without
+`F` is refused) and by `crates/node/src/genesis/launch_phase.rs`.
 
 DAG construction, the commit rule, finality and fork choice under DAG-BFT
 are specified only by the node's code and `crates/dag-bft`, and have no rule

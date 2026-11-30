@@ -97,6 +97,11 @@ pub struct ChainConfig {
     /// `shielded_activation_height` (ADR-037). Every block context the chain
     /// builds carries it ([`Chain::context_at`]).
     pub shielded_activation: u64,
+    /// The genesis's format-freeze height (CON-22): where the launch phase
+    /// ends and rules marked "from freeze" bind. Zero, the default, is no
+    /// launch phase. Carried here so every rule that waits for the freeze
+    /// reads one value ([`crate::genesis::GenesisConfig::chain_config`]).
+    pub format_freeze_height: u64,
 }
 
 impl Default for ChainConfig {
@@ -107,6 +112,7 @@ impl Default for ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            format_freeze_height: 0,
         }
     }
 }
@@ -127,6 +133,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            format_freeze_height: 0,
         }
     }
 
@@ -157,6 +164,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            format_freeze_height: 0,
         }
     }
 
@@ -165,6 +173,14 @@ impl ChainConfig {
     #[must_use]
     pub fn with_shielded_activation(mut self, height: u64) -> Self {
         self.shielded_activation = height;
+        self
+    }
+
+    /// The same configuration with the launch phase ending at `height`
+    /// (CON-22; zero is no launch phase).
+    #[must_use]
+    pub fn with_format_freeze_height(mut self, height: u64) -> Self {
+        self.format_freeze_height = height;
         self
     }
 

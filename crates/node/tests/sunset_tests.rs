@@ -32,6 +32,7 @@ fn config(
     allocations: Vec<Allocation>,
 ) -> GenesisConfig {
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "sunset-regtest".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,

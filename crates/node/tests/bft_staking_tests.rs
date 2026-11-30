@@ -61,6 +61,7 @@ fn genesis_with(stake_weighted: bool) -> GenesisConfig {
         .collect();
     let op = hex::encode(operator().address());
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "bft-staking-test".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
@@ -84,6 +85,7 @@ fn genesis_with(stake_weighted: bool) -> GenesisConfig {
             fees: None,
             mining: None,
             staking: Some(StakingGenesis {
+                single_operator: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: (0..GENESIS_VALIDATORS)
                     .map(|_| GenesisBond {
@@ -656,7 +658,9 @@ fn the_staking_rules_are_part_of_the_genesis_id_and_are_the_rules_run() {
 /// C4 and C5 (Eric 2026-11-24): the node refuses a genesis with more
 /// validators than `max_validators`, and a value-bearing one with fewer than
 /// seven, without written staking rules, or bonded by fewer than five
-/// distinct operators (CON-06), whatever tool wrote the file.
+/// distinct operators (CON-06), whatever tool wrote the file. Since owner
+/// decision 2026-11-30 #3 (STK-25) one operator is the exception, before the
+/// format-freeze height and only when the genesis names it.
 #[test]
 fn the_loader_refuses_a_committee_outside_its_bounds() {
     let mut over = genesis();
@@ -672,6 +676,9 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
 
     let mut mainnet = genesis();
     mainnet.chain_id = "maya-mainnet".to_string();
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("format_freeze_height"), "CON-22: {err}");
+    mainnet.format_freeze_height = 1_000;
     let err = mainnet.validate().unwrap_err().to_string();
     assert!(err.contains("at least 7"), "{err}");
 
@@ -697,9 +704,25 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
         .unwrap()
         .rules = Some(StakingRules::DEVNET);
     // Seven seats under one operator: the CON-06 cap returns weights
-    // unchanged below five operators, so the genesis must name five.
+    // unchanged below five operators, so the genesis must name five, or name
+    // the one operator before the freeze height (STK-25).
     let err = mainnet.validate().unwrap_err().to_string();
-    assert!(err.contains("at least 5 distinct"), "{err}");
+    assert!(err.contains("bft.staking.single_operator"), "{err}");
+    let mut disclosed = mainnet.clone();
+    disclosed
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .single_operator = Some(op.clone());
+    disclosed
+        .validate()
+        .expect("one operator named, before the freeze height");
+    disclosed.format_freeze_height = 0;
+    let err = disclosed.validate().unwrap_err().to_string();
+    assert!(err.contains("format_freeze_height"), "{err}");
 
     // Addresses are compared decoded: one address spelled with `0x` and in
     // upper case is still one operator, so four distinct are refused.

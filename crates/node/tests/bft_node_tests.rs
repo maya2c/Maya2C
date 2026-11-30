@@ -129,6 +129,7 @@ const HALT_AT: u64 = 4;
 /// halt are its own, which the DAG does not care about.
 fn seed_newer_version(state_dir: &PathBuf) {
     let config = GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "bft-upgrade-halt".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
