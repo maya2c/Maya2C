@@ -1231,7 +1231,9 @@ float shapes:
 | 1,024 call results | 16,912 | 5,162 | 5 | 118,384 (22%) |
 
 The integer shapes are unchanged (worst 141,440 bytes, 26%, 16 `i64` call
-results); Pulley's worst is 25%. The test now treats a shape that admits no
+results); Pulley's worst is 25%. x86-64 Linux (`test-scope` run
+46471799263, ubuntu-latest) printed the same bytes a frame and the same
+figures at the bound for every float shape. The test now treats a shape that admits no
 depth as one whose first call must trap on the bound, not the native check.
 The two crate tests that looked for "stack overflow" in a native-overflow
 trap now look for wasmtime's own text, `call stack exhausted`: the one in
