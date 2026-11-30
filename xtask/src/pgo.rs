@@ -23,6 +23,11 @@ use std::process::{Command, Stdio};
 
 const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 
+/// Setting `RUSTFLAGS` replaces `.cargo/config.toml`'s rustflags, including the
+/// curve25519-dalek serial-backend cfg that maya-vrf refuses to compile
+/// without (RUSTSEC-2026-0620, docs/build.md). Every build here carries it.
+const DALEK_BACKEND_CFG: &str = "--cfg curve25519_dalek_backend=\"serial\"";
+
 struct Options {
     runs: usize,
     work: PathBuf,
@@ -68,7 +73,7 @@ fn build(target: &Path, rustflags: &str) -> Result<PathBuf, String> {
             "bft_tps",
         ])
         .env("CARGO_TARGET_DIR", target)
-        .env("RUSTFLAGS", rustflags)
+        .env("RUSTFLAGS", format!("{DALEK_BACKEND_CFG} {rustflags}"))
         .current_dir(crate::workspace_root())
         .stdout(Stdio::null())
         .status()
