@@ -8,7 +8,7 @@
 //!
 //! Peak additional live heap during validation, above what was live when it
 //! began, counted by a global allocator. Not RSS. The full node that built the
-//! chain has been dropped by then; RocksDB's C++ allocations never pass through
+//! chain has been dropped by then; `RocksDB`'s C++ allocations never pass through
 //! this allocator in any case. Validation reads one length-prefixed block and
 //! its witness at a time from a file. Proof of work is not checked — that is
 //! the header chain's job, and its DAG cache alone is larger than the budget.
