@@ -55,16 +55,31 @@ the same blocks and compute the same state.
    a pure function of the DAG and the committer, so skipping it when neither
    changed returns the same (empty) result; running it per message cost a scan
    of every uncommitted round while commits stalled.
-3. **Round window and parent cap before any signature check (BFT-02, BFT-03,
-   CON-10).** A proposal or certificate below the collection horizon or above
-   the buffer ceiling, or listing more parents than the committee has members,
-   is dropped before its digest, its signatures, the equivocation table and any
-   fetch. Certificates: `accept` dropped both cases already, after the quorum of
-   verifications. Proposals: below the horizon the engine no longer remembers
-   its vote for the slot, so voting there could be a second vote.
+3. **Round window and parent cap before the engine's signature check (BFT-02,
+   BFT-03, CON-10).** Inside the engine, a proposal or certificate below the
+   collection horizon or above the buffer ceiling, or listing more parents than
+   the committee has members, is dropped before its digest, its signatures, the
+   equivocation table and any fetch. Certificates: `accept` dropped both cases
+   already, after the quorum of verifications. Proposals: below the horizon the
+   engine no longer remembers its vote for the slot, so voting there could be a
+   second vote. In the node every gossip frame first passes the relay check
+   (`BftDriver::check_frame`, #684). The parent cap is stateless, so it is
+   applied there too, before any digest or signature, and such a frame is
+   `Forged` and never relayed (`bft_forged_frame_tests.rs`). The round window
+   depends on the engine's horizon, which relays need not share, so the relay
+   check does not apply it: a frame outside the window still costs each node
+   one relay verification, bounded by #684's per-author frame window.
 4. **One fetch-reply budget for every claimed sender (BFT-04).** `from` is what a
    frame claims, so per-member budgets multiplied by every id a requester claims.
    All members together now get twice one member's budget per resend interval.
+   The trade-off, accepted: the shared budget is also one anyone on the BFT
+   topic can spend. About 8n claimed-id `Fetch` frames per interval (56 at
+   n = 7) now stop every fetch reply at the node they target, where starving
+   every member before cost 4n per claimed id. A node that misses a
+   certificate the re-broadcast path does not resend waits until it is
+   overtaken and attested catch-up (ADR-052) brings it level. Budgeting per
+   transport-authenticated gossip author in the binary would remove this, and
+   is left for later.
 5. **The safety log records each own message once, and opens in bounded memory
    (CON-03, CON-11).** The driver skips `record_own` for a proposal or vote
    already logged (key: round, addressee, and the vote digest or the proposal
@@ -72,8 +87,11 @@ the same blocks and compute the same state.
    pending proposal appended a full vertex and an fsync per resend interval
    while it stayed uncertified. At open the log is streamed and only the newest
    proposal is kept whole; each older one is restored as the vote for its own
-   slot, which still blocks a second signature there. A new epoch directory and
-   log get a directory fsync (Unix; std cannot flush a directory on Windows).
+   slot, which still blocks a second signature there, and each vote comes back
+   without its signature, which restore never reads. A new epoch directory and
+   log get a directory fsync, and on the first start so does the new `bft/`
+   directory inside the data directory (Unix; std cannot flush a directory on
+   Windows).
 6. **The anchored bootstrap ends at the trusted block, and a snapshot import is
    capped (CON-02, CON-15).** See the ADR-060 amendment.
 7. **Rejoin recency uses the epoch that signed the trusted block (CON-13).**

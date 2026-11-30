@@ -134,13 +134,28 @@ fn step_batching_does_not_change_committed_sub_dags() {
         .iter()
         .filter(|c| c.vertex.author == WEAK)
         .count();
-    assert!(
-        weak_in_last > 0,
-        "the schedule never reached member 3's chain"
+    // The rule spec/05 states: under anchor K, certificates of round
+    // `previous anchor round - GC_DEPTH` and above, the previous anchor being
+    // K - 2. Exact values, so a cutoff that is uniform across nodes but off by
+    // one (`<=` for `<`, or `K - GC_DEPTH`) fails here instead of shipping.
+    let cutoff = K - 2 - GC_DEPTH;
+    let lowest_weak = a
+        .last()
+        .unwrap()
+        .certificates
+        .iter()
+        .filter(|c| c.vertex.author == WEAK)
+        .map(|c| c.vertex.round)
+        .min();
+    assert_eq!(
+        lowest_weak,
+        Some(cutoff),
+        "the cutoff is not P.round - GC_DEPTH"
     );
-    assert!(
-        u64::try_from(weak_in_last).unwrap() <= GC_DEPTH + 2,
-        "anchor K ordered history from below the collection depth"
+    assert_eq!(
+        u64::try_from(weak_in_last).unwrap(),
+        (K - 1) - cutoff + 1,
+        "member 3's chain from the cutoff through round K - 1"
     );
     let shape = |s: &[SubDag]| -> Vec<(u64, usize)> {
         s.iter()
@@ -153,5 +168,9 @@ fn step_batching_does_not_change_committed_sub_dags() {
         shape(&b).last(),
         "anchor K ordered a different number of certificates"
     );
+    // A, one anchor per step, is what the engine derived before the cutoff
+    // rule existed (57, recorded in #650): ADR-150 says such a node's blocks
+    // are unchanged.
+    assert_eq!(shape(&a).last(), Some(&(K, 57)));
     assert!(ids(&a) == ids(&b), "the two nodes derived different blocks");
 }

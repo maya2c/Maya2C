@@ -857,7 +857,7 @@ mod tests {
 
     #[test]
     fn a_trusted_block_older_than_the_window_behind_the_head_is_refused() {
-        // Head epoch 18: height 99 is epoch 0 (too old), height 1_200 is epoch 12 (recent).
+        // Head epoch 18: height 99 is epoch 0 (too old), height 1_201 is epoch 12 (recent).
         let claim = head(18, 1_000);
         assert!(decide(LOCAL, claim, LOCAL.tip_timestamp, Some(TRUSTED), false).is_err());
         assert_eq!(
@@ -948,7 +948,7 @@ mod tests {
         };
         let joined = lower.join(higher);
         assert_eq!(joined.epoch, 18);
-        let at_epoch_10 = TrustedBlock {
+        let at_epoch_9 = TrustedBlock {
             height: 1_000,
             id: [7; 32],
         };
@@ -958,18 +958,18 @@ mod tests {
                 LOCAL,
                 Some(lower),
                 LOCAL.tip_timestamp,
-                Some(at_epoch_10),
+                Some(at_epoch_9),
                 false
             ),
-            Ok(Anchor::Checked(at_epoch_10))
+            Ok(Anchor::Checked(at_epoch_9))
         );
-        // The maximum does: epoch 10 is 8 behind epoch 18.
+        // The maximum does: height 1,000 is epoch 9's, 9 behind epoch 18.
         assert!(
             decide(
                 LOCAL,
                 Some(joined),
                 LOCAL.tip_timestamp,
-                Some(at_epoch_10),
+                Some(at_epoch_9),
                 false
             )
             .is_err()

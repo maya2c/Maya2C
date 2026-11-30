@@ -46,7 +46,8 @@ pub struct Recovered {
     /// a vote envelope for its own slot (`to` = its author, its digest, no
     /// signature), which is all a restart needs from it. The newest sets the
     /// round, the engine never proposes below its round, and a log of full
-    /// vertices would otherwise be held in memory whole at every start.
+    /// vertices would otherwise be held in memory whole at every start. Votes
+    /// come back without their signatures for the same reason.
     pub safety: Vec<Envelope>,
     /// Bytes cut from the end of the two logs at open, as a torn write left
     /// them. Zero after a clean shutdown.
@@ -130,7 +131,7 @@ fn read_own_messages(path: &Path) -> Result<Vec<Envelope>> {
     while let Some(record) = next_record(&mut reader)? {
         let envelope = Envelope::decode(&record)?;
         let Message::Propose { vertex, .. } = &envelope.message else {
-            out.push(envelope);
+            out.push(without_signature(envelope));
             continue;
         };
         let round = vertex.round;
@@ -148,6 +149,17 @@ fn read_own_messages(path: &Path) -> Result<Vec<Envelope>> {
         }
     }
     Ok(out)
+}
+
+/// A vote as a restart needs it: its slot and digest. The ML-DSA-87
+/// signature (about 4.6 KB) is never read back, and an epoch's own votes run
+/// to (n - 1) per round, so keeping it would make opening cost memory in
+/// proportion to the epoch: hundreds of megabytes on a large committee.
+fn without_signature(mut envelope: Envelope) -> Envelope {
+    if let Message::Vote { signature, .. } = &mut envelope.message {
+        *signature = Vec::new();
+    }
+    envelope
 }
 
 fn proposal_round(envelope: &Envelope) -> u64 {
@@ -533,6 +545,7 @@ impl SafetyStore {
     /// what it claims to be, and guessing past it could forget a vote.
     pub fn open(root: &Path, epoch: u64) -> Result<(Self, Recovered)> {
         let dir = root.join(format!("epoch-{epoch}"));
+        let new_root = !root.exists();
         let new_dir = !dir.exists();
         std::fs::create_dir_all(&dir).map_err(|e| io_err("create", &dir, &e))?;
         let safety_path = dir.join(SAFETY_LOG);
@@ -557,6 +570,13 @@ impl SafetyStore {
         }
         if new_dir {
             sync_dir(root)?;
+        }
+        // On a validator's first start `root` (`<data-dir>/bft`) is new too,
+        // and that start is the genesis launch, where the safety guard never
+        // refuses: losing the whole directory there would let the node sign
+        // round 1 again.
+        if new_root && let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty()) {
+            sync_dir(parent)?;
         }
         Ok((store, Recovered { safety, torn_bytes }))
     }
@@ -632,6 +652,49 @@ mod tests {
         }
     }
 
+    /// `vote` as a reopen returns it: restore reads no vote signature.
+    fn unsigned(mut envelope: Envelope) -> Envelope {
+        if let Message::Vote { signature, .. } = &mut envelope.message {
+            signature.clear();
+        }
+        envelope
+    }
+
+    #[test]
+    fn a_reopen_holds_no_vote_signature() {
+        // Audit follow-up on #650: every own vote of an epoch used to come
+        // back with its full signature, so opening late in a long epoch on a
+        // large committee allocated gigabytes before the node could sign.
+        let root = dir("unsigned");
+        {
+            let (mut store, _) = SafetyStore::open(&root, 0).unwrap();
+            for round in 1..=64 {
+                let mut v = vote(round);
+                if let Message::Vote { signature, .. } = &mut v.message {
+                    *signature = vec![0x5a; crate::crypto::validator_keys::SIGNATURE_LENGTH];
+                }
+                store.record_own(&v).unwrap();
+            }
+        }
+        let (_, recovered) = SafetyStore::open(&root, 0).unwrap();
+        assert_eq!(recovered.safety.len(), 64);
+        for (envelope, round) in recovered.safety.iter().zip(1_u64..) {
+            let Message::Vote {
+                round: r,
+                signature,
+                digest,
+                ..
+            } = &envelope.message
+            else {
+                panic!("a vote came back as {envelope:?}");
+            };
+            assert_eq!((*r, envelope.to), (round, 0));
+            assert_eq!(*digest, [round.to_le_bytes()[0]; 32]);
+            assert!(signature.is_empty(), "vote {round} kept its signature");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn only_epochs_before_the_kept_one_are_pruned() {
         let root = dir("prune");
@@ -695,7 +758,7 @@ mod tests {
         };
         assert_eq!(recovered.safety.len(), 4);
         assert_eq!(recovered.safety[3], propose(3), "the newest stays whole");
-        assert_eq!(recovered.safety[2], vote(2));
+        assert_eq!(recovered.safety[2], unsigned(vote(2)));
         for (i, round) in [(0, 1), (1, 2)] {
             let Message::Propose { vertex, .. } = propose(round).message else {
                 unreachable!()
@@ -723,7 +786,7 @@ mod tests {
             file.write_all(&[7_u8; 10]).unwrap();
         }
         let (mut store, recovered) = SafetyStore::open(&root, 0).unwrap();
-        assert_eq!(recovered.safety, vec![vote(1)]);
+        assert_eq!(recovered.safety, vec![unsigned(vote(1))]);
         assert_eq!(recovered.torn_bytes, 2 * 18, "both torn tails are cut");
         // Without the cut, these appends would read back as the tail of the
         // torn records and be lost: the vote the node sent after a crash.
@@ -736,7 +799,7 @@ mod tests {
         store.record_certificate(&cert).unwrap();
         drop(store);
         let (_, recovered) = SafetyStore::open(&root, 0).unwrap();
-        assert_eq!(recovered.safety, vec![vote(1), vote(2)]);
+        assert_eq!(recovered.safety, vec![unsigned(vote(1)), unsigned(vote(2))]);
         assert_eq!(recovered.torn_bytes, 0);
         let mut seen = Vec::new();
         for_each_certificate(&root, 0, |c| {
@@ -882,7 +945,7 @@ mod tests {
             }
             let (mut store, recovered) = SafetyStore::open(&root, 0)
                 .unwrap_or_else(|e| panic!("{name} tail stopped the node opening: {e}"));
-            assert_eq!(recovered.safety, vec![vote(1)], "{name}");
+            assert_eq!(recovered.safety, vec![unsigned(vote(1))], "{name}");
             assert_eq!(
                 recovered.torn_bytes,
                 2 * u64::try_from(tail.len()).unwrap(),
@@ -891,7 +954,11 @@ mod tests {
             store.record_own(&vote(2)).unwrap();
             drop(store);
             let (_, recovered) = SafetyStore::open(&root, 0).unwrap();
-            assert_eq!(recovered.safety, vec![vote(1), vote(2)], "{name}");
+            assert_eq!(
+                recovered.safety,
+                vec![unsigned(vote(1)), unsigned(vote(2))],
+                "{name}"
+            );
         }
     }
 
@@ -911,7 +978,7 @@ mod tests {
             store.record_certificate(&cert).unwrap();
         }
         let (_, recovered) = SafetyStore::open(&root, 0).unwrap();
-        assert_eq!(recovered.safety, vec![vote(1), vote(2)]);
+        assert_eq!(recovered.safety, vec![unsigned(vote(1)), unsigned(vote(2))]);
         let mut seen = Vec::new();
         for_each_certificate(&root, 0, |c| {
             seen.push(c);
@@ -942,7 +1009,7 @@ mod tests {
         f.write_all(&[1, 2, 3]).unwrap();
         drop(f);
         let (_, recovered) = SafetyStore::open(&root, 0).unwrap();
-        assert_eq!(recovered.safety, vec![vote(1)]);
+        assert_eq!(recovered.safety, vec![unsigned(vote(1))]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -86,14 +86,17 @@ that copy.
 `--bootstrap-from <url>` on an empty data directory runs
 `state_pruner::snapshot::bootstrap_pruned`:
 
-1. Every header from genesis to the source's tip, fully validated: the exact
-   retarget rule, proof of work, cumulative work.
+1. Every header from genesis up to the trusted block when one is given
+   (`--trusted-block`, which production requires), otherwise to the source's
+   tip, fully validated: the exact retarget rule, proof of work, cumulative
+   work. Catch-up (`--catch-up-from`) verifies the rest.
 2. A snapshot at a height H at least K below the tip. Each chunk is checked
    against the manifest, only keys under committed prefixes are accepted, keys
    must strictly increase, and the recomputed state root must equal
    `header(H).state_root`. Otherwise everything imported is deleted and the
    bootstrap fails.
-3. The bodies from H + 1 to the tip, applied with full validation.
+3. The bodies from H + 1 up to the trusted block when one is given, otherwise
+   to the tip, applied with full validation. Catch-up verifies the rest.
 
 No body at or below H is ever requested; `crates/node/tests/pruned_node_tests.rs` records
 every request to prove it. What remains is the SPV limitation: a source showing

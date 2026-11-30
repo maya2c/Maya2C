@@ -10,8 +10,9 @@
 use std::sync::Arc;
 
 use custom_l1_node::consensus::bft::attest::Attestation;
-use custom_l1_node::consensus::bft::{BftDriver, BftSetup, Envelope};
+use custom_l1_node::consensus::bft::{BftDriver, BftSetup, Envelope, MlDsaAuthenticator};
 use custom_l1_node::consensus::chain::{Chain, ChainConfig};
+use custom_l1_node::core::ChainTag;
 use custom_l1_node::core::block::{Block, BlockHeader};
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
 use custom_l1_node::crypto::validator_keys::{
@@ -19,7 +20,7 @@ use custom_l1_node::crypto::validator_keys::{
 };
 use custom_l1_node::network::FrameCheck;
 use custom_l1_node::state::db::StateDB;
-use maya_dag_bft::{Certificate, Message, Params};
+use maya_dag_bft::{Authenticator, Certificate, Message, Params, SignContext, SignKind, Vertex};
 use tempfile::TempDir;
 
 mod common;
@@ -277,5 +278,101 @@ fn a_frame_for_another_epoch_is_not_judged() {
     assert_eq!(
         other_than(&members, from).driver.check_frame(&bytes),
         FrameCheck::Unjudged
+    );
+}
+
+/// Validator `id`'s real signature over `vertex`, bound to `chain`: what an
+/// authentic but Byzantine member can produce.
+fn sign_as(chain: &Chain, committee: &Arc<[VerifyingKey]>, id: u16, vertex: &Vertex) -> Vec<u8> {
+    let key = Arc::new(keys::signing_key_from_seed(&[u8::try_from(id).unwrap() + 1; 32]).unwrap());
+    let auth = MlDsaAuthenticator::validator(
+        key,
+        Arc::clone(committee),
+        ChainTag::from_genesis(chain.genesis()),
+    );
+    let ctx = SignContext {
+        kind: SignKind::Vote,
+        round: vertex.round,
+        author: vertex.author,
+    };
+    auth.sign(ctx, &vertex.digest())
+}
+
+fn with_extra_parent(mut vertex: Vertex) -> Vertex {
+    vertex.parents.push([0xee; 32]);
+    vertex
+}
+
+#[test]
+fn a_signed_proposal_listing_more_parents_than_members_is_forged() {
+    // Review of #650: the engine's parent cap (BFT-02) came after this
+    // check, so every node hashed, verified and relayed such a vertex first.
+    let root = TempDir::new().unwrap();
+    let (members, frames, committee) = validators(&root, 1_000_000);
+    let proposal = a_proposal(&frames);
+    let Message::Propose { vertex, .. } = proposal.message.clone() else {
+        unreachable!()
+    };
+    let m = other_than(&members, proposal.from);
+    let signed = |vertex: Vertex| {
+        let signature = sign_as(&m.chain, &committee, vertex.author, &vertex);
+        Envelope {
+            message: Message::Propose { vertex, signature },
+            ..proposal.clone()
+        }
+        .encode()
+    };
+    assert_eq!(
+        m.driver.check_frame(&signed(vertex.clone())),
+        FrameCheck::Authentic,
+        "the test's own signing must match the node's"
+    );
+    let oversized = with_extra_parent(vertex);
+    assert_eq!(oversized.parents.len(), VALIDATORS + 1);
+    assert_eq!(
+        m.driver.check_frame(&signed(oversized.clone())),
+        FrameCheck::Forged
+    );
+    assert_eq!(
+        observer(&root, &committee)
+            .driver
+            .check_frame(&signed(oversized)),
+        FrameCheck::Forged,
+        "an observer must refuse what a validator refuses"
+    );
+}
+
+#[test]
+fn a_quorum_signed_certificate_listing_more_parents_than_members_is_forged() {
+    let root = TempDir::new().unwrap();
+    let (members, frames, committee) = validators(&root, 1_000_000);
+    let proposal = a_proposal(&frames);
+    let Message::Propose { vertex, .. } = proposal.message.clone() else {
+        unreachable!()
+    };
+    let m = other_than(&members, proposal.from);
+    let certified = |vertex: Vertex| {
+        let votes: Vec<u16> = vec![0, 1, 2];
+        let signatures = votes
+            .iter()
+            .map(|v| sign_as(&m.chain, &committee, *v, &vertex))
+            .collect();
+        Envelope {
+            message: Message::Cert(Certificate {
+                vertex,
+                votes,
+                signatures,
+            }),
+            ..proposal.clone()
+        }
+        .encode()
+    };
+    assert_eq!(
+        m.driver.check_frame(&certified(vertex.clone())),
+        FrameCheck::Authentic
+    );
+    assert_eq!(
+        m.driver.check_frame(&certified(with_extra_parent(vertex))),
+        FrameCheck::Forged
     );
 }

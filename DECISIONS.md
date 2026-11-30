@@ -1014,8 +1014,10 @@ GC_DEPTH`, common to every honest node and equal to what a node committing one
 anchor per step already used, so only the batched case changes, to match. In
 the same change: the commit rule runs only after an insertion or a resume;
 proposals and certificates outside the round window or with more parents than
-members are dropped before any signature check; fetch replies share one budget;
-the safety log records each own message once and opens in bounded memory; the
+members are dropped before the engine's signature check, and the relay check
+drops the oversized ones before any (review of #650); fetch replies share one
+budget, which a claimed-id flood can spend (ADR-150 item 4); the safety log
+records each own message once and reopens without vote signatures; the
 anchored bootstrap ends at the trusted block and a snapshot import is capped at
 64 GiB; rejoin recency uses the epoch that signed the trusted block. Every
 finding was checked against the code first. The ones that need an owner

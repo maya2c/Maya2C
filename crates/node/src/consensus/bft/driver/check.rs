@@ -36,7 +36,17 @@ impl BftDriver {
             return FrameCheck::Unjudged;
         }
         let auth = &self.checker;
+        // A round holds at most one certificate per member, so no honest
+        // vertex lists more parents than the committee has members. Checked
+        // before the digest and any signature: a member could otherwise sign
+        // vertices of up to 65,536 parents and have every node hash, verify
+        // and relay each one before the engine refused it (the engine's own
+        // cap, BFT-02). It reads only the frame and the committee, so relays
+        // still agree.
+        let members = usize::from(self.checked_committee.size());
         let authentic = match &envelope.message {
+            Message::Propose { vertex, .. } if vertex.parents.len() > members => false,
+            Message::Cert(cert) if cert.vertex.parents.len() > members => false,
             Message::Propose { vertex, signature } => {
                 auth.verify(vertex.author, &vertex.digest(), signature)
             }

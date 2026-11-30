@@ -413,6 +413,10 @@ impl<A: Authenticator> Validator<A> {
     /// room for a retry; past it the fetch is dropped and asked again later.
     /// All members together get twice one member's budget: room for two
     /// nodes catching up at once, and a ceiling no claimed `from` can raise.
+    /// The price: anyone who can publish on the BFT topic can spend that
+    /// ceiling (about 8n frames per interval) and starve every member's
+    /// replies here until it resets; a starved node falls back on attested
+    /// catch-up (ADR-150 item 4).
     fn on_fetch(&mut self, now_ms: u64, from: ValidatorId, d: Digest, out: &mut Output) {
         if from >= self.committee.size() {
             return;
