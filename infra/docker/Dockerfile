@@ -123,7 +123,10 @@ RUN apk add --no-cache \
 ENV LIBCLANG_PATH=/usr/lib
 
 # Static C++ runtime, so the result does not need libstdc++ at runtime.
-ENV RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static-libstdc++ -C link-arg=-static-libgcc"
+# An environment RUSTFLAGS replaces .cargo/config.toml's rustflags, so the
+# curve25519-dalek serial-backend cfg from that file is repeated here; the
+# build refuses to compile without it (RUSTSEC-2026-0620, docs/build.md).
+ENV RUSTFLAGS="--cfg curve25519_dalek_backend=\"serial\" -C target-feature=+crt-static -C link-arg=-static-libstdc++ -C link-arg=-static-libgcc"
 
 # `.cargo/config.toml` pins `jobs = 4` for a 32 GB developer machine whose
 # commit limit a wider build exhausts. A build container should use what it
@@ -200,7 +203,7 @@ CMD ["--genesis", "/config/genesis.json", \
 # If the static C++ link fails, make two changes:
 #
 #   1. In the builder stage:
-#        ENV RUSTFLAGS=""
+#        ENV RUSTFLAGS="--cfg curve25519_dalek_backend=\"serial\""
 #      and delete the `ldd` guard above.
 #   2. In the runtime stage:
 #        RUN apk add --no-cache ca-certificates libstdc++ libgcc
