@@ -208,7 +208,9 @@ fn a_native_stack_overflow_reports_its_limit_and_every_payable_page() {
         Err((_, other, _)) => panic!("a native overflow traps, got {other:?}"),
         Ok((_, outcome)) => panic!("a native overflow traps, got {outcome:?}"),
     };
-    assert!(text.contains("stack overflow"), "{text}");
+    // wasmtime's text for `Trap::StackOverflow`; red on Linux CI while this
+    // looked for "stack overflow", which the trap never says.
+    assert!(text.contains("call stack exhausted"), "{text}");
     let fuel = gas_limit - compiled.call_fuel(false);
     let pages = MAX_MEMORY_PAGES.min(usize::try_from(fuel / gas::MEMORY_PAGE_FUEL).unwrap());
     assert_eq!(

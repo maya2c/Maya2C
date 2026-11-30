@@ -7,7 +7,9 @@
 //! and that the native check never gets there first, for every frame shape
 //! measured, on Cranelift and Pulley. CI runs them on x86-64 Linux (nextest)
 //! and aarch64 Linux (`vm-gas-aarch64`), which is the cross-binary part of the
-//! claim; no CI job runs them on Windows.
+//! claim; no CI job runs them on Windows. The `f64` call-result shapes were
+//! red on both CI jobs (48% and 51% of the limit) until floats counted
+//! `FLOAT_VALUES` (ADR-142 amendment 8, revised 2026-12-01).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -173,8 +175,10 @@ const SHAPES: &[Shape] = &[
 
 /// The deepest `depth` the bound admits for this shape: `invoke`'s frame,
 /// one `down` frame per level plus the last one (depth 0), and the heavier
-/// helper the last one calls.
-fn admitted(s: Shape) -> u64 {
+/// helper the last one calls. `None` when not even depth 0 fits: a frame
+/// that heavy (a thousand merged `f64` terms, since floats count
+/// `FLOAT_VALUES`) traps on its first call.
+fn admitted(s: Shape) -> Option<u64> {
     let slots = frame_slots(&recursion(s, 0)).unwrap();
     let (down, invoke) = (u64::from(slots[0]), u64::from(slots[1]));
     let helper = if s.results > 0 {
@@ -182,7 +186,10 @@ fn admitted(s: Shape) -> u64 {
     } else {
         0
     };
-    (u64::from(DEPTH_LIMIT_SLOTS) - invoke - helper) / down - 1
+    u64::from(DEPTH_LIMIT_SLOTS)
+        .checked_sub(invoke + helper)
+        .map(|left| left / down)
+        .and_then(|frames| frames.checked_sub(1))
 }
 
 fn call(vm: &Vm, code: &[u8]) -> Result<u64, VmError> {
@@ -202,17 +209,28 @@ fn vms() -> [(&'static str, Vm); 2] {
 fn a_recursion_stops_at_the_depth_the_wasm_names_on_every_tier() {
     for (tier, vm) in vms() {
         for &s in SHAPES {
-            let deepest = admitted(s);
             let shape = format!("{tier} {s:?}");
+            let Some(deepest) = admitted(s) else {
+                let first = call(&vm, &recursion(s, 0));
+                let Err(VmError::Trap(text)) = first else {
+                    panic!("{shape}: admits no depth, so depth 0 must trap, got {first:?}");
+                };
+                assert!(text.contains("unreachable"), "{shape}: {text}");
+                continue;
+            };
             call(&vm, &recursion(s, deepest))
                 .unwrap_or_else(|e| panic!("{shape}: depth {deepest} must complete: {e}"));
             let past = call(&vm, &recursion(s, deepest + 1));
             let Err(VmError::Trap(text)) = past else {
                 panic!("{shape}: depth {} must trap, got {past:?}", deepest + 1);
             };
-            // The bound's own `unreachable`, not the native stack check.
+            // The bound's own `unreachable`, not the native stack check,
+            // which wasmtime reports as `call stack exhausted` (the trap
+            // text on Linux CI; "stack overflow" is kept for other hosts).
             assert!(
-                text.contains("unreachable") && !text.contains("stack overflow"),
+                text.contains("unreachable")
+                    && !text.contains("call stack exhausted")
+                    && !text.contains("stack overflow"),
                 "{shape}: {text}"
             );
         }
@@ -224,7 +242,7 @@ fn the_minimal_frame_admits_a_useful_depth() {
     // Not a consensus fact by itself, a usability floor: Rust contracts
     // recurse, and a bound that stopped at a few dozen frames would refuse
     // ordinary code.
-    let minimal = admitted(SHAPES[0]);
+    let minimal = admitted(SHAPES[0]).unwrap();
     assert!(minimal >= 1_000, "{minimal}");
 }
 
@@ -271,15 +289,19 @@ fn the_native_stack_check_is_never_reached_inside_the_bound() {
     let mut report = Vec::new();
     for tier in [Tier::Cranelift, Tier::Pulley] {
         for &s in SHAPES {
+            let Some(admitted) = admitted(s) else {
+                println!("{tier:?} {s:?}: admits no depth (traps on its first call)");
+                continue;
+            };
             let native = native_depth(tier, s);
             let per_frame = MAX_STACK_BYTES as u64 / (native + 1);
-            let used = per_frame * (admitted(s) + 2);
+            let used = per_frame * (admitted + 2);
             let slots = frame_slots(&recursion(s, 0)).unwrap()[0];
             println!(
                 "{tier:?} {s:?}: native depth {native}, {per_frame} B/frame, \
                  {slots} slots/frame, {} B/slot, admitted {}, {used} B at the bound ({}%)",
                 per_frame / u64::from(slots),
-                admitted(s),
+                admitted,
                 used * 100 / MAX_STACK_BYTES as u64
             );
             if used > MAX_STACK_BYTES as u64 / 3 {

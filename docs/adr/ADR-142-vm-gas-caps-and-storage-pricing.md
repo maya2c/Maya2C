@@ -1182,6 +1182,62 @@ compiled under the first one is served from a cache.
   unbounded rewrite to a native overflow
   (`a_native_stack_overflow_reports_its_limit_and_every_payable_page`).
 
+### Revised 2026-12-01: floats count four (PR #687, CI)
+
+The first CI run of the 26 shapes (run 46395673048, head `1f006a8b`) was
+red on both jobs that run them, `nextest (core)` on x86-64 Linux and
+`vm gas (aarch64)`: the `f64` call-result shapes used 253,680 bytes (256
+results, 48%) and 270,592 bytes (1,024 results, 51%) of `max_wasm_stack` at
+the bound, over the one-third guard. Each `f64` call result held across the
+recursion took 16 bytes of native frame for the 2 slots it was counted
+(its operand height and its value); an `i64` one takes 8. This machine
+(Windows, x86-64) measured the same 16,912-byte frame, so the earlier
+Windows table above never held a float shape.
+
+The follow-up this section's predecessor named is taken: `FLOAT_VALUES` = 4.
+An `f32` or `f64` counts 4 wherever the weight counts a value: a param, a
+declared local, a value an operator pushes (a `local.get` or `local.tee` by
+its local's type, a `global.get` by its global's, which the rewrite now
+reads from the import and global sections), a call's result, a block's
+param or result, and each join value of a `local.set`/`local.tee` of a
+float local. `select` counts 4 whatever its operands, because the walk keeps
+no type stack; integer-only modules weigh what they did except for each
+`select` (3 slots more). The operand height still counts every value once.
+`DEPTH_LIMIT_SLOTS` is unchanged, so no integer vector moved; the rewrite
+version is `maya-depth-v3`. Two vectors pin the rule:
+`golden-f64-recursion-681-deep-at-the-depth-bound` and
+`-682-deep-past-` (the vectors' recursion returning `f64`: 48 slots a frame,
+33 before, when it would have recursed 991 levels). Unit test:
+`depth::tests::a_float_value_counts_four_where_an_integer_counts_one`, red
+before the change (`[19, 25] [19, 25]`: `f64` and `i64` frames weighed
+alike).
+
+Windows x86-64, Intel Core Ultra 9 275HX, dev profile, with the rule
+(`cargo test -p maya-vm --test depth_limit_tests -- --nocapture`), the
+float shapes:
+
+| Shape (`f64`) | Cranelift B/frame | Slots/frame | Admitted | Bytes at the bound |
+|---|---|---|---|---|
+| 16 locals | 304 | 471 | 68 | 21,280 (4%) |
+| 256 locals | 4,161 | 6,951 | 3 | 20,805 (3%) |
+| 1,000 locals | 16,384 | 27,039 | 0 | 32,768 (6%) |
+| 16 live values | 304 | 295 | 110 | 34,048 (6%) |
+| 256 live values | 4,161 | 4,135 | 6 | 33,288 (6%) |
+| 1,000 live values | 16,384 | 16,039 | 1 | 49,152 (9%) |
+| 64 merged terms | 1,089 | 3,176 | 9 | 11,979 (2%) |
+| 1,000 merged terms | | over the budget | none | traps on its first call |
+| 16 call results | 368 | 122 | 266 | 98,624 (18%) |
+| 256 call results | 4,228 | 1,322 | 23 | 105,700 (20%) |
+| 1,024 call results | 16,912 | 5,162 | 5 | 118,384 (22%) |
+
+The integer shapes are unchanged (worst 141,440 bytes, 26%, 16 `i64` call
+results); Pulley's worst is 25%. The test now treats a shape that admits no
+depth as one whose first call must trap on the bound, not the native check.
+The two crate tests that looked for "stack overflow" in a native-overflow
+trap now look for wasmtime's own text, `call stack exhausted`: the one in
+`runtime_local_fault_tests` was red on Linux CI, and the negative check in
+`depth_limit_tests` could not have caught the native check firing.
+
 ### Compile prices with the rewrite
 
 The rewrite adds code the compile price does not charge: about 30 bytes per

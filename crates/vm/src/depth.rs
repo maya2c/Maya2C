@@ -81,6 +81,17 @@ pub const FRAME_SLOTS: u32 = 8;
 /// check, or NaN canonicalisation's compare, constant and select.
 pub const INTERNAL_VALUES: u64 = 3;
 
+/// What an `f32` or `f64` value counts where an integer value counts one: as
+/// a param, a declared local, a value an operator pushes, a call's result, a
+/// block's param or result, and a `local.set`'s join value. Measured
+/// (ADR-142 amendment 8, revised 2026-12-01), Cranelift kept each `f64` call
+/// result held across the recursion in 16 bytes of native frame on x86-64
+/// Linux, aarch64 Linux and x86-64 Windows, where an `i64` one takes 8 bytes
+/// for its 2 counted slots (operand height and value); counted 4, a float's
+/// bytes a slot stay below the integer's. `select` is untyped in the walk and
+/// always counts as a float.
+pub const FLOAT_VALUES: u64 = 4;
+
 /// Values the bound's own operators produce: three in each of the two
 /// prologue sums and three in the epilogue.
 pub const REWRITE_VALUES: u64 = 9;
@@ -93,7 +104,7 @@ pub const BOOKKEEPING_FUEL: u64 = 12;
 
 /// Bumped whenever the rewrite changes, so a cached module compiled under an
 /// older rewrite is never served (`crate::config::config_digest`).
-pub const REWRITE_VERSION: &[u8] = b"maya-depth-v2";
+pub const REWRITE_VERSION: &[u8] = b"maya-depth-v3";
 
 /// `wasm` compiled as it runs: validated as deployed, then rewritten with the
 /// bound. Every path that deploys or runs a contract compiles through here.
@@ -243,16 +254,18 @@ pub fn frame_slots(wasm: &[u8]) -> Result<Vec<u32>> {
         let ty = module.defined_type(index)?;
         let size = reader.u32()? as usize;
         let mut body = Reader::new(reader.take(size)?);
-        let locals = read_locals(&mut body)?;
-        let counted = walk(&mut body, &module, ty, None)?;
-        out.push(slots(&module.types[ty as usize], locals, counted));
+        let func = &module.types[ty as usize];
+        let locals = read_locals(&mut body, func)?;
+        let counted = walk(&mut body, &module, ty, &locals, None)?;
+        out.push(slots(func, &locals, counted));
     }
     Ok(out)
 }
 
-/// A function type: its param count and its result types.
+/// A function type: its param count, its param types and its result types.
 struct FuncType {
     params: u32,
+    param_types: Vec<u8>,
     results: Vec<u8>,
 }
 
@@ -264,6 +277,8 @@ struct Module<'a> {
     imported_functions: u32,
     imported_globals: u32,
     defined_globals: u32,
+    /// The value type of each global, imported then defined.
+    globals: Vec<u8>,
     /// Each section's id and bytes, in order.
     sections: Vec<(u8, &'a [u8])>,
     code: Option<&'a [u8]>,
@@ -283,6 +298,7 @@ impl<'a> Module<'a> {
             imported_functions: 0,
             imported_globals: 0,
             defined_globals: 0,
+            globals: Vec::new(),
             sections: Vec::new(),
             code: None,
             code_at: 0,
@@ -302,7 +318,7 @@ impl<'a> Module<'a> {
                         module.functions.push(section.u32()?);
                     }
                 }
-                6 => module.defined_globals = section.u32()?,
+                6 => module.read_globals(&mut section)?,
                 10 => {
                     module.code = Some(payload);
                     module.code_at = at;
@@ -328,7 +344,7 @@ impl<'a> Module<'a> {
                 }
                 2 => section.limits()?,
                 3 => {
-                    section.byte()?;
+                    self.globals.push(section.byte()?);
                     section.byte()?;
                     self.imported_globals += 1;
                 }
@@ -336,6 +352,43 @@ impl<'a> Module<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Each defined global's value type. Its initialiser is a constant
+    /// expression: with extended constants and reference types off, one
+    /// `*.const` or `global.get`, then `end`.
+    fn read_globals(&mut self, section: &mut Reader<'_>) -> Result<()> {
+        self.defined_globals = section.u32()?;
+        for _ in 0..self.defined_globals {
+            self.globals.push(section.byte()?);
+            section.byte()?;
+            loop {
+                match section.byte()? {
+                    0x0b => break,
+                    0x41 | 0x42 => section.leb()?,
+                    0x43 => {
+                        section.take(4)?;
+                    }
+                    0x44 => {
+                        section.take(8)?;
+                    }
+                    0x23 => {
+                        section.u32()?;
+                    }
+                    _ => return Err(invalid("constant outside the enabled proposals")),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether global `index` holds a float. An index out of range does
+    /// not, and is refused when the module is validated.
+    fn float_global(&self, index: u32) -> bool {
+        self.globals
+            .get(index as usize)
+            .copied()
+            .is_some_and(is_float)
     }
 
     fn defined_type(&self, index: u32) -> Result<u32> {
@@ -481,30 +534,83 @@ fn read_types(section: &mut Reader<'_>) -> Result<Vec<FuncType>> {
             return Err(invalid("type outside the enabled proposals"));
         }
         let params = section.u32()?;
-        section.take(params as usize)?;
+        let param_types = section.take(params as usize)?.to_vec();
         let results = section.u32()? as usize;
         types.push(FuncType {
             params,
+            param_types,
             results: section.take(results)?.to_vec(),
         });
     }
     Ok(types)
 }
 
-/// Declared locals, leaving `body` at the first operator.
-fn read_locals(body: &mut Reader<'_>) -> Result<u64> {
-    let mut locals: u64 = 0;
+/// `f32` or `f64`.
+fn is_float(ty: u8) -> bool {
+    matches!(ty, 0x7c | 0x7d)
+}
+
+/// What a value of type `ty` counts ([`FLOAT_VALUES`]).
+fn weight(ty: u8) -> u64 {
+    if is_float(ty) { FLOAT_VALUES } else { 1 }
+}
+
+/// What the values of `types` count together.
+fn weight_of(types: &[u8]) -> u64 {
+    types
+        .iter()
+        .map(|&ty| weight(ty))
+        .fold(0, u64::saturating_add)
+}
+
+/// A function's locals, params first, as runs of one type.
+struct Locals {
+    /// The index one past each run, ascending.
+    ends: Vec<u64>,
+    types: Vec<u8>,
+    /// What the declared locals (not the params) count.
+    declared: u64,
+}
+
+impl Locals {
+    /// Whether local `index` holds a float. An index out of range does
+    /// not, and is refused when the module is validated.
+    fn float(&self, index: u32) -> bool {
+        let run = self.ends.partition_point(|&end| end <= u64::from(index));
+        self.types.get(run).copied().is_some_and(is_float)
+    }
+}
+
+/// A function's locals, leaving `body` at the first operator.
+fn read_locals(body: &mut Reader<'_>, func: &FuncType) -> Result<Locals> {
+    let mut locals = Locals {
+        ends: Vec::new(),
+        types: Vec::new(),
+        declared: 0,
+    };
+    let mut end = 0u64;
+    for &ty in &func.param_types {
+        end += 1;
+        locals.ends.push(end);
+        locals.types.push(ty);
+    }
     for _ in 0..body.u32()? {
-        locals = locals.saturating_add(u64::from(body.u32()?));
-        body.byte()?;
+        let count = u64::from(body.u32()?);
+        let ty = body.byte()?;
+        end = end.saturating_add(count);
+        locals.ends.push(end);
+        locals.types.push(ty);
+        locals.declared = locals
+            .declared
+            .saturating_add(count.saturating_mul(weight(ty)));
     }
     Ok(locals)
 }
 
-fn slots(ty: &FuncType, locals: u64, counted: Counted) -> u32 {
+fn slots(ty: &FuncType, locals: &Locals, counted: Counted) -> u32 {
     let total = u64::from(FRAME_SLOTS)
-        .saturating_add(u64::from(ty.params))
-        .saturating_add(locals)
+        .saturating_add(weight_of(&ty.param_types))
+        .saturating_add(locals.declared)
         .saturating_add(counted.height)
         .saturating_add(counted.values)
         .saturating_add(REWRITE_VALUES);
@@ -534,13 +640,13 @@ fn rewrite_body(
     wrappers: &mut WrapperTypes,
 ) -> Result<Emitted> {
     let mut reader = Reader::new(body);
-    let locals = read_locals(&mut reader)?;
-    let operators_at = reader.at;
-    let counted = walk(&mut reader.clone(), module, ty, None)?;
     let func = module.func_type(ty)?;
+    let locals = read_locals(&mut reader, func)?;
+    let operators_at = reader.at;
+    let counted = walk(&mut reader.clone(), module, ty, &locals, None)?;
     // Past the limit the entry traps anyway; capped so the immediate and
     // the counter stay far inside i32.
-    let weight = slots(func, locals, counted).min(DEPTH_LIMIT_SLOTS + 1);
+    let weight = slots(func, &locals, counted).min(DEPTH_LIMIT_SLOTS + 1);
 
     let mut emitted = Emitted {
         bytes: Vec::with_capacity(body.len() + 48),
@@ -560,7 +666,7 @@ fn rewrite_body(
     out.extend_from_slice(&[0x4b, 0x04, 0x40, 0x00, 0x0b]);
     out.push(0x02);
     wrappers.block_type(&func.results, out);
-    walk(&mut reader, module, ty, Some(&mut emitted))?;
+    walk(&mut reader, module, ty, &locals, Some(&mut emitted))?;
     // `walk` wrote the body up to and without its final `end`: close the
     // wrapper, give the slots back, end the function.
     let out = &mut emitted.bytes;
@@ -594,7 +700,8 @@ struct Counted {
     /// The most operand-stack values it can hold at once (an upper bound:
     /// unreachable code is counted from its block's base).
     height: u64,
-    /// Every value its operators can produce, as the module doc counts them.
+    /// Every value its operators can produce, as the module doc counts them,
+    /// a float counted [`FLOAT_VALUES`].
     values: u64,
 }
 
@@ -612,6 +719,7 @@ fn walk(
     body: &mut Reader<'_>,
     module: &Module<'_>,
     ty: u32,
+    locals: &Locals,
     mut out: Option<&mut Emitted>,
 ) -> Result<Counted> {
     let own = module.func_type(ty)?;
@@ -631,10 +739,10 @@ fn walk(
         }
         match op {
             0x02..=0x04 => {
-                let (params, results) = block_arity(body, module)?;
+                let (params, results, weighed) = block_arity(body, module)?;
                 // Its params and results become block parameters at the
                 // entry and the join.
-                values = values.saturating_add(params + results);
+                values = values.saturating_add(weighed);
                 if op == 0x04 {
                     pop(&mut height, 1);
                 }
@@ -683,24 +791,30 @@ fn walk(
                 let callee = module.callee(body.u32()?)?;
                 pop(&mut height, u64::from(callee.params));
                 height += callee.results.len() as u64;
-                values = values.saturating_add(callee.results.len() as u64);
+                values = values.saturating_add(weight_of(&callee.results));
             }
             0x11 => {
                 let callee = module.func_type(body.u32()?)?;
                 body.u32()?;
                 pop(&mut height, u64::from(callee.params) + 1);
                 height += callee.results.len() as u64;
-                values = values.saturating_add(callee.results.len() as u64);
+                values = values.saturating_add(weight_of(&callee.results));
             }
             _ => {
-                let (pops, pushes) = effect(op, body)?;
+                let (pops, pushes, index) = effect(op, body)?;
                 pop(&mut height, pops);
                 height += pushes;
-                values = values.saturating_add(pushes);
+                let float = match op {
+                    0x20..=0x22 => locals.float(index),
+                    0x23 => module.float_global(index),
+                    _ => pushes_float(op),
+                };
+                let each = if float { FLOAT_VALUES } else { 1 };
+                values = values.saturating_add(pushes * each);
                 if matches!(op, 0x21 | 0x22) {
                     // A new version of a local: a block parameter at the
                     // join of every block it is set inside.
-                    values = values.saturating_add(frames.len() as u64);
+                    values = values.saturating_add(frames.len() as u64 * each);
                 }
             }
         }
@@ -718,41 +832,54 @@ fn walk(
     Err(invalid("function body without its end"))
 }
 
-/// Params and results of a `block`, `loop` or `if` type.
-fn block_arity(body: &mut Reader<'_>, module: &Module<'_>) -> Result<(u64, u64)> {
+/// Params and results of a `block`, `loop` or `if` type, and what they
+/// count together as values.
+fn block_arity(body: &mut Reader<'_>, module: &Module<'_>) -> Result<(u64, u64, u64)> {
     match body.bytes.get(body.at) {
-        Some(0x40) => body.byte().map(|_| (0, 0)),
-        Some(0x6f..=0x7f) => body.byte().map(|_| (0, 1)),
+        Some(0x40) => body.byte().map(|_| (0, 0, 0)),
+        Some(0x6f..=0x7f) => body.byte().map(|ty| (0, 1, weight(ty))),
         // A type index (a non-negative s33): a single byte with bit 6
         // clear, or any multi-byte LEB128 (`Reader::type_index`).
         Some(byte) if byte & 0x40 == 0 || byte & 0x80 != 0 => {
             let ty = module.func_type(body.type_index()?)?;
-            Ok((u64::from(ty.params), ty.results.len() as u64))
+            Ok((
+                u64::from(ty.params),
+                ty.results.len() as u64,
+                weight_of(&ty.param_types).saturating_add(weight_of(&ty.results)),
+            ))
         }
         Some(_) => Err(invalid("block type outside the enabled proposals")),
         None => Err(invalid("truncated")),
     }
 }
 
-/// Values popped and pushed by an operator with no control effect, its
+/// Whether an operator other than a local or global access pushes a float
+/// (`f32`/`f64` loads, constants, arithmetic and conversions), or is
+/// `select`, whose type the walk does not track.
+fn pushes_float(op: u8) -> bool {
+    matches!(
+        op,
+        0x1b | 0x2a | 0x2b | 0x43 | 0x44 | 0x8b..=0xa6 | 0xb2..=0xbb | 0xbe | 0xbf
+    )
+}
+
+/// Values popped and pushed by an operator with no control effect, and its
+/// index immediate for a local or global access (0 otherwise), its other
 /// immediates skipped.
-fn effect(op: u8, body: &mut Reader<'_>) -> Result<(u64, u64)> {
-    Ok(match op {
+fn effect(op: u8, body: &mut Reader<'_>) -> Result<(u64, u64, u32)> {
+    let (pops, pushes) = match op {
+        0x20..=0x24 | 0x3f | 0x40 => {
+            let index = body.u32()?;
+            let (pops, pushes) = match op {
+                0x20 | 0x23 | 0x3f => (0, 1),
+                0x21 | 0x24 => (1, 0),
+                _ => (1, 1),
+            };
+            return Ok((pops, pushes, index));
+        }
         0x01 => (0, 0),
         0x1a => (1, 0),
         0x1b => (3, 1),
-        0x20 | 0x23 | 0x3f => {
-            body.u32()?;
-            (0, 1)
-        }
-        0x21 | 0x24 => {
-            body.u32()?;
-            (1, 0)
-        }
-        0x22 | 0x40 => {
-            body.u32()?;
-            (1, 1)
-        }
         0x28..=0x35 => {
             body.mem_arg()?;
             (1, 1)
@@ -796,7 +923,8 @@ fn effect(op: u8, body: &mut Reader<'_>) -> Result<(u64, u64)> {
             _ => return Err(invalid("operator outside the enabled proposals")),
         },
         _ => return Err(invalid("operator outside the enabled proposals")),
-    })
+    };
+    Ok((pops, pushes, 0))
 }
 
 fn section(out: &mut Vec<u8>, id: u8, payload: &[u8]) {
@@ -1009,5 +1137,44 @@ mod tests {
             let _ = instrument(&code[..len]);
         }
         assert!(instrument(&code[..code.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn a_float_value_counts_four_where_an_integer_counts_one() {
+        // Red before: an `f64` weighed what an `i64` does, and on x86-64 and
+        // aarch64 Linux, where no float register survives a call, the
+        // deepest chain of frames holding `f64` call results reached half of
+        // `max_wasm_stack` (CI on #687, `depth_limit_tests`).
+        let module = |t: &str| {
+            wasm(&format!(
+                "(module (global $c {t} ({t}.const 0))
+                  (func $g (result {t}) ({t}.const 0))
+                  (func $f (param {t}) (result {t}) (local {t})
+                    (local.set 1 (local.get 0))
+                    (drop (block (result {t}) (global.get $c)))
+                    (call $g)))"
+            ))
+        };
+        let (int, float) = (
+            frame_slots(&module("i64")).unwrap(),
+            frame_slots(&module("f64")).unwrap(),
+        );
+        // `$g`: its constant. `$f`: its param, its local, the `local.get`,
+        // the `local.set`'s join value, the block's result, the
+        // `global.get` and the call's result.
+        let extra = u32::try_from(FLOAT_VALUES - 1).unwrap();
+        assert_eq!(
+            [float[0] - int[0], float[1] - int[1]],
+            [extra, 7 * extra],
+            "{int:?} {float:?}"
+        );
+        // `select`'s type is not tracked, so it always counts as a float:
+        // 8 + a stack of 3 + three constants + the select + 9.
+        let select =
+            wasm("(module (func (result i64) (select (i64.const 1) (i64.const 2) (i32.const 0))))");
+        assert_eq!(
+            frame_slots(&select).unwrap(),
+            vec![8 + 3 + 3 + extra + 1 + 9]
+        );
     }
 }

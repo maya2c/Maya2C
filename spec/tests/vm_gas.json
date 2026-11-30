@@ -793,6 +793,37 @@
       }
     },
     {
+      "id": "golden-f64-recursion-681-deep-at-the-depth-bound",
+      "rules": [
+        "GAS-10"
+      ],
+      "kind": "golden_gas",
+      "input": {
+        "wat": "(module (memory (export \"memory\") 1) (func $down (param i64) (result f64) (if (result f64) (i64.eqz (local.get 0)) (then (f64.const 0)) (else (f64.add (call $down (i64.sub (local.get 0) (i64.const 1))) (f64.const 1))))) (func (export \"invoke\") (param i32) (result i64) (i64.trunc_f64_s (call $down (i64.const 681)))))",
+        "gas_limit": "10000000"
+      },
+      "expect": {
+        "result": "ok",
+        "value": "471715"
+      }
+    },
+    {
+      "id": "golden-f64-recursion-682-deep-past-the-depth-bound",
+      "rules": [
+        "GAS-10"
+      ],
+      "kind": "golden_gas",
+      "input": {
+        "wat": "(module (memory (export \"memory\") 1) (func $down (param i64) (result f64) (if (result f64) (i64.eqz (local.get 0)) (then (f64.const 0)) (else (f64.add (call $down (i64.sub (local.get 0) (i64.const 1))) (f64.const 1))))) (func (export \"invoke\") (param i32) (result i64) (i64.trunc_f64_s (call $down (i64.const 682)))))",
+        "gas_limit": "10000000"
+      },
+      "expect": {
+        "result": "error",
+        "error": "Trap",
+        "value": "467632"
+      }
+    },
+    {
       "id": "golden-out-of-gas-after-touching-memory",
       "rules": [
         "GAS-2",
