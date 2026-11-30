@@ -223,7 +223,7 @@ fn an_activation_past_the_horizon_from_the_execution_height_is_refused_at_propos
     let f = fixture();
     let last = EXECUTABLE + MAX_SCHEDULE_HORIZON_BLOCKS;
     assert!(
-        last + 1 <= EXPIRES_AFTER + MAX_SCHEDULE_HORIZON_BLOCKS,
+        last < EXPIRES_AFTER + MAX_SCHEDULE_HORIZON_BLOCKS,
         "inside the horizon measured from expires_after"
     );
     let far = upgrade(SUPPORTED_PROTOCOL_VERSION, last + 1, FeatureSet::DVP);

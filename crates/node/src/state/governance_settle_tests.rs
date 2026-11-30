@@ -296,7 +296,8 @@ fn the_indexed_pass_matches_the_full_scan_height_by_height() {
 #[test]
 fn the_indexed_pass_matches_the_full_scan_when_blocks_are_fast_or_slow() {
     // (certified time of a height, last height run): 2 blocks/s, 1 block/2 s.
-    let clocks: [(fn(u64) -> u64, u64); 2] = [(|h| h / 2, 700), (|h| h * 2, 300)];
+    type TimeOf = fn(u64) -> u64;
+    let clocks: [(TimeOf, u64); 2] = [(|h| h / 2, 700), (|h| h * 2, 300)];
     let mut settled = 0_usize;
     for (time_of, last) in clocks {
         let mut rng = XorShift(0x5851_f42d_4c95_7f2d);
