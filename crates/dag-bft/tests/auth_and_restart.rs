@@ -411,7 +411,11 @@ fn a_certificate_at_the_collection_horizon_is_accepted_without_its_parents() {
     let cert = Certificate {
         vertex: vertex.clone(),
         votes: vec![0, 2, 3],
-        signatures: vec![mac(0, horizon, 3, &d), mac(2, horizon, 3, &d), mac(3, horizon, 3, &d)],
+        signatures: vec![
+            mac(0, horizon, 3, &d),
+            mac(2, horizon, 3, &d),
+            mac(3, horizon, 3, &d),
+        ],
     };
     ns[1].handle(0, 3, Message::Cert(cert));
     assert!(
@@ -429,7 +433,11 @@ fn a_certificate_at_the_collection_horizon_is_accepted_without_its_parents() {
     let cert = Certificate {
         vertex: above,
         votes: vec![0, 2, 3],
-        signatures: vec![mac(0, horizon + 1, 3, &d), mac(2, horizon + 1, 3, &d), mac(3, horizon + 1, 3, &d)],
+        signatures: vec![
+            mac(0, horizon + 1, 3, &d),
+            mac(2, horizon + 1, 3, &d),
+            mac(3, horizon + 1, 3, &d),
+        ],
     };
     ns[1].handle(0, 3, Message::Cert(cert));
     assert!(!ns[1].dag().contains(&d), "entered without its parents");
@@ -456,7 +464,11 @@ fn a_certificate_too_far_ahead_is_not_buffered() {
         let cert = Certificate {
             vertex,
             votes: vec![0, 2, 3],
-            signatures: vec![mac(0, round, 3, &d), mac(2, round, 3, &d), mac(3, round, 3, &d)],
+            signatures: vec![
+                mac(0, round, 3, &d),
+                mac(2, round, 3, &d),
+                mac(3, round, 3, &d),
+            ],
         };
         ns[1]
             .handle(0, 3, Message::Cert(cert))
@@ -494,7 +506,11 @@ fn a_certificate_buffered_before_a_resume_enters_once_the_horizon_reaches_it() {
     let cert = Certificate {
         vertex,
         votes: vec![0, 2, 3],
-        signatures: vec![mac(0, horizon, 3, &d), mac(2, horizon, 3, &d), mac(3, horizon, 3, &d)],
+        signatures: vec![
+            mac(0, horizon, 3, &d),
+            mac(2, horizon, 3, &d),
+            mac(3, horizon, 3, &d),
+        ],
     };
     ns[1].handle(0, 3, Message::Cert(cert.clone()));
     assert!(
@@ -573,7 +589,10 @@ fn a_certificate_signed_for_another_slot_is_refused() {
         signatures: voters.iter().map(|&v| mac(v, 1, v, &d)).collect(),
     };
     ns[1].handle(0, 3, Message::Cert(as_voter));
-    assert!(!ns[1].dag().contains(&d), "votes for the voters' own slots counted");
+    assert!(
+        !ns[1].dag().contains(&d),
+        "votes for the voters' own slots counted"
+    );
     let next_round = Certificate {
         vertex: vertex.clone(),
         votes: voters.to_vec(),

@@ -198,7 +198,7 @@ mod tests {
             MlDsaAuthenticator::message(0x0102_0304_0506_0708, 0x0A0B, &auth.bound(&[0x22; 32]));
         assert_eq!(
             hex::encode(bytes),
-            "6d61796132632f6461672d6266742f766f74652f76310807060504030201             0b0a00000b3877ed9e4fdb78ff5c34e1a9106f77712d3dbc8eec036512816ee9c4249cf0"
+            "6d61796132632f6461672d6266742f766f74652f763108070605040302010b0a00000b3877ed9e4fdb78ff5c34e1a9106f77712d3dbc8eec036512816ee9c4249cf0"
         );
     }
 
