@@ -2,6 +2,7 @@
 
 **Status:** Accepted, 2026-11-07 (Eric's decision, after the security review of the genesis-only design). Pre-genesis for the launch entries; the schedule itself is writable on chain after launch.
 **Date:** 2026-11-07
+**Amended:** 2026-11-15 (validity parameters through the schedule; 1 block/s constants).
 **Related:** [ADR-037](ADR-037-mainnet-shielded-off.md), [ADR-013](ADR-013-suite-envelope-activation.md), [ADR-007](ADR-007-signature-suites.md), [ADR-050](ADR-050-owner-control-plane.md), invariants 12, 13, 17, 25, 34; `crates/node/src/upgrade.rs`, `crates/node/src/state/upgrades.rs`, `crates/governance/src/limits.rs`
 
 ## Context
@@ -178,6 +179,137 @@ strict (`core/block.rs:265-270`). A header whose version byte this binary does
 not speak is refused. Changing it means every node upgrades before the first
 block that carries the new tag, and the upgrade schedule does not govern it.
 
+### Amendment 2026-11-15: block-validity parameters wait for the lead; 15 s-era constants at 1 block/s
+
+Eric 2026-11-14 MCQ ("all format fixes"). Two changes, one reason: a rule that
+decides which blocks are valid should never change faster than operators,
+builders and wallets can follow, and a constant written as "a day" should be a
+day at the rate the chain actually runs (docs/block-time.md).
+
+**(a) Validity parameters through the schedule.** Before this, a passed change
+to any `ParameterKey` was written into `g:params` at execution, so a per-block
+ceiling could move one block after a timelock nobody outside governance was
+watching. Now `ParameterKey::is_validity_rule` (an exhaustive match with no
+wildcard: tags 2-8, 17 and 18, the DEX fill and order ceilings, the oracle and
+shielded per-block caps, the three VM bounds and ADR-142's two gas caps) splits
+the keys:
+
+- a validity rule is written to `g:pending:<tag>` (under the governance layer, so
+  under the state root and the undo journal, invariant 25) with activation
+  height = execution height + `VALIDITY_RULE_LEAD_BLOCKS`;
+- `VALIDITY_RULE_LEAD_BLOCKS` is `MIN_UPGRADE_LEAD_BLOCKS` (30 days), compiled
+  (invariant 12), so no proposal shortens it, and a validity change carried
+  beside a `ScheduleUpgrade` is in force no later than that entry's earliest
+  activation;
+- `StateDB::activate_parameters` runs at the end of every block after
+  `settle_governance` and promotes each entry whose activation height is at
+  most the next height, so the committed table a builder or mempool reads at
+  the tip is the one the activation block is judged by (a builder never fills
+  a block under a ceiling the importer has already moved). It re-checks the
+  range at promotion; a value a later release no longer accepts is dropped,
+  not applied and not a block error. It reads the nine validity tags by
+  point lookup, not by a prefix scan, so its cost per block is fixed;
+- the settle pass now also runs `ParameterChange::validate` before executing
+  a proposal (it ran only `check_parameter` before), so a value a release
+  tightened out of range while the vote was in flight expires the proposal
+  instead of failing every candidate block at the execution height, which
+  matches the promotion pass;
+- at most one change waits per key: a later passed change to the same key
+  replaces the one still waiting (the later decision is the current one, and
+  the record stays bounded by the key count);
+- the protocol fee, the proposal deposit and the default signature suite are
+  not validity rules (a price, a deposit, a wallet default; invariant 31 keeps
+  the default out of verification) and still apply at execution.
+
+The proposal wire format is unchanged (invariant 31 is not touched): the lead
+is fixed, not named by the proposer. Pinned by
+`crates/node/tests/governance_tests.rs`
+`a_block_validity_parameter_takes_effect_only_at_its_scheduled_height` (spec
+CON-17), `a_later_passed_change_to_a_waiting_validity_rule_replaces_it`,
+`a_replacement_executed_the_block_before_activation_keeps_the_old_value_out`,
+`a_mixed_proposal_applies_its_price_at_once_and_waits_for_its_ceiling`,
+`a_waiting_change_is_under_the_state_root_and_one_out_of_range_is_dropped`,
+`a_passed_change_out_of_range_at_execution_expires_instead_of_halting`,
+`a_proposal_of_only_validity_rules_leaves_the_table_unwritten_until_promotion` and `crates/governance/src/params.rs`
+`only_the_rules_a_block_is_judged_by_wait_for_the_lead`. A new key added by a
+later PR does not compile until it is classified. Open PR #549 (ADR-142) adds
+tags 17 and 18 (`VmMaxTxGas`, `VmMaxBlockGas`): both are per-transaction and
+per-block caps, so both are validity rules and take the lead. Whichever of the
+two PRs merges second extends the test's tag list and the "tags 2-8" wording
+here, in spec CON-17, `docs/governance.md`, `features.toml` and
+`docs/architecture-vision.md`; classifying them as immediate just to compile
+would let a gas cap move one block after a timelock. Done in #549, which
+carries this amendment's PR (#575): tags 17 and 18 are validity rules, pinned
+for the block cap by `a_passed_block_gas_cap_binds_only_after_the_validity_rule_lead`
+(ADR-142 amendment 4).
+
+Two limits, recorded rather than changed:
+
+- **Visibility.** The waiting value is on chain under `g:pending:<tag>` from
+  execution and readable by any state reader. No RPC lists it yet (the
+  parameter RPC reads `g:params` only); a read-only view is a BACKLOG item
+  after the freeze. Builders are unaffected: promotion lands at the tip they
+  build on.
+- **The vote lock stays at execution.** `lock_required_until` returns the
+  execution height `E`, so a voter can unlock up to `MIN_UPGRADE_LEAD_BLOCKS`
+  before the validity change it voted for binds. `ScheduleUpgrade` proposals
+  already behave this way, and this amendment mirrors that path: the lock
+  guards the decision against vote-then-sell, and the lead is notice to
+  everyone else. Extending the lock by the lead would be a separate behaviour
+  change with its own test.
+
+**(b) Constants sized for 15 s (or 2 s) blocks, rescaled to 1 block/s.** The
+remaining items of docs/block-time.md section 4 (items 1, 2 and 4 are in PR #500, open):
+
+| Constant | Was | Now | Duration at 1 block/s |
+|---|---|---|---|
+| `governance::work::WORK_HALF_LIFE_BLOCKS` | 5,760 | 86,400 | one day |
+| `crypto::dag::EPOCH_LENGTH` (and `DAG_ACTIVATION_HEIGHT`, defined from it) | 30,000 | 450,000 | 5.2 days |
+| `smart_account::policy::BLOCKS_PER_DAY` (ADR-086 F7) | 43,200 | 86,400 | one day |
+| `network::pq::ROTATION_INTERVAL_BLOCKS` (transport, not consensus) | 1,000 | 15,000 | 4.2 hours; `ROTATION_FALLBACK` stays 15,000 s |
+
+Dependents checked: the mining epoch (`epoch_blocks` = 3,600) hashes against
+the DAG epoch of its first block, and 450,000 is a whole 125 mining epochs;
+committee rotation and staking read `epoch_blocks` from genesis, not the DAG
+epoch; mining rewards read `halving_epochs`; the DAG vector file's
+`mainnet_params.epoch_length` echoes the constant (the seeds and the hashes
+are computed at the testing parameters and do not move). `TARGET_BLOCK_TIME`
+keeps its value and is documented as the PoW retarget spacing only.
+
+Not rescaled, on purpose: `state_pruner::PRUNE_DEPTH` was defined as
+`EPOCH_LENGTH` and is now its own constant, kept at 30,000 (8.3 hours at one
+block a second). It is node-local policy, not consensus, and DAG-BFT finality
+means no honest reorg reaches it. Following the epoch to 450,000 would have
+raised a default pruned node's worst case to about 2.1 TiB of bodies at the
+5 MiB block cap (from about 146 GiB), and, because the default bootstrap and
+snapshot-serve depths in `bins/maya2c-node/src/pruning.rs` are `PRUNE_DEPTH`,
+no default snapshot would exist for the chain's first 5.2 days. The
+`get_balance_at_height` RPC bound `MAX_BALANCE_REWIND` was also `PRUNE_DEPTH`;
+it is now its own 30,000 too, so a public call walks at most 30,000 heights.
+Both are pinned by unit tests that also assert they differ from `EPOCH_LENGTH`.
+
+`MAX_LINKED_GAP` (`consensus/bft/catchup.rs`, 50,000 blocks, sized as 8.7 days
+at 15 s) is a further 15 s-era constant docs/block-time.md did not list. It is
+kept: at one block a second it is 13.9 hours, it is node-local (not
+consensus), `MAX_LINKED_GAP_BYTES` (512 MiB) is the binding bound for
+non-empty blocks, and a node offline longer restores with `--bootstrap-from`.
+Its comment and docs/block-time.md now give the real duration.
+
+Further dependents:
+
+- **Not a rolling upgrade.** `dag_epoch()` (`state/mining_exec.rs`) divides a
+  mining epoch's start by `EPOCH_LENGTH`, so from height 30,000 old and new
+  binaries hash a mining share against different DAG caches. This binary
+  needs the planned re-genesis and must not be rolled onto a running testnet.
+- **Work-claim weight.** Decay is `credit >> elapsed / WORK_HALF_LIFE_BLOCKS`,
+  so steady-state work credit, and its share of `eligible = locked + work`,
+  grows with the half-life in blocks: about 15x here. Claims are refused at
+  launch (`WorkClaimInactive`); whoever activates them must re-check the
+  work-to-stake weight ratio at the new half-life first.
+- **Duration tests are literal pins** (`86_400`, `450_000`, `15_000`). Once
+  PR #500's `CANONICAL_ROUND_INTERVAL_MS` lands they should be derived from
+  it, so a change to the canonical rate turns them red.
+
 ## Consequences
 
 - **A schedule can be changed after launch**, which is the point. The genesis
@@ -248,6 +380,17 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    *Residual, from the audit:* nothing caps how many modules the council has
    paused at once. Each module has its own cooldown; the council can still
    pause every pausable module in one stretch.
+   *Residual, review of PR #544 (2026-11-21):* a council pause or resume of a
+   module writes that module's breaker record whatever it held, so the
+   council can lift an automatic trip (resume) or replace it with a shorter
+   council pause. A council resume always sets `last_pause_end` for the
+   module, so lifting an automatic trip also starts the council's cooldown on
+   that module. Both were kept at first: lifting a trip is what the council is
+   for, and the cooldown only ever narrows what it may do next. Superseded by
+   the next amendment (PR #627): no council action lifts or shortens a trip in
+   force, so the council's early end of a pause that overlapped a trip waits
+   for that record to expire (an open question to Eric against ADR-050's
+   "ends a pause early"; see DECISIONS.md).
    *Ceiling on one pause (review of PR #544, 2026-11-17):* the cooldown bounds
    nothing if a genesis sets `max_pause_blocks` to years, and before this only
    0 was refused. `MAX_COUNCIL_PAUSE_BLOCKS` (86,400, equal to the cooldown, so
@@ -266,6 +409,17 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    of the two ends, keeping the trip's name so no later council resume lifts
    it early. The council record still keeps the pause's own end for the
    cooldown. Spec CNL-5.
+   *Follow-ups (review of PR #627, 2026-11-30):* a signed council action has
+   no expiry and a refused one stays pooled, so a resume refused during a
+   trip used to land by itself when the trip ended: it ended nothing, spent
+   the nonce and started the council's cooldown on the module. A council
+   resume is now refused when no breaker record of the module holds (CNL-3).
+   The mirror of CNL-5: a trip at the end of the block that carried a council
+   pause used to overwrite it with a 100-block record while the cooldown ran
+   from the pause's own end; the trip now keeps the later end under its own
+   name (CNL-6, `StateDB::trip_module`). *Residual:* a council action still
+   has no expiry height, so a cooldown-refused pause can land by itself when
+   the cooldown ends, and anyone holding the public approvals can carry it.
 3. **The council could not rotate.** If a key was lost or compromised, the
    only way to recover was re-genesis. **Decision:** a new action,
    `CouncilKind::Rotate` (wire kind 3). A quorum of the council *in force*
@@ -289,8 +443,21 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    the council record as `pending`, which is in the state root, so the handover
    is public for the whole lead. A later rotation replaces a pending one, and
    it must clear the lead again from its own block. That is how a mistaken
-   rotation is withdrawn. The nonce carries on across the handover, so no
-   approval from before the handover is valid after it. The handover is applied
+   rotation is withdrawn. Every approval signs the BLAKE3 digest of the
+   member set in force (`council_digest`, council domain v3), so no approval
+   given under the old set verifies under a new one, whatever nonce it names:
+   a key kept in the new set cannot have an approval it gave before the
+   handover, for the nonce the new set will reach and declined by the rest of
+   the old quorum, counted toward the new threshold (review of PR #544,
+   2026-11-30; pinned by
+   `an_old_set_approval_for_the_post_handover_nonce_does_not_count_after_it`).
+   The handover also advances the nonce by one, which covers a rotation that
+   keeps the members and changes only the threshold: approvals at the nonce
+   in force before it no longer match (2026-11-21; pinned by
+   `an_approval_given_before_a_rotation_does_not_count_after_it`). The
+   cooldowns (`last_pause_end`, `last_sunset_at`) carry across the handover, so
+   a new council cannot renew at once what the old one just did (pinned by
+   `the_renewal_cooldowns_survive_a_rotation`). The handover is applied
    when the record is next read at or past the activation height:
    `CouncilRecord::at(height)` is a pure function of the record and the height,
    so every node agrees on the council in force at every height, and no
@@ -306,13 +473,32 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    keys are lost than the threshold allows (two of three, today), there is no
    on-chain recovery, and re-genesis remains the only path. Rotation recovers
    from a lost or compromised key while a quorum still holds.
+   *Residual, review of PR #544 (2026-11-23):* a rotation is bounded only by
+   the genesis rule, so it may shrink the set or the threshold, down to
+   1-of-1. A 2-of-3 quorum can hand the council to one key, which can act
+   alone one lead later. Genesis accepts 1-of-1 as well, so no floor is
+   compiled; a floor (no weaker than the council in force, or a compiled
+   minimum) is a later decision.
+   *The lead gives visibility, not recourse:* nothing can veto or cancel a
+   pending rotation except a later rotation by the same quorum. A
+   compromised quorum can rotate to its own keys and the honest minority
+   cannot stop it. A governance veto would be a later design decision, not a
+   re-freeze item.
 
-**Record format.** The council record gains a version 2 that adds
+**Record format.** Merged onto NEW-2 (ADR-153, 2026-11-30): version 2 is
+NEW-2's base, `threshold max_pause nonce n (suite:u8 key)*n`, and the
+council record gains a version 3 that is that base followed by
 `last_sunset_at`, `pending` and `last_pause_end` (module tags ascending,
 each a known module). A council that has never acted still encodes as
-version 1, byte for byte. Its genesis root is unchanged. Version 2 with every
-added field empty, a stray sunset height, or pause ends out of order or for an
-unknown module does not decode, so each value has one form.
+version 2, byte for byte, so the genesis root NEW-2 gives it is unchanged.
+Version 3 with every added field empty, a stray sunset height, or pause ends
+out of order or for an unknown module does not decode, and neither does a
+version 2 record with a tail, so each value has one form and byte 0 alone
+names the layout. The rotation's keys are `(suite:u8 key)*n` and each
+acceptance is `suite:u8 sig`, both checked against `COUNCIL_SUITES`, so a
+council that must leave ML-DSA-65 rotates to a key of another family with
+this format once that family joins the list, never with a new payload kind
+(ADR-153). The acceptance message covers the rotation's suite bytes.
 
 **What this does not fix.** The council keys are still one operator's three
 devices (DECISIONS.md 2026-10-18; audit Q9, the owner's decision). Rotation
@@ -330,9 +516,14 @@ Pinned by `crates/node/tests/council_pause_tests.rs`:
 `a_later_rotation_replaces_a_pending_one_and_clears_the_lead_again`,
 `a_rotation_takes_effect_at_its_height_and_not_before`,
 `the_committed_council_read_after_activation_is_the_new_one`,
+`an_approval_given_before_a_rotation_does_not_count_after_it`,
+`the_renewal_cooldowns_survive_a_rotation`,
 `a_genesis_council_of_more_than_32_members_is_refused`,
 `a_genesis_council_pause_longer_than_the_compiled_ceiling_is_refused`; and by the
 `state::council` unit tests `an_automatic_trip_does_not_reset_the_council_renewal_cooldown`
 `a_council_resume_does_not_lift_an_automatic_trip_in_force`,
-`a_council_pause_neither_shortens_nor_relabels_an_automatic_trip`
+`a_council_pause_neither_shortens_nor_relabels_an_automatic_trip`,
+`a_council_resume_with_nothing_in_force_is_refused_and_starts_no_cooldown`;
+by `state::invariant_guard::anomaly`
+`a_trip_in_the_block_of_a_council_pause_keeps_the_pause_end`
 and `the_record_round_trips` (one form per record).

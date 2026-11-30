@@ -12,7 +12,7 @@
 //!   cannot renew it until `COUNCIL_RENEWAL_COOLDOWN_BLOCKS` after it ends.
 //!   The end is kept in the council record (`last_pause_end`), not read back
 //!   from the breaker record, because an automatic trip overwrites that one;
-//!   every action advances the nonce;
+//!   every action advances the nonce, and so does a rotation's handover;
 //! - it never lifts or shortens an automatic trip still in force: a resume is
 //!   refused, and a pause over a trip keeps the later end under the trip's
 //!   name, so no later resume lifts it early;
@@ -33,7 +33,9 @@ use std::collections::BTreeMap;
 
 use crate::core::ChainTag;
 use crate::core::codec::ByteReader;
-use crate::core::council_payload::{CouncilAction, CouncilKind, MAX_COUNCIL_MEMBERS, Rotation};
+use crate::core::council_payload::{
+    CouncilAction, CouncilKind, MAX_COUNCIL_MEMBERS, Rotation, encode_suite_keys, read_suite_keys,
+};
 use crate::core::governance_payload::read_flag;
 use crate::crypto::keys::VerifyingKey;
 use crate::crypto::{PUBLIC_KEY_LEN, SIGNATURE_LENGTH};
@@ -62,7 +64,8 @@ pub struct CouncilRecord {
     pub max_pause_blocks: u64,
     /// The next action's nonce.
     pub nonce: u64,
-    /// Members' ML-DSA-65 keys, by index.
+    /// Members' ML-DSA-65 keys, by index. Each is stored with its suite byte
+    /// (record v2, NEW-2): [`COUNCIL_SUITES`] names the ones accepted.
     pub members: Vec<[u8; PUBLIC_KEY_LEN]>,
     /// A rotation the council scheduled and that has not yet taken over.
     pub pending: Option<Rotation>,
@@ -73,25 +76,54 @@ pub struct CouncilRecord {
     pub last_pause_end: BTreeMap<u8, u64>,
 }
 
+/// The suites a council key may use (NEW-2, ADR-153): ML-DSA-65 today. The
+/// record and every approval carry the byte, so a hash-based council key is
+/// an upgrade to this list, never a new record or payload format.
+pub const COUNCIL_SUITES: [maya_crypto_pq::suite::SuiteId; 1] =
+    [maya_crypto_pq::suite::SuiteId::MlDsa65];
+
+/// The council suite a record or approval byte names.
+///
+/// # Errors
+///
+/// [`NodeError::Decode`] for any byte outside [`COUNCIL_SUITES`].
+pub fn council_suite(byte: u8) -> Result<maya_crypto_pq::suite::SuiteId> {
+    COUNCIL_SUITES
+        .into_iter()
+        .find(|s| s.to_byte() == byte)
+        .ok_or_else(|| NodeError::Decode(format!("suite 0x{byte:02x} is not a council suite")))
+}
+
+/// Record format version of a council that has never scheduled, paused or
+/// rotated: 2 since NEW-2 added a suite byte per member.
+const RECORD_VERSION: u8 = 2;
+
+/// Record format version once any of the later fields is set: the version 2
+/// base, then the last sunset, the pending rotation and the pause ends
+/// (founder audit Q7/Q8). One version per layout, so byte 0 alone names it.
+const RECORD_VERSION_EXTENDED: u8 = 3;
+
 impl CouncilRecord {
     /// Encodes the record.
     ///
-    /// Version 1 when none of the later fields is set, so a council that never
-    /// acted keeps the bytes (and the genesis root) it always had; version 2
-    /// otherwise. One form per value: a version 2 record with every later
-    /// field empty does not decode.
+    /// Version 2 when none of the later fields is set, so a council that
+    /// never acted keeps the bytes (and the genesis root) NEW-2 gave it;
+    /// version 3 otherwise. One form per value: a version 3 record with every
+    /// later field empty does not decode.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let extended = self.pending.is_some()
             || self.last_sunset_at.is_some()
             || !self.last_pause_end.is_empty();
-        let mut out = vec![if extended { 2u8 } else { 1 }, self.threshold];
+        let version = if extended {
+            RECORD_VERSION_EXTENDED
+        } else {
+            RECORD_VERSION
+        };
+        let mut out = vec![version, self.threshold];
         out.extend_from_slice(&self.max_pause_blocks.to_le_bytes());
         out.extend_from_slice(&self.nonce.to_le_bytes());
-        out.extend_from_slice(&(self.members.len() as u64).to_le_bytes());
-        for m in &self.members {
-            out.extend_from_slice(m);
-        }
+        encode_suite_keys(&mut out, &self.members);
         if extended {
             out.push(u8::from(self.last_sunset_at.is_some()));
             out.extend_from_slice(&self.last_sunset_at.unwrap_or(0).to_le_bytes());
@@ -116,17 +148,16 @@ impl CouncilRecord {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut r = ByteReader::new(bytes);
         let version = r.read_u8()?;
-        if version != 1 && version != 2 {
+        if version != RECORD_VERSION && version != RECORD_VERSION_EXTENDED {
             return Err(NodeError::Decode("council record version".to_string()));
         }
         let threshold = r.read_u8()?;
         let max_pause_blocks = r.read_u64()?;
         let nonce = r.read_u64()?;
-        let n = r.read_collection_len(PUBLIC_KEY_LEN)?;
-        let members = (0..n).map(|_| r.read_array()).collect::<Result<_>>()?;
+        let members = read_suite_keys(&mut r)?;
         let (mut last_sunset_at, mut pending) = (None, None);
         let mut last_pause_end = BTreeMap::new();
-        if version == 2 {
+        if version == RECORD_VERSION_EXTENDED {
             let has_sunset = read_flag(&mut r)?;
             let height = r.read_u64()?;
             if has_sunset {
@@ -154,7 +185,7 @@ impl CouncilRecord {
                 last_pause_end.insert(tag, r.read_u64()?);
             }
             if last_sunset_at.is_none() && pending.is_none() && last_pause_end.is_empty() {
-                return Err(NodeError::Decode("council record: empty version 2".into()));
+                return Err(NodeError::Decode("council record: empty version 3".into()));
             }
         }
         r.finish()?;
@@ -173,11 +204,21 @@ impl CouncilRecord {
     /// has come replaces the members and threshold. A pure function of the
     /// record and the height, so the handover needs no per-block hook and
     /// every node agrees on who the council is at every height.
+    ///
+    /// Two things keep an approval from crossing the handover. Every approval
+    /// signs the digest of the member set it was given under
+    /// ([`crate::core::council_payload::council_digest`]), so after a
+    /// rotation that changes the members none from before counts, whatever
+    /// nonce it names (review of PR #544, 2026-11-30). And the handover
+    /// advances the nonce, so a rotation that keeps the members and changes
+    /// only the threshold still voids the approvals at the nonce in force
+    /// before it (2026-11-21).
     #[must_use]
     pub fn at(mut self, height: u64) -> Self {
         if let Some(rotation) = self.pending.take_if(|r| r.activation <= height) {
             self.threshold = rotation.threshold;
             self.members = rotation.members;
+            self.nonce = self.nonce.saturating_add(1);
         }
         self
     }
@@ -214,8 +255,8 @@ pub fn check_member_set(
 }
 
 impl StateDB {
-    /// The committed council as it is in force at `height`, for RPC and
-    /// operators: a rotation whose activation has come is applied, although
+    /// The committed council as it is in force at `height`, for operator
+    /// tooling and tests (no RPC method exposes it yet): a rotation whose activation has come is applied, although
     /// the stored record holds it as pending until the council's next action
     /// writes the record back.
     ///
@@ -250,7 +291,7 @@ impl StateDB {
             return refuse(format!("nonce {} is not {}", action.nonce, council.nonce));
         }
         let chain = self.get_chain_tag()?;
-        let message = action.signing_message(chain);
+        let message = action.signing_message(chain, &council.members);
         let mut approved = std::collections::BTreeSet::new();
         for (member, sig) in &action.approvals {
             let Some(key) = council.members.get(usize::from(*member)) else {
@@ -333,12 +374,25 @@ impl StateDB {
             }
             // Ending a pause writes one that has already expired, so the
             // record still says who last acted and when.
-            CouncilKind::Resume { .. } => BreakerRecord {
-                module,
-                invariant: Invariant::CouncilPause,
-                tripped_at: context.height,
-                until: context.height,
-            },
+            CouncilKind::Resume { .. } => {
+                // Only a halt in force can be ended. A signed action has no
+                // expiry and a refused one stays pooled, so without this a
+                // resume refused during a trip lands by itself when the trip
+                // ends: it ends nothing, spends the nonce and starts the
+                // cooldown (review of PR #627, 2026-11-30).
+                let in_force = self
+                    .breaker(overlay, module)?
+                    .is_some_and(|b| b.holds_at(context.height));
+                if !in_force {
+                    return refuse(format!("{} has no pause in force to end", module.label()));
+                }
+                BreakerRecord {
+                    module,
+                    invariant: Invariant::CouncilPause,
+                    tripped_at: context.height,
+                    until: context.height,
+                }
+            }
         };
         // The council's own end, before any trip raises the written one.
         council.last_pause_end.insert(module_tag, record.until);
@@ -506,7 +560,11 @@ mod tests {
             last_pause_end: BTreeMap::new(),
         };
         assert_eq!(CouncilRecord::decode(&r.encode()).unwrap(), r);
-        assert_eq!(r.encode()[0], 1, "no rotation, no sunset: version 1 bytes");
+        assert_eq!(
+            r.encode()[0],
+            2,
+            "no rotation, no sunset: the version 2 base"
+        );
         let extended = CouncilRecord {
             pending: Some(Rotation {
                 activation: 99,
@@ -518,19 +576,24 @@ mod tests {
             ..r.clone()
         };
         assert_eq!(CouncilRecord::decode(&extended.encode()).unwrap(), extended);
-        // Version 2 with both fields empty would be a second form of a
-        // version 1 record, and is refused.
-        let mut empty_v2 = r.encode();
-        empty_v2[0] = 2;
-        empty_v2.extend_from_slice(&[0; 1 + 8 + 1 + 8]);
-        assert!(CouncilRecord::decode(&empty_v2).is_err());
+        assert_eq!(extended.encode()[0], 3, "extended: version 3");
+        // Version 3 with every later field empty would be a second form of a
+        // version 2 record, and is refused; so is the base with a tail.
+        let mut empty_v3 = r.encode();
+        empty_v3[0] = 3;
+        empty_v3.extend_from_slice(&[0; 1 + 8 + 1 + 8]);
+        let err = CouncilRecord::decode(&empty_v3).unwrap_err();
+        assert!(err.to_string().contains("empty version 3"), "{err}");
+        let mut base_with_tail = extended.encode();
+        base_with_tail[0] = 2;
+        assert!(CouncilRecord::decode(&base_with_tail).is_err());
         // Flag 0 with a non-zero height would be a second form too.
         let only_pause = CouncilRecord {
             last_pause_end: BTreeMap::from([(Module::Dex.tag(), 40)]),
             ..r.clone()
         };
         let mut stray = only_pause.encode();
-        assert_eq!(stray[0], 2);
+        assert_eq!(stray[0], 3);
         let flag = r.encode().len();
         assert_eq!(stray[flag], 0, "no sunset");
         stray[flag + 1] = 5;
@@ -570,7 +633,7 @@ mod tests {
         let rotated = r.at(50);
         assert_eq!(rotated.threshold, 1);
         assert_eq!(rotated.members, vec![[9; PUBLIC_KEY_LEN]]);
-        assert_eq!((rotated.pending, rotated.nonce), (None, 3));
+        assert_eq!((rotated.pending, rotated.nonce), (None, 4));
     }
 
     /// A council over a fresh state, and a builder for actions its first two
@@ -607,7 +670,7 @@ mod tests {
                 nonce,
                 approvals: vec![],
             };
-            let message = action.signing_message(&chain);
+            let message = action.signing_message(&chain, &council.members);
             action.approvals = (0..2u8)
                 .map(|i| (i, Box::new(keys[usize::from(i)].sign(&message).unwrap())))
                 .collect();
@@ -646,10 +709,23 @@ mod tests {
         assert!(err.to_string().contains("invariant guard"), "{err}");
         assert!(db.require_module(&overlay, Module::Dex, 6).is_err());
         assert_eq!(db.breaker(&overlay, Module::Dex).unwrap(), Some(trip));
-        // Once the trip has run out, a resume is the council's again.
+        // The refused action stays pooled and is proposed again. Once the trip
+        // has run out there is nothing to end, so it is still refused, and it
+        // neither spends the nonce nor starts the cooldown (review of PR #627).
+        let late = db
+            .apply_council(
+                &mut overlay,
+                &act(dex_resume(), 0),
+                BlockContext::at_height(trip.until),
+            )
+            .unwrap_err();
+        assert!(late.to_string().contains("no pause in force"), "{late}");
+        let stored = stored_council(&db, &overlay);
+        assert_eq!(stored.nonce, 0);
+        assert_eq!(stored.last_pause_end.get(&Module::Dex.tag()), None);
         db.apply_council(
             &mut overlay,
-            &act(dex_resume(), 0),
+            &act(dex_pause(10), 0),
             BlockContext::at_height(trip.until),
         )
         .unwrap();
@@ -672,6 +748,28 @@ mod tests {
             db.require_module(&overlay, Module::Dex, trip.until - 1)
                 .is_err()
         );
+        // CNL-5's last clause: the council record keeps the pause's own end
+        // (16), not the trip's (105), and the cooldown runs from it.
+        let dex = Module::Dex.tag();
+        assert_eq!(
+            stored_council(&db, &overlay).last_pause_end.get(&dex),
+            Some(&16)
+        );
+        let open_at = 16 + COUNCIL_RENEWAL_COOLDOWN_BLOCKS;
+        let err = db
+            .apply_council(
+                &mut overlay,
+                &act(dex_pause(10), 1),
+                BlockContext::at_height(open_at - 1),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("cooldown"), "{err}");
+        db.apply_council(
+            &mut overlay,
+            &act(dex_pause(10), 1),
+            BlockContext::at_height(open_at),
+        )
+        .unwrap();
 
         // Longer: the later end, under the guard's name, so a council resume
         // cannot lift it before then.
@@ -686,14 +784,14 @@ mod tests {
         .unwrap();
         let held = db.breaker(&overlay, Module::Dex).unwrap().unwrap();
         assert_eq!((held.invariant, held.until), (trip.invariant, 306));
-        assert!(
-            db.apply_council(
+        let err = db
+            .apply_council(
                 &mut overlay,
                 &act(dex_resume(), 1),
-                BlockContext::at_height(7)
+                BlockContext::at_height(7),
             )
-            .is_err()
-        );
+            .unwrap_err();
+        assert!(err.to_string().contains("invariant guard"), "{err}");
         assert!(db.require_module(&overlay, Module::Dex, 305).is_err());
         assert!(db.require_module(&overlay, Module::Dex, 306).is_ok());
     }
@@ -720,5 +818,97 @@ mod tests {
         assert!(err.to_string().contains("cooldown"), "{err}");
         db.apply_council(&mut overlay, &pause(1), BlockContext::at_height(open_at))
             .unwrap();
+    }
+
+    /// The council record as staged.
+    fn stored_council(db: &StateDB, overlay: &Overlay) -> CouncilRecord {
+        CouncilRecord::decode(&db.record(overlay, COUNCIL_KEY).unwrap().unwrap()).unwrap()
+    }
+
+    /// CNL-3 with nothing in force: a resume of a module that is not halted
+    /// is refused, so it cannot start the council's cooldown on that module.
+    #[test]
+    fn a_council_resume_with_nothing_in_force_is_refused_and_starts_no_cooldown() {
+        let (_dir, db, mut overlay, act) = rig(10);
+        let err = db
+            .apply_council(
+                &mut overlay,
+                &act(dex_resume(), 0),
+                BlockContext::at_height(8),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("no pause in force"), "{err}");
+        let stored = stored_council(&db, &overlay);
+        assert_eq!(
+            (stored.nonce, stored.last_pause_end.get(&Module::Dex.tag())),
+            (0, None)
+        );
+        // A pause in force can still be ended early, and the cooldown runs
+        // from the resume.
+        db.apply_council(
+            &mut overlay,
+            &act(dex_pause(10), 0),
+            BlockContext::at_height(8),
+        )
+        .unwrap();
+        db.apply_council(
+            &mut overlay,
+            &act(dex_resume(), 1),
+            BlockContext::at_height(9),
+        )
+        .unwrap();
+        assert!(db.require_module(&overlay, Module::Dex, 9).is_ok());
+        assert_eq!(
+            stored_council(&db, &overlay)
+                .last_pause_end
+                .get(&Module::Dex.tag()),
+            Some(&9)
+        );
+    }
+
+    #[test]
+    fn every_member_key_carries_a_council_suite() {
+        // NEW-2: record v2 is `.. n (suite key)*`; the suite after the count.
+        let r = CouncilRecord {
+            threshold: 1,
+            max_pause_blocks: 1,
+            nonce: 0,
+            members: vec![[7; PUBLIC_KEY_LEN]],
+            pending: None,
+            last_sunset_at: None,
+            last_pause_end: BTreeMap::new(),
+        };
+        let bytes = r.encode();
+        let suite_at = 1 + 1 + 8 + 8 + 8;
+        assert_eq!(bytes[0], 2, "record version");
+        assert_eq!(bytes[suite_at], 0x10, "ML-DSA-65");
+        let mut forged = bytes.clone();
+        forged[suite_at] = 0x11;
+        assert!(CouncilRecord::decode(&forged).is_err());
+        let mut v1 = bytes;
+        v1[0] = 1;
+        assert!(
+            CouncilRecord::decode(&v1).is_err(),
+            "the suite-less v1 layout"
+        );
+    }
+
+    #[test]
+    fn an_approval_names_a_council_suite_or_does_not_decode() {
+        use crate::core::council_payload::{CouncilAction, CouncilKind};
+        let action = CouncilAction {
+            kind: CouncilKind::Resume { module: 1 },
+            nonce: 4,
+            approvals: vec![(0, Box::new([9; crate::crypto::SIGNATURE_LENGTH]))],
+        };
+        let mut buf = Vec::new();
+        action.encode_into(&mut buf);
+        // kind(1) module(1) nonce(8) n(8) member(1), then the suite.
+        let suite_at = 1 + 1 + 8 + 8 + 1;
+        assert_eq!(buf[suite_at], 0x10);
+        let decode = |b: &[u8]| CouncilAction::decode(&mut crate::core::codec::ByteReader::new(b));
+        assert_eq!(decode(&buf).unwrap(), action);
+        buf[suite_at] = 0x21;
+        assert!(decode(&buf).is_err());
     }
 }

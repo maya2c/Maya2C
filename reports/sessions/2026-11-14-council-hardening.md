@@ -137,3 +137,71 @@ Re-run after the merge, on Windows:
 
 NOT VERIFIED after the merge: `--lib council`, `--lib describe`, and clippy.
 They are left to CI.
+
+## Review fixes 2026-11-21
+
+Found in review: an approval signs the nonce, not the member set, and the
+nonce carried across a rotation's handover. So an approval from a key kept in
+the new set, given under the old quorum, could count toward the new one.
+`CouncilRecord::at` now advances the nonce at the handover. Two tests were
+added: `an_approval_given_before_a_rotation_does_not_count_after_it` and
+`the_renewal_cooldowns_survive_a_rotation`.
+
+Red, before the one-line fix (Windows):
+
+- `cargo test -p custom-l1-node --test council_pause_tests`: 16 passed,
+  4 failed. `an_approval_given_before_a_rotation_does_not_count_after_it`
+  failed with "called `Result::unwrap_err()` on an `Ok` value", so the carried
+  approval was accepted. The other three are the nonce expectations updated
+  for the handover.
+
+Green, after the fix:
+
+- `cargo test -p custom-l1-node --test council_pause_tests`: 20 passed, 0 failed.
+- `cargo test -p custom-l1-node --lib state::council`: 3 passed, 0 failed.
+- `cargo clippy -p custom-l1-node --test council_pause_tests`: no warning in
+  `state/council.rs` or `council_pause_tests.rs`. The lib's 77 warnings are
+  the ratcheted pedantic debt.
+- `cargo xtask spec-coverage --strict`: 66 rules, 164 vectors, 63 consensus
+  rules covered, 0 gaps. CNL-1 to CNL-4 still have no conformance vectors;
+  they count as covered only through the external-vectors label (BACKLOG P2).
+- `cargo xtask claims-check`: 99 public files scanned, 0 unauthorised claims.
+
+CI on the PR: on master f2305189, these jobs fail too: "advisories and
+licences", the three report-only advisories jobs and cargo vet. Neither
+CodeQL (4 s) nor cargo-deny was compared against master. The cargo-deny log
+on the PR is from 2026-11-17: a toolchain-not-installed error plus duplicate
+warnings. `features.toml` stays `working`.
+
+## Review fixes 2026-11-23, at head 7e52c2fb (after the master merge)
+
+Re-run through cargo-slot on Windows, at 7e52c2fb (docs-only edits on top):
+
+- `cargo test -p custom-l1-node --test council_pause_tests`: 20 passed, 0 failed.
+- `cargo test -p custom-l1-node --lib state::council`: 3 passed, 0 failed, 545 filtered out.
+- `cargo test -p genesis-ceremony council`: 12 passed, 0 failed, 22 filtered out.
+
+**Conformance vectors: NOT MET.** CNL-1 to CNL-4 change consensus behaviour
+and have no vectors in `spec/tests/`; `spec-ref` has no council model. Every
+`spec-coverage --strict` "0 gaps" line in this report counts them as covered
+only through the `(external vectors: crates/node/tests/council_pause_tests.rs)`
+label. It is not evidence that the vector requirement is met (BACKLOG P2).
+
+NOT VERIFIED at 7e52c2fb: `cargo xtask coverage --verify-targets` (agent
+rules forbid it locally since 2026-11-12; CI's reality-ledger check runs it).
+The entry `security-council-pause` names `crates/node/tests/council_pause_tests.rs`,
+which exists. `--lib describe` and clippy were not re-run at this head.
+
+Docs: ADR-082 amendment records two residuals (a rotation may shrink the
+council down to 1-of-1; the rotation lead gives visibility, no veto), and
+invariant 34 says an automatic trip can still be lifted by a council resume
+until #627. The founder-brief audit file named in the task
+(`founder-brief-audit-2026-11-13.md` in an old scratchpad) no longer exists;
+Q7 A / Q8 A were checked against DECISIONS.md (2026-11-14 entry) only.
+
+`cargo xtask claims-check` at this head: NOT VERIFIED. xtask does not
+compile: `error[E0433]: cannot find module or crate chrono` at
+`xtask/src/devlog.rs:84` and `:212`. That file is identical to origin/master,
+where #539 uses `chrono` after #632 removed the dependency, so master's xtask
+is broken the same way; not from this PR. The added lines were scanned by
+hand for the claims words.

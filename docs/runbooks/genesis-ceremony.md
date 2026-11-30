@@ -88,7 +88,12 @@ Three devices by default: this PC, the MacBook, and an offline backup. Every app
 ## Using the brake (ADR-050)
 
 A pause needs two of the three council devices. Nonce: the council's current
-nonce (0 for the first action; it goes up by one after every action).
+nonce (0 for the first action; it goes up by one after every action, and by
+one more when a rotation takes over, with no action). The council cannot
+pause or resume `governance`: the tool refuses it before anyone signs, as the
+chain does. A council pause of a module cannot be renewed until
+`COUNCIL_RENEWAL_COOLDOWN_BLOCKS` (86,400) after the council's last pause of
+that module ended, and a resume ends it at the resume's height.
 
 1. On each of two member devices:
    `genesis-ceremony council approve --key <label>.council.sealed
@@ -103,6 +108,28 @@ nonce (0 for the first action; it goes up by one after every action).
 3. From any funded wallet: `l1-wallet council-action --action
    council-action.hex`. The wallet only pays the fee; the chain checks the
    approvals.
+
+### Rotating the council's keys (ADR-082 amendment)
+
+1. Each new member makes a key (`council key`) on its own device and sends
+   only the `.council.public` file. They go in one directory, `NEW_DIR`;
+   member order is label order.
+2. Each new member, on its own device: `genesis-ceremony council accept
+   --key <label>.council.sealed --passphrase-file <file> --genesis
+   genesis.json --rotate NEW_DIR --threshold <t> --activation <h>`. It writes
+   `<label>.acceptance`. The activation must lie at least
+   `COUNCIL_ROTATION_LEAD_BLOCKS` (86,400) after the block that will carry
+   the rotation.
+3. Each approving member of the council in force: `council approve ...
+   --nonce <n> --rotate NEW_DIR --threshold <t> --activation <h>
+   *.acceptance`. It prints every new member's label and key commitment and
+   signs nothing. Compare each commitment with the new members' own sheet
+   entries, then re-run with `--confirm`.
+4. `council combine` and `l1-wallet council-action` as for a pause.
+5. From the activation height, `NEW_DIR` is the council: pass it as
+   `--council` to `approve` and `combine`. Approvals sign the member set, so
+   one made with the old directory is refused, and the nonce is one more
+   than after the rotation's own action.
 
 Rehearsed 2026-10-19 with the tool on one machine: three keys, a genesis with
 the 2-of-3 council, two approvals, combine (13,292-character action), wrong

@@ -61,6 +61,8 @@ members = [
     "bins/genesis-ceremony",
     "bins/maya2c-peerid",
     "bins/maya2c-gpu-miner",
+    # Standalone supply verifier: depends on the arithmetic and the spec, never the node.
+    "bins/maya2c-audit",
     # Deterministic simulation: seeded RNG, virtual clock, modelled network,
     # fault-injecting disk. Dependency-free, because a dependency is a second
     # source of decisions and any one of them makes a replay a different run
@@ -110,6 +112,10 @@ members = [
     # activation u64::MAX, called by nothing in consensus. Dependency-free for
     # the reason `governance` is: every function decides how much value moves.
     "crates/fee-market",
+    # The neural base-fee gain (integer model + one-sided rule), moved out of
+    # `fee-market` before genesis so the node links no model (ADR-029
+    # amendment). RESEARCH; only the trainer depends on it.
+    "crates/neural-fee",
     # SPV light client: header fork choice and state-proof verification, for
     # anything that must check Maya2C state without running a full node.
     "crates/light-client",
@@ -159,6 +165,10 @@ members = [
     # Live watchdog (ADR-077 watcher): read-only, pages on-call by ntfy. A member
     # so its detectors are built and tested with the rest of the workspace.
     "apps/sentinel",
+    # Public invariant monitor and validator ledger (CATALOG W1): read-only,
+    # built only from what the public gateway serves; they reuse the sentinel.
+    "apps/invariant-monitor",
+    "apps/validator-ledger",
     # Merchant checkout (ADR-091): invoices and signed webhooks. A member so
     # its SSRF and matching rules are built with the workspace; it links no
     # node crate, only the address codec.
@@ -447,7 +457,10 @@ curve25519-dalek = "4"
 # parameter set is a set someone can select by accident; the security level of
 # a chain should not be a function of which import somebody reached for.
 # Members add `default-rng` where they generate keys.
-fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65"] }
+# Pinned exactly, like `slh-dsa` and `ml-dsa` in crates/crypto-pq: pre-1.0 and
+# in the consensus path, so a version change must be a reviewed edit here,
+# never a `cargo update` that two nodes resolve differently.
+fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
 futures = "0.3"
 futures-util = "0.3"
 # In-memory duplex streams for driving both halves of a handshake without a
@@ -496,6 +509,10 @@ sha3 = { version = "0.11", default-features = false }
 socket2 = "0.6"
 tempfile = "3"
 thiserror = "2.0"
+# Report and evidence date stamps in xtask and attacknet-controller; it replaced
+# chrono (RUSTSEC-2026-0543, unmaintained). Already in the lock through
+# rcgen and x509-parser.
+time = "0.3.55"
 tokio = "1"
 # `config.toml` parsing, and `features.toml` in xtask. One format, read once
 # at startup, with `deny_unknown_fields` doing the work a layered config

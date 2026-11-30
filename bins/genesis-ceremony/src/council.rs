@@ -7,13 +7,20 @@
 //!                                   --council D --genesis G --nonce N
 //!                                   (--pause MODULE --blocks N | --resume MODULE
 //!                                    | --rotate NEW_DIR --threshold T --activation H
-//!                                      ACCEPTANCE...)
+//!                                      [--confirm] ACCEPTANCE...)
 //! genesis-ceremony council accept   (see `council_rotate`)
 //! genesis-ceremony council combine  --council D --genesis G APPROVAL...
 //! ```
 //!
 //! `--council D` is the council in force: after a rotation takes over, it is
-//! the rotation's `NEW_DIR`, because member indices are the new set's.
+//! the rotation's `NEW_DIR`, because member indices are the new set's, and
+//! every approval signs the digest of that set.
+//!
+//! `approve` prints what it is about to sign before it signs. For a rotation
+//! that summary lists each new member's label and key commitment, the same
+//! prefix the commitment sheet prints, and nothing is signed until the member
+//! has compared it and re-run with `--confirm` (review of PR #544,
+//! 2026-11-30).
 //!
 //! `key` writes the secret only sealed (ADR-049: Argon2id + ChaCha20-Poly1305)
 //! and the public half as hex. `assemble --council D` puts the public halves in
@@ -28,7 +35,9 @@ use std::path::{Path, PathBuf};
 
 use custom_l1_node::core::ChainTag;
 use custom_l1_node::core::codec::ByteReader;
-use custom_l1_node::core::council_payload::{COUNCIL_DOMAIN, CouncilAction, CouncilKind};
+use custom_l1_node::core::council_payload::{
+    COUNCIL_DOMAIN, CouncilAction, CouncilKind, council_digest,
+};
 use custom_l1_node::crypto::keys::{
     self, PUBLIC_KEY_LEN, SECRET_KEY_LEN, SIGNATURE_LENGTH, SigningKey, VerifyingKey,
 };
@@ -87,6 +96,7 @@ struct Flags {
     threshold: Option<u8>,
     activation: Option<u64>,
     genesis: Option<PathBuf>,
+    confirm: bool,
     files: Vec<PathBuf>,
 }
 
@@ -115,6 +125,7 @@ impl Flags {
                 "--threshold" => f.threshold = Some(value()?.parse()?),
                 "--activation" => f.activation = Some(value()?.parse()?),
                 "--genesis" => f.genesis = Some(value()?.into()),
+                "--confirm" => f.confirm = true,
                 other if other.starts_with("--") => {
                     return Err(format!("unknown flag {other}").into());
                 }
@@ -288,10 +299,56 @@ pub fn sheet_section(council: &CouncilGenesis, members: &[Member]) -> String {
     )
 }
 
+/// The tag of a module the council may pause or resume. Governance is
+/// refused here as the chain refuses it (CNL-2): it holds the vote that
+/// answers the council, so an approval for it could only fail on chain.
 fn module(name: &str) -> Res<u8> {
-    (0..=u8::MAX)
+    let tag = (0..=u8::MAX)
         .find(|t| Module::from_tag(*t).is_some_and(|m| format!("{m:?}").eq_ignore_ascii_case(name)))
-        .ok_or_else(|| format!("unknown module {name}").into())
+        .ok_or_else(|| format!("unknown module {name}"))?;
+    if Module::from_tag(tag) == Some(Module::Governance) {
+        return Err("the council cannot pause or resume governance (CNL-2)".into());
+    }
+    Ok(tag)
+}
+
+/// What `approve` is about to sign, in words a member can check: the module
+/// by name, and for a rotation each new member's label and key commitment.
+fn summary(kind: &CouncilKind, nonce: u64, new_members: &[Member]) -> String {
+    let name = |tag: u8| Module::from_tag(tag).map_or_else(|| format!("module {tag}"), |m| format!("{m:?}"));
+    let what = match kind {
+        CouncilKind::Pause { module, blocks } => {
+            format!("pause {} for {blocks} blocks", name(*module))
+        }
+        CouncilKind::Resume { module } => format!("resume {}", name(*module)),
+        CouncilKind::SunsetSuites {
+            announced_at,
+            sunsets,
+        } => format!(
+            "retire {} suite(s) announced at height {announced_at}: {}",
+            sunsets.len(),
+            sunsets
+                .iter()
+                .map(|s| format!("0x{:02x} at {}", s.suite, s.sunset_height))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        CouncilKind::Rotate { rotation, .. } => {
+            let lines: Vec<String> = new_members
+                .iter()
+                .enumerate()
+                .map(|(i, m)| format!("  new member {i}  {:<16} {}", m.label, commitment(&m.key)))
+                .collect();
+            format!(
+                "hand the council to {} of {} from height {}:\n{}",
+                rotation.threshold,
+                rotation.members.len(),
+                rotation.activation,
+                lines.join("\n")
+            )
+        }
+    };
+    format!("council action, nonce {nonce}: {what}")
 }
 
 fn requested_kind(f: &Flags, chain: &ChainTag) -> Res<CouncilKind> {
@@ -386,7 +443,21 @@ fn approve(f: &Flags) -> Res<()> {
             .ok_or("--nonce is required: the council's current nonce")?,
         approvals: Vec::new(),
     };
-    let message = action.signing_message(&chain);
+    let new_members = match &f.rotate {
+        Some(dir) => load_members(dir, false)?,
+        None => Vec::new(),
+    };
+    // Shown before any signature exists: the member compares it with the
+    // commitment sheet, not with what a coordinator says the files hold.
+    println!("{}", summary(&action.kind, action.nonce, &new_members));
+    if matches!(action.kind, CouncilKind::Rotate { .. }) && !f.confirm {
+        return Err(
+            "nothing signed: compare every new member's commitment above with the sheet, then re-run with --confirm"
+                .into(),
+        );
+    }
+    let keys: Vec<_> = members.iter().map(|m| m.key).collect();
+    let message = action.signing_message(&chain, &keys);
     let text = format!(
         "{APPROVAL_HEADER}\nmember {index}\naction {}\nsignature {}\n",
         hex::encode(&message),
@@ -398,9 +469,7 @@ fn approve(f: &Flags) -> Res<()> {
         .unwrap_or_else(|| format!("{}.approval", members[index].label).into());
     fs::write(&out, text)?;
     println!(
-        "{:?} nonce {} approved by member {index} ({}): {}",
-        action.kind,
-        action.nonce,
+        "approved by member {index} ({}): {}",
         members[index].label,
         out.display()
     );
@@ -467,13 +536,17 @@ pub fn combine_approvals(
         )
         .into());
     }
-    // The message is the domain, the chain tag and the action without its
-    // approvals; with a zero approval count appended it decodes as an action.
+    // The message is the domain, the chain tag, the member-set digest and the
+    // action without its approvals; with a zero approval count appended it
+    // decodes as an action.
+    let keys: Vec<_> = members.iter().map(|m| m.key).collect();
     let body = message
         .strip_prefix(COUNCIL_DOMAIN)
-        .ok_or("not a council message (or one from before the v2 domain)")?
+        .ok_or("not a council message (or one from before the v3 domain)")?
         .strip_prefix(chain.as_bytes().as_slice())
-        .ok_or("these approvals are for another chain")?;
+        .ok_or("these approvals are for another chain")?
+        .strip_prefix(council_digest(&keys).as_slice())
+        .ok_or("these approvals were given under another member set: pass the council in force as --council")?;
     let mut bytes = body.to_vec();
     bytes.extend_from_slice(&0u64.to_le_bytes());
     let mut reader = ByteReader::new(&bytes);
@@ -481,7 +554,7 @@ pub fn combine_approvals(
     reader.finish()?;
     // What the chain will rebuild and check must be what was signed;
     // otherwise the transaction would only fail on chain.
-    if action.signing_message(chain) != message {
+    if action.signing_message(chain, &keys) != message {
         return Err("the approved message is not a canonical council action".into());
     }
     action.approvals = signed;
@@ -503,10 +576,20 @@ fn combine(f: &Flags) -> Res<()> {
         .clone()
         .unwrap_or_else(|| PathBuf::from("council-action.hex"));
     fs::write(&out, hex::encode(&encoded))?;
+    let new_members: Vec<Member> = match &action.kind {
+        CouncilKind::Rotate { rotation, .. } => rotation
+            .members
+            .iter()
+            .map(|key| Member {
+                label: String::new(),
+                key: *key,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     println!(
-        "{:?} nonce {} with {} approvals: {}",
-        action.kind,
-        action.nonce,
+        "{}\nwith {} approvals: {}",
+        summary(&action.kind, action.nonce, &new_members),
         action.approvals.len(),
         out.display()
     );
@@ -527,19 +610,30 @@ mod tests {
         (k, m)
     }
 
-    fn approval(
+    /// An approval signed under the council of members `0..n`.
+    fn approval_in(
+        n: u8,
         k: &SigningKey,
         i: u8,
         kind: CouncilKind,
     ) -> (u8, Vec<u8>, Box<[u8; SIGNATURE_LENGTH]>) {
+        let set: Vec<_> = (0..n).map(|j| member(j).1.key).collect();
         let msg = CouncilAction {
             kind,
             nonce: 7,
             approvals: vec![],
         }
-        .signing_message(&TEST_CHAIN);
+        .signing_message(&TEST_CHAIN, &set);
         let sig = k.sign(&msg).unwrap();
         (i, msg, Box::new(sig))
+    }
+
+    fn approval(
+        k: &SigningKey,
+        i: u8,
+        kind: CouncilKind,
+    ) -> (u8, Vec<u8>, Box<[u8; SIGNATURE_LENGTH]>) {
+        approval_in(3, k, i, kind)
     }
 
     const TEST_CHAIN: ChainTag = ChainTag::from_genesis([0x42; 32]);
@@ -614,13 +708,14 @@ mod tests {
     fn a_message_with_trailing_bytes_is_refused() {
         let (k, m) = member(0);
         let (k1, m1) = member(1);
+        let set = [m.key, m1.key];
         let council = vec![m, m1];
         let mut msg = CouncilAction {
             kind: PAUSE,
             nonce: 7,
             approvals: vec![],
         }
-        .signing_message(&TEST_CHAIN);
+        .signing_message(&TEST_CHAIN, &set);
         msg.push(0);
         let sign = |k: &SigningKey, i| (i, msg.clone(), Box::new(k.sign(&msg).unwrap()));
         assert!(combine_approvals(&council, &TEST_CHAIN, vec![sign(&k, 0), sign(&k1, 1)]).is_err());
@@ -689,12 +784,12 @@ mod tests {
         let err = combine_approvals(
             &council,
             &TEST_CHAIN,
-            vec![approval(&ks[0], 0, PAUSE), approval(&ks[3], 3, PAUSE)],
+            vec![approval_in(4, &ks[0], 0, PAUSE), approval_in(4, &ks[3], 3, PAUSE)],
         )
         .unwrap_err();
         assert!(err.to_string().contains("not a majority"), "{err}");
         let three = (0..3)
-            .map(|i| approval(&ks[i], u8::try_from(i).unwrap(), PAUSE))
+            .map(|i| approval_in(4, &ks[i], u8::try_from(i).unwrap(), PAUSE))
             .collect();
         assert!(combine_approvals(&council, &TEST_CHAIN, three).is_ok());
     }
@@ -799,5 +894,77 @@ mod tests {
         assert_eq!(module("dex").unwrap(), 1);
         assert_eq!(module("Vm").unwrap(), 5);
         assert!(module("everything").is_err());
+        // CNL-2: refused before anyone signs, as the chain refuses it.
+        let err = module("governance").unwrap_err();
+        assert!(err.to_string().contains("governance"), "{err}");
+    }
+
+    #[test]
+    fn approvals_given_under_another_member_set_do_not_combine() {
+        // Signed under the 3-member council, combined against a council of
+        // members 0, 1 and 3: the digest names the set, so no index lines up.
+        let (ks, _) = council_of(3);
+        let rotated: Vec<Member> = [0u8, 1, 3].into_iter().map(|i| member(i).1).collect();
+        let err = combine_approvals(
+            &rotated,
+            &TEST_CHAIN,
+            vec![approval(&ks[0], 0, PAUSE), approval(&ks[1], 1, PAUSE)],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("another member set"), "{err}");
+    }
+
+    #[test]
+    fn a_rotation_accepted_from_files_and_approved_combines_and_round_trips() {
+        use custom_l1_node::core::council_payload::Rotation;
+        // Accept: each new member writes an acceptance file on its device.
+        let dir = Scratch::new("rotate-accept");
+        let new: Vec<(SigningKey, Member)> = (4..7).map(member).collect();
+        let rotation = Rotation {
+            activation: 500,
+            threshold: 2,
+            members: new.iter().map(|(_, m)| m.key).collect(),
+        };
+        let accepted = rotation.acceptance_message(&TEST_CHAIN);
+        let files: Vec<PathBuf> = new
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, (k, _))| {
+                let p = dir.0.join(format!("n{i}.acceptance"));
+                let sig = k.sign(&accepted).unwrap();
+                fs::write(&p, rotate::acceptance_text(i, &accepted, &sig)).unwrap();
+                p
+            })
+            .collect();
+        let acceptances = rotate::acceptances_from(&rotation, &TEST_CHAIN, &files).unwrap();
+        let kind = CouncilKind::Rotate {
+            rotation: rotation.clone(),
+            acceptances,
+        };
+        // Approve and combine under the council in force.
+        let (ks, council) = council_of(3);
+        let action = combine_approvals(
+            &council,
+            &TEST_CHAIN,
+            vec![approval(&ks[0], 0, kind.clone()), approval(&ks[2], 2, kind.clone())],
+        )
+        .unwrap();
+        assert_eq!(action.kind, kind);
+        let mut bytes = Vec::new();
+        action.encode_into(&mut bytes);
+        assert_eq!(
+            CouncilAction::decode(&mut ByteReader::new(&bytes)).unwrap(),
+            action
+        );
+        // The summary a member reads before signing names every new key.
+        let text = summary(&kind, 7, &new.iter().map(|(_, m)| Member { label: m.label.clone(), key: m.key }).collect::<Vec<_>>());
+        for (_, m) in &new {
+            assert!(text.contains(&commitment(&m.key)), "{text}");
+            assert!(text.contains(&m.label), "{text}");
+        }
+        // A damaged acceptance file is an error, not a panic or a skip.
+        fs::write(&files[0], "maya2c-council-acceptance v1\nmember 0\n").unwrap();
+        assert!(rotate::acceptances_from(&rotation, &TEST_CHAIN, &files).is_err());
     }
 }

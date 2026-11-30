@@ -105,20 +105,20 @@ impl StateDB {
     /// is not an error: it is a record.
     pub(crate) fn check_anomalies(&self, overlay: &mut Overlay, height: u64) -> Result<()> {
         if self.pool_value_fell(overlay)? {
-            StateDB::trip_breaker(
+            self.trip_module(
                 overlay,
                 super::Module::Dex,
                 Invariant::PoolValuePerShare,
                 height,
-            );
+            )?;
         }
         if self.shielded_drained_too_fast(overlay)? {
-            StateDB::trip_breaker(
+            self.trip_module(
                 overlay,
                 super::Module::Shielded,
                 Invariant::ShieldedDrainRate,
                 height,
-            );
+            )?;
         }
         Ok(())
     }
@@ -250,5 +250,59 @@ mod tests {
         let half = Amount::MAX.shr(2);
         assert!(value_fell(&record(half, big, big), &record(big, big, big)));
         assert!(!value_fell(&record(big, big, big), &record(big, big, big)));
+    }
+
+    /// The mirror of CNL-5 (review of PR #627): a council pause staged
+    /// earlier in the block is not cut to `BREAKER_BLOCKS` by a trip at the
+    /// block's end; the trip takes the record's name and keeps the later end.
+    #[test]
+    fn a_trip_in_the_block_of_a_council_pause_keeps_the_pause_end() {
+        use crate::state::invariant_guard::Module;
+        use crate::state::invariant_guard::breaker::{BreakerRecord, guard_key};
+        use crate::state::invariant_guard::limits::BREAKER_BLOCKS;
+        let a = Amount::from_u64;
+        let key = crate::state::dex::POOL_PREFIX
+            .iter()
+            .copied()
+            .chain([9; 32])
+            .collect::<Vec<_>>();
+        let height = 1_000;
+        for (pause_until, want) in [
+            (None, height + BREAKER_BLOCKS),
+            (Some(height + 21_600), height + 21_600),
+            // A pause ending before the trip's own end does not shorten it.
+            (Some(height + 10), height + BREAKER_BLOCKS),
+        ] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let db = StateDB::open(dir.path()).unwrap();
+            db.raw_put_for_test(&key, &record(a(1_000), a(1_000), a(1_000)).encode())
+                .unwrap();
+            let mut overlay = Overlay::default();
+            StateDB::put_record(
+                &mut overlay,
+                key.clone(),
+                record(a(500), a(1_000), a(1_000)).encode(),
+            );
+            if let Some(until) = pause_until {
+                let pause = BreakerRecord {
+                    module: Module::Dex,
+                    invariant: Invariant::CouncilPause,
+                    tripped_at: height,
+                    until,
+                };
+                StateDB::put_record(
+                    &mut overlay,
+                    guard_key(Module::Dex),
+                    pause.encode().to_vec(),
+                );
+            }
+            db.check_anomalies(&mut overlay, height).unwrap();
+            let held = db.breaker(&overlay, Module::Dex).unwrap().unwrap();
+            assert_eq!(
+                (held.invariant, held.tripped_at, held.until),
+                (Invariant::PoolValuePerShare, height, want),
+                "pause until {pause_until:?}"
+            );
+        }
     }
 }

@@ -7,6 +7,7 @@ name: security-audit
 #   geiger  — unsafe accounting across the dependency graph
 #   vectors — the DAG proof of work against its frozen consensus vectors
 #   deny    — advisory and licence gate
+#   nested-lockfiles — every nested workspace's Cargo.lock matches its manifests
 #
 # They are separate jobs rather than steps because they fail for unrelated
 # reasons and a reviewer needs to see which one went red without reading a log.
@@ -177,9 +178,11 @@ jobs:
       # the requested version with a parse that no longer matches, and fails
       # the job, pinned or not. This is the same `cargo install` and
       # `cargo kani setup` it runs, minus that check.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: stable
+          # The rust-toolchain.toml pin, never stable (owner directive
+          # 2026-11-29). `cargo xtask toolchain-check` fails if this drifts.
+          toolchain: nightly-2026-07-15
 
       - name: Install Kani
         run: |
@@ -233,9 +236,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev llvm-dev libssl-dev pkg-config
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: stable
+          # The rust-toolchain.toml pin, never stable (owner directive
+          # 2026-11-29). `cargo xtask toolchain-check` fails if this drifts.
+          toolchain: nightly-2026-07-15
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -297,7 +302,7 @@ jobs:
     # without changing the crypto this also builds.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    # Warm, this takes minutes. Cold (a new stable toolchain misses the cache)
+    # Warm, this takes minutes. Cold (a pin move or lockfile change misses the cache)
     # the node's build alone took 27 of the old 30, and the GPU miner step was
     # cancelled; a cancelled job saves no cache, so it would stay cold.
     timeout-minutes: 90
@@ -313,9 +318,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev llvm-dev libssl-dev pkg-config
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: stable
+          # The rust-toolchain.toml pin, never stable (owner directive
+          # 2026-11-29). `cargo xtask toolchain-check` fails if this drifts.
+          toolchain: nightly-2026-07-15
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -348,11 +355,46 @@ jobs:
     name: advisories and licences
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Beats rust-toolchain.toml, so rustup does not also fetch miri, rust-src
+      # and three cross targets just so cargo-deny can run `cargo metadata`.
+      RUSTUP_TOOLCHAIN: nightly-2026-07-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+      # Not EmbarkStudios/cargo-deny-action. Its image is FROM a stable Rust,
+      # so it downloaded stable (owner directive 2026-11-29: nightly only),
+      # and its musl rustup then logged "override toolchain
+      # 'nightly-2026-07-15-x86_64-unknown-linux-musl' is not installed" before
+      # fetching that too. The same binary and arguments the action ran
+      # (`--all-features` was its default); scripts/install_cargo_deny.sh.
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          command: check advisories bans licenses sources
+          toolchain: nightly-2026-07-15
+      - name: Install cargo-deny (pinned binary, SHA-256 checked)
+        run: bash scripts/install_cargo_deny.sh
+      - name: cargo deny check
+        run: >-
+          cargo-deny --log-level warn --manifest-path ./Cargo.toml --all-features
+          check advisories bans licenses sources
+
+  # ---------------------------------------------------------------------------
+  # The pinned cargo-deny is not left to age. Dependabot used to move it by
+  # bumping cargo-deny-action; nothing bumps a version in a shell script. Only
+  # on the schedule and by hand: the answer depends on upstream's releases, not
+  # on the change under review. Fails once a newer release is 30 days old.
+  cargo-deny-pin:
+    name: cargo-deny pin is current
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compare the pin with cargo-deny's releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check_cargo_deny_pin.sh
 
   # ---------------------------------------------------------------------------
   # Report-only. Each Tauri app and the nested fuzz/ and offsec-sandbox/
@@ -381,13 +423,58 @@ jobs:
       fail-fast: false
       matrix:
         manifest: ${{ fromJSON(needs.tauri-manifests.outputs.manifests) }}
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-07-15
+      MANIFEST: ${{ matrix.manifest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+      # The `deny` job above says why this is not cargo-deny-action.
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          command: check advisories
-          manifest-path: ${{ matrix.manifest }}
-          arguments: --config deny.tauri.toml
+          toolchain: nightly-2026-07-15
+      - name: Install cargo-deny (pinned binary, SHA-256 checked)
+        run: bash scripts/install_cargo_deny.sh
+      - name: cargo deny check advisories
+        run: >-
+          cargo-deny --log-level warn --manifest-path "$MANIFEST"
+          --config deny.tauri.toml check advisories
+
+  # ---------------------------------------------------------------------------
+  # Fails red, but is not (yet) a required check: until "nested Cargo.lock up
+  # to date" is added to the master ruleset, a stale lock is visible, not
+  # stopped. No paths filter, so it is safe to require. Every nested workspace keeps its own Cargo.lock, and nothing else
+  # builds them all with --locked, so a manifest edit left those locks stale
+  # without any job going red (fuzz/, offsec-sandbox/, hal/iot-firmware/, and
+  # earlier apps/chat-gui and apps/wallet-gui in #603 and #629). `cargo
+  # metadata --locked` resolves without compiling and fails if the lock would
+  # be rewritten. The root lock is checked by every --locked build already.
+  nested-lockfiles:
+    name: nested Cargo.lock up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Beats rust-toolchain.toml, so rustup does not also fetch miri, rust-src
+      # and three cross targets just to resolve dependencies.
+      RUSTUP_TOOLCHAIN: nightly-2026-07-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      - name: cargo metadata --locked in each nested workspace
+        run: |
+          failed=""
+          for lock in $(git ls-files '*Cargo.lock' | grep -v '^Cargo.lock$'); do
+            dir=$(dirname "$lock")
+            if ! (cd "$dir" && cargo metadata --locked --format-version 1 > /dev/null); then
+              echo "::error file=$lock::$dir/Cargo.lock is stale; run 'cargo update --workspace' in $dir"
+              failed="$failed $dir"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "Stale nested lockfiles:$failed"
+            exit 1
+          fi
 
   # ---------------------------------------------------------------------------
   # Report-only. `cargo vet` is set up in supply-chain/ but has not yet been

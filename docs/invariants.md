@@ -46,9 +46,10 @@ phase that did it.
    corruption — it is two plausible numbers that go on quoting a price. The same
    applies to the oracle's `o:` records.
 9. **Oracle freshness is measured in block height, never in timestamps.**
-   `chain.rs` reads `header.timestamp` only for difficulty retargeting; there is
-   no future-drift bound and no median-time-past, so a miner may write any
-   `u64`. A timestamp-based freshness check would read as safety and provide
+   On the PoW path `chain.rs` requires `header.timestamp` to exceed the
+   median-time-past (ADR-063); fixed-target DAG-BFT skips that check. There is
+   no future-drift bound in consensus, so a miner may write a timestamp far
+   ahead. A timestamp-based freshness check would read as safety and provide
    none. See `docs/oracle.md`.
 10. **The VRF suite octet is `0x03`.** `0x04` is `…-SHA512-ELL2`, the same curve
     and hash under a different hash-to-curve map. Using it produces proofs that
@@ -276,12 +277,21 @@ phase that did it.
     `COUNCIL_ROTATION_LEAD_BLOCKS` (86,400) after it lands, needs a quorum of
     the council in force and a signed acceptance from every new member, names
     a strict-majority set of 1 to 32 distinct valid keys, and replaces any
-    pending rotation. A genesis council's `max_pause_blocks` is 1 to
-    `MAX_COUNCIL_PAUSE_BLOCKS` (86,400), or the cooldown bounds nothing. The
-    three constants are compiled in `crates/governance/src/limits.rs`. A
-    council action never lifts or shortens an automatic breaker trip still
-    in force: a resume is refused, and a pause keeps the later end under the
-    trip's name (2026-11-17).
+    pending rotation. Every approval signs the digest of the member set in
+    force, so after a handover that changes the members no approval given
+    under the old set counts, whatever nonce it names; the handover also
+    advances the council's nonce, so one that changes only the threshold
+    voids the approvals at the nonce in force before it; and it keeps both
+    cooldowns. Every member key, rotation key, approval and acceptance
+    carries its council suite byte (CRY-7). A
+    genesis council's `max_pause_blocks` is 1 to `MAX_COUNCIL_PAUSE_BLOCKS`
+    (86,400), or the cooldown bounds nothing. The three constants are compiled
+    in `crates/governance/src/limits.rs`. A council action never lifts or
+    shortens an automatic breaker trip still in force: a resume is refused,
+    and a pause keeps the later end under the trip's name (2026-11-17); a
+    resume with no breaker record in force is refused, and a trip at the end
+    of the block that carried a council pause keeps the pause's later end
+    (2026-11-30, CNL-3 and CNL-6).
     Pinned by `crates/node/tests/upgrade_schedule_tests.rs`
     (`a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
     `a_new_entry_must_lie_after_every_entry_already_written`) and
@@ -291,6 +301,8 @@ phase that did it.
     `a_council_pause_cannot_be_renewed_within_the_cooldown`,
     `a_council_sunset_cannot_follow_another_within_the_cooldown`,
     `a_council_pause_that_expires_unresumed_cools_down_from_its_end`,
+    `an_approval_given_before_a_rotation_does_not_count_after_it`,
+    `the_renewal_cooldowns_survive_a_rotation`,
     `a_genesis_council_pause_longer_than_the_compiled_ceiling_is_refused`,
     `a_rotation_naming_a_key_nobody_signed_for_is_refused`,
     `a_later_rotation_replaces_a_pending_one_and_clears_the_lead_again`,
@@ -300,3 +312,9 @@ phase that did it.
     `a_council_resume_does_not_lift_an_automatic_trip_in_force` and
     `a_council_pause_neither_shortens_nor_relabels_an_automatic_trip`
     — ADR-082.
+    A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
+    tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
+    (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block
+    ceiling moves on the notice a version gets (ADR-082 amendment 2026-11-15; pinned by
+    `crates/node/tests/governance_tests.rs`
+    `a_block_validity_parameter_takes_effect_only_at_its_scheduled_height`).

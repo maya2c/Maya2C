@@ -1,4 +1,4 @@
-# 3. State transition — v0.1.3
+# 3. State transition — v0.2.2
 
 The accounts-only transfer path. Reference: `crates/spec-ref/src/{stf,root}.rs`.
 Node: `StateDB::stage_transaction`, `StateDB::apply_block`,
@@ -15,6 +15,10 @@ order, and the first rule that fails is the result:
 - **STF-6** The debit is written before any credit is read, so a self-transfer nets to zero and cannot mint. *(positive only: no input is rejected by this rule)*
 - **STF-7** An address with no record reads as balance 0, nonce 0; a credit creates the record.
 - **STF-8** A block applies all its transactions in order, each seeing the effects of those before it, or it applies none: one failing transaction makes the block invalid and leaves state untouched.
+
+## Shielded pool activation
+
+- **SHL-1** A shielded join-split executes only in a block whose height is at or above the genesis's `shielded_activation_height`; below it, or when the genesis names no height at all, the join-split makes its block invalid and nothing moves. An absent field means never (`u64::MAX`, Eric 2026-11-24, P4); a named field is folded into the genesis id (ADR-037), an absent one is not. *(external vectors: crates/node/tests/genesis_tests.rs)*
 
 ## State root
 
@@ -34,15 +38,17 @@ no reference-generated vector in `tests/` exercises them; the cited file is
 the node's own test suite, and `spec-coverage` checks only that it exists
 (see Gaps).
 
-- **CNL-1** A council action lands only with at least `threshold` approvals from distinct members of the council in force at the block's height, each an ML-DSA-65 signature over the council domain, the chain tag, the action and the record's current nonce; a landed action advances the nonce by one. *(external vectors: crates/node/tests/council_pause_tests.rs)*
+- **CNL-1** A council action lands only with at least `threshold` approvals from distinct members of the council in force at the block's height, each naming a council suite (`COUNCIL_SUITES`, ML-DSA-65 today; CRY-7) and signing the council domain (`maya2c/security-council/v3`), the chain tag, the BLAKE3 digest of the member set in force (`n:u64 (suite:u8 key)*n`, derive-key context `maya2c/security-council/members/v1`), the action and the record's current nonce; an approval given under any other member set does not verify. A landed action advances the nonce by one. *(external vectors: crates/node/tests/council_pause_tests.rs)*
 - **CNL-2** A council pause or resume naming Governance (module tag 4) is refused. *(external vectors: crates/node/tests/council_pause_tests.rs)*
-- **CNL-3** A council pause of a module is refused before the end of the last council pause of that module plus `COUNCIL_RENEWAL_COOLDOWN_BLOCKS`; a council resume ends the pause at its own height. That end is the one the council record keeps for the module; an automatic breaker trip of the module does not change it. A council sunset is refused before the council's last sunset height plus the same cooldown. *(external vectors: crates/node/tests/council_pause_tests.rs)*
-- **CNL-4** A council rotation names 1 to 32 distinct valid ML-DSA-65 keys and a threshold above half of them and at most all of them, and an activation from `COUNCIL_ROTATION_LEAD_BLOCKS` to `MAX_SCHEDULE_HORIZON_BLOCKS` after the block that carries it. It carries one acceptance per new member, in member order: that member's signature over the rotation-accept domain, the chain tag and the rotation; one that does not verify refuses the rotation. It replaces any pending rotation. From the activation height the new members and threshold are the council in force, and the nonce carries on. *(external vectors: crates/node/tests/council_pause_tests.rs)*
+- **CNL-3** A council pause of a module is refused before the end of the last council pause of that module plus `COUNCIL_RENEWAL_COOLDOWN_BLOCKS`; a council resume ends the pause at its own height, and is refused when no breaker record of the module holds at that height, so it spends no nonce and starts no cooldown. That end is the one the council record keeps for the module; an automatic breaker trip of the module does not change it. A council sunset is refused before the council's last sunset height plus the same cooldown. *(external vectors: crates/node/tests/council_pause_tests.rs)*
+- **CNL-4** A council rotation names 1 to 32 distinct valid keys, each with its council suite byte, and a threshold above half of them and at most all of them, and an activation from `COUNCIL_ROTATION_LEAD_BLOCKS` to `MAX_SCHEDULE_HORIZON_BLOCKS` after the block that carries it. It carries one acceptance per new member, in member order, each with its suite byte: that member's signature over the rotation-accept domain, the chain tag and the rotation (whose keys carry their suite bytes); one that does not verify refuses the rotation. It replaces any pending rotation. From the activation height the new members and threshold are the council in force, the record's nonce advances by one at that handover, and the record's renewal cooldowns carry over unchanged. The record is version 2 (`threshold max_pause nonce n (suite key)*n`) until the council first pauses, resumes, sunsets or rotates, and version 3 (the same base, then the last sunset, the pending rotation and the pause ends) from then on; a version 3 record with all three empty does not decode. *(external vectors: crates/node/tests/council_pause_tests.rs)*
 - **CNL-5** While an automatic breaker trip of a module (any invariant but the council pause) holds at the block's height, a council resume of that module is refused, and a council pause of it writes the trip's record with its end raised to the later of the trip's end and the pause's; the council record keeps the pause's own end for the cooldown. *(external vectors: crates/node/src/state/council.rs)*
+- **CNL-6** An automatic breaker trip at the end of a block writes the trip's record from the block's height with its end the later of the height plus `BREAKER_BLOCKS` and the end of any breaker record of the module holding at that height, so a trip in the block that carried a council pause does not shorten the pause. *(external vectors: crates/node/src/state/invariant_guard/anomaly.rs)*
 
 ## Gaps
 
-- CNL-1 to CNL-5 have no reference-crate vectors: `spec-ref` has no council model, and the node tests cited are the only evidence. `cargo xtask spec-coverage --strict` counts them covered because of the external-vectors label, not because conformance vectors exist (tracked in BACKLOG.md, P2). CNL-1 to CNL-4 were added in 0.1.2 and CNL-5 in 0.1.3, before genesis, without a MIP; `spec/mips/` holds no MIP for any rule yet, and the process starts with the first change after genesis.
+- CNL-1 to CNL-6 have no reference-crate vectors: `spec-ref` has no council model, and the node tests cited are the only evidence. `cargo xtask spec-coverage --strict` counts them covered because of the external-vectors label, not because conformance vectors exist (tracked in BACKLOG.md, P2). CNL-1 to CNL-4 were added in 0.2.1 and CNL-5 and CNL-6 in 0.2.2, before genesis, without a MIP; `spec/mips/` holds no MIP for any rule yet, and the process starts with the first change after genesis.
+
 
 - ROOT-5 is pinned by the accounts-only vectors: the node folds every layer it has and must still reproduce the reference's accounts-only root. No vector yet populates a layer.
 - The end-of-block passes (sealed swaps, trading, oracle, governance,

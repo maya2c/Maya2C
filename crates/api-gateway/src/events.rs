@@ -386,31 +386,22 @@ pub fn router(events: Arc<Events>) -> Router {
         .with_state(events)
 }
 
-/// The caller, keyed the way the rate limiter keys it, except that an IPv6
-/// caller counts as its /64: one host routinely holds the whole prefix.
+/// The caller, keyed the way the rate limiter keys it ([`limit::bucket_key`]).
 struct Caller(IpAddr);
-
-fn cap_key(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => {
-            let mut segments = v6.segments();
-            segments[4..].fill(0);
-            IpAddr::V6(segments.into())
-        }
-        v4 @ IpAddr::V4(_) => v4,
-    }
-}
 
 impl FromRequestParts<Arc<Events>> for Caller {
     type Rejection = GatewayError;
 
-    async fn from_request_parts(
+    // Nothing to await: the address is in the parts already.
+    fn from_request_parts(
         parts: &mut Parts,
         events: &Arc<Events>,
-    ) -> Result<Self, GatewayError> {
-        limit::client_address(events.config.client_ip, &parts.headers, &parts.extensions)
-            .map(|ip| Caller(cap_key(ip)))
-            .ok_or_else(|| GatewayError::BadRequest("caller address unknown".to_string()))
+    ) -> impl Future<Output = Result<Self, GatewayError>> + Send {
+        std::future::ready(
+            limit::client_address(events.config.client_ip, &parts.headers, &parts.extensions)
+                .map(|ip| Caller(limit::bucket_key(ip)))
+                .ok_or_else(|| GatewayError::BadRequest("caller address unknown".to_string())),
+        )
     }
 }
 
@@ -437,7 +428,9 @@ async fn forward(
     _slot: StreamSlot,
 ) {
     let (mut sink, mut incoming) = socket.split();
-    let mut ping = tokio::time::interval(STREAM_PING);
+    // The first tick of `interval` is immediate; a ping at connect time would
+    // reach the client ahead of the first event, and it proves nothing yet.
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + STREAM_PING, STREAM_PING);
     let mut last_heard = tokio::time::Instant::now();
     loop {
         tokio::select! {
