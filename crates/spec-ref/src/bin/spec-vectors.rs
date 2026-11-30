@@ -422,6 +422,11 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
     *flag2.last_mut().unwrap() = 2;
     let mut trailing = full.clone();
     trailing.push(0);
+    // TX-7: the pre-TX-7 layout, nonce straight to the signature flag, is a
+    // frame with bytes missing, not a frame with no expiry.
+    let mut no_terms = wire::encode(&unsigned);
+    let end = no_terms.len();
+    no_terms.drain(end - 10..end - 1);
     let mut too_many = vec![wire::WIRE_VERSION_TRANSFER];
     too_many.extend_from_slice(&0u64.to_le_bytes());
     too_many.extend_from_slice(&(wire::MAX_COLLECTION_LEN + 1).to_le_bytes());
@@ -437,6 +442,7 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
         bad("signature-flag-2", &["ENC-4"], flag2),
         bad("trailing-byte", &["ENC-2", "ENC-5"], trailing),
         bad("truncated", &["ENC-5"], full[..full.len() - 1].to_vec()),
+        bad("frame-without-signed-terms", &["ENC-5", "TX-7"], no_terms),
         bad("count-above-maximum", &["ENC-6"], too_many),
         bad("count-exceeds-input", &["ENC-3", "ENC-7"], short_count),
     ];

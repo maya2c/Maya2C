@@ -434,7 +434,7 @@ impl Transaction {
     /// ML-DSA-65 encoding, [`NodeError::SignatureVerification`] when the
     /// lattice proof does not match, and
     /// [`NodeError::HashSignatureVerification`] when the hash-based proof does
-    /// not.
+    /// not, and [`NodeError::ReservedTxFlags`] for a set flag (TX-7).
     pub fn verify(&self, chain: &ChainTag) -> Result<()> {
         if self.suite_auth.is_some() || self.multisig.is_some() {
             // No height here, and suite-tagged and multisig transactions

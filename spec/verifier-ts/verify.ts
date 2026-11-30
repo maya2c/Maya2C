@@ -105,7 +105,7 @@ const SIG = 3309 + 7856;
 const MAX_COLLECTION = 65536n;
 
 /** Decodes a v5 transfer frame; returns null for any frame the spec rejects. */
-function decode(b: Uint8Array): { io: Uint8Array; pk: Uint8Array; nonce: bigint; sig: Uint8Array } | null {
+function decode(b: Uint8Array): { io: Uint8Array; pk: Uint8Array; nonce: bigint; validUntil: bigint; flags: number; sig: Uint8Array } | null {
   if (b.length < 1 || b[0] !== 5) return null; // ENC-1 (this verifier covers v5 only)
   let at = 1;
   const count = (elem: number) => {
@@ -118,10 +118,13 @@ function decode(b: Uint8Array): { io: Uint8Array; pk: Uint8Array; nonce: bigint;
   };
   if (count(36) === null || count(64) === null) return null; // output: amount_le256 ‖ recipient
   const io = b.subarray(1, at);
-  if (at + PK + 9 > b.length) return null;
+  if (at + PK + 18 > b.length) return null; // key, nonce, TX-7 terms, signature flag
   const pk = b.subarray(at, at + PK);
   const nonce = readLe64(b, at + PK);
   at += PK + 8;
+  const validUntil = readLe64(b, at); // TX-7: any value decodes; validity is a height rule
+  const flags = b[at + 8];
+  at += 9;
   const flag = b[at++];
   let sig = new Uint8Array(0);
   if (flag === 1) {
@@ -129,7 +132,12 @@ function decode(b: Uint8Array): { io: Uint8Array; pk: Uint8Array; nonce: bigint;
     at += SIG;
   } else if (flag !== 0) return null; // ENC-4
   if (at !== b.length) return null; // ENC-5
-  return { io, pk, nonce, sig };
+  return { io, pk, nonce, validUntil, flags, sig };
+}
+
+/** TX-3, TX-7: the body both the signature and the id cover. */
+function body(f: { io: Uint8Array; pk: Uint8Array; nonce: bigint; validUntil: bigint; flags: number }): Uint8Array {
+  return concat(f.io, f.pk, le64(f.nonce), le64(f.validUntil), Uint8Array.of(f.flags));
 }
 
 /** ENC-8: `blake3(txid_domain ‖ 0x00 ‖ body ‖ signature)`. The id names no chain. */
@@ -147,13 +155,15 @@ function encoding(): number {
     }
     check(f !== null, `${c.id}: rejected a valid frame`);
     if (!f) continue;
-    const body = concat(f.io, f.pk, le64(f.nonce));
-    // TX-3, TX-5, TX-6: domain ‖ chain_tag ‖ wire version 5 ‖ suite 0x30 ‖ body.
-    const signing = concat(text("custom-l1-node.tx.v5"), fromHex(c.chain_tag), new Uint8Array([5, 0x30]), body);
+    const signed = body(f);
+    // TX-3, TX-5, TX-6, TX-7: domain ‖ chain_tag ‖ wire version 5 ‖ suite 0x30 ‖ body.
+    const signing = concat(text("custom-l1-node.tx.v5"), fromHex(c.chain_tag), new Uint8Array([5, 0x30]), signed);
     check(toHex(blake3(signing)) === c.expect.signing_bytes_blake3, `${c.id}: signing bytes`);
-    check(toHex(txid(body, f.sig)) === c.expect.txid, `${c.id}: txid`); // ENC-8
+    check(toHex(txid(signed, f.sig)) === c.expect.txid, `${c.id}: txid`); // ENC-8
     check(toHex(blake3(concat(text("custom-l1-node.address.v3"), f.pk))) === c.expect.sender, `${c.id}: sender`);
     check(f.nonce === BigInt(c.expect.nonce), `${c.id}: nonce`);
+    check(f.validUntil === BigInt(c.expect.valid_until), `${c.id}: valid_until`); // TX-7
+    check(f.flags === c.expect.flags, `${c.id}: flags`); // TX-7
   }
   return doc.cases.length;
 }
@@ -207,7 +217,7 @@ function headers(): number {
     let level = c.transactions.map((t: string) => {
       const f = decode(fromHex(t));
       if (!f) throw new Error(`${c.id}: undecodable transaction`);
-      return deriveKey("custom-l1-node tx leaf v1", txid(concat(f.io, f.pk, le64(f.nonce)), f.sig)); // CON-3
+      return deriveKey("custom-l1-node tx leaf v1", txid(body(f), f.sig)); // CON-3
     });
     while (level.length > 1) {
       const next: Uint8Array[] = [];

@@ -267,7 +267,12 @@ fn every_frame_carries_its_signed_terms_and_decodes_them_back() {
     }
     for tx in [&v5, &v6, &v7, &v8] {
         let decoded = Transaction::from_bytes(&tx.to_bytes()).expect("decodes");
-        assert_eq!(decoded.valid_until, tx.valid_until, "v{}", tx.wire_version());
+        assert_eq!(
+            decoded.valid_until,
+            tx.valid_until,
+            "v{}",
+            tx.wire_version()
+        );
         assert_eq!(decoded.flags, tx.flags, "v{}", tx.wire_version());
         assert_eq!(decoded.to_bytes(), tx.to_bytes(), "v{}", tx.wire_version());
     }
@@ -319,7 +324,10 @@ fn a_transaction_is_valid_at_its_valid_until_and_refused_one_block_later() {
 #[test]
 fn a_set_flag_is_refused_at_every_height_and_by_the_height_free_verify() {
     let policy = genesis_policy();
-    assert_eq!(TX_FLAG_CLAIM_WINDOW, 0x01, "bit 0 is the reserved claim window");
+    assert_eq!(
+        TX_FLAG_CLAIM_WINDOW, 0x01,
+        "bit 0 is the reserved claim window"
+    );
     for flags in [TX_FLAG_CLAIM_WINDOW, 0x02, 0x80, 0xFF] {
         // Signed with the flag, so the refusal is the rule, not the signature.
         let tx = signed_v5(1, 0, flags);
@@ -349,7 +357,10 @@ fn valid_until_and_flags_are_signed_in_every_version() {
     assert!(v5.verify_at(LAST, &policy, &CHAIN).is_err(), "v5 extended");
     let mut v5 = signed_v5(1, LAST, 0);
     v5.valid_until = 0;
-    assert!(v5.verify_at(LAST, &policy, &CHAIN).is_err(), "v5 expiry removed");
+    assert!(
+        v5.verify_at(LAST, &policy, &CHAIN).is_err(),
+        "v5 expiry removed"
+    );
 
     // v6: the payload frame signs the same terms.
     let mut v6 = Transaction::with_kind(TxKind::FinalizeDispute([7; 32]), 1);
@@ -385,7 +396,8 @@ fn a_v5_signature_with_one_expiry_does_not_authorize_a_v7_frame_with_another() {
     v5.valid_until = LAST;
     v5.sign(&key, &CHAIN).expect("sign");
     let policy = genesis_policy();
-    v5.verify_at(LAST, &policy, &CHAIN).expect("valid as signed");
+    v5.verify_at(LAST, &policy, &CHAIN)
+        .expect("valid as signed");
 
     let mut public_key = Vec::new();
     v5.public_key.encode_into(&mut public_key);
@@ -518,7 +530,10 @@ fn the_mempool_refuses_an_expired_transaction_and_evicts_one_that_expires() {
     // Tip 1, so the pool judges at 2: valid through 2 is admitted.
     extend_to(&mut chain, 1);
     let short = pay(0, 2);
-    assert!(pool.insert(short.clone()).expect("admitted at its last height"));
+    assert!(
+        pool.insert(short.clone())
+            .expect("admitted at its last height")
+    );
 
     // Tip 2: no block can include it any more, so the round evicts it...
     extend_to(&mut chain, 2);

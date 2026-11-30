@@ -15,7 +15,10 @@
 //!   is the account that pays;
 //! - a plain transfer with at most [`MAX_OUTPUTS`] outputs, all of which fit
 //!   on the screen. A payload kind (a swap, a governance vote, …) is refused,
-//!   not displayed as a transfer: the device cannot describe what it does.
+//!   not displayed as a transfer: the device cannot describe what it does;
+//! - with no signed flag set (TX-7): a flag changes what a transfer means, and
+//!   no flag is active, so a set one is refused rather than shown as a plain
+//!   transfer. The signed expiry is shown.
 //!
 //! Everything here is `no_std`, allocation-free, and tested on the host.
 
@@ -62,6 +65,8 @@ pub struct Review {
     pub input_count: usize,
     /// The sender's nonce.
     pub nonce: u64,
+    /// The last height the transfer may execute at; `0` is no expiry (TX-7).
+    pub valid_until: u64,
 }
 
 /// Why the device will not show, and so will not sign, these bytes.
@@ -77,8 +82,12 @@ pub enum ReviewError {
     WrongSuite(u8),
     /// A public key other than this device's.
     ForeignKey,
-    /// Anything after the nonce: a payload kind the device cannot describe.
+    /// Anything after the signed terms: a payload kind the device cannot
+    /// describe.
     NotATransfer,
+    /// A signed flag set (TX-7): no flag is active, and the device will not
+    /// show a transfer whose meaning a flag would change.
+    ReservedFlags(u8),
 }
 
 impl ReviewError {
@@ -93,6 +102,7 @@ impl ReviewError {
             Self::WrongSuite(_) => 0x6A93,
             Self::ForeignKey => 0x6A94,
             Self::NotATransfer => 0x6A95,
+            Self::ReservedFlags(_) => 0x6A96,
         }
     }
 }
@@ -184,6 +194,13 @@ pub fn review(
         return Err(ReviewError::ForeignKey);
     }
     let nonce = r.u64()?;
+    // The signed terms after the nonce (TX-7): the expiry is shown, a set
+    // flag is refused.
+    let valid_until = r.u64()?;
+    let flags = r.take(1)?[0];
+    if flags != 0 {
+        return Err(ReviewError::ReservedFlags(flags));
+    }
     if !r.0.is_empty() {
         return Err(ReviewError::NotATransfer);
     }
@@ -193,5 +210,6 @@ pub fn review(
         output_count,
         input_count,
         nonce,
+        valid_until,
     })
 }

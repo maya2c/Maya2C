@@ -65,10 +65,17 @@ fn the_review_shows_what_the_node_encoded() {
     assert_eq!(shown.input_count, 1);
     assert_eq!(shown.output_count, 2);
     assert_eq!(shown.nonce, 7);
+    assert_eq!(shown.valid_until, 1_000_000, "the signed expiry (TX-7)");
     assert_eq!(shown.genesis, f.genesis, "the network the user approves");
-    assert_eq!(shown.outputs[0].amount, maya_amount::Amount::from_u64(1_250_000));
+    assert_eq!(
+        shown.outputs[0].amount,
+        maya_amount::Amount::from_u64(1_250_000)
+    );
     assert_eq!(shown.outputs[0].recipient, [0x33; 32]);
-    assert_eq!(shown.outputs[1].amount, maya_amount::Amount::from_u64(40_000));
+    assert_eq!(
+        shown.outputs[1].amount,
+        maya_amount::Amount::from_u64(40_000)
+    );
     assert_eq!(shown.outputs[1].recipient, [0x44; 32]);
 }
 
@@ -121,7 +128,7 @@ fn the_review_refuses_what_it_cannot_honestly_show() {
         Err(ReviewError::NotATransaction)
     );
 
-    // A payload kind appended after the nonce.
+    // A payload kind appended after the signed terms.
     let mut payload = f.signing_bytes.clone();
     payload.push(0x05);
     assert_eq!(
@@ -140,6 +147,23 @@ fn the_review_refuses_what_it_cannot_honestly_show() {
     // Cut inside the genesis.
     let short = &f.signing_bytes[..review::TX_DOMAIN_SUITE.len() + 10];
     assert_eq!(review::review(short, &public), Err(ReviewError::Truncated));
+
+    // A signed flag set (TX-7): the last byte is the flags byte.
+    for flag in [0x01u8, 0x80] {
+        let mut flagged = f.signing_bytes.clone();
+        *flagged.last_mut().unwrap() = flag;
+        assert_eq!(
+            review::review(&flagged, &public),
+            Err(ReviewError::ReservedFlags(flag))
+        );
+    }
+
+    // Cut inside the signed terms after the nonce.
+    let terms_cut = &f.signing_bytes[..f.signing_bytes.len() - 1];
+    assert_eq!(
+        review::review(terms_cut, &public),
+        Err(ReviewError::Truncated)
+    );
 
     // Truncated inside the key.
     let cut = &f.signing_bytes[..f.signing_bytes.len() - 20];

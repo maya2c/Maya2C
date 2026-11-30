@@ -571,7 +571,8 @@ impl Mempool {
     }
 
     /// Whether a pooled entry can still execute, judged by the rules committed
-    /// state can change: its signed expiry (TX-7), [`Mempool::check_against_state`], or for a share its
+    /// state can change: its signed expiry (TX-7), then
+    /// [`Mempool::check_against_state`], or for a share its
     /// nonce and share rules without the proof of work, then the circuit
     /// breaker. No signature is verified and no work is hashed: both were
     /// checked at admission and are fixed by the entry's bytes, and this runs
