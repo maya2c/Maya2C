@@ -160,7 +160,11 @@ Check the speed before a long run. This reports the hash rate and exits:
 </TabItem>
 </Tabs>
 
-Stop the miner with Ctrl+C. It mines while its process runs.
+Stop the miner with Ctrl+C. It mines while its process runs. Pay for an
+epoch arrives only after that epoch closes, collected by your next share or
+by a claim transaction. The miner does not build a claim yet, so if you stop
+for good, the credit for the last epoch you mined stays in the reserve until
+a claim tool ships.
 
 ## Pool connection
 
@@ -175,9 +179,11 @@ do not point the miner at a pool address.
 - **No profit is promised, and none is estimated here.** Earnings depend on
   the total work every miner submits, which nobody knows in advance.
 - **The reward is a budget, not a coin per block.** Each epoch has a budget
-  for miners, split across the shares submitted in that epoch. A share earns a
-  fixed slice of that budget. When the budget is spent, later shares earn
-  nothing for that epoch. Unspent budget stays in the reserve.
+  for miners, split by work across the shares credited in that epoch: holding
+  `m` of the epoch's `n` shares pays ⌊budget × m / n⌋, whenever in the epoch
+  each share landed. It is paid after the epoch closes, with your next share
+  or a claim. An epoch with no shares pays no one; its budget stays in the
+  reserve.
 - **The reward halves on a schedule and then stops falling** at a tail floor,
   so mining does not end ([ADR-068](https://github.com/maya2c/Maya2C/blob/master/docs/adr/ADR-068-forever-mining.md)).
 - **Power costs real money.** Check your electricity price against your card's

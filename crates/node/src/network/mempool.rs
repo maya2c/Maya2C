@@ -216,7 +216,9 @@ impl Mempool {
             self.lock_senders()
                 .get(&sender)
                 .map_or((0, U256::zero(), false), |p| {
-                    let pooled = work.is_some_and(|w| p.shares.contains(&w));
+                    let pooled = work
+                        .as_ref()
+                        .is_some_and(|w| w.iter().any(|piece| p.shares.contains(piece)));
                     (p.count, p.outputs, pooled)
                 });
         let (count, outputs) = (count + waiting, outputs.saturating_add(waiting_out));
@@ -227,7 +229,7 @@ impl Mempool {
         }
         if work_pooled {
             return Err(NodeError::MempoolRejected(
-                "this share's work is already pooled under another nonce".into(),
+                "work in this share batch is already pooled under another nonce".into(),
             ));
         }
         if work.is_some() {
@@ -421,6 +423,20 @@ impl Mempool {
         {
             return self.validate_share(tx, share, gaps);
         }
+        // A work claim is never pooled or relayed below its activation, the
+        // height the executor refuses it below (ADR-044). Keyed on the
+        // schedule rather than on `WORK_CLAIM_ADR_ACCEPTED`: while the flag is
+        // false the bit is unimplemented and the activation stays `u64::MAX`,
+        // and once it is true this still refuses every claim the executor
+        // would drop from a block. Placed here, in `validate_with`, so a gapped
+        // claim is refused before it can be queued and promoted.
+        if matches!(tx.kind, crate::core::TxKind::ClaimWork(_)) {
+            let height = self.admission_height()?;
+            let activation = self.state.effective_schedule()?.features().work_claim;
+            if height < activation {
+                return Err(NodeError::WorkClaimInactive { height, activation });
+            }
+        }
         let sender_address = self.check_against_state(tx, gaps)?;
 
         // A contract call over the gas cap, or a deployment whose length alone
@@ -535,9 +551,11 @@ impl Mempool {
 
     /// Admission for a fee-free mining share (ADR-044). Cheapest first: a
     /// stale nonce, then the share rules against committed state (epoch, spent
-    /// set, the 2 ms proof of work), and only then the signature. A flood of
-    /// shares that do not pay is refused before any of it reaches a block
-    /// template, and getting one admitted costs real work.
+    /// set), the first nonce's 2 ms proof of work, the signature, and only
+    /// then the rest of the batch's work. A flood of shares that do not pay
+    /// is refused before any of it reaches a block template, getting one
+    /// admitted costs real work, and resending a batch under a forged
+    /// signature costs one hash, not one per nonce.
     fn validate_share(
         &self,
         tx: &Transaction,
@@ -545,11 +563,14 @@ impl Mempool {
         gaps: Gaps,
     ) -> Result<()> {
         let miner = self.check_share_nonce(tx, gaps)?;
-        self.state.check_mining_share(&miner, share)?;
+        self.state.check_mining_share_state(&miner, share)?;
+        let (first, rest) = share.nonces.split_at(share.nonces.len().min(1));
+        self.state.check_share_proofs(&miner, share, first)?;
         let height = self.admission_height()?;
         let sunsets = self.state.effective_schedule()?.sunsets;
         let policy = crate::crypto::suites::policy(&self.state.parameters()?, &sunsets)?;
         self.state.verify_cached(tx, height, &policy)?;
+        self.state.check_share_proofs(&miner, share, rest)?;
         self.check_breaker(&tx.kind)
     }
 
@@ -868,7 +889,7 @@ impl Mempool {
             entry.outputs = entry.outputs.saturating_add(outputs);
             *entry.nonces.entry(tx.nonce).or_default() += 1;
             if let Some(work) = work {
-                entry.shares.insert(work);
+                entry.shares.extend(work);
             }
             return;
         }
@@ -880,8 +901,8 @@ impl Mempool {
                 entry.nonces.remove(&tx.nonce);
             }
         }
-        if let Some(work) = work {
-            entry.shares.remove(&work);
+        for piece in work.into_iter().flatten() {
+            entry.shares.remove(&piece);
         }
         if entry.count == 0 {
             senders.remove(&sender);
@@ -973,11 +994,18 @@ fn fee_of(tx: &Transaction) -> U256 {
         .fold(U256::zero(), |sum, o| sum.saturating_add(o.amount))
 }
 
-/// The piece of work a fee-free mining share pays for, `(epoch, work nonce)`.
-/// The spent-share key also binds the miner, which is the pool's sender key.
-fn share_work(tx: &Transaction) -> Option<(u64, u64)> {
+/// The pieces of work a fee-free mining share batch is credited for, each
+/// `(epoch, work nonce)`; empty for a claim. The spent-share key also binds
+/// the miner, which is the pool's sender key.
+fn share_work(tx: &Transaction) -> Option<Vec<(u64, u64)>> {
     match &tx.kind {
-        crate::core::TxKind::MiningShare(share) if is_share(tx) => Some((share.epoch, share.nonce)),
+        crate::core::TxKind::MiningShare(share) if is_share(tx) => Some(
+            share
+                .nonces
+                .iter()
+                .map(|&nonce| (share.epoch, nonce))
+                .collect(),
+        ),
         _ => None,
     }
 }

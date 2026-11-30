@@ -902,6 +902,16 @@ Eric decided the open items from the pre-freeze review. These are decisions only
 - **Watchdog alerts:** sent through ntfy.sh.
 - **BitLocker:** turned on for the validator PC before genesis.
 
+## 2026-11-15 — Work-kind byte on shares and claims; work claims refused by a compiled guard (Eric 2026-11-14 MCQ)
+
+Eric 2026-11-14 MCQ, "all format fixes", applied before the re-genesis. ADR-044 amendment 2026-11-15.
+
+- **`WorkKind` byte:** `MiningShare` and `WorkClaim` now start with a closed `#[repr(u8)]` kind byte. `0 = DagPow` is the only kind. Any other byte is a decode error (spec MINE-11). This is a wire change for both payloads (share 16 → 17 bytes, claim 32 → 33), so it lands only with the re-genesis.
+- **Registry:** new kinds come only from a new binary, gated by a new feature bit and a scheduled activation (ADR-082). Neither governance nor genesis can add one. ADR-079's `kind = 1` and ADR-129's `ClaimCompute` are both still open.
+- **`WORK_CLAIM_ADR_ACCEPTED = false`:** while it is false, `FeatureSet::WORK_CLAIM` is outside `FeatureSet::IMPLEMENTED` (the zkML model of PR #506). A genesis naming it is refused at boot; a governance entry naming it is admitted, written, and halts this binary at its activation height; `features().work_claim` stays `u64::MAX`. The mempool refuses `TxKind::ClaimWork`. The executor's existing refusal (`WorkClaimInactive` below `u64::MAX`) is unchanged. Flipping the flag is part of the change that lands an Accepted ADR binding a claim to a verified share.
+- **Why not refuse at the vote (review of #570, 2026-11-15):** the first version refused the entry in `UpgradeSchedule::new`. A later binary with the flag set would admit the same entry, and this binary would refuse the block carrying the vote: a fork at the vote, which #506 removes for zkML. The brief said "refuse scheduling"; that wording conflicts with #506's halt model, and this is reported rather than worked around. What is refused is genesis scheduling (at boot) and the claim itself (mempool, executor); a governance entry halts instead. #570 merges #506 into its branch, so #506 merges first.
+- **Kind namespaces:** the share header and spent-share key do not commit to the kind. Rather than change the share header now, any new kind must use its own header domain and spent-key prefix (MINE-11, ADR-044 amendment); both executors destructure the kind irrefutably so a new variant fails to compile until its gate is written.
+- **Open for Eric (third review of #570, 2026-11-15):** the MCQ approved "refuse scheduling"; what ships refuses a genesis entry and halts at activation for a governance `ScheduleUpgrade` entry (a council entry cannot carry feature bits: `stage_council_sunset` builds its request with `FeatureSet::default()`, and `admit` refuses any feature on a sunset-only entry). In practice a passed vote naming bit `0x10` halts the whole network at its activation height, as scheduling an unsupported version already does. Eric has not yet acknowledged this reading; it needs his explicit OK before #570 merges, and the merge order stays #506, then #570. Also declined in that review: mixing the kind into MINE-9's share header and spent-share key now. It would change MINE-9's vectors and every miner for a kind that does not exist; the irrefutable destructure plus MINE-11's own-domain rule keep kinds apart, and a new kind's binary adds its domain then.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -1067,3 +1077,52 @@ Eric chose "all format fixes" in the 2026-11-14 re-freeze MCQ. Two of them land 
 Eric: "we use only nightly of rust, don't ever download rust stable." `rust-toolchain.toml` already pinned `nightly-2026-07-15` (it needs `-Z build-std` for the eBPF program and the sanitizer flags for `fuzz/`), but other places still fetched stable: seven `toolchain: stable` CI jobs (ebpf-net ×3, offsec-sandbox harness, security-audit kani, geiger, consensus vectors), the wheel build's `"1.88"` (action input and manylinux rustup), the Ansible role's `maya_rust_version: "1.88"`, both production Dockerfiles (`FROM rust:1-alpine`), and all three cargo-deny jobs (the action's image is `FROM rust:1.85.0-alpine3.20`). In every case the download built nothing, because cargo runs inside the checkout and `rust-toolchain.toml` overrides the default; the CI logs say so ("nightly-2026-07-15 ... is currently in use (overridden by rust-toolchain.toml)"). `Dockerfile.pool` never copied the toolchain file, but it built nothing either: its stub stage copied 11 of the workspace's members (not `crates/node`, a path dependency of the pool) and a root `src/` that the move into `crates/` and `bins/` (8d0ff94e) removed on 2026-09-20, three hours after the toolchain file landed. *Corrected 2026-11-29: the first version of this entry said the pool binary was the one artefact a floating stable compiler built; no pool image could be built at all after that move.* `Dockerfile` cannot have built since `econ` became a member (9cdbd681, 2026-09-26) either, because it never copied `econ`. Both conclusions are read from the COPY lists against the member list; neither image was built to confirm them. Now: every job pins the nightly, the Dockerfiles start from a digest-pinned Alpine plus a SHA-256-checked `rustup-init --default-toolchain none` and install what the file names, cargo-deny is a SHA-256-checked release binary run on the pinned nightly, and `cargo xtask toolchain-check` (in the always-run `reality ledger` job) fails on any other selection. The `"1.88"` in the wheel build was not an MSRV check, because it never compiled; `rust-version = "1.88"` stays a declaration, checked for std APIs by clippy's `incompatible_msrv` and not for language syntax or dependency MSRVs. Not covered: the stable toolchain a GitHub-hosted runner image preinstalls (part of the image, not downloaded by any job). Details: docs/build.md, "Toolchain".
 
 Amendment, same day, after an adversarial review of the first version (PR #715). The gate read physical lines, took any `$`-value on trust and matched case-sensitively, so `curl https://sh.rustup.rs | sh -s -- -y`, `rustup update stable`, `toolchain: ${{ matrix.rust }}` over `rust: [stable]`, `from rust:1.85` and `Dtolnay/rust-toolchain@stable` all passed it. It now joins continuation lines and folded YAML scalars before matching; resolves every `$NAME` and `${{ env.NAME }}` against the file's own assignments and fails when there is none; refuses any other `${{ }}` expression; fails on rustup-init without `--default-toolchain`, on every rustup alias that installs, on `rust` images in `docker run` and `docker://`, on distribution Rust packages, on the devcontainer Rust feature, and on any GitHub action outside a reviewed list; and reads scripts, `build.rs`, Makefiles, `package.json` and `.cargo/config.toml` anywhere in the tree, plus the site's install data. It still reads no Markdown: a guide's fenced block is checked by review. The review also found both production Dockerfiles unbuildable (above): they now copy the whole workspace, `docker-toolchain.yml` builds both files up to a new `sources` stage, which runs `cargo metadata --locked` over the copied workspace, whenever a Dockerfile, the root manifest or the lock changes, both runtime stages use the digest-pinned Alpine, and every `cargo build` there is `--locked`. The images build the default (devnet) features, not `--features production`, as before. CONTRIBUTING.md and the site's Windows and GPU-miner steps installed stable through rustup's default; they now pass `--default-toolchain none`. Nothing bumps a cargo-deny pinned in a shell script, so `scripts/check_cargo_deny_pin.sh` (security-audit, scheduled) fails once a newer release is 30 days old.
+Branch `refreeze/integration` (draft #626) re-merged onto master `d6a63a5d` to show the whole re-freeze bundle composes; it is a check, not a merge path.
+- **Order:** master → #540 → #555 → #500 → #549 → #641 → #643 → #544 → #542 → #577 → #584 → #589 → #596 → #650 → #653 → #655. #506, #522, #575, #570, #573 and #598 were already in at their current heads; #621 is on master.
+- **Docs and tables:** every conflict in README, ADR-082, ADR-142, the ADR index, `spec/README.md`, `spec/05-consensus.md`, `spec/04-fees.md`, invariant 34, `features.toml`, `architecture-vision.md`, `CATALOG.md`, `workspace-map.md`, `CRYPTO_WATCH.md`, `THREAT_MODEL.md` and the regenesis checklist kept both sides: rows unioned, test lists unioned, the higher section version kept where both bumped. ADR-142 keeps amendments 5 (#643), 6 and 7 (#549) in number order. Two stale numbers corrected on the way: #544's CATALOG row named a 1,172,800-block council sunset lead, which #500 made 3,592,000 (`MIN_MIGRATION_WINDOW` = 2,592,000); #577's wasmtime 48.0.8 pin gave way to #641's 48.0.10, keeping #577's manifest-and-lock pin test.
+- **Code, textual:** `Overlay::root_plan` (#540 and #643 placed it differently; kept once); `StateDB` keeps both #643's `contracts_root` and #653's `share_proofs`; `scan_range` (#555) and `scan_prefix_page` (#655) are both kept; #653's `check_against_state` replaces the inline mempool checks, with #570's work-claim refusal kept in front of it; #653's `share_payable` keeps #570's `WorkKind` gate; #577's config test sits beside #549's ISA tests.
+- **Code, semantic (compiled red, then fixed):** #655's snapshot `StateView` read the single staking record that #555 replaced with per-record storage (E0599), so the view now sums validator and payout records with the same helper as `StateDB::staking_held`, and the staking differential test asserts the two agree. Tests added by #584 and #653 built `MiningShare` without #570's work-kind byte (E0063). #540's root-cache test named `maya_fee_market` directly, which `the_fee_market_is_reached_only_through_its_genesis_gate` refuses; it reads the cap through `state::fees`.
+- **Gas golden vectors (#641 × #549):** #641 recorded its seven vectors under master's schedule; #549 changes the schedule on purpose (native work charged in fuel), so all seven moved (e.g. `empty` 2 → 210,302). Re-recorded on the integration branch with wasmtime pinned to 48.0.8 and to 48.0.10: identical costs, boundaries and outputs on both, so the 48.0.10 bump still moves nothing.
+- **Pre-existing, not caused by the bundle:** `byzantine_guard_tests::slow_honest_peers_carrying_valid_traffic_are_never_quarantined` fails on this Windows host on master `d6a63a5d` itself, and at two intermediate points of this branch; left as it is and reported.
+
+## 2026-11-24 — Mining open to any miner, solo to hundreds: work-proportional pull settlement, share batches, anchor = parent id (Eric 2026-11-24, ADR-044 amendment)
+
+Eric 2026-11-24: "make sure even a sole miner can mine, or hundreds of miners;
+maximum flexibility for any kind of miner", and in the second round, decisions 7
+and 8: MINE-01 + MINE-03 (pro-rata pull settlement with a claim, a batched share
+transaction, before genesis) and #642 (the anchor is the parent block id). Each
+is built as a guarantee: pay follows work and never arrival order (a share
+credits work; the epoch's budget is split `⌊budget × m / n⌋` when it closes and
+collected by the miner's next share or a claim); closing an epoch writes one pot
+record whatever the number of miners (M10); one signature carries many shares,
+so a share past the first costs 8 bytes; and a node that replays a block reaches
+the same root as the validator that derived it at every mining boundary (#642,
+red before the fix at height 5). The mainnet `target_shares` rises from 1,000 to
+3,600, one share a block on average, because with one signature per batch the
+target is no longer what bounds on-chain bytes. Consensus and state format
+change: spec 09 v0.2.0 (MINE-4, -5, -6, -7, -11 changed, MINE-12 and MINE-13 new; the batch layout is
+MINE-13 because master's MINE-11, the kind byte from #570, keeps its number), record
+version 5, conformance vectors regenerated. Ships with the re-genesis.
+
+Review follow-up (same day, no consensus change): the miner sends batches of at
+most a quarter of `max_shares_per_block` (`MiningShare::batch_limit`) and every
+find, so a miner with more finds than a busy block has room for is still
+credited in every block, instead of its cap-sized batch fitting no block that
+already holds another share. Any batch up to the cap stays valid.
+
+Independent review of #695 (2026-11-30, rebuilt on master): consensus changes
+before genesis. (1) A batch is credited up to its first nonce whose work misses
+and fails only on a first miss: failing whole let `k` good nonces and one bad
+cost `k + 1` hashes, credit nothing, and replay in every block of the epoch, so
+one validator could stuff seconds of hashing into every block. The mempool now
+hashes a batch's first nonce before the signature and the rest after it. (2) A
+claim takes one slot under `max_shares_per_block`: it is fee-free, and without
+a slot a stockpile of credits could fill blocks for free. (3) The executor
+re-checks that a batch's nonces ascend, since an in-memory transaction skips
+decode. The batch layout is spec MINE-13, after master's MINE-11 (the kind
+byte). Open for Eric: `target_shares` 3,600 against 1,000. The rationale above
+("with one signature per batch the target is no longer what bounds on-chain
+bytes") does not hold for the shipped miner, which sends a find as soon as it
+has one, so most shares ride a ~13 KB transaction of their own: arithmetic, not
+measured, ≈ 47 MB of fee-free share bytes an epoch at 3,600 against ≈ 13 MB at
+1,000.

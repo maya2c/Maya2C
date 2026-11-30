@@ -29,7 +29,7 @@ Facts, computed from `MiningRecord` (`crates/node/src/state/mining.rs`), not fro
   The measured devnet rate is 0.96-1.03 blocks a second (`reports/18-economics.md`); the 2.6 s
   per block in `reports/bench/2026-10-25-tps-series.md` was under load.
 | `miner_share_bps` | 7000 | 70% to miners, 30% to the committee |
-| `target_shares` / `max_shares_per_block` | 1000 / 16 | 16 × 3,600 ≥ 4 × 1,000, so the ×4 retarget can harden fully |
+| `target_shares` / `max_shares_per_block` | 3600 / 16 | 16 × 3,600 ≥ 4 × 3,600, so the ×4 retarget can harden fully. Raised from 1,000 with pro-rata pay (ADR-044 amendment 2026-11-24); the on-chain bytes of fee-free shares grow with it, an open decision before signing |
 | `initial_target` | `0000ff…` | an opening share target; the per-epoch retarget (at most ×4) finds the real rate |
 | `dag` | `mainnet` | the 4 GiB dataset |
 
