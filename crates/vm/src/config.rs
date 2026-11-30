@@ -41,6 +41,25 @@ use crate::error::{Result, VmError};
 /// is surfaced as the consensus event it is.
 pub const WASMTIME_VERSION: &str = "48.0.10";
 
+/// The Cranelift release `WASMTIME_VERSION` resolves to in `Cargo.lock`.
+///
+/// wasmtime's `=` pin fixes its own `wasmtime-*` and `pulley-*` crates, but its
+/// edges into Cranelift are caret requirements, so the code generator can move
+/// under an unchanged wasmtime. `tests/compiler_pin_tests.rs` walks the lock
+/// and holds every `cranelift-*` crate here, with the two below.
+pub const CRANELIFT_VERSION: &str = "0.135.10";
+
+/// The register allocator Cranelift resolves to (a caret edge, like Cranelift's).
+pub const REGALLOC2_VERSION: &str = "0.15.2";
+
+/// The validator wasmtime resolves to (a caret edge, like Cranelift's).
+pub const WASMPARSER_VERSION: &str = "0.254.2";
+
+/// How many `wasmtime`, `wasmtime-*`, `pulley-*` and `cranelift-*` packages the
+/// lock holds at the versions above, so a crate entering or leaving the
+/// compiler is a reviewed change, not a silent one.
+pub const PINNED_COMPILER_PACKAGES: usize = 25;
+
 /// WebAssembly page size in bytes.
 pub const PAGE_SIZE: usize = 64 * 1024;
 
@@ -217,6 +236,12 @@ pub(crate) fn config_for(target: Option<&str>, isa_flags: &[&str]) -> Result<Con
 /// drift.
 #[must_use]
 pub fn config_digest() -> [u8; 32] {
+    digest_for_compiler(WASMTIME_VERSION)
+}
+
+/// [`config_digest`] for a given wasmtime version, split out so a test can
+/// show the version reaches the digest.
+fn digest_for_compiler(wasmtime_version: &str) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"maya-vm-config-v1:");
     // Every value `deterministic_config` sets, in the order it sets them.
@@ -247,7 +272,7 @@ pub fn config_digest() -> [u8; 32] {
     // across versions — see the pin in Cargo.toml — so a version change must
     // invalidate every cached module too.
     hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
-    hasher.update(WASMTIME_VERSION.as_bytes());
+    hasher.update(wasmtime_version.as_bytes());
     *hasher.finalize().as_bytes()
 }
 
@@ -309,17 +334,16 @@ mod digest_tests {
 
     #[test]
     fn the_digest_hashes_the_pinned_wasmtime_version() {
-        // A version written out as a literal went stale (it named 48.0.1 while
-        // the crate pinned 48.0.8), so a bump left cached modules keyed to the
-        // old compiler. The digest must hash the constant the pin test checks.
-        let source = include_str!("config.rs").replace("\r\n", "\n");
-        let body = source
-            .split("pub fn config_digest()")
-            .nth(1)
-            .and_then(|rest| rest.split("\n}\n").next())
-            .expect("config_digest body");
-        assert!(body.contains("WASMTIME_VERSION.as_bytes()"));
-        assert!(!body.contains("b\"wasmtime-4"));
+        // Hygiene, not a fork guard: the module cache lives in one process, so
+        // a new wasmtime is a new binary with an empty cache. A literal once
+        // went stale here (48.0.1 under a 48.0.8 pin), so the digest must take
+        // the constant the pin test checks, and the version must reach it.
+        assert_eq!(config_digest(), digest_for_compiler(WASMTIME_VERSION));
+        assert_ne!(
+            digest_for_compiler(WASMTIME_VERSION),
+            digest_for_compiler("48.0.1"),
+            "the wasmtime version does not reach the digest"
+        );
     }
 
     #[test]

@@ -59,13 +59,8 @@ fn the_wasmtime_version_pin_has_not_drifted() {
         manifest.lines().any(|l| l.trim_start().starts_with(&pin)),
         "WASMTIME_VERSION {WASMTIME_VERSION} is not the wasmtime pin in crates/vm/Cargo.toml"
     );
-    // The lock is what CI and release builds resolve, so it must agree as well.
-    let lock = include_str!("../../../Cargo.lock").replace("\r\n", "\n");
-    let entry = format!("name = \"wasmtime\"\nversion = \"{WASMTIME_VERSION}\"\n");
-    assert!(
-        lock.contains(&entry),
-        "Cargo.lock does not resolve wasmtime to {WASMTIME_VERSION}; verify the gas schedule"
-    );
+    // The lock, and the Cranelift crates the `=` pin does not hold, are
+    // checked package by package in tests/compiler_pin_tests.rs.
 }
 
 #[test]
