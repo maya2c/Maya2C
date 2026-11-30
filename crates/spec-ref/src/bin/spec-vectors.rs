@@ -397,6 +397,9 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
         ],
         public_key: pattern(wire::HYBRID_PK, 3),
         nonce: 9,
+        // TX-7: a real expiry, so its bytes are visible in the layout.
+        valid_until: 1_000_000,
+        flags: 0,
         signature: Some(pattern(wire::HYBRID_SIG, 101)),
     };
     let unsigned = Frame {
@@ -407,9 +410,10 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
     // fixed genesis id shows the layout.
     let chain_tag = [0x5A; 32];
     let good = |id: &str, f: &Frame| {
-        json!({"id": id, "rules": ["ENC-1", "ENC-2", "ENC-3", "ENC-4", "ENC-5", "ENC-6", "ENC-7", "ENC-8", "TX-2", "TX-3", "TX-5"], "bytes": hex(&wire::encode(f)),
+        json!({"id": id, "rules": ["ENC-1", "ENC-2", "ENC-3", "ENC-4", "ENC-5", "ENC-6", "ENC-7", "ENC-8", "TX-2", "TX-3", "TX-5", "TX-6", "TX-7"], "bytes": hex(&wire::encode(f)),
                "chain_tag": hex(&chain_tag),
                "expect": {"result": "ok", "txid": hex(&wire::txid(f)), "sender": hex(&wire::address_of(&f.public_key)), "nonce": f.nonce.to_string(),
+                          "valid_until": f.valid_until.to_string(), "flags": f.flags,
                           "signing_bytes_blake3": hex(blake3::hash(&wire::signing_bytes(f, &chain_tag)).as_bytes())}})
     };
     let bad = |id: &str, rules: &[&str], bytes: Vec<u8>| json!({"id": id, "rules": rules, "bytes": hex(&bytes), "expect": {"result": "error", "error": "Decode"}});
@@ -418,6 +422,11 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
     *flag2.last_mut().unwrap() = 2;
     let mut trailing = full.clone();
     trailing.push(0);
+    // TX-7: the pre-TX-7 layout, nonce straight to the signature flag, is a
+    // frame with bytes missing, not a frame with no expiry.
+    let mut no_terms = wire::encode(&unsigned);
+    let end = no_terms.len();
+    no_terms.drain(end - 10..end - 1);
     let mut too_many = vec![wire::WIRE_VERSION_TRANSFER];
     too_many.extend_from_slice(&0u64.to_le_bytes());
     too_many.extend_from_slice(&(wire::MAX_COLLECTION_LEN + 1).to_le_bytes());
@@ -433,6 +442,7 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
         bad("signature-flag-2", &["ENC-4"], flag2),
         bad("trailing-byte", &["ENC-2", "ENC-5"], trailing),
         bad("truncated", &["ENC-5"], full[..full.len() - 1].to_vec()),
+        bad("frame-without-signed-terms", &["ENC-5", "TX-7"], no_terms),
         bad("count-above-maximum", &["ENC-6"], too_many),
         bad("count-exceeds-input", &["ENC-3", "ENC-7"], short_count),
     ];
@@ -566,19 +576,25 @@ fn prune_cases() -> Vec<Value> {
         .collect()
 }
 
-/// CON-10: a header version other than 0 is invalid.
+/// CON-10: a header layout other than 0 is invalid; CON-16: so is a hash id
+/// other than 0 (the version byte's high nibble, ADR-143).
 fn header_version_cases() -> Vec<Value> {
-    [("header-version-zero", 0u8), ("header-version-one-is-invalid", 1), ("header-version-max-is-invalid", 255)]
-        .iter()
-        .map(|(id, version)| {
-            let expect = if consensus::header_version_ok(*version) {
-                json!({"result": "ok"})
-            } else {
-                json!({"result": "error", "error": "UnsupportedHeaderVersion"})
-            };
-            json!({"id": id, "rules": ["CON-10"], "fn": "header_version", "version": version, "expect": expect})
-        })
-        .collect()
+    [
+        ("header-version-zero", 0u8, &["CON-10", "CON-16"][..]),
+        ("header-version-one-is-invalid", 1, &["CON-10"][..]),
+        ("header-version-max-is-invalid", 255, &["CON-10"][..]),
+        ("header-hash-id-one-is-invalid", 0x10, &["CON-16"][..]),
+        ("header-hash-id-max-is-invalid", 0xF0, &["CON-16"][..]),
+    ]
+    .iter()
+    .map(|(id, version, rules)| {
+        let expect = match consensus::header_version(*version) {
+            Ok(()) => json!({"result": "ok"}),
+            Err(why) => json!({"result": "error", "error": why}),
+        };
+        json!({"id": id, "rules": rules, "fn": "header_version", "version": version, "expect": expect})
+    })
+    .collect()
 }
 
 /// CON-12: the wire size of a block, the transactions a cap admits (first-fit,
@@ -713,6 +729,8 @@ fn header_vectors(k: &BTreeMap<String, Address>) -> Value {
             outputs: vec![(k["k1"], Balance::from(5 + n))],
             public_key: pattern(wire::HYBRID_PK, 7),
             nonce: n,
+            valid_until: 0,
+            flags: 0,
             signature: (n == 0).then(|| pattern(wire::HYBRID_SIG, 9)),
         })
         .collect();

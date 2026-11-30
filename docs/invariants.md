@@ -232,6 +232,13 @@ phase that did it.
     is a constant — the genesis schedule under mainnet rules — so neither a
     governance vote nor a node's config can change which signatures a block's
     validity rests on. `SUITE_ENVELOPE_ACTIVATION_HEIGHT` is 0 (ADR-013).
+    Every signed message names its wire version and suite right after the
+    chain tag, the same version byte the frame's encoder writes: for
+    versions 5 and 6 both take it from `Transaction::wire_version`, and for
+    7 and 8 the module encoder and signer write the same constant
+    (`WIRE_VERSION_SUITE`, `WIRE_VERSION_MULTISIG`). A signature made under
+    one version's reading therefore never verifies another's (TX-6, ADR-143;
+    all four versions pinned by `crates/node/tests/signed_header_tests.rs`).
     Pinned by `crates/node/tests/suite_parity_tests.rs` and
     `crates/node/tests/suite_envelope_live_tests.rs` — ADR-007, ADR-013.
 32. **A vault account moves at most its `limit` per window of `delay_blocks`

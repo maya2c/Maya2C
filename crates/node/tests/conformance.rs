@@ -264,6 +264,16 @@ fn encoding_vectors() {
                     "{id}: sender"
                 );
                 assert_eq!(tx.nonce, num(&case["expect"]["nonce"]), "{id}: nonce");
+                assert_eq!(
+                    tx.valid_until,
+                    num(&case["expect"]["valid_until"]),
+                    "{id}: valid_until (TX-7)"
+                );
+                assert_eq!(
+                    u64::from(tx.flags),
+                    case["expect"]["flags"].as_u64().unwrap(),
+                    "{id}: flags (TX-7)"
+                );
                 let tag: [u8; 32] = unhex(case["chain_tag"].as_str().unwrap())
                     .try_into()
                     .expect("a 32-byte chain tag");

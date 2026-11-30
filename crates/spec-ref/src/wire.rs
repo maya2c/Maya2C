@@ -1,5 +1,6 @@
 //! The v5 transfer frame, its signing bytes, its id and the sender address —
-//! `spec/01-encoding.md` ENC-1 .. ENC-8 and `spec/02-transactions.md` TX-2, TX-3.
+//! `spec/01-encoding.md` ENC-1 .. ENC-8 and `spec/02-transactions.md` TX-2, TX-3,
+//! TX-7.
 
 use crate::Address;
 use crate::balance::Balance;
@@ -21,7 +22,9 @@ pub const WIRE_VERSION_TRANSFER: u8 = 5;
 /// ENC-6: the largest count a collection prefix may carry.
 pub const MAX_COLLECTION_LEN: u64 = 65_536;
 
-const TX_DOMAIN: &[u8] = b"custom-l1-node.tx.v4";
+const TX_DOMAIN: &[u8] = b"custom-l1-node.tx.v5";
+/// TX-6: the suite an untagged (v5/v6) frame signs under, the hybrid `0x30`.
+pub const SUITE_HYBRID: u8 = 0x30;
 const TXID_DOMAIN: &[u8] = b"custom-l1-node.txid.v1";
 /// ENC-8: the authorization kind a plain hybrid transfer's id is hashed under.
 const TXID_KIND_HYBRID: u8 = 0;
@@ -36,6 +39,10 @@ pub struct Frame {
     pub public_key: Vec<u8>,
     /// Replay counter.
     pub nonce: u64,
+    /// TX-7: the last height the transaction may execute at; 0 is no expiry.
+    pub valid_until: u64,
+    /// TX-7: signed flags; any set bit is refused until an activation.
+    pub flags: u8,
     /// `HYBRID_SIG` bytes, or none for an unsigned frame.
     pub signature: Option<Vec<u8>>,
 }
@@ -53,13 +60,16 @@ fn io_section(outputs: &[(Address, Balance)]) -> Vec<u8> {
     out
 }
 
-/// ENC-2: `version ‖ io ‖ public_key ‖ nonce_le64 ‖ flag ‖ [signature]`.
+/// ENC-2: `version ‖ io ‖ public_key ‖ nonce_le64 ‖ valid_until_le64 ‖ flags
+/// ‖ signature_flag ‖ [signature]`.
 #[must_use]
 pub fn encode(frame: &Frame) -> Vec<u8> {
     let mut out = vec![WIRE_VERSION_TRANSFER];
     out.extend(io_section(&frame.outputs));
     out.extend_from_slice(&frame.public_key);
     out.extend_from_slice(&frame.nonce.to_le_bytes());
+    out.extend_from_slice(&frame.valid_until.to_le_bytes());
+    out.push(frame.flags);
     match &frame.signature {
         Some(sig) => {
             out.push(1);
@@ -70,27 +80,33 @@ pub fn encode(frame: &Frame) -> Vec<u8> {
     out
 }
 
-/// The fields a transfer's signature and id both cover: `io ‖ public_key ‖ nonce_le64`.
+/// The fields a transfer's signature and id both cover: `io ‖ public_key ‖
+/// nonce_le64 ‖ valid_until_le64 ‖ flags` (TX-3, TX-7).
 fn body(frame: &Frame) -> Vec<u8> {
     let mut out = io_section(&frame.outputs);
     out.extend_from_slice(&frame.public_key);
     out.extend_from_slice(&frame.nonce.to_le_bytes());
+    out.extend_from_slice(&frame.valid_until.to_le_bytes());
+    out.push(frame.flags);
     out
 }
 
-/// TX-3: what both signatures sign — `domain ‖ chain_tag ‖ io ‖ public_key ‖
-/// nonce_le64`, where `chain_tag` is the genesis block id of the one chain the
-/// signature is valid on (TX-5, ADR-036).
+/// TX-3: what both signatures sign — `domain ‖ chain_tag ‖ version ‖ suite ‖
+/// io ‖ public_key ‖ nonce_le64 ‖ valid_until_le64 ‖ flags` (TX-7), where `chain_tag` is the genesis block id of
+/// the one chain the signature is valid on (TX-5, ADR-036) and `version ‖
+/// suite` is TX-6's signed header (ADR-143).
 #[must_use]
 pub fn signing_bytes(frame: &Frame, chain_tag: &[u8; 32]) -> Vec<u8> {
     let mut out = TX_DOMAIN.to_vec();
     out.extend_from_slice(chain_tag);
+    out.extend_from_slice(&[WIRE_VERSION_TRANSFER, SUITE_HYBRID]);
     out.extend(body(frame));
     out
 }
 
 /// ENC-8: a transfer's id is `blake3(txid_domain ‖ 0x00 ‖ io ‖ public_key ‖
-/// nonce_le64 ‖ signature)`, the signature omitted when absent. The id names
+/// nonce_le64 ‖ valid_until_le64 ‖ flags ‖ signature)`, the signature omitted
+/// when absent. The id names
 /// no chain: it only has to be unique within one. Hashing the signature
 /// commits the id to one authorization; that is sound only because both
 /// schemes sign deterministically, so one payload under one key pair has one id.

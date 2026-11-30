@@ -902,6 +902,12 @@ Eric decided the open items from the pre-freeze review. These are decisions only
 - **Watchdog alerts:** sent through ntfy.sh.
 - **BitLocker:** turned on for the validator PC before genesis.
 
+## 2026-11-15 — Signatures name their wire version and suite; headers reserve a hash id (Eric 2026-11-14 MCQ, ADR-143)
+
+Eric chose "all format fixes" in the 2026-11-14 MCQ. Two of them land here, before genesis, because after it either would be a fork.
+
+- **Signed header (TX-6):** every transaction signature now covers `domain ‖ chain_tag ‖ wire_version ‖ suite ‖ body`. The suite is `0x30` for v5/v6, the frame's suite for v7, and `0x00` for v8 (each multisig key names its own suite in the signed policy). The domains moved to `tx.v5`, `tx.suite.v3` and `tx.multisig.v3`. No replay was possible before: domains and the payload tag kept v5 to v8 apart. What changes is that a later version reusing a domain cannot open one by accident. Every signature, and every real txid, changes; re-genesis is planned.
+- **Header hash id (CON-16):** the high nibble of the header's version byte names the hash used for the block id, the PoW seed, `tx_root` and `state_root`. 0 is BLAKE3, and any other value is refused. No byte was added, because a 146th header byte would have touched the XDP relay, the GPU and pool miners, Stratum V2 and the light client. Txids and addresses get no byte of their own: the signed wire version and suite already select their hash, and adding a new one of either is already a scheduled upgrade.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -1071,3 +1077,10 @@ Amendment, same day, after an adversarial review of the first version (PR #715).
 ## 2026-11-30 — curve25519-dalek is built with its serial backend, everywhere (RUSTSEC-2026-0620)
 
 curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for some points (upstream #934, fixed in 5.1.0 only). 4.1.3, which maya-vrf, maya-mev, maya-custody-mpc, the node, snow 0.10 and ed25519-dalek 2 require and which has no fixed release, picks that backend *at run time* when compiled on nightly, which this tree always is, on any CPU with avx512ifma + avx512vl. For maya-vrf that is a consensus divergence between validators on different hardware, not a red check. Decision: `.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` in a `[target.'cfg(all())']` table (joined with the per-target mold and getrandom flags instead of replaced by them, which a `[build] rustflags` would have been); 5.0.0 → 5.1.0 in every lockfile that had it; `RUSTSEC-2026-0620` ignored in `deny.toml` and `deny.tauri.toml` because 4.1.3 stays. Serial rather than AVX2 because the AVX2 path still lives inside the same `simd` backend that does the runtime AVX-512 selection, and serial is the one value both 4.x and 5.x build scripts accept unconditionally. It fails closed: maya-vrf, maya-mev and maya-custody-mpc `compile_error!` without the cfg, and their shared build script (`crates/build-guard/dalek_backend_build.rs`) refuses any `CARGO_CFG_CURVE25519_DALEK_BACKEND` but exactly `serial`, because dalek ignores the override once a second value is present. What anyone overriding flags must know: an environment `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replaces every config rustflag, so it must carry the cfg itself; cargo-fuzz, OSS-Fuzz, the Dockerfiles and `cargo xtask pgo` now do (docs/build.md). The cost of serial against AVX2 for VRF and ed25519 is not measured.
+
+## 2026-12-01 — Every transaction signs an expiry height and a flags byte (owner decision 2026-11-30 #4, hook X5; ADR-143 amendment)
+
+- **`valid_until ‖ flags` after the nonce, in v5, v6, v7 and v8 (TX-7).** Signed, encoded and hashed into the id. A transaction is invalid above a non-zero `valid_until` and valid at it; `0` is no expiry. All four frames, because the launch wallets sign v5/v6, the default `0x30` account signs v7 and multisig accounts sign v8; one left out would need a new wire version after genesis.
+- **`flags` must be 0.** Bit 0 is reserved for the claim window (hook X5). Any value decodes; a set bit is refused at every height until a binary that implements it activates it.
+- **Checked before any signature and past the verified-signature cache.** The cache key has no height, so the check runs on every call. The mempool refuses an expired transaction at tip + 1 and evicts expired entries each committed round.
+- **Domains unchanged.** `tx.v5`, `tx.suite.v3` and `tx.multisig.v3` arrived in the same unmerged PR (#573), and no signature under the layout without the terms was ever persisted.
