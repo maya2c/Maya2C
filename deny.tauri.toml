@@ -12,6 +12,11 @@ ignore = [
     # and remove this entry then.
     "RUSTSEC-2024-0429",
     "GHSA-wrw7-89jp-8q8g",
+    # curve25519-dalek AVX-512 backend (see the root deny.toml entry). Both app
+    # lockfiles are on 5.1.0 for 5.x; 4.1.3 stays for the same reasons, and the
+    # repository's `.cargo/config.toml`, which a build from apps/*/src-tauri
+    # also reads, compiles the AVX-512 backend out.
+    "RUSTSEC-2026-0620",
 ]
 # Same policy as the root deny.toml: `unmaintained` fires only for crates an
 # app depends on directly. The transitive ones flagged today have no

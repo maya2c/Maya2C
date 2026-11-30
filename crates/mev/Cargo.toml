@@ -9,6 +9,9 @@ publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Threshold-encrypted mempool: a miner orders transactions it cannot read"
+# RUSTSEC-2026-0620: refuses any curve25519-dalek backend but exactly `serial`
+# (docs/build.md). Shared with the other two crates that call the curve directly.
+build = "../build-guard/dalek_backend_build.rs"
 
 [dependencies]
 # Ristretto, so there is no cofactor to reason about and no small-order

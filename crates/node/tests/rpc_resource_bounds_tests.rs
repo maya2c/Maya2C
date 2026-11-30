@@ -230,3 +230,107 @@ async fn a_deep_balance_walk_is_charged_by_the_reads_it_makes() {
         "{refused}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn threat_indicator_pages_cover_every_author_once_through_the_server() {
+    // Why: paging was tested only in the store. A handler that ignored or
+    // mis-decoded `after` would hand back the first page forever, and the
+    // firewall's no-progress guard would then stop at 256 authors with every
+    // test green (review of #655).
+    use custom_l1_node::rpc::ThreatIndicatorInfo;
+    use custom_l1_node::rpc::server::MAX_INDICATOR_PAGE;
+    use maya_threat_intel::ThreatIndicator;
+    let total = 2 * MAX_INDICATOR_PAGE + 7;
+    let node = start(&[], |c| c).await;
+    let indicator = ThreatIndicator {
+        score: 1,
+        first_height: 1,
+        last_height: 1,
+        offences: 1,
+    };
+    let mut written = Vec::new();
+    for n in 0..total {
+        let mut author = [0u8; 32];
+        author[..2].copy_from_slice(&u16::try_from(n).unwrap().to_be_bytes());
+        author[31] = 0xA5;
+        node.state
+            .raw_put_for_test(
+                &custom_l1_node::state::threat::indicator_key(&author),
+                &indicator.encode(),
+            )
+            .unwrap();
+        written.push(hex::encode(author));
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut pages = 0;
+    loop {
+        let after = seen.last().cloned();
+        let page: Vec<ThreatIndicatorInfo> = node
+            .client
+            .request("threat_indicators", rpc_params![after, MAX_INDICATOR_PAGE])
+            .await
+            .expect("page");
+        pages += 1;
+        assert!(page.len() <= MAX_INDICATOR_PAGE);
+        let short = page.len() < MAX_INDICATOR_PAGE;
+        seen.extend(page.into_iter().map(|i| i.author));
+        if short {
+            break;
+        }
+        assert!(pages <= total, "paging never ended");
+    }
+    assert_eq!(seen, written, "every author exactly once, in order");
+    assert_eq!(pages, 3);
+    // `[]` is one page, not the whole set.
+    let first: Vec<ThreatIndicatorInfo> = node
+        .client
+        .request("threat_indicators", rpc_params![])
+        .await
+        .expect("page");
+    assert_eq!(first.len(), MAX_INDICATOR_PAGE);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn header_and_block_ranges_are_charged_by_the_reads_they_make() {
+    // Why: both cost one request token however many records they read, up
+    // to 4,000 for `get_headers` (review of #655). Two reads a record, on a
+    // budget of 4: three blocks cost 6 and are refused, two cost 4 and are
+    // served, and then one header (2) no longer fits.
+    let node = start(&[], |c| {
+        c.with_read_budget(Arc::new(RateLimiter::new(1, 4)))
+    })
+    .await;
+    commit_empty(&node);
+    commit_empty(&node);
+    let range = |count: u64| {
+        let client = node.client.clone();
+        async move {
+            client
+                .request::<serde_json::Value, _>(
+                    "get_blocks_by_height_range",
+                    rpc_params![0, count],
+                )
+                .await
+        }
+    };
+    let refused = range(3)
+        .await
+        .expect_err("three blocks are over the budget");
+    assert!(
+        refused.to_string().contains(READ_BUDGET_EXHAUSTED),
+        "{refused}"
+    );
+    assert!(
+        range(2).await.is_ok(),
+        "a range within the budget is served"
+    );
+    let refused = node
+        .client
+        .request::<Vec<String>, _>("get_headers", rpc_params![0, 0])
+        .await
+        .expect_err("the budget is spent");
+    assert!(
+        refused.to_string().contains(READ_BUDGET_EXHAUSTED),
+        "{refused}"
+    );
+}
