@@ -9,9 +9,12 @@
 //!      --data-dir /data \
 //!      --rpc-addr 0.0.0.0:8545 \
 //!      --p2p-port 30333 \
-//!      --bootnode /dns4/seed-node/tcp/30333 \
+//!      --bootnode /dns4/seed-node/tcp/30333/p2p/12D3KooWJqH5AUQ1zPkMke18rcc8VHN2TWQ5XudGX3tP8zPLuyjB \
 //!      --mine --threads 2
 //! ```
+//!
+//! A public or DNS `--bootnode` must name its `/p2p/<peer id>`, or the node
+//! refuses to start unless `--allow-unpinned-bootnodes` is passed (ADR-151).
 //!
 //! ## Node identity
 //!
@@ -946,8 +949,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if args.allow_private_peers {
         p2p.allow_private_peer_addresses();
     }
-    // Pinned bootnodes are exempt from the connection caps: an inbound flood
-    // must not refuse the links this node was told to keep.
+    // DAG-BFT imports no gossiped block (`block_import_loop` runs only under
+    // proof of work), so relaying them was free amplification for any peer.
+    if config.bft.is_some() {
+        p2p.ignore_block_gossip();
+    }
+    // Pinned bootnodes are exempt from the per-source caps: a flood from
+    // their address must not refuse the links this node was told to keep.
+    // They still hold at most two connections, like any peer.
     for peer in args
         .bootnodes
         .iter()

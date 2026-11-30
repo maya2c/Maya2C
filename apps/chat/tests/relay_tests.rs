@@ -238,7 +238,7 @@ fn a_full_mailbox_fits_in_one_fetch_response() {
     let envelopes = fetch(&mut relay, &bob, NOW).unwrap();
     let mut wire_bytes = Vec::new();
     ciborium::into_writer(&Response::Envelopes(envelopes), &mut wire_bytes).unwrap();
-    assert!(wire_bytes.len() <= MAX_RESPONSE as usize);
+    assert!(wire_bytes.len() <= usize::try_from(MAX_RESPONSE).unwrap());
 }
 
 #[test]

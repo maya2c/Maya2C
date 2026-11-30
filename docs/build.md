@@ -164,6 +164,54 @@ fails at the guard. `cargo xtask release-check`, `scripts/repro_build.sh` and
 the ceremony rehearsal (`xtask/src/ceremony_rehearsal.rs`) all pass
 `--no-default-features`.
 
+## rustflags: the curve25519-dalek backend (RUSTSEC-2026-0620)
+
+`.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` to every
+build, through a `[target.'cfg(all())']` table. curve25519-dalek's AVX-512
+IFMA backend computes some scalar multiplications wrongly
+(dalek-cryptography/curve25519-dalek#934). 4.1.3, which maya-vrf, maya-mev,
+maya-custody-mpc, the node, snow and ed25519-dalek 2 use, selects that backend
+at run time when it is built on nightly, as this tree always is, and the CPU
+has avx512ifma and avx512vl. Validators on different CPUs could then disagree
+on a VRF output. 5.x (libp2p, via ed25519-dalek 3) is on the fixed 5.1.0 and
+pinned to serial as well. `serial` is the portable 64-bit field arithmetic; it
+returns the same results as any correct backend. Its speed against the AVX2
+backend has not been measured here.
+
+**Who replaces the flag.** Cargo takes the *first* of these that is set and
+ignores the rest: `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, the matching
+`[target]` rustflags (all matching tables joined), `[build] rustflags`. So
+anything that sets `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` must repeat the
+cfg. cargo-fuzz and OSS-Fuzz always set `RUSTFLAGS`, `cargo kani` sets
+`CARGO_ENCODED_RUSTFLAGS`, and a hand-typed `RUSTFLAGS="-C target-cpu=native"`
+is the same case:
+
+```bash
+RUSTFLAGS='--cfg curve25519_dalek_backend="serial" -C target-cpu=native' cargo build ...
+```
+
+The paths in this repository that set `RUSTFLAGS` themselves and carry the cfg
+are the fuzz steps in `nightly.yml` and `security-audit.yml`,
+`infra/oss-fuzz/build.sh`, `infra/docker/Dockerfile`,
+`infra/docker/Dockerfile.pool` and `cargo xtask pgo`. `scripts/repro_build.sh`
+uses `--config target.<triple>.rustflags`, which is joined with the table
+above, so it needs no copy. Kani builds only crates that do not link
+curve25519-dalek, and `scripts/ledger_speculos.sh` sets `RUSTFLAGS` for the
+Ledger device app, whose lockfile has no curve25519-dalek. rustdoc never receives rustflags, so `cargo doc` and
+doctests are exempt from the guard below and generate no code anyway.
+
+**What happens if it is dropped.** maya-vrf, maya-mev and maya-custody-mpc
+`compile_error!` when the cfg is missing, and their shared build script
+(`crates/build-guard/dalek_backend_build.rs`) fails unless
+`CARGO_CFG_CURVE25519_DALEK_BACKEND` is exactly `serial`. The second check
+exists because dalek's own build script honours the override only when it is
+the only value: `serial` plus any other value falls back to `simd`. The node
+links maya-vrf, so it cannot be built without the flag either. Every
+workspace member, fuzz target and app workspace that resolves curve25519-dalek
+4.1.3 does so through one of the three (`cargo tree -i curve25519-dalek@4.1.3
+-e normal`, 2026-11-30); snow's own dependency on it is not enabled anywhere. `crates/vrf/tests/dalek_backend_tests.rs` asserts the cfg and
+replays upstream's regression points.
+
 ## Reproducible release builds (ADR-054)
 
 The Linux node in a release is built by `scripts/repro_build.sh <target>`, which maps the checkout and `CARGO_HOME` to fixed paths. To check a release yourself on Ubuntu 24.04 with the toolchain from `rust-toolchain.toml` and `clang mold` installed:

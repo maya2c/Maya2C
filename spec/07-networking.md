@@ -48,8 +48,11 @@ is a member); one for an epoch the node cannot check is dropped, not relayed.
 The node dials no private, loopback or link-local address unless started with
 `--allow-private-peers`, and no DNS name the operator did not configure. At most 192 of
 256 established connections are inbound, and one source (IPv4 address or
-IPv6 /48, loopback exempt) holds at most 8 established inbound connections and
-4 handshakes in flight; pinned bootnodes are exempt. A bootnode at a public or
+IPv6 /56, loopback exempt) holds at most 8 established inbound connections and
+4 handshakes in flight, an IPv6 /48 at most four times that; pinned bootnodes
+are exempt from these per-source caps only, and hold at most 2 connections
+like any peer. A `/l1/blocks` message is never relayed by a DAG-BFT node,
+which imports no gossiped block. A bootnode at a public or
 DNS address must name `/p2p/<peer id>` unless the node is started with
 `--allow-unpinned-bootnodes`. Post-quantum sessions are rotated oldest first,
 at most 4 per sweep, once at least 10 sweeps old. JSON-RPC request bodies are
