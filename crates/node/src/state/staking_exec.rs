@@ -228,8 +228,8 @@ impl StateDB {
         Ok(())
     }
 
-    /// Checks two `Propose` frames are a real equivocation by a member of the
-    /// committee of the epoch they name, and returns its id.
+    /// Checks two signed vertex headers (CON-18) are a real equivocation by a
+    /// member of the committee of the epoch they name, and returns its id.
     fn verify_equivocation(
         &self,
         overlay: &Overlay,

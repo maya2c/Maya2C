@@ -57,6 +57,26 @@ fn body(bytes: &[u8]) -> Result<&[u8], ZkError> {
     }
 }
 
+/// Decodes the Plonky3 proof inside an envelope, refusing trailing bytes:
+/// `postcard::from_bytes` ignores what follows the value, which would let a
+/// relayer append junk and make a second valid encoding of one proof.
+///
+/// # Errors
+///
+/// [`ZkError::Malformed`] as [`body`], for bytes that do not decode, or for
+/// bytes left over after the proof.
+fn decode_body(bytes: &[u8]) -> Result<p3_uni_stark::Proof<Config>, ZkError> {
+    let (decoded, rest) =
+        postcard::take_from_bytes(body(bytes)?).map_err(|e| ZkError::Malformed(e.to_string()))?;
+    if !rest.is_empty() {
+        return Err(ZkError::Malformed(format!(
+            "{} trailing bytes after the proof",
+            rest.len()
+        )));
+    }
+    Ok(decoded)
+}
+
 /// A serialized proof: [`PROOF_VERSION`] then the Plonky3 encoding.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Proof {
@@ -122,8 +142,7 @@ pub fn verify<A: StarkAir>(air: &A, proof: &Proof, public: &[F]) -> Result<(), Z
 /// As [`verify`].
 pub fn verify_bytes<A: StarkAir>(air: &A, bytes: &[u8], public: &[F]) -> Result<(), ZkError> {
     let config = config::config()?;
-    let decoded: p3_uni_stark::Proof<Config> =
-        postcard::from_bytes(body(bytes)?).map_err(|e| ZkError::Malformed(e.to_string()))?;
+    let decoded = decode_body(bytes)?;
     p3_uni_stark::verify(&config, air, &decoded, public)
         .map_err(|e| ZkError::Rejected(format!("{e:?}")))
 }
@@ -160,7 +179,5 @@ pub fn security_bits<A: StarkAir>(air: &A, degree_bits: usize) -> (usize, usize)
 ///
 /// [`ZkError::Malformed`] if the bytes do not decode.
 pub fn degree_bits(proof: &Proof) -> Result<usize, ZkError> {
-    let decoded: p3_uni_stark::Proof<Config> =
-        postcard::from_bytes(body(&proof.bytes)?).map_err(|e| ZkError::Malformed(e.to_string()))?;
-    Ok(decoded.degree_bits)
+    Ok(decode_body(&proof.bytes)?.degree_bits)
 }

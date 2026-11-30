@@ -37,7 +37,7 @@ pub fn file_name(evidence: &Equivocation) -> String {
     )
 }
 
-/// Two lines of hex, one frame each.
+/// Two lines of hex, one signed vertex header each (CON-18).
 #[must_use]
 pub fn to_text(evidence: &Equivocation) -> String {
     match report(evidence) {
@@ -56,9 +56,9 @@ pub fn to_text(evidence: &Equivocation) -> String {
 pub fn from_text(text: &str) -> Result<StakingAction> {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let mut next = || -> Result<Vec<u8>> {
-        let line = lines
-            .next()
-            .ok_or_else(|| NodeError::Decode("evidence file needs two frames".to_string()))?;
+        let line = lines.next().ok_or_else(|| {
+            NodeError::Decode("evidence file needs two signed headers".to_string())
+        })?;
         hex::decode(line).map_err(|e| NodeError::Decode(format!("evidence is not hex: {e}")))
     };
     let (first, second) = (next()?, next()?);

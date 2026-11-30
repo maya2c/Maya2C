@@ -733,7 +733,7 @@ fn bft_format_cases() -> Vec<Value> {
         json!({"id": id, "rules": ["CON-19"], "fn": "certificate_record", "bytes": hex(bytes),
             "expect": {"result": "error", "error": "Decode"}})
     };
-    vec![
+    let mut cases = vec![
         digest("vertex-digest-genesis", &empty),
         digest("vertex-digest-with-parents-and-batch", &full),
         json!({"id": "certificate-record-v1", "rules": ["CON-19"], "fn": "certificate_record",
@@ -750,6 +750,73 @@ fn bft_format_cases() -> Vec<Value> {
             "fn": "certificate_record", "vertex": vertex_json(&full),
             "votes": votes_65535.iter().map(|(v, s)| json!({"voter": v.to_string(), "signature": hex(s)})).collect::<Vec<_>>(),
             "bytes": hex(&record_65535), "expect": {"result": "ok"}}),
+    ];
+    cases.extend(signed_header_cases(&full, &vertex_json));
+    cases.extend(account_record_cases());
+    cases
+}
+
+/// CON-18: one half of an equivocation report, and each way it is refused.
+fn signed_header_cases(
+    full: &maya_spec_ref::bft::Vertex<'_>,
+    vertex_json: &dyn Fn(&maya_spec_ref::bft::Vertex<'_>) -> Value,
+) -> Vec<Value> {
+    use maya_spec_ref::bft::{self, MAX_HEADER_SIGNATURE_BYTES};
+    let good = |id: &str, v: &bft::Vertex<'_>, sig: &[u8]| {
+        json!({"id": id, "rules": ["CON-18"], "fn": "signed_header", "vertex": vertex_json(v),
+            "signature": hex(sig), "bytes": hex(&bft::signed_header(v, sig)), "expect": {"result": "ok"}})
+    };
+    let bad = |id: &str, bytes: &[u8]| {
+        json!({"id": id, "rules": ["CON-18"], "fn": "signed_header", "bytes": hex(bytes),
+            "expect": {"result": "error", "error": "Decode"}})
+    };
+    let sig = vec![0x5a; 7];
+    let header = bft::signed_header(full, &sig);
+    let mut version_2 = header.clone();
+    version_2[0] = 2;
+    let mut trailing = header.clone();
+    trailing.push(0);
+    // The author follows the version byte, epoch and round.
+    let author_at = 1 + 8 + 8;
+    let mut all_ones = header.clone();
+    all_ones[author_at..author_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut wide = header;
+    wide[author_at..author_at + 4].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+    let at_bound = vec![0xa5; MAX_HEADER_SIGNATURE_BYTES];
+    let over_bound = bft::signed_header(full, &vec![0xa5; MAX_HEADER_SIGNATURE_BYTES + 1]);
+    vec![
+        good("signed-header-v1", full, &sig),
+        good("signed-header-signature-at-the-bound", full, &at_bound),
+        bad("signed-header-version-2", &version_2),
+        bad("signed-header-trailing-byte", &trailing),
+        bad("signed-header-author-all-ones", &all_ones),
+        bad("signed-header-author-wider-than-u16", &wide),
+        bad("signed-header-signature-one-over-the-bound", &over_bound),
+    ]
+}
+
+/// ROOT-1: the 41-byte account record; another kind or length is refused.
+fn account_record_cases() -> Vec<Value> {
+    let account = Account {
+        balance: Balance::from(77u64),
+        nonce: 9,
+    };
+    let record = root::account_record(&account, 0);
+    let bad = |id: &str, bytes: &[u8]| {
+        json!({"id": id, "rules": ["ROOT-1"], "fn": "account_record", "bytes": hex(bytes),
+            "expect": {"result": "error", "error": "Decode"}})
+    };
+    let mut long = record.clone();
+    long.push(0);
+    vec![
+        json!({"id": "account-record-auth-kind-0", "rules": ["ROOT-1"], "fn": "account_record",
+            "bytes": hex(&record), "balance": "77", "nonce": "9", "expect": {"result": "ok"}}),
+        bad(
+            "account-record-auth-kind-1",
+            &root::account_record(&account, 1),
+        ),
+        bad("account-record-40-bytes", &record[..40]),
+        bad("account-record-42-bytes", &long),
     ]
 }
 

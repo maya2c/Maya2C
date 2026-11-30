@@ -18,8 +18,11 @@ pub type Address = [u8; 32];
 /// widened the balance from 8 bytes; ADR-155 added the auth kind (P7).
 pub const ACCOUNT_LEN: usize = 41;
 
-/// Auth kind 0: the account spends with the key its address hashes, the only
-/// kind this build executes (P7, ADR-155).
+/// Auth kind 0: the account spends with the authorization its address commits
+/// to under the transaction versions in force (a single key of any transaction
+/// suite, or a v8 multisig policy, whose address is the policy's hash), the
+/// only kind this build executes and the kind of every account at genesis (P7,
+/// ADR-155). Vault rules live in their own record and do not change the kind.
 ///
 /// The byte is in every record and every state leaf from genesis, so a later
 /// kind (a smart-account policy, a recovery set, a new key scheme) is a value

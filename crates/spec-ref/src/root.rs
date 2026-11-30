@@ -17,6 +17,17 @@ pub fn account_leaf(address: &Address, account: &Account) -> [u8; 32] {
     *blake3::hash(&bytes).as_bytes()
 }
 
+/// ROOT-1: the account's stored record, `balance_le256 ‖ nonce_le64 ‖
+/// auth_kind`, 41 bytes. Only kind 0 is defined; the generator writes another
+/// kind only to make a vector of a record that must be refused.
+#[must_use]
+pub fn account_record(account: &Account, auth_kind: u8) -> Vec<u8> {
+    let mut bytes = account.balance.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&account.nonce.to_le_bytes());
+    bytes.push(auth_kind);
+    bytes
+}
+
 /// ROOT-2: `blake3(0x01 ‖ left ‖ right)`.
 #[must_use]
 pub fn internal_node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {

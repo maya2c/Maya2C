@@ -310,6 +310,42 @@ fn check(case: &Value) {
                 assert_eq!(encode_certificate(&cert), bytes, "{id}: one encoding");
             }
         }
+        "signed_header" => {
+            use custom_l1_node::consensus::bft::wire::{
+                decode_signed_header, encode_signed_header,
+            };
+            let bytes = hex::decode(case["bytes"].as_str().unwrap()).unwrap();
+            let decoded = decode_signed_header(&bytes);
+            assert_eq!(outcome(decoded.is_ok()), want, "{id}: {decoded:?}");
+            if let Ok((header, signature)) = decoded {
+                assert_eq!(header, vertex(&case["vertex"]).header(), "{id}");
+                assert_eq!(
+                    hex::encode(&signature),
+                    case["signature"].as_str().unwrap(),
+                    "{id}"
+                );
+                assert_eq!(
+                    encode_signed_header(&header, &signature),
+                    bytes,
+                    "{id}: one encoding"
+                );
+            }
+        }
+        "account_record" => {
+            use custom_l1_node::state::Account;
+            let bytes = hex::decode(case["bytes"].as_str().unwrap()).unwrap();
+            let decoded = Account::decode(&bytes);
+            assert_eq!(outcome(decoded.is_ok()), want, "{id}: {decoded:?}");
+            if let Ok(account) = decoded {
+                assert_eq!(
+                    account.balance.to_string(),
+                    case["balance"].as_str().unwrap(),
+                    "{id}"
+                );
+                assert_eq!(account.nonce, num(&case["nonce"]), "{id}");
+                assert_eq!(account.encode().to_vec(), bytes, "{id}: one encoding");
+            }
+        }
         other => panic!("{id}: unknown fn {other}"),
     }
 }

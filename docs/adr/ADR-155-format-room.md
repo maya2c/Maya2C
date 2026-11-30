@@ -24,7 +24,11 @@ once afterwards.
 
 Each item below is a guarantee the chain makes from its genesis block. They
 ship as separate pull requests, stacked where an open PR already owns the
-code; the rule IDs are in `spec/`.
+code; the rule IDs are in `spec/`. Items 1, 2 and 6 (auth kind, proof
+version) land with #696. Items 3, 4 and 5 and the transaction version 14
+bullet are **pending**: #702, #705 and #700 carry the code and tests, and
+each flips its own line when it lands. Until then they are the decision, not
+a guarantee of this tree.
 
 ### 1. Double-signing is provable at any block size (NEW-1, CON-18)
 
@@ -39,7 +43,8 @@ batch_root   = blake3_derive_key("maya2c dag-bft vertex batch v1",   m ‖ blake
 
 A proposal signature covers the header, so equivocation evidence is two signed
 headers (`1 ‖ epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ parents_root ‖
-batch_root ‖ sig`), 8,293 bytes at most each, whatever the two vertices carried.
+batch_root ‖ sig`), each at most 101 bytes plus the largest validator
+signature (4,728 bytes with ML-DSA-87, ADR-153), whatever the two vertices carried.
 Before, evidence was two whole `Propose` frames: two full 4 MiB batches made a
 report of 8,415,023 bytes, twice the 4 MiB transaction cap, so the offence could
 not be filed at all (`format_room_tests`, red run). The engine also keeps
@@ -55,7 +60,9 @@ so a committee wider than that later is a binary change that alters no
 encoding and no digest. Broadcast (addressee) and no-sender (an observer's
 frame) travel as `0xFFFFFFFF`, which is never a validator id at any width: a
 vertex author or voter of all ones is refused, and `0x0000FFFF` is the
-ordinary id 65,535. A 16-bit sentinel written as `0x0000FFFF` would have
+ordinary id 65,535 there. In a frame's sender and addressee this build
+refuses 65,535: it is the in-memory broadcast value, so accepting it would give
+one frame two encodings (no committee of this build reaches that index). A 16-bit sentinel written as `0x0000FFFF` would have
 turned into validator 65,535's address the day the index widened, so the
 sentinel is fixed in the bytes, not in the in-memory type. The gossip frame
 version is 2.
@@ -65,6 +72,8 @@ two-byte validator index. Attestations are not stored on chain yet; the
 evidence format CON-05 adds for them (open PRs #680 and #686) should use four.
 
 ### 3. Block bytes and transaction count move by vote, inside compiled ceilings (B1, NEW-4)
+
+*Pending #702 / #705.*
 
 `BlockMaxBytes` and `BlockMaxTransactions` become `ParameterKey`s (tags 21
 and 22) with the block-validity lead of ADR-082 amendment b. Their ranges end at
@@ -82,6 +91,8 @@ set a module size every decoder refuses.
 
 ### 4. The header has a slot for roots it does not compute yet (C12, B5, B6)
 
+*Pending #705.*
+
 One 32-byte extension root is reserved in the header, inside the bytes the
 block id and the proof of work cover. It is all zeros, and a header with any
 other value is refused, until an activation height defines it as the root of
@@ -97,6 +108,8 @@ needs chunks; the release that raises the ceiling past one frame brings them.
 
 ### 5. Upgrades name their binary and have room for any number of features (G21, NEW-3)
 
+*Pending #700.*
+
 The upgrade record carries the 32-byte hash of the release that implements
 it, and the feature set is 128 bits wide instead of 64. Bits keep their
 numbers. The stored `up:v` record starts with a layout byte (1), so a set
@@ -110,11 +123,14 @@ the whole demand in sight, and the layout byte covers the rest.
 ### 6. Accounts, transactions and proofs have their version bytes (P7, B17, P3)
 
 - An account record is 41 bytes: balance, nonce, then an auth kind byte
-  (0 = the address's own key, the only kind executed). The byte is in every
+  (0 = the authorization the address commits to under the transaction
+  versions in force: a single key of any transaction suite, or a v8 multisig
+  policy; vault rules stay in their own record. It is the only kind
+  executed, and every account at genesis has it). The byte is in every
   state leaf (ROOT-1). A smart-account policy or another key scheme is a new
   kind a scheduled upgrade defines, not a new record layout. A record naming
   an unknown kind is refused.
-- Transaction wire version 14 is reserved for a transaction carrying an
+- *(Pending #702 / #705.)* Transaction wire version 14 is reserved for a transaction carrying an
   access list, its declared read and write set (B17, pre-genesis half; the
   next number after the v4 umbrella's claims). It is refused at decode by name
   until the rule that defines its layout activates, so the number can never
@@ -135,7 +151,8 @@ the whole demand in sight, and the layout byte covers the rest.
 - Validators widen nothing in memory today; the four-byte ids cost two bytes
   per id on the wire.
 - Each refused value (an unknown certificate version, an id over 65,535, an
-  unknown auth kind, an unknown proof version, a non-zero extension root) is a
+  unknown auth kind, an unknown proof version, and with #705 a non-zero
+  extension root) is a
   decode error, so an old binary meeting a new encoding stops instead of
   reading it as something else.
 
@@ -155,16 +172,18 @@ the whole demand in sight, and the layout byte covers the rest.
 
 - 24 (execution reproduces the declared root): roots change, the rule does not.
 - 25 (state under the root): the auth kind is inside the account leaf.
-- 31 (transaction wire): version 14 is reserved; versions 5 to 8 are unchanged.
-- 33 (block byte cap): the cap becomes a governed value under a compiled
-  ceiling; `block_bytes_tests.rs` pins both.
-- 34 (upgrade schedule): the upgrade record layout widens.
+
+Pending with items 3 to 5 (each later PR adds its line when it lands): 31
+(version 14 reserved), 33 (the block byte cap under a compiled ceiling) and 34
+(the upgrade record layout).
 
 ## Verification
 
 Red runs before each change and green runs after are in the pull requests and
 `reports/sessions/2026-11-24-format-room.md`. Vectors: CON-18, CON-19 in
-`spec/tests/consensus.json`; ROOT-1 in `spec/tests/state_transitions.json`,
+`spec/tests/consensus.json` (the vertex digest, the certificate record and the
+signed header with its refusals, and ROOT-1's account record with an unknown
+auth kind); ROOT-1's leaf in `spec/tests/state_transitions.json`,
 regenerated by `cargo run -p maya-spec-ref --bin spec-vectors`.
 
 ## Prior art

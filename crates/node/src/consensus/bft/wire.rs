@@ -14,7 +14,8 @@
 //! cert      = cert_version:u8 vertex k:u64 (voter:id sig)*k
 //! header    = header_version:u8 epoch:u64 round:u64 author:id
 //!             timestamp_ms:u64 parents_root:32 batch_root:32 sig
-//! id        = u32 little-endian; 0xFFFFFFFF = broadcast / no sender (from, to only)
+//! id        = u32 little-endian; 0xFFFFFFFF = broadcast / no sender (from, to only;
+//!             0x0000FFFF is refused there, the in-memory broadcast value)
 //! sig       = len:u64 bytes
 //! ```
 //!
@@ -243,13 +244,22 @@ fn put_addr(out: &mut Vec<u8>, id: ValidatorId) {
 }
 
 /// A frame's sender or addressee: [`WIRE_BROADCAST`] is [`BROADCAST`], any
-/// other value an ordinary id.
+/// other value an ordinary id. An id that narrows to [`BROADCAST`] itself
+/// (`0x0000FFFF` in this build) is refused: read as an id it would decode to
+/// broadcast, giving one frame two encodings and delivering a frame meant for
+/// one validator to all (CON-19). No committee of this build reaches it.
 fn read_addr(r: &mut ByteReader<'_>) -> Result<ValidatorId> {
     let id = u32::from_le_bytes(r.read_array()?);
     if id == WIRE_BROADCAST {
         return Ok(BROADCAST);
     }
-    narrow_id(id)
+    let narrowed = narrow_id(id)?;
+    if narrowed == BROADCAST {
+        return Err(NodeError::Decode(format!(
+            "frame address {id:#010x} is the in-memory broadcast value; broadcast is 0xFFFFFFFF"
+        )));
+    }
+    Ok(narrowed)
 }
 
 /// A four-byte validator id, refused when it is all ones (never an id) or

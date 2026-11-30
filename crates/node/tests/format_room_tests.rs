@@ -242,3 +242,26 @@ fn wire_id_0x0000ffff_is_an_ordinary_validator_id() {
         "all ones is never a voter"
     );
 }
+
+#[test]
+fn wire_id_0x0000ffff_is_refused_as_a_frame_sender_or_addressee() {
+    // 65,535 is the in-memory broadcast value. Read as an ordinary id in the
+    // sender or addressee it would decode to BROADCAST, so one frame would have
+    // two encodings and a frame "to validator 65,535" would reach everyone.
+    // Only all ones means broadcast or no sender (CON-19).
+    let bytes = Envelope {
+        epoch: 1,
+        from: 7,
+        to: 9,
+        message: Message::Fetch([5; 32]),
+    }
+    .encode();
+    for at in [FROM_AT, TO_AT] {
+        let mut narrow = bytes.clone();
+        narrow[at..at + 4].copy_from_slice(&0xFFFFu32.to_le_bytes());
+        assert!(Envelope::decode(&narrow).is_err(), "0x0000FFFF at {at}");
+        let mut all_ones = bytes.clone();
+        all_ones[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Envelope::decode(&all_ones).is_ok(), "all ones at {at}");
+    }
+}

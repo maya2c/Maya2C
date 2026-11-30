@@ -60,6 +60,27 @@ pub fn vertex_digest(v: &Vertex<'_>) -> [u8; 32] {
     *blake3::hash(&bytes).as_bytes()
 }
 
+/// CON-18: the largest `sig_len` a signed header may declare: the largest
+/// signature of any validator suite, ML-DSA-87's 4,627 bytes (CRY-7).
+pub const MAX_HEADER_SIGNATURE_BYTES: usize = 4_627;
+
+/// CON-18: a signed vertex header, one half of an equivocation report:
+/// `0x01 ‖ epoch ‖ round ‖ author_le32 ‖ timestamp_ms ‖ parents_root ‖
+/// batch_root ‖ sig_len_le64 ‖ sig`.
+#[must_use]
+pub fn signed_header(v: &Vertex<'_>, signature: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x01];
+    out.extend_from_slice(&v.epoch.to_le_bytes());
+    out.extend_from_slice(&v.round.to_le_bytes());
+    out.extend_from_slice(&v.author.to_le_bytes());
+    out.extend_from_slice(&v.timestamp_ms.to_le_bytes());
+    out.extend_from_slice(&parents_root(v.parents));
+    out.extend_from_slice(&batch_root(v.batch));
+    out.extend_from_slice(&(signature.len() as u64).to_le_bytes());
+    out.extend_from_slice(signature);
+    out
+}
+
 /// CON-19: `0x01 ‖ vertex ‖ k_le64 ‖ (voter_le32 ‖ sig_len_le64 ‖ sig)*k`,
 /// with `vertex = epoch ‖ round ‖ author_le32 ‖ timestamp_ms ‖ n_le64 ‖
 /// parent*n ‖ m_le64 ‖ (len_le64 ‖ tx)*m`.

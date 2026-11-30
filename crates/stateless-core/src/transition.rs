@@ -17,7 +17,7 @@ use primitive_types::U256;
 use crate::amount::{to_amount, to_u256};
 
 use crate::compress::{Key, Value};
-use crate::error::{Result, Violation};
+use crate::error::{Defect, Result, Violation};
 use crate::params::VALUE_BYTES;
 use crate::partial::VerifiedTree;
 
@@ -39,6 +39,9 @@ const BALANCE_BYTES: usize = 32;
 /// End of the nonce field inside a leaf; the auth kind follows.
 const NONCE_END: usize = BALANCE_BYTES + 8;
 
+/// Auth kind 0, the only kind defined (ROOT-1, the node's `AUTH_KIND_KEY`).
+const AUTH_KIND_KEY: u8 = 0;
+
 impl AccountState {
     /// Fixed-width leaf value.
     #[must_use]
@@ -46,24 +49,34 @@ impl AccountState {
         let mut out = [0u8; VALUE_BYTES];
         self.balance.to_little_endian(&mut out[..BALANCE_BYTES]);
         out[BALANCE_BYTES..NONCE_END].copy_from_slice(&self.nonce.to_le_bytes());
-        // out[NONCE_END] stays 0: auth kind 0, the address's own key.
+        out[NONCE_END] = AUTH_KIND_KEY;
         out
     }
 
-    /// Decodes a leaf value's balance and nonce. The auth-kind byte is not
-    /// read: the node refuses a record of any kind but 0 before it reaches a
-    /// tree (`Account::decode`), and a leaf is only ever a record's encoding.
-    #[must_use]
-    pub fn decode(value: &Value) -> Self {
+    /// Decodes a leaf value's balance and nonce, refusing any auth kind but 0
+    /// as the node's `Account::decode` does (ROOT-1).
+    ///
+    /// Reading such a leaf as kind 0 would spend it under kind-0 rules and
+    /// write it back as kind 0, a post-root no full node computes. A later
+    /// kind is defined by an upgrade this transfer-only verifier does not
+    /// execute, so the block is undecidable here, not invalid.
+    ///
+    /// # Errors
+    ///
+    /// [`Defect::Ineligible`] for an auth kind other than 0.
+    pub fn decode(value: &Value) -> Result<Self> {
+        if value[NONCE_END] != AUTH_KIND_KEY {
+            return Err(Defect::Ineligible("account auth kind other than 0").into());
+        }
         let (balance, rest) = value.split_at(BALANCE_BYTES);
-        Self {
+        Ok(Self {
             balance: U256::from_little_endian(balance),
             nonce: u64::from_le_bytes(
                 rest[..NONCE_END - BALANCE_BYTES]
                     .try_into()
                     .unwrap_or_default(),
             ),
-        }
+        })
     }
 }
 
@@ -133,8 +146,8 @@ where
 }
 
 fn load<D: Copy + Eq>(tree: &VerifiedTree<D>, key: &Key) -> Result<AccountState> {
-    Ok(tree
-        .get(key)?
+    tree.get(key)?
         .map(|value| AccountState::decode(&value))
-        .unwrap_or_default())
+        .transpose()
+        .map(Option::unwrap_or_default)
 }

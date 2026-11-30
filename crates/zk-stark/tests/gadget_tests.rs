@@ -284,3 +284,24 @@ fn a_proof_names_its_version_and_an_unknown_one_is_refused() {
         );
     }
 }
+
+/// A valid proof with bytes appended is not a second encoding of it: the
+/// Plonky3 body must end where the proof ends (PR #696 review, P3).
+#[test]
+fn a_proof_with_a_trailing_byte_is_refused() {
+    let sk = SecretDigest::from_words([9; 8]);
+    let (proof, pk) = key::prove(&sk, &d(40)).expect("prove");
+    assert!(key::verify(&proof, &pk, &d(40)).is_ok());
+    for junk in [vec![0u8], vec![0xaa; 64]] {
+        let mut bytes = proof.as_bytes().to_vec();
+        bytes.extend_from_slice(&junk);
+        let longer = maya_zk_stark::Proof::from_bytes(bytes);
+        let refused = key::verify(&longer, &pk, &d(40));
+        assert!(
+            matches!(&refused, Err(maya_zk_stark::ZkError::Malformed(m)) if m.contains("trailing")),
+            "{} junk bytes: {refused:?}",
+            junk.len()
+        );
+        assert!(maya_zk_stark::proof::degree_bits(&longer).is_err());
+    }
+}
