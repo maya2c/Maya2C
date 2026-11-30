@@ -429,17 +429,41 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// `0x40`, one value type, or a type index (an s33 that must be
-    /// non-negative: a first byte with the sign bit 0x40 clear, which reads
-    /// the same as an unsigned LEB128).
+    /// `0x40`, one value type, or a type index (a non-negative s33): a
+    /// single byte with bit 6 clear, or any multi-byte LEB128.
     fn block_type(&mut self) -> Result<BlockType> {
         match self.bytes.get(self.at) {
             Some(0x40) => self.byte().map(|_| BlockType::Empty),
             Some(0x6f..=0x7f) => self.byte().map(|_| BlockType::Value),
-            Some(byte) if byte & 0x40 == 0 => self.u32().map(BlockType::Type),
+            Some(byte) if byte & 0x40 == 0 || byte & 0x80 != 0 => {
+                self.type_index().map(BlockType::Type)
+            }
             Some(_) => Err(invalid("block type outside the enabled proposals")),
             None => Err(invalid("truncated")),
         }
+    }
+
+    /// A block type's type index: an s33 LEB128 that must be non-negative.
+    /// Its sign is bit 6 of the *last* byte, so a first byte with bit 6 set
+    /// is a positive index when more bytes follow (64 is `0xC0 0x00`), as
+    /// wasmparser reads it.
+    fn type_index(&mut self) -> Result<u32> {
+        let (mut value, mut shift) = (0i64, 0u32);
+        loop {
+            let byte = self.byte()?;
+            value |= i64::from(byte & 0x7f) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                if byte & 0x40 != 0 {
+                    value |= -1i64 << shift;
+                }
+                break;
+            }
+            if shift >= 35 {
+                return Err(invalid("s33 LEB128 too long"));
+            }
+        }
+        u32::try_from(value).map_err(|_| invalid("block type outside the enabled proposals"))
     }
 
     /// Alignment, then (with multi-memory's flag bit) a memory index, then

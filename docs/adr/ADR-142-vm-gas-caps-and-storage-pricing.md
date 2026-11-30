@@ -1129,9 +1129,9 @@ The usability cost: the smallest frame measured recurses 1,168 deep, the
 vectors' frame 1,090, a 1,000-local frame 2, and a function weighing more
 than 32,768 slots (roughly, a body of several thousand memory operators)
 cannot be called at all. Rust contracts rarely recurse that deep; one that
-does fails alike everywhere instead of splitting the chain. A deploy-time
-refusal of a function over the budget would tell the deployer sooner; it is
-not built.
+does fails alike everywhere instead of splitting the chain. Since the second
+revision (below), a module holding a function over the budget is refused at
+deploy.
 
 ### Revised 2026-11-24 after review
 
@@ -1144,6 +1144,43 @@ by `Vm::validate` and by execution on both tiers) and the merged-term shapes
 in `SHAPES` (red before: `depth 1363 must complete`, ended in `call stack
 exhausted`). The rewrite version is now `maya-depth-v2`, so no module
 compiled under the first one is served from a cache.
+
+### Revised 2026-11-30 after the second review (PR #687 rebuild)
+
+- **The margin argument.** "At most 8 bytes a slot" was false for floats:
+  Cranelift 0.135 spills every float-class value into a 16-byte slot on
+  x86-64 and aarch64. The review's probe (single-result calls held on the
+  operand stack across the recursion, consumed by a 16-param sink, each an
+  `f64`) estimates about 8 B a slot, about 50% of `max_wasm_stack` at the
+  bound, over the test's one-third guard. `SHAPES` now holds `f64` variants
+  of the local, operand and merged shapes and call-result shapes in both
+  types (26 in all), measured on Cranelift **and Pulley** (whose interpreter
+  stack is `max_wasm_stack` too), on the module **as rewritten**
+  (`depth::instrument_unbounded`, the bound applied with a limit no chain
+  reaches), not the raw one. Not measured yet on any machine: this machine's
+  build slots stayed closed for the whole session (free RAM under the
+  slot lock's floor). If CI reports a shape past the guard, the follow-up is
+  to weigh float values and call results twice or halve
+  `DEPTH_LIMIT_SLOTS`, which moves every GAS-10 vector.
+- **Deploy refusal.** `Vm::validate` refuses a module any of whose functions
+  weighs more than `DEPTH_LIMIT_SLOTS` (`SizeLimit`, "function frame
+  slots"): its entry alone passes the budget, so it could never run, and a
+  path through it would lock what it guards. The review measured such
+  functions in this repository's UI wasm builds (33,302 slots in
+  `maya-wallet-ui.wasm`); no corpus of real contract builds exists to
+  measure, and the per-chain budget stays shared by every live frame.
+- **Debugger offsets.** The rewritten module's backtrace offsets are not
+  the deployed ones, so `maya2c-cli`'s DWARF lookup missed (CI red on
+  `source_lines_tests`). `depth::instrument_mapped` returns the copied runs,
+  and `Vm::execute_traced` translates each site back
+  (`trace_site_tests::each_site_is_an_offset_into_the_deployed_bytes`).
+- **s33 block types.** A type index of 64 or more (`0xC0 0x00`) was refused
+  by the shape scan and the rewrite, which read the sign from the first byte;
+  it is read from the last, as wasmparser does
+  (`depth_limit_tests::a_block_typed_by_an_index_past_63_deploys_and_runs`).
+- **GAS-2's backstop** is pinned again, by a crate-internal test running an
+  unbounded rewrite to a native overflow
+  (`a_native_stack_overflow_reports_its_limit_and_every_payable_page`).
 
 ### Compile prices with the rewrite
 

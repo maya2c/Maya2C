@@ -60,11 +60,15 @@ use crate::error::{Result, VmError};
 
 /// Slots every guest frame may hold at once, over the whole call chain.
 ///
-/// A slot stands for one value, at most 8 bytes spilled (an `i64` or `f64`;
-/// SIMD is off), so the budget's worst case is 256 KiB, half of
-/// `max_wasm_stack`. Measured (`tests/depth_limit_tests.rs`), the deepest
-/// chain it admits held far less, because most counted values are never
-/// spilled; the figures are in ADR-142 amendment 8.
+/// A slot stands for one counted value. Not every value is 8 bytes when
+/// spilled: Cranelift (0.135) spills a float into a 16-byte slot, a vector
+/// register's size, on x86-64 and aarch64, so no per-slot byte figure bounds
+/// the budget by itself. What bounds it is measurement: the deepest chain the
+/// budget admits, for each frame shape in `tests/depth_limit_tests.rs`
+/// (integer and float values, call results, merged terms) on Cranelift and
+/// Pulley, with the rewrite applied, must stay under a third of
+/// `max_wasm_stack`; most counted values are never spilled. The figures are
+/// in ADR-142 amendment 8.
 pub const DEPTH_LIMIT_SLOTS: u32 = 32_768;
 
 /// Slots charged to every frame before its params, locals and operand
@@ -112,25 +116,114 @@ pub(crate) fn compile(engine: &wasmtime::Engine, wasm: &[u8]) -> Result<wasmtime
 /// [`VmError::InvalidModule`] for bytes that are not a module this VM's
 /// features can express (the shape scan refuses the same modules first).
 pub fn instrument(wasm: &[u8]) -> Result<Vec<u8>> {
+    instrument_mapped(wasm).map(|(bounded, _)| bounded)
+}
+
+/// [`instrument`], with where each copied code byte came from. A wasm
+/// backtrace of the rewritten module reports offsets into the *rewritten*
+/// bytes (each body gains a prologue, sections grow), while a debugger maps
+/// offsets through the *deployed* bytes' DWARF; [`OffsetMap::deployed`]
+/// translates one into the other. Used by `Vm::execute_traced` only.
+///
+/// # Errors
+///
+/// As [`instrument`].
+pub fn instrument_mapped(wasm: &[u8]) -> Result<(Vec<u8>, OffsetMap)> {
+    rewrite(wasm, DEPTH_LIMIT_SLOTS)
+}
+
+/// [`instrument`] with a limit no chain reaches: the rewritten module's
+/// frames, prologue and all, with nothing stopping a recursion but the
+/// native stack check. For the calibration tests, which measure what the
+/// bounded frames cost natively (`tests/depth_limit_tests.rs`); never a
+/// module any VM path compiles.
+///
+/// # Errors
+///
+/// As [`instrument`].
+#[doc(hidden)]
+pub fn instrument_unbounded(wasm: &[u8]) -> Result<Vec<u8>> {
+    rewrite(wasm, u32::MAX).map(|(bounded, _)| bounded)
+}
+
+fn rewrite(wasm: &[u8], limit: u32) -> Result<(Vec<u8>, OffsetMap)> {
     let module = Module::read(wasm)?;
     let Some(code) = module.code else {
-        return Ok(wasm.to_vec());
+        return Ok((wasm.to_vec(), OffsetMap::identity(wasm.len())));
     };
     let counter = module.imported_globals + module.defined_globals;
     let mut wrappers = WrapperTypes::new(module.types.len());
     let mut code_out = Vec::with_capacity(code.len() + code.len() / 4);
+    // Code-section-relative until the section's place in the output is known.
+    let mut runs = OffsetMap::default();
     let mut reader = Reader::new(code);
     let bodies = reader.u32()?;
     uleb(&mut code_out, u64::from(bodies));
     for index in 0..bodies {
         let ty = module.defined_type(index)?;
         let size = reader.u32()? as usize;
+        let deployed_at = reader.at;
         let body = reader.take(size)?;
-        let rewritten = rewrite_body(body, &module, ty, counter, &mut wrappers)?;
-        uleb(&mut code_out, rewritten.len() as u64);
-        code_out.extend_from_slice(&rewritten);
+        let rewritten = rewrite_body(body, &module, ty, counter, limit, &mut wrappers)?;
+        uleb(&mut code_out, rewritten.bytes.len() as u64);
+        for &(at, from, len) in &rewritten.runs {
+            runs.push(code_out.len() + at, deployed_at + from, len);
+        }
+        code_out.extend_from_slice(&rewritten.bytes);
     }
-    Ok(module.emit(wasm, &code_out, &wrappers))
+    let (bounded, code_at) = module.emit(wasm, &code_out, &wrappers);
+    Ok((bounded, runs.shifted(code_at, module.code_at)))
+}
+
+/// Runs of bytes the rewrite copied unchanged, as `(rewritten, deployed,
+/// len)` module offsets, ascending. Only function-body bytes are recorded:
+/// what the rewrite inserted has no deployed offset, and a backtrace offset
+/// is always one of a body's operators.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OffsetMap {
+    runs: Vec<(usize, usize, usize)>,
+}
+
+impl OffsetMap {
+    /// A module the rewrite returned unchanged.
+    fn identity(len: usize) -> Self {
+        Self {
+            runs: vec![(0, 0, len)],
+        }
+    }
+
+    /// The deployed module offset of a rewritten one, if that byte was
+    /// copied from the deployed module.
+    #[must_use]
+    pub fn deployed(&self, rewritten: usize) -> Option<usize> {
+        let after = self.runs.partition_point(|run| run.0 <= rewritten);
+        let (at, from, len) = *self.runs.get(after.checked_sub(1)?)?;
+        (rewritten - at < len).then(|| from + (rewritten - at))
+    }
+
+    fn push(&mut self, at: usize, from: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
+        if let Some(last) = self.runs.last_mut()
+            && last.0 + last.2 == at
+            && last.1 + last.2 == from
+        {
+            last.2 += len;
+            return;
+        }
+        self.runs.push((at, from, len));
+    }
+
+    fn shifted(self, at: usize, from: usize) -> Self {
+        Self {
+            runs: self
+                .runs
+                .into_iter()
+                .map(|(a, f, len)| (a + at, f + from, len))
+                .collect(),
+        }
+    }
 }
 
 /// Each defined function's frame slots, in order: what a call into it adds
@@ -174,6 +267,8 @@ struct Module<'a> {
     /// Each section's id and bytes, in order.
     sections: Vec<(u8, &'a [u8])>,
     code: Option<&'a [u8]>,
+    /// The code section payload's offset in the deployed module.
+    code_at: usize,
 }
 
 impl<'a> Module<'a> {
@@ -190,10 +285,12 @@ impl<'a> Module<'a> {
             defined_globals: 0,
             sections: Vec::new(),
             code: None,
+            code_at: 0,
         };
         while !reader.done() {
             let id = reader.byte()?;
             let size = reader.u32()? as usize;
+            let at = reader.at;
             let payload = reader.take(size)?;
             module.sections.push((id, payload));
             let mut section = Reader::new(payload);
@@ -206,7 +303,10 @@ impl<'a> Module<'a> {
                     }
                 }
                 6 => module.defined_globals = section.u32()?,
-                10 => module.code = Some(payload),
+                10 => {
+                    module.code = Some(payload);
+                    module.code_at = at;
+                }
                 _ => {}
             }
         }
@@ -263,8 +363,10 @@ impl<'a> Module<'a> {
 
     /// The module again, with the wrapper types appended to the type
     /// section, the counter appended to (or a section for it inserted
-    /// before) the globals, and the rewritten code.
-    fn emit(&self, wasm: &[u8], code: &[u8], wrappers: &WrapperTypes) -> Vec<u8> {
+    /// before) the globals, and the rewritten code; and where the code
+    /// section's payload landed in it.
+    fn emit(&self, wasm: &[u8], code: &[u8], wrappers: &WrapperTypes) -> (Vec<u8>, usize) {
+        let mut code_at = 0;
         let mut out = Vec::with_capacity(wasm.len() + code.len());
         out.extend_from_slice(&wasm[..8]);
         let mut globals_written = false;
@@ -281,11 +383,14 @@ impl<'a> Module<'a> {
                     section(&mut out, 6, &counter_global(Some(payload)));
                     globals_written = true;
                 }
-                10 => section(&mut out, 10, code),
+                10 => {
+                    section(&mut out, 10, code);
+                    code_at = out.len() - code.len();
+                }
                 _ => section(&mut out, *id, payload),
             }
         }
-        out
+        (out, code_at)
     }
 }
 
@@ -406,13 +511,28 @@ fn slots(ty: &FuncType, locals: u64, counted: Counted) -> u32 {
     u32::try_from(total).unwrap_or(u32::MAX)
 }
 
+/// A rewritten body, and the runs of it copied from the deployed body as
+/// `(rewritten, deployed, len)` body-relative offsets.
+struct Emitted {
+    bytes: Vec<u8>,
+    runs: Vec<(usize, usize, usize)>,
+}
+
+impl Emitted {
+    fn copy(&mut self, from: &[u8], at: usize, end: usize) {
+        self.runs.push((self.bytes.len(), at, end - at));
+        self.bytes.extend_from_slice(&from[at..end]);
+    }
+}
+
 fn rewrite_body(
     body: &[u8],
     module: &Module<'_>,
     ty: u32,
     counter: u32,
+    limit: u32,
     wrappers: &mut WrapperTypes,
-) -> Result<Vec<u8>> {
+) -> Result<Emitted> {
     let mut reader = Reader::new(body);
     let locals = read_locals(&mut reader)?;
     let operators_at = reader.at;
@@ -422,24 +542,32 @@ fn rewrite_body(
     // the counter stay far inside i32.
     let weight = slots(func, locals, counted).min(DEPTH_LIMIT_SLOTS + 1);
 
-    let mut out = Vec::with_capacity(body.len() + 48);
-    out.extend_from_slice(&body[..operators_at]);
-    adjust(&mut out, counter, weight, 0x6a);
+    let mut emitted = Emitted {
+        bytes: Vec::with_capacity(body.len() + 48),
+        runs: Vec::new(),
+    };
+    emitted.copy(body, 0, operators_at);
+    let out = &mut emitted.bytes;
+    adjust(out, counter, weight, 0x6a);
     out.push(0x23);
-    uleb(&mut out, u64::from(counter));
+    uleb(out, u64::from(counter));
     out.push(0x41);
-    sleb(&mut out, i64::from(DEPTH_LIMIT_SLOTS));
+    // An i32 immediate the check compares unsigned: for the consensus limit
+    // the same bytes as `sleb(DEPTH_LIMIT_SLOTS)`; `u32::MAX` (-1) only for
+    // `instrument_unbounded`.
+    sleb(out, i64::from(limit.cast_signed()));
     // i32.gt_u; if (empty) unreachable end
     out.extend_from_slice(&[0x4b, 0x04, 0x40, 0x00, 0x0b]);
     out.push(0x02);
-    wrappers.block_type(&func.results, &mut out);
-    walk(&mut reader, module, ty, Some(&mut out))?;
+    wrappers.block_type(&func.results, out);
+    walk(&mut reader, module, ty, Some(&mut emitted))?;
     // `walk` wrote the body up to and without its final `end`: close the
     // wrapper, give the slots back, end the function.
+    let out = &mut emitted.bytes;
     out.push(0x0b);
-    adjust(&mut out, counter, weight, 0x6b);
+    adjust(out, counter, weight, 0x6b);
     out.push(0x0b);
-    Ok(out)
+    Ok(emitted)
 }
 
 /// `global.get counter; i32.const weight; <op>; global.set counter`.
@@ -484,7 +612,7 @@ fn walk(
     body: &mut Reader<'_>,
     module: &Module<'_>,
     ty: u32,
-    mut out: Option<&mut Vec<u8>>,
+    mut out: Option<&mut Emitted>,
 ) -> Result<Counted> {
     let own = module.func_type(ty)?;
     let mut frames = vec![Frame {
@@ -580,10 +708,10 @@ fn walk(
         if let Some(out) = out.as_deref_mut() {
             if op == 0x0f {
                 // Branch to the wrapper: one label per open block above it.
-                out.push(0x0c);
-                uleb(out, (frames.len() - 1) as u64);
+                out.bytes.push(0x0c);
+                uleb(&mut out.bytes, (frames.len() - 1) as u64);
             } else {
-                out.extend_from_slice(&body.bytes[start..body.at]);
+                out.copy(body.bytes, start, body.at);
             }
         }
     }
@@ -595,8 +723,10 @@ fn block_arity(body: &mut Reader<'_>, module: &Module<'_>) -> Result<(u64, u64)>
     match body.bytes.get(body.at) {
         Some(0x40) => body.byte().map(|_| (0, 0)),
         Some(0x6f..=0x7f) => body.byte().map(|_| (0, 1)),
-        Some(byte) if byte & 0x40 == 0 => {
-            let ty = module.func_type(body.u32()?)?;
+        // A type index (a non-negative s33): a single byte with bit 6
+        // clear, or any multi-byte LEB128 (`Reader::type_index`).
+        Some(byte) if byte & 0x40 == 0 || byte & 0x80 != 0 => {
+            let ty = module.func_type(body.type_index()?)?;
             Ok((u64::from(ty.params), ty.results.len() as u64))
         }
         Some(_) => Err(invalid("block type outside the enabled proposals")),
@@ -776,6 +906,28 @@ impl<'a> Reader<'a> {
             self.u32()?;
         }
         self.leb()
+    }
+    /// A block type's type index: an s33 LEB128 that must be non-negative.
+    /// Its sign is bit 6 of the *last* byte, so a first byte with bit 6 set
+    /// is a positive index when more bytes follow (64 is `0xC0 0x00`), as
+    /// wasmparser reads it.
+    fn type_index(&mut self) -> Result<u32> {
+        let (mut value, mut shift) = (0i64, 0u32);
+        loop {
+            let byte = self.byte()?;
+            value |= i64::from(byte & 0x7f) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                if byte & 0x40 != 0 {
+                    value |= -1i64 << shift;
+                }
+                break;
+            }
+            if shift >= 35 {
+                return Err(invalid("s33 LEB128 too long"));
+            }
+        }
+        u32::try_from(value).map_err(|_| invalid("block type outside the enabled proposals"))
     }
 }
 
