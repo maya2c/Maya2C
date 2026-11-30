@@ -6,7 +6,7 @@
 
 ## Context
 
-Four addresses hold value that only protocol rules move:
+Four addresses hold value that protocol rules alone move:
 
 | Address | Holds | Form |
 |---|---|---|
