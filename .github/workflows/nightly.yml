@@ -188,6 +188,8 @@ jobs:
           - maya-ledger-math
           - maya-governance
           - maya-fee-market
+          # The neural envelope proof moved here from fee-market (ADR-029 amendment).
+          - maya-neural-fee
           - maya-threat-intel
           - maya-iot-anchor
           - maya-htlc-lattice
@@ -220,6 +222,8 @@ jobs:
           set -euo pipefail
           case "$PACKAGE" in
             maya-fee-market) heavy="a_split_conserves_every_unit the_base_fee_respects_its_floor_and_its_step a_rise_is_one_denominator_share_and_stops_at_the_ceiling" ;;
+            # Runs next_base_fee itself with full u64 inputs: kani-heavy.yml.
+            maya-neural-fee) heavy="the_neural_rule_never_leaves_the_envelope" ;;
             # No verdict within 20 min each in WSL (2026-11-10, reports/kani/2026-11-10-amount.md).
             maya-amount) heavy="mul_then_div_round_trips mul_wide_matches_u128_multiplication mul_wide_is_commutative decimal_chunk_step_is_exact display_round_trips_through_a_decimal_reader" ;;
             *) heavy="" ;;
@@ -371,7 +375,7 @@ jobs:
           key: localnet
       - name: Localnet
         run: cargo xtask localnet
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "1.22"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7

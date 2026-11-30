@@ -13,15 +13,15 @@ Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
 - **CON-2** A block's id is BLAKE3 in derive-key mode with context `"custom-l1-node header id v1"` over the 145 header bytes. *(positive only: defines a value)*
 - **CON-3** `tx_root` is ROOT-3's tree over leaves `blake3_derive_key("custom-l1-node tx leaf v1", txid)`; a block whose header disagrees is invalid.
 - **CON-4** A block's declared `state_root` must equal the root its execution produces (invariant 24); otherwise it is invalid and nothing is written.
-- **CON-5** The declared difficulty target must equal the retarget rule's output for that height (every 100 blocks, 15 s target spacing), the window measured between the median times (CON-11's median) of its last and first blocks, not between two single timestamps; otherwise invalid.
+- **CON-5** The declared difficulty target must equal the retarget rule's output for that height (every 100 blocks, 15 s target spacing; the 15 s is the PoW retarget spacing only, inert under DAG-BFT per CON-9, which makes about one block a second), the window measured between the median times (CON-11's median) of its last and first blocks, not between two single timestamps; otherwise invalid.
 - **CON-6** The proof-of-work hash for the block's height must meet its target; otherwise invalid.
 - **CON-7** The active chain is the one with the greatest cumulative work, a target's work being `2^256 ÷ (target + 1)`. *(positive only: a choice between valid branches, never a refusal)*
 - **CON-8** A block at or below the prune horizon is refused.
 - **CON-9** Under DAG-BFT a block's `difficulty_target` equals its parent's, so every block carries the genesis target; otherwise invalid. A DAG-BFT genesis must declare `difficulty_bits` and `pow_limit_bits` of 0 (the unlimited target). There is no retarget and no activation pin: the target certifies nothing here, and a retarget on one-second blocks drove cumulative work to 2^256 − 1 within about 12,500 blocks, which stopped the chain (ADR-035).
 - **CON-10** A header's `version` is 0; any other value is invalid, and a header of another length is not a header (ADR-063).
 - **CON-11** On a chain whose target is retargeted (CON-5), a block's timestamp is later than the median of the timestamps of its parent and up to ten earlier ancestors (the upper middle when fewer than eleven exist); otherwise invalid. A DAG-BFT chain (CON-9) does not apply this rule: it has no retarget to steer, and its blocks can come faster than once a second (ADR-063).
-- **CON-12** A block's wire size is `145 + 8 + Σ(8 + len)` bytes, where `len` is each transaction's encoding, and it is at most `MAX_BLOCK_BYTES` = 5 MiB (5,242,880) (ADR-072, provisional). A block over the cap is invalid, whoever built it. A builder admits transactions first-fit, in order: one that would take the block over the cap is passed over and the ones after it are still considered; a transaction that does not execute costs no room. The admitted indices are a function of the order and the cap alone, so every node makes the same cut. *(provisional value: pending measurement on the launch host)*
-- **CON-13** *(positive only: CON-13 selects payloads and never refuses one; a refusal is CON-12's `BlockTooLarge`)* A DAG-BFT builder decodes a committed sub-DAG's batch payloads within `DECODE_BUDGET` = 3/2 × `MAX_BLOCK_BYTES` (7,864,320), shared fairly among authors by deficit round-robin.
+- **CON-12** A block's wire size is `145 + 8 + Σ(8 + len)` bytes, where `len` is each transaction's encoding, and it is at most `MAX_BLOCK_BYTES` = 5 MiB (5,242,880) (ADR-072, provisional). A block over the cap is invalid, whoever built it. A builder admits transactions first-fit, in order: one that would take the block over the cap is passed over and the ones after it are still considered; a transaction that does not execute costs no room, and a contract transaction is tried or passed over by the contract-work budget of GAS-9 (spec/10-vm-gas.md), which is part of this cut. The admitted indices are a function of the order, the cap, the state the block builds on and GAS-9 alone, so every node makes the same cut. *(provisional value: pending measurement on the launch host)*
+- **CON-13** *(positive only: CON-13 selects payloads and never refuses one; a refusal is CON-12's `BlockTooLarge`)* A DAG-BFT builder decodes a committed sub-DAG's batch payloads within `DECODE_BUDGET` = 3/2 × `MAX_BLOCK_BYTES` (7,864,320), shared fairly among authors by deficit round-robin. The decoded order is then cut by CON-12 and GAS-9.
   - Each author's queue is its payloads in commit order. Authors are taken in ascending `ValidatorId` (the committee index in each vertex).
   - Every turn adds `Q = max(1, DECODE_BUDGET / n)` to each author still waiting, where `n` is the committee size. The divisor is the committee size, not the number of active authors, so an honest author's first-turn credit does not depend on how many authors are active.
   - An author admits payloads from the front of its queue while the next one fits both its deficit and the budget left. A payload identical to one already admitted is skipped without a charge or a decode.
@@ -33,6 +33,8 @@ Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
 - **CON-18** A DAG-BFT vertex's digest, the value every proposal signature, vote and parent link refers to, is `blake3("maya2c/dag-bft/vertex/v3" ‖ epoch_u64 ‖ round_u64 ‖ author_u32 ‖ timestamp_ms_u64 ‖ parents_root ‖ batch_root)`, where `parents_root = blake3_derive_key("maya2c dag-bft vertex parents v1", n_u64 ‖ parent*n)` and `batch_root = blake3_derive_key("maya2c dag-bft vertex batch v1", m_u64 ‖ blake3(tx)*m)`, all integers little-endian. Equivocation evidence (`ReportEquivocation`) is two signed vertex headers, `0x01 ‖ epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ parents_root ‖ batch_root ‖ sig_len_u64 ‖ sig`, so a report is the same size whatever the two vertices carried: double-signing stays provable on chain at any block size (ADR-155, NEW-1). A header of another version is refused. *(positive only: defines a value; the refusal is a decode error)*
 - **CON-19** A certificate record is `0x01 ‖ vertex ‖ k_u64 ‖ (voter_u32 ‖ sig_len_u64 ‖ sig)*k`, with `vertex = epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ n_u64 ‖ parent*n ‖ m_u64 ‖ (len_u64 ‖ tx)*m`. The first byte is the record's format version; a record of any other version is refused, never read as version 1. Every validator id on the DAG-BFT wire (frame sender and addressee, vertex author, voter) is four bytes; this build's committee index is 16 bits, so an id above 65,535 is refused at decode, and a wider committee later changes no encoding (ADR-155, C2, NEW-7). The value `0xFFFFFFFF` is reserved: in a frame's sender it means "no sender" (an observer) and in its addressee "every validator"; it is never a validator id, so a vertex author or voter of `0xFFFFFFFF` is refused at any committee width. `0x0000FFFF` is the ordinary id 65,535. The gossip frame version is 2.
 
+- **CON-17** A passed governance change to a block-validity parameter (`ParameterKey::is_validity_rule`: tags 2 to 8, 17 and 18, the DEX fill and order ceilings, the oracle and shielded per-block caps, the VM memory, module and default-gas bounds, and the per-transaction and per-block contract gas caps of ADR-142) is not in force at its proposal's execution height `E`. It is held in `g:pending:<tag>` and is in force from height `E + MIN_UPGRADE_LEAD_BLOCKS` (2,592,000): the end-of-block pass of height `E + MIN_UPGRADE_LEAD_BLOCKS − 1` writes it into `g:params`, so the committed table at that tip is the one the activation block is judged by. At most one change waits per key; a later passed change to the same key replaces it. Tags 1, 9 and 10 (protocol fee, proposal deposit, default suite) are in force from `E + 1` as before. A change whose value is outside its key's range at `E` expires the proposal and the block is valid; a waiting value outside the range at promotion is deleted and never applied. `g:params` is written at execution only when a key in force from `E + 1` changed, and at promotion only when a value was promoted (ADR-082 amendment 2026-11-15). *(external vectors: crates/node/tests/governance_tests.rs)*
+
 ## Vectors and gaps
 
 CON-1 to CON-3 are in `spec/tests/headers.json`, CON-4 in
@@ -41,9 +43,22 @@ not) and CON-5 to CON-8, CON-10, CON-11, CON-12, CON-18 and CON-19 in `consensus
 comparison of a hash with a target; the proof-of-work hash itself
 (`argonblake-pow`) has no language-neutral vector.
 
+CON-17 has no language-neutral vector: it is a rule over the governance
+layer's records, pinned by `crates/node/tests/governance_tests.rs` (the
+activation boundary, a replacement at `E + MIN_UPGRADE_LEAD_BLOCKS - 1`, a
+mixed proposal, a dropped out-of-range value, and the record being under the
+state root).
+
 DAG construction, the commit rule, finality and fork choice under DAG-BFT
 are specified only by the node's code and `crates/dag-bft`, and have no rule
 IDs yet.
+
+Attestation collection is node-local, not a validity rule: a node counts one
+attestation per `(epoch, height, validator)`, refuses one of another epoch than
+its collector's and one that does not verify against the epoch's committee, and
+ignores a repeat naming the block already
+counted without verifying it again (ADR-147). No rule IDs, no vectors. Node:
+`crates/node/src/consensus/bft/attest.rs`.
 
 Catch-up by certificate replay (ADR-052) is specified by its ADR and the node,
 with no rule IDs and no conformance vectors yet. Its wire rule: `get_certificates`

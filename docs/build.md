@@ -27,6 +27,51 @@ cargo machete                                   # unused-dependency *candidates*
 exists for invariant 2 rather than for any `use`. Check every hit against the
 invariants before removing it.
 
+## Toolchain: the dated nightly, nothing else
+
+`rust-toolchain.toml` pins one dated nightly (`channel = "nightly-2026-07-15"`
+at the time of writing; the file is the authority and says why it is nightly).
+Owner directive, 2026-11-29: **nightly only, never download stable**
+(DECISIONS.md). That holds for every place that installs a compiler:
+
+- CI jobs install the pin with `dtolnay/rust-toolchain` and `toolchain:` set
+  to the same channel. `cargo xtask toolchain-check`, in the always-run
+  `reality ledger` job, fails if any workflow, action, Dockerfile, compose or
+  devcontainer file, script, `build.rs`, Makefile, `package.json`,
+  `.cargo/config.toml`, site install step or nested toolchain file selects
+  anything else: stable, a version number, another nightly, a `rust` image, a
+  distribution's `cargo`/`rustc` package, rustup-init without
+  `--default-toolchain`, a `$variable` or `${{ }}` expression whose value the
+  file does not state, or a GitHub action nobody has read for the Rust it
+  installs (`REVIEWED_ACTIONS` in `xtask/src/toolchain_check.rs`; the
+  cargo-deny jobs use `scripts/install_cargo_deny.sh`, not
+  `EmbarkStudios/cargo-deny-action`, whose image is `FROM rust:1.85`). It
+  joins `\` continuations and folded YAML before reading a command. It does
+  not read Markdown, so a guide's install block is checked by review.
+- The production Dockerfiles start from a digest-pinned Alpine, verify
+  `rustup-init` by SHA-256, run it with `--default-toolchain none`, and then
+  `rustup toolchain install` with no argument, which installs exactly what
+  `rust-toolchain.toml` names. `docker-toolchain.yml` builds that stage and
+  the next, which copies the workspace and runs `cargo metadata --locked`.
+- Installing rustup by hand: `--default-toolchain none` (`sh -s -- -y
+  --default-toolchain none`, or winget with `--override "-y
+  --default-toolchain none"`), then `rustup toolchain install` in the clone.
+  Without it rustup-init installs stable.
+- The cargo-deny pin in `scripts/install_cargo_deny.sh` is not bumped by
+  Dependabot. `scripts/check_cargo_deny_pin.sh` (security-audit, scheduled)
+  fails once a newer release has been out 30 days.
+- `rust-version = "1.88"` in `Cargo.toml` is a declaration. Nothing compiles
+  with 1.88. Clippy's `incompatible_msrv` lint, on by default in the `clippy`
+  job, reads it and flags standard-library APIs stabilised after 1.88. It
+  does not catch newer language syntax or a dependency's own MSRV.
+- To move the pin: edit `rust-toolchain.toml` and
+  `hal/ebpf-net/programs/rust-toolchain.toml`, then every `toolchain:` and
+  `RUSTUP_TOOLCHAIN` value `toolchain-check` lists, in the same change.
+
+A GitHub-hosted runner image ships its own preinstalled stable toolchain.
+That one comes with the image and is not downloaded by any job, and nothing
+here can remove it. Inside the checkout, `rust-toolchain.toml` overrides it.
+
 **Disk is the standing hazard.** This volume has been filled to exactly zero
 bytes twice, and a full disk reports as `os error 112` or rustc `0xc0000409` —
 never as "out of space". Run `cargo xtask disk` *before* starting a long build,
@@ -103,6 +148,21 @@ needs. It reads as a profile or a linker bug and is neither.
 `CARGO_BUILD_PIPELINING=false` does not help. The remedy is to let one scope
 finish before starting another; `cargo clean` if it is already wedged. See
 `reports/02-layout.md` §1.
+
+## Production build
+
+```bash
+cargo build --release -p maya2c-node --no-default-features --features production
+```
+
+`--no-default-features` is required, not optional. `maya2c-node`'s default
+feature forwards `custom-l1-node/default`, which is `["hqc"]` (the HQC
+transport KEM, `network::pq::dual`). `hqc` enables `maya-crypto-pq/hqc`, which
+enables `maya-build-guard/research`, and the build guard makes `production`
+together with `research` a compile error. So `--features production` alone
+fails at the guard. `cargo xtask release-check`, `scripts/repro_build.sh` and
+the ceremony rehearsal (`xtask/src/ceremony_rehearsal.rs`) all pass
+`--no-default-features`.
 
 ## Reproducible release builds (ADR-054)
 
