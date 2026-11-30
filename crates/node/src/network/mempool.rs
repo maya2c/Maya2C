@@ -451,10 +451,11 @@ impl Mempool {
         self.state.verify_cached(tx, height, &policy)?;
         // A deployment's shape is a scan of the whole module: only for a
         // signed one (PR #549 review).
-        self.state.admit_deploy_shape(&tx.kind)?;
+        let cold_price = self.state.admit_deploy_shape(&tx.kind)?;
         // And it pays for the gas and the new state it would use (GAS-11,
-        // GAS-13): nothing pooled runs unpaid.
-        self.state.admit_contract_fee(tx)?;
+        // GAS-13): nothing pooled runs unpaid. The scan's price is reused,
+        // so a pooled deployment is scanned once per validation.
+        self.state.admit_contract_fee(tx, cold_price)?;
 
         // Evidence is stateless to check, so garbage never reaches a block
         // template — the executor checks it again regardless. Chain tag is required

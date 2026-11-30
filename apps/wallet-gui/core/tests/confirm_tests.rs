@@ -520,3 +520,31 @@ fn a_mainnet_address_is_refused_on_a_chain_that_is_not_pinned_mainnet() {
         .confirm(0, &testnet, coins("1"), &terms(coins("0.001"), nonce()))
         .expect("testnet prefix on an unpinned chain");
 }
+
+#[test]
+fn a_contract_calls_fee_output_is_shown_as_its_fee() {
+    // PR #701 review: a call's collector output is its byte fee plus its
+    // whole gas reservation (GAS-11), and the screen showed fee outputs for
+    // transfers only, so a signer saw no coin amount at all.
+    use custom_l1_node::core::payload::ContractCall;
+    use custom_l1_node::core::transaction::TxOutput;
+    use custom_l1_node::state::fees::FEE_COLLECTOR;
+    let mut tx = Transaction::with_kind(
+        TxKind::CallContract(ContractCall {
+            contract: [3; 32],
+            input: Vec::new(),
+            gas_limit: 2_000_000,
+        }),
+        9,
+    );
+    tx.outputs = vec![TxOutput {
+        amount: coins("12.5"),
+        recipient: FEE_COLLECTOR,
+    }];
+    let shown = confirmation(&tx, &CHAIN);
+    assert_eq!(shown.fee, Some(format_display(coins("12.5"))));
+    assert_eq!(shown.amount, None, "a call moves no amount of its own");
+    assert!(approval_message(&shown).contains("Fee: "));
+    let unpaid = Transaction::with_kind(TxKind::CancelOrder([4; 32]), 9);
+    assert_eq!(confirmation(&unpaid, &CHAIN).fee, None);
+}

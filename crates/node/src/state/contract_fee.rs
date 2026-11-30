@@ -4,7 +4,9 @@
 //!   every `vm.gas_per_fee_byte` units of gas cost one `base_fee`. A call
 //!   reserves the price of its `gas_limit` before it runs and pays for the
 //!   gas it used; the rest of the reservation goes back to the sender. A
-//!   deployment pays for its cold price once its shape is known.
+//!   deployment reserves its length price and its code as new state, both
+//!   known from its length, and must afford its cold price once its shape
+//!   is known; short, it fails in the VM and is included (GAS-8).
 //! - **GAS-12 (R-3).** One sender's contract transactions spend at most
 //!   `vm.max_sender_block_gas` of a block's contract gas.
 //! - **GAS-13 (R-1).** New contract state pays `vm.storage_fee_bytes_per_byte`
@@ -75,12 +77,20 @@ impl ContractFee {
     }
 }
 
-/// The gas a contract transaction reserves before it runs (GAS-11): a call's
-/// `gas_limit`, nothing for a deployment (priced after its scan).
-const fn reserved_gas(kind: &TxKind) -> u64 {
+/// The gas and the new state a contract transaction reserves before it
+/// runs (GAS-11): a call its `gas_limit`; a deployment its length price and
+/// its code as one new entry, both known from its length. A deployment that
+/// reserved nothing reached its shape scan unpaid, and a refusal after the
+/// scan left its length price on the builder's failed count, outside the
+/// block and free, every round (PR #701 review).
+const fn reservation(kind: &TxKind) -> (u64, u64) {
     match kind {
-        TxKind::CallContract(call) => call.gas_limit,
-        _ => 0,
+        TxKind::CallContract(call) => (call.gas_limit, 0),
+        TxKind::DeployContract(deploy) => (
+            maya_vm::gas::deploy_fuel(deploy.code.len()),
+            deploy_growth(deploy.code.len()),
+        ),
+        _ => (0, 0),
     }
 }
 
@@ -112,7 +122,8 @@ impl StateDB {
             storage_fee_bytes: self
                 .parameter_u64(overlay, ParameterKey::VmStorageFeeBytesPerByte)?,
         };
-        fee.reserved = fee.owed(reserved_gas(kind), 0);
+        let (gas, growth) = reservation(kind);
+        fee.reserved = fee.owed(gas, growth);
         Ok(Some(fee))
     }
 
@@ -120,12 +131,19 @@ impl StateDB {
     /// what it would owe at the committed base fee. A call: its bytes and its
     /// `gas_limit`. A deployment, after its shape scan: its bytes, its cold
     /// price and its code as new state. So nothing pooled runs unpaid.
+    /// `cold_price` is a deployment's cold price when the caller has already
+    /// scanned it ([`StateDB::admit_deploy_shape`]), so admission scans a
+    /// module once, not twice (PR #701 review).
     ///
     /// # Errors
     ///
     /// [`NodeError::FeeTooLow`], [`NodeError::Vm`] for a module the scan
     /// refuses, or a storage failure.
-    pub(crate) fn admit_contract_fee(&self, tx: &Transaction) -> Result<()> {
+    pub(crate) fn admit_contract_fee(
+        &self,
+        tx: &Transaction,
+        cold_price: Option<u64>,
+    ) -> Result<()> {
         let Some(fees) = self.committed_fees()? else {
             return Ok(());
         };
@@ -140,11 +158,14 @@ impl StateDB {
         };
         let (gas, growth) = match &tx.kind {
             TxKind::DeployContract(deploy) => (
-                maya_vm::gas::cold_call_fuel(&deploy.code)
-                    .map_err(|e| NodeError::Vm(e.to_string()))?,
+                match cold_price {
+                    Some(price) => price,
+                    None => maya_vm::gas::cold_call_fuel(&deploy.code)
+                        .map_err(|e| NodeError::Vm(e.to_string()))?,
+                },
                 deploy_growth(deploy.code.len()),
             ),
-            kind => (reserved_gas(kind), 0),
+            kind => reservation(kind),
         };
         let owed = fee.owed(gas, growth);
         if offered < byte_fee || owed > fee.left {
@@ -190,7 +211,10 @@ impl StateDB {
     /// # Errors
     ///
     /// [`NodeError::FeeTooLow`] if what it owes passed what it offered,
-    /// which the checks before staging make unreachable; overflow; storage.
+    /// which the checks before staging make unreachable; checked before this
+    /// writes anything, so a refusal leaves the overlay as the transaction
+    /// found it apart from its own per-transaction scratch (PR #701 review);
+    /// overflow; storage.
     pub(crate) fn settle_contract_fee(
         &self,
         overlay: &mut Overlay,
@@ -199,11 +223,7 @@ impl StateDB {
         spent: u64,
     ) -> Result<()> {
         let growth = std::mem::take(&mut overlay.vm_growth);
-        let used = overlay.sender_gas.entry(*sender).or_insert(0);
-        *used = used.saturating_add(spent);
-        let Some(fee) = overlay.contract_fee.take() else {
-            return Ok(());
-        };
+        let fee = overlay.contract_fee.take();
         // A call pays for no more than it named: its failure gas may pass
         // `gas_limit` by its memory (GAS-2), which the block counts and the
         // sender does not owe.
@@ -211,13 +231,20 @@ impl StateDB {
             TxKind::CallContract(call) => spent.min(call.gas_limit),
             _ => spent,
         };
-        let owed = fee.owed(billed, growth);
-        if owed > fee.left {
+        let owed = fee.map(|fee| fee.owed(billed, growth));
+        if let (Some(fee), Some(owed)) = (fee, owed)
+            && owed > fee.left
+        {
             return Err(NodeError::FeeTooLow {
                 required: owed,
                 offered: fee.left,
             });
         }
+        let used = overlay.sender_gas.entry(*sender).or_insert(0);
+        *used = used.saturating_add(spent);
+        let (Some(fee), Some(owed)) = (fee, owed) else {
+            return Ok(());
+        };
         overlay.fee_burn = overlay
             .fee_burn
             .checked_add(owed)

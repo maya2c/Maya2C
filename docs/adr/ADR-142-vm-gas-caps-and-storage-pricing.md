@@ -751,8 +751,9 @@ with the two keys classified as immediate.
 
 ## Amendment 5 (ACCEPTED by Eric 2026-11-24, see amendment 9): a failed contract call is included and pays (decision brief 3, option A)
 
-**Status: proposed in a draft PR, not accepted.** It changes who pays for
-failed contract work, which is an economics decision.
+**Status: accepted by Eric 2026-11-24 (amendment 9).** It changes who pays
+for failed contract work, which is an economics decision; first proposed in
+a draft PR (#647), now carried by #701.
 
 **Rule (GAS-8).** A plaintext contract call or deployment that passes its
 signature, nonce, fee, GAS-1 and GAS-2 checks and then fails in the VM is
@@ -1305,3 +1306,37 @@ GAS-12 case:
 `admission_refuses_a_call_no_senders_share_of_a_block_could_hold`); xtask
 `genesis_check::tests::a_genesis_with_a_sealed_committee_fails`.
 
+
+### Revised 2026-11-30 after the #701 review (rebuild on #687)
+
+**Deployments reserve before they are read.** A deployment reserved
+nothing in `charge_fee` and was priced only after its shape scan. One that
+offered only its byte fee, or that could not pay its shape's price or its
+sender's share (GAS-12), was refused after the scan with a refusal GAS-8
+does not include: left out of the block, unpaid, nonce unmoved, and its
+length price kept on the selection's failed count (GAS-9). Two 512 KiB
+deployments from two funded addresses took 471,959,200 of the 501,536,000
+selection budget, and one Byzantine proposer could re-propose them every
+round for free. A deployment now reserves its length price and its code as
+new state, both known from its length (GAS-11), so an unpaid one is refused
+at its fee before anything is read, scanned or counted. GAS-12 is checked on
+the length price before the scan. After the scan, a shortfall on the shape's
+price or on the sender's share is a VM verdict: the deployment is included
+as failed (GAS-8), its nonce moves, and it pays `deploy_fuel(len)` out of
+its reservation. Settlement's `FeeTooLow` is now unreachable, and settle
+checks it before it writes anything.
+
+**Still open.** A deployment that GAS-2 refuses after its scan (its whole
+cold price above what the block has left) is still left out and counted as
+failed work. Absorbing it as well would charge honest deployers whose
+deployment did not fit a busy block; that is an owner decision, not taken
+here. Calls included as failed may count past their `gas_limit` (memory, or
+the code read of a call below its GAS-3 price) without paying for that part:
+stated in GAS-11 as a known discount, bounded by the byte fees of the
+transactions that carry it.
+
+**Evidence:** `contract_fee_tests`:
+`an_unpaid_garbage_deployment_counts_no_failed_work_and_a_later_call_is_tried`,
+`a_deployment_short_only_on_its_shape_price_is_included_and_pays_its_length_price`,
+`new_state_is_priced_by_what_each_write_adds_over_committed_and_staged_values`,
+`each_call_in_a_block_pays_for_its_own_gas`.

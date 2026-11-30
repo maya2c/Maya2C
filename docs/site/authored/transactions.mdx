@@ -50,15 +50,17 @@ The steps in the order the code runs them, in
 | # | Check | Code | Refusal |
 |---|---|---|---|
 | 1 | Both signatures verify over the signing bytes | `Transaction::verify` (`core/transaction.rs`) | `MissingSignature`, `SignatureSuite` or a verification error |
-| 2 | Fee: outputs to the fee collector cover `base_fee × size` | `charge_fee` (`state/fee_exec.rs`) | `FeeTooLow { required, offered }` |
+| 2 | Fee: outputs to the fee collector cover `base_fee × size`, plus a contract transaction's gas reservation (GAS-11) | `charge_fee` (`state/fee_exec.rs`) | `FeeTooLow { required, offered }` |
 | 3 | Sender: derived from the keys, never from the wire | `tx.sender()` | the address is the hash of both keys |
 | 4 | Vault limits, if the sender is a vault account (ADR-030) | `vault_check` | vault error |
 | 5 | Nonce equals the sender's next nonce | `tx.nonce != sender.nonce` | `InvalidNonce` |
 | 6 | Sum of outputs (checked, 256-bit) is covered by the balance | `ledger_math::total_outputs` | `InsufficientBalance`, `BalanceOverflow` |
 | 7 | Debit the sender, advance the nonce, credit outputs | overlay writes | none, once 1 to 6 pass |
 
-A block is applied all-or-nothing. The fee burn is recorded in the overlay and
-settled before staking runs (`settle_fees`).
+A block is applied all-or-nothing, with one exception: a contract call or
+deployment that fails in the VM is included as failed (GAS-8). It pays its
+fee and the gas it ran, its nonce moves, and it writes nothing. The fee burn
+is recorded in the overlay and settled before staking runs (`settle_fees`).
 
 ### What a transaction contains
 
@@ -102,6 +104,7 @@ deduplicates; verification is what stops replay.
 | Rule | Where |
 |---|---|
 | `required = base_fee × size_in_bytes`, `size = tx.to_bytes().len()` | `fee_exec.rs` |
+| A contract call also reserves `base_fee × ⌈gas_limit / vm.gas_per_fee_byte⌉`; a deployment its length price and its code as new state; the unused part comes back | `contract_fee.rs` (GAS-11, GAS-13) |
 | The offer is the sum of outputs to `FEE_COLLECTOR` | `fee_exec.rs` |
 | A mining share with no outputs pays no base fee | `fee_exec.rs` (ADR-044) |
 | The burned fee leaves circulating supply | `settle_fees` |

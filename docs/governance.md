@@ -94,6 +94,9 @@ moving its engine is a release.
 | `vm.default_gas_limit` | 1e5–1e9 | 1e7 | Too low and nothing completes; too high and one call outlasts a block. **Not read by the node**: every call names its own limit, which `vm.max_tx_gas` caps |
 | `vm.max_tx_gas` | 239,979,600–3e8 | 2.5e8 | ADR-142. The most gas a call may name. The floor keeps every deployable module (≤ ≈236 M to compile cold) callable; a call is capped at the smaller of this and `vm.max_block_gas` |
 | `vm.max_block_gas` | 239,979,600–3e8 | 2.5e8 | ADR-142. A block's plaintext contract work, calls and deployments; revealed sealed actions get a further quarter of it (GAS-2). Gas is priced at ~1 ns of measured work a unit, so 2.5e8 is ~250 ms; at the 3e8 ceiling a block validates in ~375 ms of contract work and a producer spends ~675 ms |
+| `vm.gas_per_fee_byte` | 1–1000 | 47 | GAS-11. Gas units one byte's base fee buys: 47 is the default block gas over the block byte cap, so a block of gas costs what a block of bytes does. At 1 gas is a byte's fee; at 1000 a block of gas costs about a twentieth of a block of bytes. A price: applied at execution |
+| `vm.max_sender_block_gas` | 239,979,600–3e8 | 2.5e8 | GAS-12. One sender's plaintext contract gas in a block. The floor keeps the largest deployable module callable by one sender; at the default caps it equals `vm.max_block_gas` and binds once that is voted above it. A validity rule (CON-17 lead) |
+| `vm.storage_fee_bytes_per_byte` | 1–10000 | 40 | GAS-13. Byte fees one new byte of contract state costs (a new entry adds its key, its value and 71 bytes). 40 is about Ethereum's ratio of a new storage byte to a calldata byte; 10000 stops a vote from pricing storage out of reach. A price: applied at execution |
 | `governance.proposal_deposit` | 0–1e9 | 10000 | Anti-spam; the ceiling stops governance pricing out its own participants |
 
 **No parameter can be set to zero where zero silently disables a subsystem.**

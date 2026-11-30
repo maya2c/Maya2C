@@ -64,8 +64,11 @@ pub struct Confirmation {
     pub recipient: Option<String>,
     /// Transfers only: the first output's amount, in display units.
     pub amount: Option<String>,
-    /// Transfers only: the outputs after the first that pay a fee address (the
-    /// collector or the burn sink), in display units.
+    /// The outputs that pay a fee address (the collector or the burn sink),
+    /// in display units: for a transfer those after the first, for any other
+    /// kind all of them. A contract call's or deployment's fee output carries
+    /// its gas reservation too (spec/10-vm-gas.md GAS-11), so it is shown
+    /// whatever the kind. `None` when nothing pays a fee address.
     pub fee: Option<String>,
     /// Transfers only: the fee is larger than the amount. Raised as a warning.
     pub fee_exceeds_amount: bool,
@@ -109,7 +112,19 @@ pub fn confirmation_with(tx: &Transaction, chain: &ChainTag, ctx: &Context) -> C
             Some(format_display(fee)),
             fee > first.amount,
         ),
-        None => (None, None, None, false),
+        // A contract transaction's collector output is its byte fee plus its
+        // whole gas reservation and any storage margin (GAS-11, GAS-13):
+        // routinely far above a transfer's fee, so it is shown (PR #701
+        // review). Any other kind's fee outputs are shown the same way.
+        None => {
+            let fee = tx
+                .outputs
+                .iter()
+                .filter(|o| is_fee_output(o))
+                .fold(U256::zero(), |sum, o| sum.saturating_add(o.amount));
+            let shown = tx.outputs.iter().any(is_fee_output);
+            (None, None, shown.then(|| format_display(fee)), false)
+        }
     };
     let mut details = described.details;
     details.extend(extra_details(&tx.kind));

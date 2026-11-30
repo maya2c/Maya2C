@@ -220,6 +220,11 @@ impl StateDB {
         let (_, block_cap) = self.gas_caps(overlay)?;
         let length_price = gas::deploy_fuel(deploy.code.len());
         admit_deploy_gas(length_price, block_cap, overlay.vm_gas)?;
+        // GAS-12 on the length price too, before the scan: refused here it
+        // did no contract work, and admitted here a refusal on the whole
+        // price after the scan keeps its sender inside its share (it adds
+        // the length price, below).
+        self.admit_sender_gas(overlay, deployer, length_price)?;
 
         let contract = derive_contract_id(deployer, nonce, &deploy.code);
         if overlay.code.contains_key(&contract) || self.get_code(&contract)?.is_some() {
@@ -249,18 +254,22 @@ impl StateDB {
         };
         // GAS-12, then GAS-11 and GAS-13: the sender's share of the block,
         // and the cold price and the code as new state paid for, before the
-        // compile. Refused here, the deployment fails (it is not included):
-        // mempool admission checked the same fee, so only a base fee that
-        // rose since leaves one out, as it would a transfer.
+        // compile. Found only after the scan, so a shortfall is the VM's
+        // verdict on the deployment (GAS-8): it is included, its nonce moves,
+        // and it pays the length price it reached out of its reservation
+        // (GAS-11). Left out instead, it was free contract work that one
+        // validator could re-propose every round (PR #701 review).
         let growth = crate::state::contract_fee::deploy_growth(deploy.code.len());
         let affordable = self
             .admit_sender_gas(overlay, deployer, needed)
+            .map_err(|refused| NodeError::Vm(refused.to_string()))
             .and_then(|()| match overlay.contract_fee {
                 Some(fee) if !overlay.revealing && !fee.affords(needed, growth) => {
-                    Err(NodeError::FeeTooLow {
-                        required: fee.owed(needed, growth),
-                        offered: fee.left(),
-                    })
+                    Err(NodeError::Vm(format!(
+                        "out of fee: {} owed for the cold price and the code, {} offered",
+                        fee.owed(needed, growth),
+                        fee.left()
+                    )))
                 }
                 _ => Ok(()),
             });
@@ -347,16 +356,20 @@ impl StateDB {
     /// could never apply, and pooled it would cost every builder its scan
     /// every block.
     ///
+    /// Returns a deployment's cold price, so admission's fee check does not
+    /// scan it again; `None` for any other kind.
+    ///
     /// # Errors
     ///
     /// [`NodeError::GasAboveCap`], [`NodeError::Vm`] for a module the scan
     /// refuses, or [`NodeError::Storage`] on a read failure.
-    pub(crate) fn admit_deploy_shape(&self, kind: &TxKind) -> Result<()> {
+    pub(crate) fn admit_deploy_shape(&self, kind: &TxKind) -> Result<Option<u64>> {
         let TxKind::DeployContract(deploy) = kind else {
-            return Ok(());
+            return Ok(None);
         };
         let needed = gas::cold_call_fuel(&deploy.code).map_err(|e| NodeError::Vm(e.to_string()))?;
-        admit_deployable(needed, admission_block_cap(&self.parameters()?))
+        admit_deployable(needed, admission_block_cap(&self.parameters()?))?;
+        Ok(Some(needed))
     }
 
     /// GAS-9, block selection (consensus under DAG-BFT): whether selection

@@ -1360,8 +1360,9 @@ impl StateDB {
     /// Stages a plain transfer, a contract call or a deployment, restoring
     /// exactly what it could have written if it fails, except the contract
     /// gas a failed call or deployment spent, which stays spent (ADR-142,
-    /// GAS-2). `call_contract` and `deploy_contract` write nothing else
-    /// before their last check. Returns whether it was kept; a storage failure is an error,
+    /// GAS-2). `call_contract`, `deploy_contract` and `settle_contract_fee`
+    /// write nothing else before their last check: settle checks what is
+    /// owed before it counts the sender's gas (GAS-12) or books a burn. Returns whether it was kept; a storage failure is an error,
     /// not a reason to drop the transaction, or this node would build a block
     /// its peers' state does not match.
     fn stage_transfer_or_undo(
