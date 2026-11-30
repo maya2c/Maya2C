@@ -917,7 +917,7 @@
       "payload": "00070000000000000003000000010000000000000005000000000000008403000000000000",
       "payload_type": "mining_share",
       "rules": [
-        "MINE-11"
+        "MINE-13"
       ]
     },
     {
@@ -929,12 +929,12 @@
       "payload": "00070000000000000000000000",
       "payload_type": "mining_share",
       "rules": [
-        "MINE-11"
+        "MINE-13"
       ]
     },
     {
       "expect": {
-        "error": "MINE-11",
+        "error": "MINE-13",
         "result": "error"
       },
       "fn": "work_payload",
@@ -942,12 +942,12 @@
       "payload": "0007000000000000000200000005000000000000000500000000000000",
       "payload_type": "mining_share",
       "rules": [
-        "MINE-11"
+        "MINE-13"
       ]
     },
     {
       "expect": {
-        "error": "MINE-11",
+        "error": "MINE-13",
         "result": "error"
       },
       "fn": "work_payload",
@@ -955,12 +955,12 @@
       "payload": "0007000000000000000200000005000000000000000100000000000000",
       "payload_type": "mining_share",
       "rules": [
-        "MINE-11"
+        "MINE-13"
       ]
     },
     {
       "expect": {
-        "error": "MINE-11",
+        "error": "MINE-13",
         "result": "error"
       },
       "fn": "work_payload",
@@ -968,12 +968,12 @@
       "payload": "000700000000000000020000000500000000000000",
       "payload_type": "mining_share",
       "rules": [
-        "MINE-11"
+        "MINE-13"
       ]
     },
     {
       "expect": {
-        "error": "MINE-11",
+        "error": "MINE-13",
         "result": "error"
       },
       "fn": "work_payload",
@@ -981,12 +981,12 @@
       "payload": "0007000000000000000100000001000000000000000500000000000000",
       "payload_type": "mining_share",
       "rules": [
-        "MINE-11"
+        "MINE-13"
       ]
     },
     {
       "expect": {
-        "error": "MINE-11",
+        "error": "MINE-13",
         "result": "error"
       },
       "fn": "work_payload",
@@ -994,12 +994,12 @@
       "payload": "00070000000000000001000000090000000000000000",
       "payload_type": "mining_share",
       "rules": [
-        "MINE-11"
+        "MINE-13"
       ]
     },
     {
       "expect": {
-        "error": "MINE-11",
+        "error": "MINE-13",
         "result": "error"
       },
       "fn": "work_payload",
@@ -1007,7 +1007,7 @@
       "payload": "000700000000000000",
       "payload_type": "mining_share",
       "rules": [
-        "MINE-11"
+        "MINE-13"
       ]
     },
     {
