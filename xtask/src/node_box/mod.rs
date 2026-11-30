@@ -7,12 +7,17 @@
 //!   clock), then `node-config.toml` from the node's own template, the genesis
 //!   copied in, key files secured, and the service definition printed. It
 //!   installs nothing.
-//! - `node doctor [--dir DIR]`: config, genesis, key permissions, the node's
-//!   RPC, and the host checks again. Exits nonzero on any FAIL.
+//! - `node doctor [--dir DIR] [--service-account NAME]`: config, genesis, key
+//!   permissions, the node's RPC, and the host checks again. Exits nonzero on
+//!   any FAIL.
+//!
+//! Both must run from the account that owns the key files, or elevated: a
+//! file made in an elevated shell is owned by Administrators, and an
+//! unelevated operator can neither change nor read its ACL.
 //!
 //! Per-OS steps: docs/ecosystem/node-in-a-box-windows.md and -linux.md.
 
-mod acl;
+pub(crate) mod acl;
 mod checks;
 mod config;
 mod service;
@@ -43,9 +48,13 @@ cargo xtask node <command>
   setup --genesis FILE [--dir DIR] [--p2p-port N] [--rpc-port N] [--force]
                         Check the host, write node-config.toml, copy genesis in,
                         secure key files, print the service definition (not installed).
-  doctor [--dir DIR] [--rpc-port N]
+  doctor [--dir DIR] [--rpc-port N] [--service-account NAME]
                         Health check: config, genesis, key permissions, the node's
-                        RPC, and host checks. Nonzero exit on any FAIL.
+                        RPC, and host checks. Nonzero exit on any FAIL. Keys are
+                        checked for the account the node runs as: SYSTEM (Windows
+                        boot task) or you (systemd), unless NAME is given.
+
+  Run both from the account that owns the key files, or elevated.
 
   DIR defaults to ~/maya2c-node (USERPROFILE on Windows). Build the node first:
   cargo build -p maya2c-node (or point MAYA2C_BIN_DIR at built binaries).";
@@ -57,6 +66,8 @@ struct Opts {
     p2p_port: u16,
     rpc_port: u16,
     force: bool,
+    /// The account the node runs as, when not the printed service's (doctor).
+    service_account: Option<String>,
 }
 
 fn default_dir() -> PathBuf {
@@ -77,6 +88,7 @@ fn parse_opts(args: &[String]) -> Result<Opts> {
         p2p_port: DEFAULT_P2P_PORT,
         rpc_port: DEFAULT_RPC_PORT,
         force: false,
+        service_account: None,
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -94,6 +106,7 @@ fn parse_opts(args: &[String]) -> Result<Opts> {
                     .map_err(|e| format!("--rpc-port: {e}"))?;
             }
             "--force" => o.force = true,
+            "--service-account" => o.service_account = Some(value(&mut it, arg)?.clone()),
             other => return Err(format!("unknown option `{other}`\n{USAGE}")),
         }
     }
@@ -104,6 +117,16 @@ fn user() -> String {
     std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "operator".to_owned())
+}
+
+/// The account the printed service runs the node as, so the one key files are
+/// granted to: SYSTEM for the Windows boot task (`service::windows_task_command`),
+/// the operator for the systemd unit (`User=`).
+fn service_account(os: Os, user: &str) -> String {
+    match os {
+        Os::Windows => "SYSTEM".to_owned(),
+        Os::Unix => user.to_owned(),
+    }
 }
 
 fn key_files(dir: &Path) -> Vec<PathBuf> {
@@ -164,15 +187,35 @@ fn node_template() -> Result<String> {
 }
 
 fn secure_keys(dir: &Path, os: Os, user: &str) -> Result<Vec<Check>> {
+    let account = service_account(os, user);
     let mut out = Vec::new();
     for key in key_files(dir) {
         let shown = key.display().to_string();
-        for step in acl::key_acl_steps(os, &shown, user) {
-            acl::run_step(&step)?;
+        let mut steps = acl::key_acl_steps(os, &shown, &account, user);
+        // The ACL is read before the operator's own grant goes: an operator who
+        // does not own the file cannot read its ACL afterwards. That grant is
+        // the one the last step removes, so it is not counted as left open.
+        let remove_own = if acl::removes_operator(os, &account, user) {
+            steps.pop()
+        } else {
+            None
+        };
+        for step in &steps {
+            acl::run_step(step)?;
         }
-        let left = acl::current_violations(os, &key, user)?;
+        let left: Vec<String> = acl::current_violations(os, &key, &account)?
+            .into_iter()
+            .filter(|p| remove_own.is_none() || !acl::is_allowed(p, user))
+            .collect();
+        if let Some(step) = &remove_own {
+            acl::run_step(step)?;
+        }
         out.push(if left.is_empty() {
-            check("keys", Level::Pass, format!("{shown}: only you and SYSTEM"))
+            check(
+                "keys",
+                Level::Pass,
+                format!("{shown}: only {account}, the account the service runs as"),
+            )
         } else {
             check(
                 "keys",
@@ -256,7 +299,7 @@ fn genesis_check(dir: &Path) -> Check {
     }
 }
 
-fn key_checks(dir: &Path) -> Vec<Check> {
+fn key_checks(dir: &Path, service_account_override: Option<&str>) -> Vec<Check> {
     let keys = key_files(dir);
     if keys.is_empty() {
         return vec![check(
@@ -265,13 +308,18 @@ fn key_checks(dir: &Path) -> Vec<Check> {
             "no validator key here (observer only)",
         )];
     }
-    let (os, user) = (Os::current(), user());
+    let os = Os::current();
+    let account =
+        service_account_override.map_or_else(|| service_account(os, &user()), str::to_owned);
     keys.iter()
-        .map(|key| match acl::current_violations(os, key, &user) {
+        .map(|key| match acl::current_violations(os, key, &account) {
             Ok(v) if v.is_empty() => check(
                 "keys",
                 Level::Pass,
-                format!("{}: only you and SYSTEM", key.display()),
+                format!(
+                    "{}: only {account}, the account the service runs as",
+                    key.display()
+                ),
             ),
             Ok(v) => check(
                 "keys",
@@ -303,7 +351,7 @@ fn rpc_check(port: u16) -> Check {
 fn doctor(args: &[String]) -> Result<()> {
     let o = parse_opts(args)?;
     let mut report = vec![config_check(&o.dir), genesis_check(&o.dir)];
-    report.extend(key_checks(&o.dir));
+    report.extend(key_checks(&o.dir, o.service_account.as_deref()));
     report.push(rpc_check(o.rpc_port));
     report.extend(checks::evaluate(&checks::gather(&o.dir, None)));
     print_checks(&report);
@@ -366,8 +414,11 @@ mod tests {
             "--rpc-port",
             "9000",
             "--force",
+            "--service-account",
+            "EricW",
         ]))
         .unwrap();
+        assert_eq!(o.service_account.as_deref(), Some("EricW"));
         assert_eq!(o.dir, PathBuf::from("/srv/n"));
         assert_eq!(o.genesis, Some(PathBuf::from("g.json")));
         assert_eq!((o.p2p_port, o.rpc_port, o.force), (31_000, 9_000, true));
@@ -378,6 +429,7 @@ mod tests {
         assert!(parse_opts(&args(&["--dir"])).is_err());
         assert!(parse_opts(&args(&["--p2p-port", "99999"])).is_err());
         assert!(parse_opts(&args(&["--frobnicate"])).is_err());
+        assert!(parse_opts(&args(&["--service-account"])).is_err());
     }
 
     #[test]
@@ -405,6 +457,7 @@ mod tests {
             p2p_port: 1,
             rpc_port: 1,
             force: false,
+            service_account: None,
         };
         let err = place_genesis(&opts).unwrap_err();
         assert!(err.contains("--genesis"));

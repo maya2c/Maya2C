@@ -19,6 +19,18 @@ Three devices by default: this PC, the MacBook, and an offline backup. Every app
 
 - Put a long random passphrase in a file on another drive than the key, and a
   paper copy somewhere safe. Never type it on a command line.
+- On macOS or Linux, make that file owner-only (`umask 077` before writing it,
+  or `chmod 600 <file>`), on a drive that keeps Unix permissions. The tools
+  refuse a passphrase file group or others can read, and a FAT, exFAT or NTFS
+  USB stick shows every file as readable by all, so it cannot hold the file.
+- On Windows (this PC), the file's access list must grant nothing but the
+  account running the tool, SYSTEM and Administrators, on an NTFS volume. A
+  FAT or exFAT stick holds no access list, and a new file on an NTFS data
+  drive inherits read for Users and Authenticated Users, so the tool refuses
+  both. Set it once after writing the file:
+  `icacls <file> /inheritance:r /grant:r "%USERNAME%":F`, then `icacls <file>`
+  should list only you. Details: `validator-start-guards.md`, "Passphrase
+  file access (Windows)".
 - `genesis-ceremony council key --label <pc|mac|paper> --passphrase-file <file>
   --out-dir <fresh dir>`: writes `<label>.council.sealed` (keep it) and
   `<label>.council.public` (send it). Note the `commitment` it prints.

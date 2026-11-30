@@ -26,9 +26,9 @@ Transactions have been crypto-agile since ADR-007: each envelope names its suite
 
 ## The guarantee
 
-Every key the chain's safety rests on (validators, votes, attestations, the council) can move to a new signature family through a scheduled upgrade, without a hard fork and without re-registering under a new payload format. Together with the sunset floor (ADR-082 amendment 2026-11-24, CRY-5), a break of one hardness assumption is handled by an activation height, not by an emergency format change.
+Every key the chain's safety rests on (validators, votes, attestations, the council) can move to a new signature family through a scheduled upgrade, without a hard fork and without re-registering under a new payload format. Together with the sunset floor (ADR-082 amendment 2026-11-24, spec CRY-8; both land with PR #691, and spec CRY-5 is the unrelated VRF encoding rule), a break of one hardness assumption is handled by an activation height, not by an emergency format change.
 
 ## What is not done
 
 - A second validator suite is not compiled. Adding a hash-based vote suite means a validator-context SLH-DSA, the larger signature in the wire bound (which follows automatically), and a check of certificate sizes against the block byte cap. That needs its own ADR amendment when it is needed.
-- A sunset rule for validator suites would apply only once there are two. The rule will be the same as CRY-5: one lattice and one hash-based suite always remain.
+- A sunset rule for validator suites would apply only once there are two. The rule will be the same as the family floor (spec CRY-8, ADR-082 amendment 2026-11-24): one lattice and one hash-based suite always remain.
