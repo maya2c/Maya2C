@@ -835,6 +835,7 @@ mod tests {
             LockRecord {
                 amount: primitive_types::U256::from(300),
                 unlock_height: 100,
+                hold_until: 0,
             }
             .encode()
             .to_vec(),
@@ -854,6 +855,7 @@ mod tests {
             LockRecord {
                 amount: primitive_types::U256::from(300),
                 unlock_height: 100,
+                hold_until: 0,
             }
             .encode()
             .to_vec(),

@@ -5,10 +5,14 @@
 //! executed proposal is the treasury's single approval stage, so the
 //! treasury's per-epoch limit still applies: a captured vote cannot empty it
 //! in one epoch.
+//!
+//! The app is driven by heights alone, so it reads each height as a block at
+//! the nominal one-second rate ([`Clock::nominal`]); a node reads the certified
+//! time from the header instead.
 
 use maya_governance::Amount;
 use maya_governance::error::GovernanceError;
-use maya_governance::proposal::{Proposal, ProposalState};
+use maya_governance::proposal::{Clock, Proposal, ProposalState};
 use maya_governance::tally::Choice;
 use maya_treasury::spending::{SpendError, Status, Treasury};
 
@@ -58,8 +62,12 @@ pub fn propose(
     memo: &str,
     height: u64,
 ) -> Result<Grant, DaoError> {
-    let proposal = Proposal::open(height, rules.voting_blocks, rules.timelock_blocks)
-        .map_err(DaoError::Governance)?;
+    let proposal = Proposal::open(
+        Clock::nominal(height),
+        rules.voting_blocks,
+        rules.timelock_blocks,
+    )
+    .map_err(DaoError::Governance)?;
     let spend = treasury.propose(recipient, amount, memo, height);
     Ok(Grant { proposal, spend })
 }
@@ -77,7 +85,7 @@ pub fn vote(
 ) -> Result<(), DaoError> {
     grant.proposal = grant
         .proposal
-        .vote(choice, weight, height)
+        .vote(choice, weight, Clock::nominal(height))
         .map_err(DaoError::Governance)?;
     Ok(())
 }
@@ -97,13 +105,20 @@ pub fn execute(
 ) -> Result<(), DaoError> {
     let decided = grant
         .proposal
-        .finalize(height, rules.eligible, rules.quorum_bps, rules.approval_bps)
+        .finalize(
+            Clock::nominal(height),
+            rules.eligible,
+            rules.quorum_bps,
+            rules.approval_bps,
+        )
         .map_err(DaoError::Governance)?;
     grant.proposal = decided;
     if decided.state == ProposalState::Rejected {
         return Err(DaoError::Rejected);
     }
-    grant.proposal = decided.execute(height).map_err(DaoError::Governance)?;
+    grant.proposal = decided
+        .execute(Clock::nominal(height))
+        .map_err(DaoError::Governance)?;
     match treasury.approve(grant.spend, 0, height) {
         Ok(Status::Executed { .. }) => Ok(()),
         Ok(_) => Err(DaoError::Treasury(SpendError::OutOfOrder)),

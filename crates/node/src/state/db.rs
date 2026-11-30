@@ -861,6 +861,50 @@ impl StateDB {
         Ok(merged)
     }
 
+    /// [`Self::merged_records`] limited to keys below `end`.
+    ///
+    /// Returns only the live keys below `end`, so the decoding cost is the size
+    /// of the answer rather than of the prefix: what an ordered index such as
+    /// governance's due list (`g:due:`) needs. The iterator still steps over
+    /// the tombstones of keys already deleted under the prefix until RocksDB
+    /// compacts them, so the read is not strictly bounded by the answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NodeError::Storage`] on an iteration failure.
+    pub(crate) fn merged_records_before(
+        &self,
+        overlay: &Overlay,
+        prefix: &[u8],
+        end: &[u8],
+    ) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
+        let mut merged = BTreeMap::new();
+        // `BTreeMap::range` panics on an inverted range.
+        if end <= prefix {
+            return Ok(merged);
+        }
+        for item in self
+            .db
+            .iterator(IteratorMode::From(prefix, rocksdb::Direction::Forward))
+        {
+            let (key, value) = item.map_err(storage_err)?;
+            if !key.starts_with(prefix) || &*key >= end {
+                break;
+            }
+            merged.insert(key.to_vec(), value.to_vec());
+        }
+        for (key, value) in overlay.records.range(prefix.to_vec()..end.to_vec()) {
+            if !key.starts_with(prefix) {
+                break;
+            }
+            match value {
+                Some(bytes) => merged.insert(key.clone(), bytes.clone()),
+                None => merged.remove(key),
+            };
+        }
+        Ok(merged)
+    }
+
     /// Validates and stages one transaction against `overlay`.
     ///
     /// Order matters: the sender is debited and re-staged *before* recipients
@@ -985,6 +1029,10 @@ impl StateDB {
         // ADR-072: every apply path stages through here, so the cap holds for
         // a block that was never imported as well as for one that was.
         block.check_size()?;
+        // The certified time governance's windows read (decision 15, ADR-158),
+        // from the header and never from a caller, as the difficulty below is:
+        // every apply path stages through here, so all of them agree on it.
+        let context = context.with_timestamp(block.header.timestamp);
         let mut overlay = Overlay::new();
         // Here and not in a commit path, so all four agree on which accounts
         // tree this block's root is built from.

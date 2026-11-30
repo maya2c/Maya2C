@@ -26,19 +26,21 @@
 
 /// Fewest blocks a proposal must remain open for voting.
 ///
-/// 480 blocks — sized as about two hours at the 15-second PoW target in
-/// `consensus::difficulty::TARGET_BLOCK_TIME`, which is 8 minutes at the
-/// measured DAG-BFT rate of about one block a second (`docs/block-time.md`,
-/// open item 2). The intent: long enough that a vote cannot be opened and
-/// closed between two glances at a block explorer.
-pub const MIN_VOTING_BLOCKS: u64 = 480;
+/// 7,200 blocks — two hours at 1 block/s (`round_interval_ms` 500, anchor every
+/// 2 rounds). Short enough that governance is
+/// usable, long enough that a vote cannot be opened and closed between two
+/// glances at a block explorer.
+pub const MIN_VOTING_BLOCKS: u64 = 7_200;
 
 /// Most blocks a proposal may remain open.
 ///
 /// A ceiling as well as a floor, because a proposal open for a year is a
 /// proposal whose voters have long since changed their minds and whose locked
 /// stake is stranded behind it.
-pub const MAX_VOTING_BLOCKS: u64 = 100_000;
+///
+/// 1,500,000 blocks, about 17.4 days at 1 block/s: the wall-clock time the
+/// original 100,000 blocks of 15 s meant (Eric, 2026-11-13).
+pub const MAX_VOTING_BLOCKS: u64 = 1_500_000;
 
 /// Fewest blocks between a proposal passing and executing.
 ///
@@ -48,15 +50,17 @@ pub const MAX_VOTING_BLOCKS: u64 = 100_000;
 /// with no dissent mechanism, which is why this is a floor rather than a
 /// default.
 ///
-/// 960 blocks: sized as about four hours at the 15-second PoW target, which is
-/// 16 minutes at about one block a second (`docs/block-time.md`, open item 2).
-pub const MIN_TIMELOCK_BLOCKS: u64 = 960;
+/// 14,400 blocks, four hours at 1 block/s (`round_interval_ms` 500, anchor every 2 rounds).
+pub const MIN_TIMELOCK_BLOCKS: u64 = 14_400;
 
 /// Most blocks a proposal may wait between passing and executing.
 ///
 /// Bounded so a passed proposal cannot sit indefinitely and execute into a
 /// chain that has moved on. Past this it expires unexecuted.
-pub const MAX_TIMELOCK_BLOCKS: u64 = 200_000;
+///
+/// 3,000,000 blocks, about 34.7 days at 1 block/s: the original 200,000 blocks
+/// of 15 s (Eric, 2026-11-13).
+pub const MAX_TIMELOCK_BLOCKS: u64 = 3_000_000;
 
 /// Least turnout, in basis points of eligible stake, for a vote to count.
 ///
@@ -81,7 +85,47 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// how long it *may* be executed for afterwards. Without it, a proposal that
 /// nobody executed stays executable forever, and a stale change lands years
 /// later into a chain nobody expected it in.
-pub const EXECUTION_GRACE_BLOCKS: u64 = 100_000;
+///
+/// 1,500,000 blocks, about 17.4 days at 1 block/s: the original 100,000 blocks
+/// of 15 s (Eric, 2026-11-13).
+pub const EXECUTION_GRACE_BLOCKS: u64 = 1_500_000;
+
+/// Seconds of certified time one block of a window stands for (decision 15,
+/// ADR-158).
+///
+/// Every window above is counted twice: in blocks, and in the certified time
+/// of the block headers (under DAG-BFT the median proposal time of the
+/// committed sub-DAG, signed by its authors and covered by the checkpoint that
+/// attests the block). A window closes only once both have run. Counting in
+/// blocks alone let a vote close in 80 minutes instead of two hours when
+/// blocks came faster than one a second; counting in time alone would let a
+/// chain that halted for a day reopen with every window already past. With
+/// both, a window is never shorter than either reading of it.
+///
+/// One second, the canonical block time (`round_interval_ms` 500, an anchor
+/// every two rounds), so at that rate the two bounds coincide.
+pub const NOMINAL_SECONDS_PER_BLOCK: u64 = 1;
+
+/// The window `blocks` long, in certified seconds. Saturating, as every
+/// schedule sum here is.
+#[must_use]
+pub const fn window_seconds(blocks: u64) -> u64 {
+    blocks.saturating_mul(NOMINAL_SECONDS_PER_BLOCK)
+}
+
+/// Coin a proposer pays to open a proposal and never gets back, in base units
+/// (decision 17, ADR-158).
+///
+/// Separate from the deposit, which is anti-spam and is returned whatever the
+/// outcome. This pays for the bytes the proposal leaves in state: a record the
+/// chain keeps until the prune window has run (and, while pruning is dark,
+/// for good). It is burned to the fee sink, so supply is unchanged and
+/// circulation falls. Compiled rather than a governed parameter, so no vote
+/// can make proposing free.
+///
+/// One coin, a tenth of the default deposit. **Proposed, not decided**: an
+/// economics amount that needs the owner's sign-off before genesis.
+pub const PROPOSAL_STORAGE_FEE: u128 = maya_amount::ONE_COIN;
 
 /// Fewest blocks between a scheduled protocol upgrade's execution and its
 /// activation, when governance schedules it: 30 days at one block per second.

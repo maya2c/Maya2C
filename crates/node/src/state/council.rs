@@ -211,8 +211,9 @@ impl StateDB {
     }
 
     /// Schedules a suite sunset the council proposed (ADR-082). Only a sunset:
-    /// the request carries no version and no feature, and it must be announced
-    /// at least the council's compiled lead after this action executes.
+    /// the request carries no version and no feature. The announcement may be
+    /// any later height; every sunset it names must lie at least the council's
+    /// compiled lead after this action executes (decision 16(a), ADR-158).
     fn stage_council_sunset(
         &self,
         overlay: &mut Overlay,
@@ -234,13 +235,23 @@ impl StateDB {
                 "council action refused: a council sunset has no emergency window".into(),
             ));
         }
+        // The lead runs to the sunset height, not to the announcement
+        // (decision 16(a), ADR-158). It already holds the vault delay and the
+        // migration window, so measuring it to the announcement and then
+        // adding the migration window again made a council sunset take 71.6
+        // days instead of 41.6. The announcement only has to be a later block:
+        // no entry applies to the block that wrote it.
+        let earliest_sunset = context.height.saturating_add(COUNCIL_SUNSET_LEAD_BLOCKS);
+        if let Some(early) = sunsets.iter().find(|s| s.sunset_height < earliest_sunset) {
+            return Err(NodeError::Network(format!(
+                "council action refused: suite {:#04x} sunsets at {}, under the                  {COUNCIL_SUNSET_LEAD_BLOCKS}-block lead from height {}",
+                early.suite, early.sunset_height, context.height
+            )));
+        }
         let default = self.default_after(overlay, &[])?;
-        let admitted = self.effective_schedule_through(overlay)?.admit(
-            &request,
-            context.height,
-            COUNCIL_SUNSET_LEAD_BLOCKS,
-            default,
-        );
+        let admitted =
+            self.effective_schedule_through(overlay)?
+                .admit(&request, context.height, 1, default);
         if let Err(error) = admitted {
             return Err(NodeError::Network(format!(
                 "council action refused: {error}"

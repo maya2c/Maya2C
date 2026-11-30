@@ -24,8 +24,8 @@ appear in **no** `ParameterKey`, and are reachable by no transaction:
 
 | Floor | Value | What it protects |
 |---|---|---|
-| `MIN_VOTING_BLOCKS` | 480 (~2h) | A vote cannot be opened and closed between two glances at an explorer |
-| `MIN_TIMELOCK_BLOCKS` | 960 (~4h) | The exit window — time to sell, withdraw, fork, or decline the release |
+| `MIN_VOTING_BLOCKS` | 7,200 (2 h at 1 block/s) | A vote cannot be opened and closed between two glances at an explorer |
+| `MIN_TIMELOCK_BLOCKS` | 14,400 (4 h at 1 block/s) | The exit window — time to sell, withdraw, fork, or decline the release |
 | `MIN_QUORUM_BPS` | 1000 (10%) | A result is not an artefact of who was awake |
 | `MIN_APPROVAL_BPS` | 5001 | A strict majority; anything at or below half admits a proposal *and its opposite* both passing |
 
@@ -245,6 +245,41 @@ fatal:
 2. Finalizing depends on the whole block's votes. A tally read halfway through is
    a tally still being written.
 
+The pass visits only the proposals **due** at its height, not every record. A
+proposal changes state at two heights it fixes when it opens: the first block
+after its vote closes, and its `executable_from`. `propose` writes one index key
+for each, `g:due:<height BE><id>`, and the pass reads the keys at or below its
+height, deletes them, and settles those proposals in identifier order. A
+height holds at most `MAX_PROPOSALS_DUE_PER_HEIGHT` keys; a proposal that would
+overflow one is refused and its author picks another voting period or
+timelock. A cancelled proposal gives both its keys back, and one settled at its
+vote close gives back its `executable_from` key, so a slot is never held after
+the deposit has returned. Before this (re-freeze, PR #500) the pass read every proposal ever
+opened, settled ones included, on every block (ADR-082 amendment).
+
+### Windows run in certified time as well as in blocks
+
+Every window above (the vote, the timelock, the grace) ends only once **both**
+its height and its certified time have passed (ADR-158, spec/03 GOV-1). Certified
+time is the header timestamp: under DAG-BFT the median proposal time of the
+committed sub-DAG's certified vertices, which the attesting checkpoint signs. A
+window of `n` blocks is also `n` seconds. When blocks come faster than one a
+second the height arrives early and the time holds the window open; a slow or
+restarted chain reaches the time early and the height holds it. A proposal whose
+height has come and whose time has not waits in a second index,
+`g:tdue:<time BE><id>`. A vote holds the voter's lock until the execution's
+certified time as well as its height (GOV-2).
+
+### What a proposal costs, and how long it stays
+
+Besides the refundable deposit, opening a proposal pays a storage fee that never
+returns, burned to the fee sink (`PROPOSAL_STORAGE_FEE`, GOV-5; one coin is
+proposed). A settled or cancelled proposal is filed for pruning
+`SETTLED_PROPOSAL_PRUNE_BLOCKS` later (30 days is proposed): from the prune
+activation height its ballots and record leave state, at most 256 records a
+block (GOV-6). The activation is `u64::MAX` until it is wired to the
+format-freeze height; the blocks carrying every vote stay in history either way.
+
 ---
 
 ## Bounds
@@ -252,10 +287,13 @@ fatal:
 | Constant | Value | What it stops |
 |---|---|---|
 | `MAX_CHANGES_PER_PROPOSAL` | 8 | Bundling an unpopular change onto a popular one |
-| `MAX_GOVERNANCE_TX_PER_BLOCK` | 32 | Every proposal opened is one the end-of-block pass visits for life |
+| `MAX_GOVERNANCE_TX_PER_BLOCK` | 32 | Governance work one block can add |
+| `MAX_PROPOSALS_DUE_PER_HEIGHT` | 64 | Proposals the end-of-block pass settles at one height |
 | `MAX_AUTHORITIES`-style ceilings | see table | Each parameter's own range |
 | `MAX_WEIGHT` | `u64::MAX` | Keeps every tally product far inside `u128` |
-| `EXECUTION_GRACE_BLOCKS` | 100,000 | A stale change landing into a chain that moved on |
+| `EXECUTION_GRACE_BLOCKS` | 1,500,000 (about 17.4 d at 1 block/s) | A stale change landing into a chain that moved on |
+| `NOMINAL_SECONDS_PER_BLOCK` | 1 | Each window's certified-time length, so blocks faster than one a second cannot shorten it |
+| `MAX_PRUNED_RECORDS_PER_BLOCK` | 256 | Records the prune pass deletes in one block |
 
 ---
 

@@ -36,7 +36,7 @@ use crate::limits::{
     BPS_DENOMINATOR, MIN_APPROVAL_BPS, MIN_QUORUM_BPS, MIN_TIMELOCK_BLOCKS, MIN_VOTING_BLOCKS,
 };
 use crate::params::{ALL_KEYS, ParameterKey};
-use crate::proposal::{Proposal, ProposalState};
+use crate::proposal::{Clock, Proposal, ProposalState};
 use maya_amount::Amount;
 
 use crate::tally::{Choice, Tally};
@@ -187,15 +187,21 @@ fn nothing_passes_against_an_empty_denominator() {
 #[kani::proof]
 fn an_opened_proposal_has_a_monotone_schedule() {
     let height: u64 = kani::any();
+    let time: u64 = kani::any();
     let voting: u64 = kani::any();
     let timelock: u64 = kani::any();
 
-    if let Ok(proposal) = Proposal::open(height, voting, timelock) {
+    if let Ok(proposal) = Proposal::open(Clock::new(height, time), voting, timelock) {
         let schedule = proposal.schedule;
         assert!(schedule.created == height);
         assert!(schedule.voting_closes >= schedule.created);
         assert!(schedule.executable_from >= schedule.voting_closes);
         assert!(schedule.expires_after >= schedule.executable_from);
+        // The certified-time twin runs forward too (decision 15).
+        assert!(schedule.opened_at == time);
+        assert!(schedule.voting_closes_at >= schedule.opened_at);
+        assert!(schedule.executable_at >= schedule.voting_closes_at);
+        assert!(schedule.expires_at >= schedule.executable_at);
 
         // And the exit window is never shorter than the compiled floor, which
         // is the whole reason the floor exists.
@@ -217,26 +223,28 @@ fn a_schedule_below_a_floor_is_never_opened() {
     let timelock: u64 = kani::any();
 
     kani::assume(voting < MIN_VOTING_BLOCKS || timelock < MIN_TIMELOCK_BLOCKS);
-    assert!(Proposal::open(height, voting, timelock).is_err());
+    assert!(Proposal::open(Clock::new(height, kani::any()), voting, timelock).is_err());
 }
 
-/// A proposal is never executable before its timelock has run.
+/// A proposal is never executable before its timelock has run, in blocks or
+/// in certified time.
 ///
 /// The exit window, stated as an unreachable state rather than as a check
 /// somebody remembered to write.
 #[kani::proof]
 fn nothing_executes_before_its_timelock() {
     let height: u64 = kani::any();
+    let time: u64 = kani::any();
     let voting: u64 = kani::any();
     let timelock: u64 = kani::any();
-    let at: u64 = kani::any();
+    let at = Clock::new(kani::any(), kani::any());
 
-    if let Ok(proposal) = Proposal::open(height, voting, timelock) {
+    if let Ok(proposal) = Proposal::open(Clock::new(height, time), voting, timelock) {
         let queued = Proposal {
             state: ProposalState::Queued,
             ..proposal
         };
-        if at < queued.schedule.executable_from {
+        if at.height < queued.schedule.executable_from || at.time < queued.schedule.executable_at {
             assert!(!queued.is_executable(at));
             assert!(queued.execute(at).is_err());
         }
@@ -252,9 +260,10 @@ fn nothing_executes_before_its_timelock() {
 #[kani::proof]
 fn a_settled_proposal_never_moves_again() {
     let height: u64 = kani::any();
+    let time: u64 = kani::any();
     let voting: u64 = kani::any();
     let timelock: u64 = kani::any();
-    let at: u64 = kani::any();
+    let at = Clock::new(kani::any(), kani::any());
 
     for tag in 3u8..=6 {
         let Some(state) = ProposalState::from_tag(tag) else {
@@ -262,7 +271,7 @@ fn a_settled_proposal_never_moves_again() {
         };
         assert!(state.is_settled());
 
-        if let Ok(proposal) = Proposal::open(height, voting, timelock) {
+        if let Ok(proposal) = Proposal::open(Clock::new(height, time), voting, timelock) {
             let settled = Proposal { state, ..proposal };
 
             assert!(settled.vote(any_choice(), Amount::ONE, at).is_err());
