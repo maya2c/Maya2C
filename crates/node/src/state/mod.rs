@@ -34,6 +34,7 @@ pub mod identity_exec;
 pub mod invariant_guard;
 pub mod iot;
 pub mod iot_exec;
+pub mod keyless;
 pub mod merkle;
 pub mod mining;
 pub mod mining_exec;
