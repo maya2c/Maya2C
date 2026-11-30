@@ -54,27 +54,36 @@ impl RpcSource {
     /// one held: a node from before paging ignores the parameters and returns
     /// the whole set every time, which ends the loop after one repeat.
     async fn all_indicators(&self) -> Result<Vec<ThreatIndicatorInfo>> {
-        let mut all: Vec<ThreatIndicatorInfo> = Vec::new();
-        loop {
-            let after = all.last().map(|i| i.author.clone());
-            let page: Vec<ThreatIndicatorInfo> = self
-                .client
-                .request(
-                    "threat_indicators",
-                    rpc_params![after.clone(), INDICATOR_PAGE],
-                )
+        page_through(|after| async move {
+            self.client
+                .request("threat_indicators", rpc_params![after, INDICATOR_PAGE])
                 .await
-                .map_err(|e| FirewallError::Rpc(format!("{} threat_indicators: {e}", self.url)))?;
-            let full = page.len() >= INDICATOR_PAGE;
-            let held = all.len();
-            // Authors are lowercase hex of one length: string order is key order.
-            all.extend(
-                page.into_iter()
-                    .filter(|i| after.as_ref().is_none_or(|a| i.author > *a)),
-            );
-            if !full || all.len() == held {
-                return Ok(all);
-            }
+                .map_err(|e| FirewallError::Rpc(format!("{} threat_indicators: {e}", self.url)))
+        })
+        .await
+    }
+}
+
+/// The paging loop of [`RpcSource::all_indicators`], over any page fetch:
+/// `fetch(after)` returns the page of authors strictly after `after`.
+async fn page_through<F, Fut>(mut fetch: F) -> Result<Vec<ThreatIndicatorInfo>>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<ThreatIndicatorInfo>>>,
+{
+    let mut all: Vec<ThreatIndicatorInfo> = Vec::new();
+    loop {
+        let after = all.last().map(|i| i.author.clone());
+        let page = fetch(after.clone()).await?;
+        let full = page.len() >= INDICATOR_PAGE;
+        let held = all.len();
+        // Authors are lowercase hex of one length: string order is key order.
+        all.extend(
+            page.into_iter()
+                .filter(|i| after.as_ref().is_none_or(|a| i.author > *a)),
+        );
+        if !full || all.len() == held {
+            return Ok(all);
         }
     }
 }
@@ -189,5 +198,58 @@ mod tests {
             ..parsed
         };
         assert!(address_from_info(&bad).is_err());
+    }
+
+    /// A node holding `total` authors in key order, paged as the RPC pages.
+    fn paging_fake(total: usize) -> Vec<ThreatIndicatorInfo> {
+        let indicator = ThreatIndicator::observe(None, OffenceKind::InvalidSignature, 12);
+        (0..total)
+            .map(|n| {
+                let mut author = [0u8; 32];
+                author[..2].copy_from_slice(&u16::try_from(n).unwrap().to_be_bytes());
+                ThreatIndicatorInfo::new(&author, &indicator, 12)
+            })
+            .collect()
+    }
+
+    fn page_after(all: &[ThreatIndicatorInfo], after: Option<&String>) -> Vec<ThreatIndicatorInfo> {
+        all.iter()
+            .filter(|i| after.is_none_or(|a| i.author > *a))
+            .take(INDICATOR_PAGE)
+            .cloned()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn every_page_is_fetched_until_a_short_one() {
+        // Why: a loop that stopped after the first page dropped the rules
+        // for every author past 256, silently (review of #655).
+        let held = paging_fake(2 * INDICATOR_PAGE + 3);
+        let mut calls = 0;
+        let got = page_through(|after| {
+            calls += 1;
+            let page = page_after(&held, after.as_ref());
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got, held, "every author exactly once, in order");
+        assert_eq!(calls, 3);
+    }
+
+    #[tokio::test]
+    async fn a_node_that_ignores_paging_ends_after_one_repeat() {
+        // A node from before paging returns the whole set for any `after`.
+        let held = paging_fake(INDICATOR_PAGE + 5);
+        let mut calls = 0;
+        let got = page_through(|_| {
+            calls += 1;
+            let page = held.clone();
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got, held);
+        assert_eq!(calls, 2);
     }
 }

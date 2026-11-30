@@ -217,7 +217,8 @@ impl NodeDriver {
     /// [`NodeDriver::gossiped_block`] for the gossip topic, relaying each exact
     /// block message once. Remembered only once accepted, and by its bytes:
     /// neither a junk body nor other multisig approvals under an honest header
-    /// can shut the honest block out.
+    /// can shut the honest block out. On a DAG-BFT node every block message is
+    /// ignored: nothing there imports one (`Node::ignore_block_gossip`).
     fn gossiped_block_once(
         &mut self,
         source: PeerId,
@@ -225,6 +226,9 @@ impl NodeDriver {
         data: &[u8],
         now: Instant,
     ) -> Verdict {
+        if self.ignore_block_gossip {
+            return Verdict::Ignore;
+        }
         let digest = *blake3::hash(data).as_bytes();
         if self.recent_blocks.contains(&digest) {
             return Verdict::Ignore;

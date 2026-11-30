@@ -392,13 +392,16 @@ struct Caller(IpAddr);
 impl FromRequestParts<Arc<Events>> for Caller {
     type Rejection = GatewayError;
 
-    async fn from_request_parts(
+    // Nothing to await: the address is in the parts already.
+    fn from_request_parts(
         parts: &mut Parts,
         events: &Arc<Events>,
-    ) -> Result<Self, GatewayError> {
-        limit::client_address(events.config.client_ip, &parts.headers, &parts.extensions)
-            .map(|ip| Caller(limit::bucket_key(ip)))
-            .ok_or_else(|| GatewayError::BadRequest("caller address unknown".to_string()))
+    ) -> impl Future<Output = Result<Self, GatewayError>> + Send {
+        std::future::ready(
+            limit::client_address(events.config.client_ip, &parts.headers, &parts.extensions)
+                .map(|ip| Caller(limit::bucket_key(ip)))
+                .ok_or_else(|| GatewayError::BadRequest("caller address unknown".to_string())),
+        )
     }
 }
 
