@@ -76,6 +76,8 @@ fn undeclared_key_is_rejected_with_base_gas_and_no_writes() {
 }
 
 #[test]
+// One short name per field the digest must notice; spelled out they bury the list.
+#[allow(clippy::many_single_char_names)]
 fn digest_equal_for_equal_results_and_sensitive_to_every_field() {
     let b = base(&[(1, 100)]);
     let txs = [transfer(0, 1, 2, 30), transfer(1, 2, 3, 10)];

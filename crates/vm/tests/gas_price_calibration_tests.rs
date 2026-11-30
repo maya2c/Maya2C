@@ -14,6 +14,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::cast_precision_loss)]
 
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use maya_vm::host::{MAX_KEY_BYTES, MAX_VALUE_BYTES};
@@ -203,17 +204,21 @@ fn calibrate_storage_bytes() {
 fn big_module(target: usize) -> Vec<u8> {
     let mut body = String::new();
     for i in 0..200 {
-        body.push_str(&format!(
+        write!(
+            body,
             "(local.set $a (i64.add (i64.mul (local.get $a) (i64.const {i})) (local.get $b)))\
              (local.set $b (i64.xor (local.get $b) (i64.rotl (local.get $a) (i64.const 7))))"
-        ));
+        )
+        .unwrap();
     }
     let mut funcs = String::new();
     let mut n = 0;
     loop {
-        funcs.push_str(&format!(
+        write!(
+            funcs,
             "(func $f{n} (param $a i64) (param $b i64) (result i64) {body} (local.get $a))"
-        ));
+        )
+        .unwrap();
         n += 1;
         let code = wasm(&format!(
             r#"(module (memory (export "memory") 1) {funcs}

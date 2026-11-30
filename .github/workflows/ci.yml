@@ -288,13 +288,18 @@ jobs:
       # branch can pass. It is visible in every local `cargo clippy`, and
       # `nightly.yml` ratchets it so the number cannot grow unnoticed.
       #
-      # `unwrap_used` is allowed here because the step above already covers the
-      # code where it matters.
+      # `unwrap_used` is NOT allowed here. `[workspace.lints]` denies it, and a
+      # test scope opts out with `#![allow(clippy::unwrap_used, ...)]`. The
+      # nightly ratchet (scripts/lint_debt.sh) runs this same target set under
+      # that deny, so a test file merged without the opt-out passed this step
+      # and then stopped the ratchet with a compile error before it could
+      # count: #632 (xtask/src/stamp.rs) did, and nightly 46139956572 failed on
+      # it. Allowing it here hid that for two weeks; the PR gate now holds the
+      # line the ratchet needs.
       - name: Everything else must be clean
         run: |
           cargo clippy --profile ci --workspace --all-targets -- \
             -A clippy::pedantic \
-            -A clippy::unwrap_used \
             -D warnings
 
   # ---------------------------------------------------------------------
@@ -387,6 +392,13 @@ jobs:
 
       - name: Test (whole workspace)
         run: cargo nextest run --cargo-profile ci --workspace --no-fail-fast
+
+      # The mainnet binary's own key rules (ADR-049): a production build refuses
+      # to write or load a plaintext validator key. Those tests are
+      # cfg(feature = "production"), so no default-feature run above compiles
+      # them, and release-binaries.yml builds the feature without testing it.
+      - name: Test (production feature, validator keys)
+        run: cargo nextest run --cargo-profile ci -p maya2c-node --no-default-features --features production --no-fail-fast -E 'test(validator_key::)'
 
       # RESEARCH features no default build enables. Compiled and tested here
       # so their contract cannot rot while nobody turns them on (ADR-011).

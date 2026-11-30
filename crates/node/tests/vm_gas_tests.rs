@@ -260,6 +260,8 @@ fn class(result: &Result<(), NodeError>) -> Option<&'static str> {
 }
 
 #[test]
+// One table of spec vectors; split across functions it is no longer one table.
+#[allow(clippy::too_many_lines)]
 fn the_spec_vectors_hold() {
     use custom_l1_node::state::vm_exec::{admit_call_gas, admit_deploy_gas};
     use maya_vm::gas;
@@ -571,6 +573,9 @@ fn failed_work_past_the_builder_budget_stops_contract_trials() {
     // applied and failed work reach the budget no more contract work is
     // tried. Two failing calls at the cap, from two senders, get there; that
     // remaining lever is ADR-142 G1, closed only by charging failed calls.
+    // Two hybrid signing keys are over 16 KiB; a test thread's stack holds them,
+    // and `vec!` here only trades this lint for `useless_vec`.
+    #[allow(clippy::large_stack_arrays)]
     let spinners = [
         generate_signing_key().unwrap(),
         generate_signing_key().unwrap(),
@@ -834,6 +839,9 @@ fn a_call_below_its_upfront_price_still_counts_its_code_read_and_scan() {
     // of them was builder work outside GAS-2's bound.
     // Seen at the edge of the builder's budget: two failing calls fill most
     // of it first, so the honest call fits only in what the refused one left.
+    // Two hybrid signing keys are over 16 KiB; a test thread's stack holds them,
+    // and `vec!` here only trades this lint for `useless_vec`.
+    #[allow(clippy::large_stack_arrays)]
     let spinners = [
         generate_signing_key().unwrap(),
         generate_signing_key().unwrap(),

@@ -43,10 +43,11 @@ pub struct PeerInfo {
     pub score: Option<f64>,
     /// Mean block propagation delay from it, ms.
     pub block_latency_ms: Option<u64>,
-    /// Ignored for misbehaviour right now; `false` where the node serves
-    /// only its public view.
+    /// Ignored for misbehaviour right now; `None` (unknown) where the node
+    /// serves only its public view, which is every node today. Never read
+    /// as `false`: during an attack "not quarantined" and "not told" differ.
     #[serde(default)]
-    pub quarantined: bool,
+    pub quarantined: Option<bool>,
 }
 
 /// A node's `get_peers` answer.
@@ -128,8 +129,9 @@ pub struct NetworkPeer {
     pub score: Option<f64>,
     /// Lowest mean block latency any watched node measures from it, ms.
     pub block_latency_ms: Option<u64>,
-    /// Any watched node is ignoring it.
-    pub quarantined: bool,
+    /// Any watched node is ignoring it; `None` when no watched node said
+    /// either way (public views carry no quarantine state).
+    pub quarantined: Option<bool>,
     /// Unix ms the view first saw it this session.
     pub first_seen_ms: u64,
 }
@@ -336,7 +338,7 @@ impl Live {
                         transport: p.transport.clone(),
                         score: None,
                         block_latency_ms: None,
-                        quarantined: false,
+                        quarantined: None,
                         first_seen_ms,
                     });
                 e.linked_to.push(poll.name.clone());
@@ -352,7 +354,10 @@ impl Live {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };
-                e.quarantined |= p.quarantined;
+                e.quarantined = match (e.quarantined, p.quarantined) {
+                    (Some(a), Some(b)) => Some(a || b),
+                    (a, b) => a.or(b),
+                };
             }
         }
         // Joins and leaves, judged only when at least one node answered: a
@@ -469,7 +474,8 @@ mod tests {
         .unwrap();
         assert_eq!(peer.direction, "");
         assert_eq!(peer.score, None);
-        assert!(!peer.quarantined);
+        // Unknown, not "not quarantined" (review of #655).
+        assert_eq!(peer.quarantined, None);
     }
 
     fn peer(id: &str, secs: u64, transport: &str) -> PeerInfo {
@@ -481,7 +487,7 @@ mod tests {
             connections: 1,
             score: Some(1.0),
             block_latency_ms: Some(40),
-            quarantined: false,
+            quarantined: Some(false),
         }
     }
 
