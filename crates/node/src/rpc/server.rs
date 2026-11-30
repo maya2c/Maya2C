@@ -309,7 +309,7 @@ pub const MAX_REQUEST_BODY: u32 = 2 * crate::core::MAX_TX_BYTES as u32 + 64 * 10
 pub const BODY_READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The address a request without a known peer is charged to.
-const UNKNOWN_CLIENT: IpAddr = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+pub(crate) const UNKNOWN_CLIENT: IpAddr = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
 
 /// The connecting client's address, carried into method calls on the request's
 /// extensions.
@@ -857,13 +857,21 @@ pub fn build_module(context: RpcContext) -> Result<RpcModule<RpcContext>, ErrorO
     // Stops at the first height this node lacks, so a short answer means "that
     // is all I have", which the caller treats as an error, never a gap.
     module
-        .register_method("get_blocks_by_height_range", |params, ctx, _| {
+        .register_method("get_blocks_by_height_range", |params, ctx, extensions| {
             let (from, count): (u64, u64) =
                 params.parse().map_err(|e| invalid_params(e.to_string()))?;
             if count == 0 || count > MAX_RANGE_BLOCKS {
                 return Err(invalid_params(format!(
                     "count must be 1..={MAX_RANGE_BLOCKS}"
                 )));
+            }
+            // Two reads a block (index, body), charged before any: one
+            // request token alone covered up to 32 block loads.
+            let client = extensions
+                .get::<ClientAddr>()
+                .map_or(UNKNOWN_CLIENT, |c| c.0);
+            if !ctx.reads.charge(client, 2 * count) {
+                return Err(rejected(READ_BUDGET_EXHAUSTED));
             }
             let mut out = Vec::new();
             for height in from..from.saturating_add(count) {

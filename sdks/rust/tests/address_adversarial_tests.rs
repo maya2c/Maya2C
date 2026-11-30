@@ -7,8 +7,10 @@ use maya2c_sdk::{Client, Error, Network, decode_address, encode_address, to_hex}
 
 const ID: [u8; 32] = [0x5a; 32];
 
+// `is_err_and` takes the result by value, so the argument is consumed rather
+// than only inspected (clippy::needless_pass_by_value).
 fn invalid<T: std::fmt::Debug>(r: Result<T, Error>) -> bool {
-    matches!(r, Err(Error::InvalidAddress(_)))
+    r.is_err_and(|e| matches!(e, Error::InvalidAddress(_)))
 }
 
 #[test]
