@@ -46,6 +46,7 @@ fn signed(auth: &MlDsaAuthenticator, v: &Vertex) -> Vec<u8> {
     auth.sign(
         SignContext {
             kind: SignKind::Proposal,
+            epoch: v.epoch,
             round: v.round,
             author: v.author,
         },

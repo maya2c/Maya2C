@@ -8,8 +8,11 @@
 
 use std::path::PathBuf;
 
+use custom_l1_node::consensus::bft::attest::attestation_bytes;
+use custom_l1_node::consensus::bft::auth::MlDsaAuthenticator;
 use custom_l1_node::consensus::chain::{below_prune_horizon, median_of, timestamp_after_median};
 use custom_l1_node::consensus::{cumulative_work, dag_bft_target, retarget, work_from_target};
+use custom_l1_node::core::ChainTag;
 use custom_l1_node::core::multisig_tx::MultisigAuth;
 use custom_l1_node::core::transaction::{Transaction, TxOutput};
 use custom_l1_node::crypto::pow::meets_target;
@@ -345,6 +348,37 @@ fn check(case: &Value) {
                 assert_eq!(account.nonce, num(&case["nonce"]), "{id}");
                 assert_eq!(account.encode().to_vec(), bytes, "{id}: one encoding");
             }
+        }
+        "vote_signed_bytes" => {
+            let auth = MlDsaAuthenticator::observer(
+                Vec::new().into(),
+                ChainTag(bytes32(&case["chain_tag"])),
+            );
+            let bytes = auth.signed_bytes(
+                num(&case["epoch"]),
+                num(&case["round"]),
+                u16::try_from(num(&case["author"])).unwrap(),
+                &bytes32(&case["vertex_digest"]),
+            );
+            assert_eq!(
+                hex::encode(bytes),
+                expect["bytes"].as_str().unwrap(),
+                "{id}"
+            );
+        }
+        "attestation_signed_bytes" => {
+            let bytes = attestation_bytes(
+                &ChainTag(bytes32(&case["chain_tag"])),
+                num(&case["epoch"]),
+                num(&case["height"]),
+                u16::try_from(num(&case["validator"])).unwrap(),
+                &bytes32(&case["block"]),
+            );
+            assert_eq!(
+                hex::encode(bytes),
+                expect["bytes"].as_str().unwrap(),
+                "{id}"
+            );
         }
         other => panic!("{id}: unknown fn {other}"),
     }
