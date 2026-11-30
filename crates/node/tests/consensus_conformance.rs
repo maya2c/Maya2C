@@ -349,6 +349,31 @@ fn check(case: &Value) {
                 assert_eq!(account.encode().to_vec(), bytes, "{id}: one encoding");
             }
         }
+        "evidence_action" => {
+            use custom_l1_node::core::codec::ByteReader;
+            use custom_l1_node::core::staking_payload::StakingAction;
+            let bytes = hex::decode(case["bytes"].as_str().unwrap()).unwrap();
+            let mut reader = ByteReader::new(&bytes);
+            let decoded = StakingAction::decode(&mut reader).and_then(|a| {
+                reader.finish()?;
+                Ok(a)
+            });
+            assert_eq!(outcome(decoded.is_ok()), want, "{id}: {decoded:?}");
+            if let Ok(action) = decoded {
+                let StakingAction::ReportEquivocation { first, second } = &action else {
+                    panic!("{id}: kind 0 is a ReportEquivocation, got {action:?}");
+                };
+                assert_eq!(hex::encode(first), case["first"].as_str().unwrap(), "{id}");
+                assert_eq!(
+                    hex::encode(second),
+                    case["second"].as_str().unwrap(),
+                    "{id}"
+                );
+                let mut again = Vec::new();
+                action.encode_into(&mut again);
+                assert_eq!(again, bytes, "{id}: one encoding");
+            }
+        }
         "vote_signed_bytes" => {
             let auth = MlDsaAuthenticator::observer(
                 Vec::new().into(),

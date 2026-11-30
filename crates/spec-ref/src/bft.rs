@@ -81,6 +81,19 @@ pub fn signed_header(v: &Vertex<'_>, signature: &[u8]) -> Vec<u8> {
     out
 }
 
+/// CON-18: the staking action that files evidence: `0x05 ‖ kind ‖ len_le64 ‖
+/// first ‖ len_le64 ‖ second`. Kind 0, equivocation, is the only kind a
+/// node decodes; 1 and 2 are reserved and refused, as is every other kind.
+#[must_use]
+pub fn evidence_action(kind: u8, first: &[u8], second: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x05, kind];
+    for header in [first, second] {
+        out.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        out.extend_from_slice(header);
+    }
+    out
+}
+
 /// CON-19: `0x01 ‖ vertex ‖ k_le64 ‖ (voter_le32 ‖ sig_len_le64 ‖ sig)*k`,
 /// with `vertex = epoch ‖ round ‖ author_le32 ‖ timestamp_ms ‖ n_le64 ‖
 /// parent*n ‖ m_le64 ‖ (len_le64 ‖ tx)*m`.

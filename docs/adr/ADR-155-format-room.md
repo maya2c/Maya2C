@@ -141,6 +141,33 @@ the whole demand in sight, and the layout byte covers the rest.
   is a new version a verifier can tell apart from the bytes alone; an unknown
   one is refused before decoding.
 
+### 7. Evidence names its kind; attestations carry four-byte ids (amendment 2026-12-01; X15, decision 6)
+
+Owner decision 2026-11-30 (#6, hook X15), landed with #696 on top of #693.
+
+- **Evidence kind byte (CON-18).** The staking evidence action is
+  `0x05 ‖ kind ‖ body`. Kind 0 is consensus equivocation, its body the two
+  length-prefixed signed headers of item 1, unchanged. Kind 1 (an invalid
+  state transition in a certified block) and kind 2 (a bonded account
+  signing two contradictory statements) are reserved; they, and every other
+  kind, are refused at decode whatever follows, until a binary that activates
+  the kind defines its body. One evidence action can then carry more than a
+  double sign without a second action format. The old layout without the
+  kind byte is not read as kind 0.
+- **Transition purity (STF-10).** Applying one transaction is a pure function
+  of its pre-state witness, the transaction and the block context, stated in
+  spec/03 with a vector: a record the transaction does not read does not
+  change its outcome. Kind 1 depends on it.
+- **Attestation index (CON-19).** The block attestation frame carries the
+  attester's committee index as `u32`, as #693 already signs it (CON-21), so
+  attestation equivocation evidence is a four-byte-id format as well. The
+  in-memory index stays `u16`; a wider index, all ones included, is refused
+  at decode.
+
+Not done here: no kind-1 or kind-2 body, verifier or slashing rule exists,
+and the per-block trace root an invalid-transition proof would want is not
+added (it hashes on the apply path and is unmeasured).
+
 ## Consequences
 
 - Every block id, state root, genesis id and certificate encoding changes.
@@ -180,7 +207,10 @@ Pending with items 3 to 5 (each later PR adds its line when it lands): 31
 ## Verification
 
 Red runs before each change and green runs after are in the pull requests and
-`reports/sessions/2026-11-24-format-room.md`. Vectors: CON-18, CON-19 in
+`reports/sessions/2026-11-24-format-room.md`. Item 7: `format_room_tests` (evidence
+kinds 0, 1, 2 and unknown; the attestation index), `evidence_action` vectors
+in `consensus.json` and STF-10's `untouched-record-does-not-change-the-outcome`
+in `state_transitions.json`. Vectors: CON-18, CON-19 in
 `spec/tests/consensus.json` (the vertex digest, the certificate record and the
 signed header with its refusals, and ROOT-1's account record with an unknown
 auth kind); ROOT-1's leaf in `spec/tests/state_transitions.json`,

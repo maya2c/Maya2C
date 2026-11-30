@@ -6,7 +6,9 @@
 //!        | 2 id[32] amount:u256                                    unbond
 //!        | 3 id[32] amount:u256                                    delegate
 //!        | 4 id[32] amount:u256                                    undelegate
-//!        | 5 len:u64 header len:u64 header                        equivocation
+//!        | 5 kind:u8 evidence                                     evidence
+//!
+//! evidence (kind 0) = len:u64 header len:u64 header           equivocation
 //! ```
 //!
 //! The suite byte names the key's signature suite (NEW-2, ADR-153): today
@@ -23,6 +25,15 @@
 //! folded into roots, so a report is a few kilobytes however large the two
 //! vertices were (NEW-1, ADR-155). The state machine re-verifies both
 //! signatures against the committee of the epoch they name.
+//!
+//! The byte after the evidence tag names the evidence kind (CON-18, ADR-155
+//! amendment 2026-12-01). Kind 0 is consensus equivocation, the only kind
+//! this build decodes. Kinds 1 (an invalid state transition) and 2 (an
+//! account contradicting itself) are reserved: one frame, checked by
+//! arithmetic, can later prove more than a double sign without a second
+//! evidence action. Their bodies have no format yet, so this build refuses
+//! them at decode, exactly like a kind nobody reserved; a binary that
+//! activates one adds its decoder.
 
 use crate::core::codec::ByteReader;
 use crate::crypto::validator_keys::{
@@ -42,7 +53,16 @@ const BOND_MORE: u8 = 1;
 const UNBOND: u8 = 2;
 const DELEGATE: u8 = 3;
 const UNDELEGATE: u8 = 4;
-const EQUIVOCATION: u8 = 5;
+const EVIDENCE: u8 = 5;
+
+/// Evidence kind 0: two conflicting signatures by one validator for one slot.
+pub const EVIDENCE_KIND_EQUIVOCATION: u8 = 0;
+/// Evidence kind 1, reserved: a certified block whose state transition is
+/// invalid. Refused at decode until a binary that activates it.
+pub const EVIDENCE_KIND_INVALID_TRANSITION: u8 = 1;
+/// Evidence kind 2, reserved: a bonded account signing two contradictory
+/// statements. Refused at decode until a binary that activates it.
+pub const EVIDENCE_KIND_SINGLE_VOICE: u8 = 2;
 
 /// One staking action.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,7 +106,8 @@ pub enum StakingAction {
         /// Amount.
         amount: primitive_types::U256,
     },
-    /// Two conflicting signed proposals by one validator. Anyone may submit.
+    /// Two conflicting signed proposals by one validator, evidence kind
+    /// [`EVIDENCE_KIND_EQUIVOCATION`]. Anyone may submit.
     ReportEquivocation {
         /// The first signed vertex header.
         first: Vec<u8>,
@@ -131,7 +152,8 @@ impl StakingAction {
                 amount_op(buf, UNDELEGATE, validator, *amount);
             }
             Self::ReportEquivocation { first, second } => {
-                buf.push(EQUIVOCATION);
+                buf.push(EVIDENCE);
+                buf.push(EVIDENCE_KIND_EQUIVOCATION);
                 for frame in [first, second] {
                     buf.extend_from_slice(&(frame.len() as u64).to_le_bytes());
                     buf.extend_from_slice(frame);
@@ -144,8 +166,9 @@ impl StakingAction {
     ///
     /// # Errors
     ///
-    /// [`NodeError::Decode`] for an unknown sub-tag, truncation, or an
-    /// evidence frame over its bound.
+    /// [`NodeError::Decode`] for an unknown sub-tag, truncation, an evidence
+    /// kind this build does not decode (reserved or unknown), or an evidence
+    /// frame over its bound.
     pub fn decode(r: &mut ByteReader<'_>) -> Result<Self> {
         let tag = r.read_u8()?;
         let amount_op = |r: &mut ByteReader<'_>| -> Result<([u8; 32], primitive_types::U256)> {
@@ -177,9 +200,17 @@ impl StakingAction {
                 let (validator, amount) = amount_op(r)?;
                 Self::Undelegate { validator, amount }
             }
-            EQUIVOCATION => Self::ReportEquivocation {
-                first: read_frame(r)?,
-                second: read_frame(r)?,
+            EVIDENCE => match r.read_u8()? {
+                EVIDENCE_KIND_EQUIVOCATION => Self::ReportEquivocation {
+                    first: read_frame(r)?,
+                    second: read_frame(r)?,
+                },
+                kind @ (EVIDENCE_KIND_INVALID_TRANSITION | EVIDENCE_KIND_SINGLE_VOICE) => {
+                    return Err(NodeError::Decode(format!(
+                        "evidence kind {kind} is reserved and not active"
+                    )));
+                }
+                kind => return Err(NodeError::Decode(format!("evidence kind {kind}"))),
             },
             other => return Err(NodeError::Decode(format!("staking action tag {other}"))),
         })
@@ -267,8 +298,32 @@ mod tests {
 
     #[test]
     fn an_oversized_evidence_frame_is_refused_before_allocation() {
-        let mut buf = vec![EQUIVOCATION];
+        let mut buf = vec![EVIDENCE, EVIDENCE_KIND_EQUIVOCATION];
         buf.extend_from_slice(&u64::MAX.to_le_bytes());
         assert!(StakingAction::decode(&mut ByteReader::new(&buf)).is_err());
+    }
+
+    #[test]
+    fn equivocation_is_evidence_kind_zero_and_no_other_kind_decodes() {
+        let report = StakingAction::ReportEquivocation {
+            first: vec![1, 2, 3],
+            second: vec![4],
+        };
+        let mut buf = Vec::new();
+        report.encode_into(&mut buf);
+        assert_eq!(buf[..2], [EVIDENCE, EVIDENCE_KIND_EQUIVOCATION]);
+        for kind in [
+            EVIDENCE_KIND_INVALID_TRANSITION,
+            EVIDENCE_KIND_SINGLE_VOICE,
+            3,
+            0xFF,
+        ] {
+            let mut other = buf.clone();
+            other[1] = kind;
+            assert!(
+                StakingAction::decode(&mut ByteReader::new(&other)).is_err(),
+                "evidence kind {kind}"
+            );
+        }
     }
 }

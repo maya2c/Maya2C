@@ -344,7 +344,8 @@ function mining(): number {
 
 // --------------------------------------------------------------- consensus
 // CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
-// digest`, recomputed from the spec text. Only these cases are replayed here;
+// digest`, recomputed from the spec text, and CON-18's evidence kind byte.
+// Only these cases are replayed here;
 // the rest of consensus.json (retargeting, fork choice, block sizes) is
 // checked against the node by crates/node/tests/consensus_conformance.rs.
 const le32 = (v: bigint) => leN(v, 4);
@@ -360,6 +361,19 @@ function consensus(): number {
       const bound = deriveKey("maya2c dag-bft vote chain v1", concat(fromHex(c.chain_tag), fromHex(c.vertex_digest)));
       const got = slotMessage("maya2c/dag-bft/vote/v1", bigOf(c.epoch), bigOf(c.round), bigOf(c.author), bound);
       check(toHex(got) === c.expect.bytes, `${c.id}: vote signed bytes`);
+      replayed++;
+    } else if (c.fn === "evidence_action") {
+      // CON-18: `0x05 ‖ kind ‖ len ‖ first ‖ len ‖ second`; only kind 0 decodes.
+      const first = fromHex(c.first);
+      const second = fromHex(c.second);
+      const kind = Number(c.kind);
+      const got = concat(
+        new Uint8Array([5, kind]),
+        le64(BigInt(first.length)), first,
+        le64(BigInt(second.length)), second,
+      );
+      check(toHex(got) === c.bytes, `${c.id}: evidence action layout`);
+      check((kind === 0) === (c.expect.result === "ok"), `${c.id}: evidence kind ${kind}`);
       replayed++;
     } else if (c.fn === "attestation_signed_bytes") {
       const digest = deriveKey(

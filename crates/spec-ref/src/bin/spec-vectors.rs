@@ -287,6 +287,15 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
             &json!([tx("k0", 0, &[("k1", 10)]), tx("k0", 0, &[("k1", 10)])]),
         ),
         stf_case(k, "empty-state", &["ROOT-3"], &json!([]), &json!([])),
+        stf_case(
+            k,
+            "untouched-record-does-not-change-the-outcome",
+            // transfer-basic plus a record the transfer never reads: k0's and
+            // k1's post records are transfer-basic's, and k2 is unchanged.
+            &["STF-10"],
+            &json!([acct("k0", 1000, 0), acct("k1", 0, 0), acct("k2", 555, 4)]),
+            &json!([tx("k0", 0, &[("k1", 10)])]),
+        ),
     ];
     let cases: Vec<Value> = cases.into_iter().chain(declared_root_cases(k)).collect();
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
@@ -784,7 +793,7 @@ fn signed_header_cases(
     wide[author_at..author_at + 4].copy_from_slice(&0x0001_0000u32.to_le_bytes());
     let at_bound = vec![0xa5; MAX_HEADER_SIGNATURE_BYTES];
     let over_bound = bft::signed_header(full, &vec![0xa5; MAX_HEADER_SIGNATURE_BYTES + 1]);
-    vec![
+    let mut cases = vec![
         good("signed-header-v1", full, &sig),
         good("signed-header-signature-at-the-bound", full, &at_bound),
         bad("signed-header-version-2", &version_2),
@@ -792,6 +801,36 @@ fn signed_header_cases(
         bad("signed-header-author-all-ones", &all_ones),
         bad("signed-header-author-wider-than-u16", &wide),
         bad("signed-header-signature-one-over-the-bound", &over_bound),
+    ];
+    cases.extend(evidence_action_cases(full));
+    cases
+}
+
+/// CON-18: the evidence action's kind byte. Kind 0 files two signed headers
+/// as before; reserved kinds 1 and 2 and an unknown kind are refused.
+fn evidence_action_cases(full: &maya_spec_ref::bft::Vertex<'_>) -> Vec<Value> {
+    use maya_spec_ref::bft;
+    let later = bft::Vertex {
+        timestamp_ms: full.timestamp_ms + 1,
+        ..*full
+    };
+    let first = bft::signed_header(full, &[0x5a; 7]);
+    let second = bft::signed_header(&later, &[0x6b; 7]);
+    let case = |id: &str, kind: u8| {
+        let result = if kind == 0 {
+            json!({"result": "ok"})
+        } else {
+            json!({"result": "error", "error": "Decode"})
+        };
+        json!({"id": id, "rules": ["CON-18"], "fn": "evidence_action", "kind": kind,
+            "first": hex(&first), "second": hex(&second),
+            "bytes": hex(&bft::evidence_action(kind, &first, &second)), "expect": result})
+    };
+    vec![
+        case("evidence-kind-0-equivocation", 0),
+        case("evidence-kind-1-invalid-transition-reserved", 1),
+        case("evidence-kind-2-single-voice-reserved", 2),
+        case("evidence-kind-255-unknown", 0xFF),
     ]
 }
 

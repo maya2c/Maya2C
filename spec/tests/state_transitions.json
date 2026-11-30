@@ -683,6 +683,64 @@
           "signature": "valid"
         }
       ],
+      "expect": {
+        "post": [
+          {
+            "address": "14c4c078597ca33904851eeabe6e6a28dddca3bd3a40e32e1558c72696a50b2b",
+            "balance": "555",
+            "nonce": "4"
+          },
+          {
+            "address": "97decdfee6eaeb1426b68aa425405a9f914d92de021b8eeff51e38cab6435a45",
+            "balance": "990",
+            "nonce": "1"
+          },
+          {
+            "address": "ecba7065c0a79928549e31561dab183a394cd44d1448d498510d4a94c0c31ffe",
+            "balance": "10",
+            "nonce": "0"
+          }
+        ],
+        "post_root": "e5025ec5aade9da9dda2ba22d320355c18e1a55c9f4d231b0eeb8e5128483df2",
+        "result": "ok"
+      },
+      "id": "untouched-record-does-not-change-the-outcome",
+      "pre": [
+        {
+          "account": "k0",
+          "balance": "1000",
+          "nonce": "0"
+        },
+        {
+          "account": "k1",
+          "balance": "0",
+          "nonce": "0"
+        },
+        {
+          "account": "k2",
+          "balance": "555",
+          "nonce": "4"
+        }
+      ],
+      "pre_root": "869b6ff58aecde8addfa80fb7f2af94a3be81d1cafbd632cfec17565994822f3",
+      "rules": [
+        "STF-10"
+      ]
+    },
+    {
+      "block": [
+        {
+          "from": "k0",
+          "nonce": "0",
+          "outputs": [
+            {
+              "amount": "10",
+              "to": "k1"
+            }
+          ],
+          "signature": "valid"
+        }
+      ],
       "declared_state_root": "292e069daef02e6be4cc639340508a9f550c3418c94657ad1f625d53b628ee34",
       "expect": {
         "post": [

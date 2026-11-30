@@ -31,8 +31,14 @@ pub use maya_signer::service::ATTEST_DOMAIN;
 /// each other.
 pub const ATTEST_FRAME: u8 = 0xA7;
 
-/// Encoded length of an attestation frame.
-const FRAME_LEN: usize = 1 + 8 + 8 + 32 + 2 + SIGNATURE_LENGTH;
+/// Where the attester's committee index starts in a frame: after the frame
+/// byte, the epoch, the height and the block id.
+const VALIDATOR_AT: usize = 1 + 8 + 8 + 32;
+
+/// Encoded length of an attestation frame. The index is four bytes, as in
+/// the bytes it signs (CON-21) and every other BFT frame (CON-19), so a
+/// committee wider than `u16` changes no frame (decision 6, ADR-155).
+const FRAME_LEN: usize = VALIDATOR_AT + 4 + SIGNATURE_LENGTH;
 
 /// How many recent heights the collector keeps partial attestation sets
 /// for. A block's attestations arrive within a few rounds of it; older
@@ -151,7 +157,7 @@ impl Attestation {
         out.extend_from_slice(&self.epoch.to_le_bytes());
         out.extend_from_slice(&self.height.to_le_bytes());
         out.extend_from_slice(&self.block);
-        out.extend_from_slice(&self.validator.to_le_bytes());
+        out.extend_from_slice(&u32::from(self.validator).to_le_bytes());
         out.extend_from_slice(&self.signature);
         out
     }
@@ -160,7 +166,9 @@ impl Attestation {
     ///
     /// # Errors
     ///
-    /// [`NodeError::Decode`] for any other length or first byte.
+    /// [`NodeError::Decode`] for any other length or first byte, or an index
+    /// above this build's 16-bit committee index (all ones included: it is
+    /// never a validator id, CON-19).
     pub fn decode(frame: &[u8]) -> Result<Self> {
         if frame.len() != FRAME_LEN || frame[0] != ATTEST_FRAME {
             return Err(NodeError::Decode("not an attestation frame".to_string()));
@@ -171,13 +179,18 @@ impl Attestation {
             u64::from_le_bytes(b)
         };
         let mut block = [0u8; 32];
-        block.copy_from_slice(&frame[17..49]);
+        block.copy_from_slice(&frame[17..VALIDATOR_AT]);
+        let mut index = [0u8; 4];
+        index.copy_from_slice(&frame[VALIDATOR_AT..VALIDATOR_AT + 4]);
+        let validator = u16::try_from(u32::from_le_bytes(index)).map_err(|_| {
+            NodeError::Decode("attestation index wider than this build's committee".to_string())
+        })?;
         Ok(Self {
             epoch: u64_at(1),
             height: u64_at(9),
             block,
-            validator: u16::from_le_bytes([frame[49], frame[50]]),
-            signature: frame[51..].to_vec(),
+            validator,
+            signature: frame[VALIDATOR_AT + 4..].to_vec(),
         })
     }
 }

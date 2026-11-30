@@ -18,7 +18,7 @@ use crate::error::{NodeError, Result};
 
 /// The two conflicting proposals as the staking module expects them: each a
 /// signed vertex header, so the report is a few kilobytes at any block size
-/// (NEW-1, ADR-155).
+/// (NEW-1, ADR-155). The action is evidence kind 0, equivocation (CON-18).
 #[must_use]
 pub fn report(evidence: &Equivocation) -> StakingAction {
     StakingAction::ReportEquivocation {
@@ -48,7 +48,9 @@ pub fn to_text(evidence: &Equivocation) -> String {
     }
 }
 
-/// Reads what [`to_text`] wrote.
+/// Reads what [`to_text`] wrote, as evidence kind 0. The file holds only the
+/// two headers: its kind is fixed by what wrote it, so files kept from before
+/// the kind byte existed still file the same report.
 ///
 /// # Errors
 ///
@@ -113,6 +115,16 @@ mod tests {
             assert_eq!(&signature, sig);
         }
         assert_eq!(file_name(&e), "equivocation-e2-r7-v3.hex");
+    }
+
+    #[test]
+    fn a_report_and_a_filed_report_are_evidence_kind_zero() {
+        let e = pair();
+        for action in [report(&e), from_text(&to_text(&e)).unwrap()] {
+            let mut bytes = Vec::new();
+            action.encode_into(&mut bytes);
+            assert_eq!(bytes[..2], [5, 0], "staking tag 5, evidence kind 0");
+        }
     }
 
     #[test]
