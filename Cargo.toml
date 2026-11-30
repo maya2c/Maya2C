@@ -448,8 +448,9 @@ clap = "4"
 criterion = "0.7"
 # Deliberately one copy: two versions of a curve in one lockfile is two sets of
 # encoding rules. Note that this goal is *not* currently met transitively —
-# libp2p 0.57 pulls curve25519-dalek 5.0 through ed25519-dalek 3.0. See
-# `reports/00-inventory.md` section 7 and ADR-005.
+# libp2p 0.57 pulls curve25519-dalek 5.x (5.1.0 since RUSTSEC-2026-0620) through
+# ed25519-dalek 3.0. See `reports/00-inventory.md` section 7 and ADR-005. Both
+# copies are pinned to the serial backend by `.cargo/config.toml`.
 curve25519-dalek = "4"
 # ML-DSA-65 (FIPS 204). `default-features = false` with only the 65 parameter
 # set is invariant 4, and stating it here is what makes it a workspace-wide
@@ -569,7 +570,14 @@ unsafe_op_in_unsafe_fn = "deny"
 # keeps the lint on for every *other* cfg while telling it this one is real.
 # `app-maya2c` is not a workspace member and keeps its own declaration, which
 # also covers the Ledger device `target_os` values.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+#
+# `curve25519_dalek_backend` comes from `.cargo/config.toml` and is tested by
+# the RUSTSEC-2026-0620 guard in maya-vrf, maya-mev and maya-custody-mpc. The
+# values are the ones curve25519-dalek 4.x and 5.x define.
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(kani)',
+    'cfg(curve25519_dalek_backend, values("serial", "fiat", "simd", "avx512", "unstable_avx512"))',
+] }
 
 [workspace.lints.clippy]
 # Warn, not deny. Denying a 700-lint group in the manifest would stop the

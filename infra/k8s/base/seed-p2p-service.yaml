@@ -42,14 +42,22 @@ metadata:
     service.beta.kubernetes.io/aws-load-balancer-type: external
     service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
     service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+    # IP targets over TCP do not keep the client address by default, and
+    # externalTrafficPolicy does not change that for them. Without this every
+    # peer arrives from one of the balancer's private addresses (one per AZ),
+    # so the node's per-source caps (8 established, 4 handshakes) would bind
+    # the whole internet to about 24 inbound links per seed.
+    service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
     # external-dns publishes the name the overlays' multiaddrs are written
     # against. Overlays patch the hostname per region.
     external-dns.alpha.kubernetes.io/hostname: seed-0.p2p.example.invalid
 spec:
   type: LoadBalancer
-  # Preserves the peer's source address. Without it every inbound connection
-  # appears to originate from a node in the cluster, which makes both the peer
-  # table and any future rate limit meaningless.
+  # Keeps kube-proxy from SNATing to a node address (the GKE path relies on
+  # it). On AWS IP targets the balancer itself keeps the source only with the
+  # preserve_client_ip attribute above; without both, every inbound
+  # connection appears to come from inside the cluster, which makes the peer
+  # table and the per-source connection caps meaningless.
   externalTrafficPolicy: Local
   # A seed that is still syncing must remain dialable, for the same reason the
   # headless Service publishes not-ready addresses: a fleet restarted together
@@ -76,6 +84,7 @@ metadata:
     service.beta.kubernetes.io/aws-load-balancer-type: external
     service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
     service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+    service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
     external-dns.alpha.kubernetes.io/hostname: seed-1.p2p.example.invalid
 spec:
   type: LoadBalancer
@@ -102,6 +111,7 @@ metadata:
     service.beta.kubernetes.io/aws-load-balancer-type: external
     service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
     service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+    service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
     external-dns.alpha.kubernetes.io/hostname: seed-2.p2p.example.invalid
 spec:
   type: LoadBalancer

@@ -137,10 +137,7 @@ impl ChainRpc for HttpRpc {
         if let Some(error) = answer.get("error") {
             return Err(net(error));
         }
-        Ok(answer
-            .get_mut("result")
-            .map(Value::take)
-            .unwrap_or(Value::Null))
+        Ok(answer.get_mut("result").map_or(Value::Null, Value::take))
     }
 }
 
@@ -284,8 +281,13 @@ pub(crate) mod tests {
     }
 
     impl ChainRpc for FakeNode {
-        async fn call(&self, method: &str, params: Value) -> Result<Value, ChatError> {
-            match method {
+        // Answers at once: nothing to await, so a ready future, not `async fn`.
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+        ) -> impl Future<Output = Result<Value, ChatError>> + Send {
+            std::future::ready(match method {
                 "get_chain_info" => Ok(json!({"genesis": hex::encode(self.genesis), "height": 42})),
                 "get_checkpoint" => Ok(self.finalized.map_or(
                     Value::Null,
@@ -299,7 +301,7 @@ pub(crate) mod tests {
                         .ok_or_else(|| net("no block at that height"))
                 }
                 _ => Err(net("unknown method")),
-            }
+            })
         }
     }
 
