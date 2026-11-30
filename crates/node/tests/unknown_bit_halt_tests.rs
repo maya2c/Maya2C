@@ -37,8 +37,9 @@ use tempfile::TempDir;
 
 mod common;
 
-/// A bit no binary defines: the top one, clear of bits claimed in flight.
-const UNKNOWN_BIT: u128 = 1 << 63;
+/// A bit no binary defines: the top of the 128-bit set, above the 64 bits a
+/// `u64` record could carry, and clear of bits claimed in flight.
+const UNKNOWN_BIT: u128 = 1 << 127;
 /// The height the chain's copy of the entry activates at.
 const H: u64 = 6;
 

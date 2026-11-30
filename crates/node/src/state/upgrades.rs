@@ -606,4 +606,28 @@ mod tests {
         assert!(schedule.check(activation).is_err());
         assert_eq!(schedule.features().zkml, u64::MAX);
     }
+
+    #[test]
+    fn a_sunset_only_entry_that_names_a_release_is_refused() {
+        // CON-14: a release hash belongs to a version. `entry_for` writes no
+        // `up:v` record for a sunset-only entry, so a hash on one would be
+        // committed in the proposal and then silently dropped.
+        let announced = NOW + MIN_UPGRADE_LEAD_BLOCKS;
+        let named = ScheduleRequest {
+            binary_hash: [1; 32],
+            ..council_sunset(announced, SuiteId::MlDsa65)
+        };
+        let err = empty()
+            .admit(&named, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT)
+            .expect_err("a sunset-only entry with a release hash is refused");
+        assert!(err.to_string().contains("names no release"), "{err}");
+        empty()
+            .admit(
+                &council_sunset(announced, SuiteId::MlDsa65),
+                NOW,
+                MIN_UPGRADE_LEAD_BLOCKS,
+                DEFAULT,
+            )
+            .expect("the same entry with no release hash is admitted");
+    }
 }

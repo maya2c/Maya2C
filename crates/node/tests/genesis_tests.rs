@@ -488,10 +488,12 @@ fn a_genesis_names_only_implemented_feature_bits() {
         version: 2,
         activation_height: 100,
         features: FeatureSet(features),
+        binary_hash: [0; 32],
     };
     for bad in [
         FeatureSet::ZKML,
         1 << 63,
+        1 << 127,
         FeatureSet::IOT | FeatureSet::ZKML,
     ] {
         let mut config = config();

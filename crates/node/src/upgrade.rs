@@ -147,10 +147,10 @@ pub struct ProtocolUpgrade {
     #[serde(default)]
     pub features: FeatureSet,
     /// BLAKE3 hash of the release that implements this version (ADR-155,
-    /// G21): what an operator checks a binary against before the activation
-    /// height. All zeros when the entry names none. Committed in the record,
+    /// G21). All zeros when the entry names none. Committed in the record,
     /// the proposal and the genesis id; no node compares it with its own
-    /// executable, which cannot reliably hash itself.
+    /// executable, which cannot reliably hash itself, and no tool displays
+    /// or checks it yet (its preimage is not yet defined).
     #[serde(default, with = "hex32")]
     pub binary_hash: [u8; 32],
 }

@@ -327,9 +327,10 @@ fn a_schedule_entry_that_schedules_nothing_or_a_feature_on_a_sunset_is_refused()
 // feature bits a later binary defines (ADR-082 amendment, invariant 34)
 // ---------------------------------------------------------------------------
 
-/// A bit no binary defines yet. The top bit, so bits claimed by branches in
-/// flight (8, 9, ...) never make it known.
-const UNKNOWN_BIT: u128 = 1 << 63;
+/// A bit no binary defines yet. The top of the 128-bit set, so bits claimed by
+/// branches in flight (8, 9, ...) never make it known, and a record or codec
+/// that kept only the low 64 bits would drop it.
+const UNKNOWN_BIT: u128 = 1 << 127;
 
 #[test]
 fn a_proposal_with_an_unknown_feature_bit_is_accepted_and_its_entry_written() {

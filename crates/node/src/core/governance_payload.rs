@@ -65,7 +65,8 @@ pub struct ScheduleUpgrade {
     /// Dark features the epoch switches on, as a [`FeatureSet`] bitmask.
     pub features: FeatureSet,
     /// BLAKE3 hash of the release that implements the epoch, or zeros when the
-    /// proposal names none (ADR-155, G21). Voters see what they schedule.
+    /// proposal names none (ADR-155, G21). Committed; no tool displays or
+    /// checks it yet, and its preimage is not yet defined.
     pub binary_hash: [u8; 32],
     /// Suites retired at `activation_height`.
     pub sunsets: Vec<SunsetSpec>,
