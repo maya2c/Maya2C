@@ -33,6 +33,9 @@ const PROPOSED_AT: u64 = 3;
 const EXECUTABLE: u64 = PROPOSED_AT + MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS;
 /// The latest height a proposal opened at `PROPOSED_AT` can execute at.
 const EXPIRES_AFTER: u64 = EXECUTABLE + maya_governance::limits::EXECUTION_GRACE_BLOCKS;
+/// Certified time of block 0 in these tests; each block adds one second, so a
+/// window's height and time bounds coincide (decision 15, ADR-158).
+const ORIGIN: u64 = 1_756_252_800;
 
 struct Fixture {
     db: StateDB,
@@ -46,13 +49,13 @@ fn signed(kind: TxKind, nonce: u64, key: &HybridSigningKey) -> Transaction {
     tx
 }
 
-fn block_of(transactions: Vec<Transaction>) -> Block {
+fn block_of(transactions: Vec<Transaction>, height: u64) -> Block {
     Block::new(
         BlockHeader {
             version: 0,
             prev_hash: [0u8; 32],
             state_root: [0u8; 32],
-            timestamp: 1_756_252_800,
+            timestamp: ORIGIN + height,
             nonce: 0,
             difficulty_target: target_from_leading_zero_bits(4),
             tx_root: [0; 32],
@@ -98,8 +101,10 @@ impl Fixture {
     }
 
     fn apply(&self, transactions: Vec<Transaction>, height: u64) -> Result<[u8; 32], NodeError> {
-        self.db
-            .apply_block(&block_of(transactions), BlockContext::at_height(height))
+        self.db.apply_block(
+            &block_of(transactions, height),
+            BlockContext::at_height(height),
+        )
     }
 
     fn act(&self, index: usize, kind: TxKind, height: u64) -> Result<[u8; 32], NodeError> {
@@ -164,8 +169,10 @@ fn upgrade(version: u32, activation_height: u64, features: u64) -> ScheduleUpgra
     }
 }
 
-/// The earliest activation a proposal opened at `PROPOSED_AT` may name.
-const FIRST_LEGAL_ACTIVATION: u64 = EXPIRES_AFTER + MIN_UPGRADE_LEAD_BLOCKS;
+/// The earliest activation a proposal opened at `PROPOSED_AT` may name: the
+/// lead runs from `executable_from` (decision 16(b), ADR-158), not from
+/// `expires_after`, which added the whole grace period to every upgrade.
+const FIRST_LEGAL_ACTIVATION: u64 = EXECUTABLE + MIN_UPGRADE_LEAD_BLOCKS;
 
 #[test]
 fn a_passed_schedule_upgrade_is_written_and_activates_its_feature_at_its_height() {
@@ -206,9 +213,10 @@ fn a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal() {
 }
 
 /// The horizon is checked at proposal from `executable_from`, the height the
-/// execution re-check runs at. Measured from `expires_after`, as the lead is,
-/// an activation in between would be admitted, lock its voters' stake through
-/// the vote and timelock, and then always expire at execution.
+/// execution re-check runs at, as the lead now is (decision 16(b)). Measured
+/// from `expires_after`, an activation in between would be admitted, lock its
+/// voters' stake through the vote and timelock, and then always expire at
+/// execution.
 #[test]
 fn an_activation_past_the_horizon_from_the_execution_height_is_refused_at_proposal() {
     use maya_governance::limits::MAX_SCHEDULE_HORIZON_BLOCKS;

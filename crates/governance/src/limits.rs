@@ -90,6 +90,43 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// of 15 s (Eric, 2026-11-13).
 pub const EXECUTION_GRACE_BLOCKS: u64 = 1_500_000;
 
+/// Seconds of certified time one block of a window stands for (decision 15,
+/// ADR-158).
+///
+/// Every window above is counted twice: in blocks, and in the certified time
+/// of the block headers (under DAG-BFT the median proposal time of the
+/// committed sub-DAG, signed by its authors and covered by the checkpoint that
+/// attests the block). A window closes only once both have run. Counting in
+/// blocks alone let a vote close in 80 minutes instead of two hours when
+/// blocks came faster than one a second; counting in time alone would let a
+/// chain that halted for a day reopen with every window already past. With
+/// both, a window is never shorter than either reading of it.
+///
+/// One second, the canonical block time (`round_interval_ms` 500, an anchor
+/// every two rounds), so at that rate the two bounds coincide.
+pub const NOMINAL_SECONDS_PER_BLOCK: u64 = 1;
+
+/// The window `blocks` long, in certified seconds. Saturating, as every
+/// schedule sum here is.
+#[must_use]
+pub const fn window_seconds(blocks: u64) -> u64 {
+    blocks.saturating_mul(NOMINAL_SECONDS_PER_BLOCK)
+}
+
+/// Coin a proposer pays to open a proposal and never gets back, in base units
+/// (decision 17, ADR-158).
+///
+/// Separate from the deposit, which is anti-spam and is returned whatever the
+/// outcome. This pays for the bytes the proposal leaves in state: a record the
+/// chain keeps until the prune window has run (and, while pruning is dark,
+/// for good). It is burned to the fee sink, so supply is unchanged and
+/// circulation falls. Compiled rather than a governed parameter, so no vote
+/// can make proposing free.
+///
+/// One coin, a tenth of the default deposit. **Proposed, not decided**: an
+/// economics amount that needs the owner's sign-off before genesis.
+pub const PROPOSAL_STORAGE_FEE: u128 = maya_amount::ONE_COIN;
+
 /// Fewest blocks between a scheduled protocol upgrade's execution and its
 /// activation, when governance schedules it: 30 days at one block per second.
 ///

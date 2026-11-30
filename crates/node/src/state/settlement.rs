@@ -195,7 +195,7 @@ impl StateDB {
                 self.propose(overlay, &sender, nonce, submission, context)
             }
             TxKind::CastVote(ballot) => self.cast_vote(overlay, &sender, ballot, context),
-            TxKind::CancelProposal(id) => self.cancel_proposal(overlay, &sender, id),
+            TxKind::CancelProposal(id) => self.cancel_proposal(overlay, &sender, id, context),
             TxKind::DeployContract(deploy) => self
                 .deploy_contract(overlay, &sender, nonce, deploy)
                 .map(|_| ()),

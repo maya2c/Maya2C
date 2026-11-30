@@ -1029,6 +1029,10 @@ impl StateDB {
         // ADR-072: every apply path stages through here, so the cap holds for
         // a block that was never imported as well as for one that was.
         block.check_size()?;
+        // The certified time governance's windows read (decision 15, ADR-158),
+        // from the header and never from a caller, as the difficulty below is:
+        // every apply path stages through here, so all of them agree on it.
+        let context = context.with_timestamp(block.header.timestamp);
         let mut overlay = Overlay::new();
         // Here and not in a commit path, so all four agree on which accounts
         // tree this block's root is built from.

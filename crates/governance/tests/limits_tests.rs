@@ -138,6 +138,10 @@ fn every_refusal_says_something_specific() {
             height: 10,
             earliest: 20,
         },
+        GovernanceError::TimelockTimeNotElapsed {
+            time: 10,
+            earliest: 20,
+        },
         GovernanceError::Expired {
             height: 30,
             deadline: 20,

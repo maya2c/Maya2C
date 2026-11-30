@@ -1,0 +1,58 @@
+# ADR-158: Governance windows in certified time, leads measured where they bind, and settled-proposal pruning
+
+- **Status:** accepted, 2026-12-01. Lands before genesis with the re-freeze, on PR #500.
+- **Decision owner:** Eric, owner decisions 2026-11-30 #15, #16(a)(b) and #17. The storage-fee amount and the prune window length below are proposed values that still need his sign-off.
+- **Related:** ADR-082 (upgrade levers, the governance and council leads, the settlement index amendment of 2026-11-13), ADR-027 (DAG-BFT), ADR-063 (median time past), invariant 34, spec/03 GOV-1..GOV-6.
+
+## Context
+
+PR #500 sets the governance floors for the canonical 1 s block: a two-hour vote (`MIN_VOTING_BLOCKS` 7,200), a four-hour exit window (`MIN_TIMELOCK_BLOCKS` 14,400). Three problems were left:
+
+1. **Windows counted in blocks shrink when blocks come faster.** A vote is two hours only while blocks come at one a second. At the block rate a loaded network can reach, the same 7,200 blocks closed in about 80 minutes. The windows exist so that people who disagree have time to notice and to leave. A window that gets shorter under load protects them least when it matters most.
+2. **The end-to-end response was slow because of how the leads were measured.** A council suite sunset needed its *announcement* to be `COUNCIL_SUNSET_LEAD_BLOCKS` (41.6 days) away, and then the migration window (30 days) on top: 71.6 days in total, although the lead already contains the migration window. A governance upgrade had to clear `MIN_UPGRADE_LEAD_BLOCKS` from the proposal's `expires_after`, so the 17.4-day grace period was added to every activation: 47.6 days at the floors.
+3. **Settled proposals were never deleted.** Every `g:prop:` record and every ballot stayed under the state root forever, and nothing charged for the bytes.
+
+## Decision
+
+### 1. Two bounds per window (decision 15)
+
+Each window (the vote, the timelock and the grace) has a **height bound** and a **certified-time bound**, and it is over only once **both** have passed (GOV-1).
+
+- **Certified time** is the block header's timestamp in seconds. Under DAG-BFT, `consensus::bft::builder` sets it to the median proposal time of the committed sub-DAG's certified vertices, clamped never to run behind the parent. It is read from signed vertices, so every node derives the same value, and it is a median over at least 2f + 1 authors, so f faulty clocks cannot move it. The block id covers the header, and the checkpoint signs the block id, so a node catching up checks the same timestamp. No local clock is read anywhere.
+- **The time bound** is the opening block's certified time plus the window length at `NOMINAL_SECONDS_PER_BLOCK` = 1. At the canonical rate the two bounds coincide.
+- **Why both, and not time alone.** If blocks come faster than one a second, the height arrives first and the time holds the window open. That is the fix. If the chain halts and restarts, or runs slowly, the time arrives first and the height holds the window open. With time alone, a chain that halted for a day would restart with every window already over. With both, a window is never shorter than either reading of it. Under proof-of-work, where a miner chooses the timestamp within ADR-063's median rule, a forward-dated timestamp can only *lengthen* a window, never shorten it below its height.
+- **Indexing.** The height index (`g:due:`, ADR-082 amendment 2026-11-13) is unchanged. When a proposal comes due by height and its time bound has not passed, the end-of-block pass files it under `g:tdue:<time u64 BE><id>`. The first block whose certified time reaches that key settles it. A proposal holds at most one time key, and only while its height has passed and its time has not, so the pass still costs what is due. The in-crate test `the_indexed_pass_matches_the_full_scan_when_blocks_are_fast_or_slow` checks that this settles exactly what visiting every proposal every block settles, at two blocks a second and at one block every two seconds.
+- **The vote-then-sell guard gets a time half (GOV-2).** A vote already requires the voter's lock to reach `executable_from`. When blocks come fast, that height arrives before the execution's certified time, and the voter could withdraw and sell before the decision binds. A vote therefore raises `LockRecord.hold_until` to the proposal's `executable_at`, and an unlock is refused until both the height and the certified time are reached.
+- **Selection and import agree.** `StateDB::stage_block` takes the time from the header for every apply path. The BFT builder selects transactions with the timestamp it will seal, so a vote or an unlock near a bound is kept or dropped the same way on both paths. A context built without a header has time 0, and then no window reads as over: this errs long, never short.
+
+### 2. Each lead is measured where it binds (decision 16(a)(b))
+
+- **(a) The council lead runs to the sunset height (GOV-3).** Every sunset height in a council `SunsetSuites` action must be at least `COUNCIL_SUNSET_LEAD_BLOCKS` after the block that executes it, and the announcement may be the next block. The lead is still derived as the vault's longest delay plus the migration window (H3), so a vault frozen by the announcement can still finish its withdrawal and migrate before the sunset. End to end this takes 41.6 days instead of 71.6.
+- **(b) The governance lead runs from `executable_from` (GOV-4).** At proposal and at execution, the activation must clear `MIN_UPGRADE_LEAD_BLOCKS` from the first height the decision can bind. At execution it must also lie after the executing block. A proposal executed later than `executable_from`, because its certified time had not yet come, does not expire for that reason. At the floors this takes 30 days plus six hours instead of 47.6 days.
+- **Not in this ADR:** decision 16(c), the emergency path that may only sunset a broken suite. It is a separate change.
+
+### 3. A storage fee, and pruning behind an activation (decision 17)
+
+- **Fee (GOV-5).** Opening a proposal debits `PROPOSAL_STORAGE_FEE` besides the deposit and credits it to the fee sink. Supply is unchanged and circulation falls. Settling or cancelling returns the deposit and never the fee. The fee is compiled, not governed, so no vote can make proposing free. **Proposed amount: one coin**, a tenth of the default deposit. It is an economics amount and needs the owner's sign-off before genesis.
+- **Pruning (GOV-6).** A proposal that settles or is cancelled at height `h` is filed under `g:prune:<h + SETTLED_PROPOSAL_PRUNE_BLOCKS><id>`, from genesis. From the governance prune activation height, the end-of-block pass deletes each due proposal's ballots, then its record and its key. It deletes at most `MAX_PRUNED_RECORDS_PER_BLOCK` (256) records per block, in key order. A proposal with more ballots than the budget allows is finished by later blocks.
+  - **Window, proposed:** 2,592,000 blocks, 30 days at 1 block/s.
+  - **Activation:** `GOVERNANCE_PRUNE_ACTIVATION_HEIGHT = u64::MAX`, so pruning is dark. The decision is to activate it at the format-freeze height. Wiring it to the genesis format-freeze field is one line in `Chain::context_at`, and it waits for that field to reach master. The measurement of `apply_block` at 100k and 1M governance records comes first, and it is MISSING.
+  - **Why the index is written from genesis:** when pruning activates, every proposal settled since block 0 is already on the schedule, and no scan of history is needed.
+  - **What pruning removes:** the records leave the state root under a rule published at genesis. The blocks that carried every proposal and vote stay in history.
+
+## Format changes (pre-genesis; nothing deployed reads the old forms)
+
+| Record | Before | After |
+|---|---|---|
+| `g:prop:` `ProposalRecord` schedule | 4 heights | 4 heights then 4 certified times (`opened_at`, `voting_closes_at`, `executable_at`, `expires_at`) |
+| `g:lock:` `LockRecord` | amount ‖ unlock_height (40 B) | amount ‖ unlock_height ‖ hold_until (48 B) |
+| `g:tdue:<time BE><id>` | — | new, empty value |
+| `g:prune:<height BE><id>` | — | new, empty value |
+
+The spec vectors do not populate the governance layer (spec/03 Gaps), so no vector changes.
+
+## Consequences
+
+- Governance windows now depend on header timestamps. Under DAG-BFT those are certified. Under proof-of-work they are bounded only from below (ADR-063), which, as argued above, can only lengthen a window.
+- A proposal executed late within its time-gated window keeps its upgrade lead measured from `executable_from`. Operators have that lead from the earliest height the vote could bind, which is the same moment the passed vote is visible.
+- Pruning, the fee amount and the prune window are not final until the owner signs off on the amounts and the freeze-height measurement exists.

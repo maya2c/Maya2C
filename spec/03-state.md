@@ -28,6 +28,17 @@ order, and the first rule that fails is the result:
 - **ROOT-4** Leaves are ordered by ascending address. With no other state layer present, the state root is this accounts root. *(positive only: defines a value)*
 - **ROOT-5** Each further layer (channels, notes, trading, governance, …) is folded in, in the order `state::proof::LAYER_ORDER` lists (the order `StateDB::state_layers` folds: channels, then the record layers in `RECORD_LAYERS` order, with stateless `sl:` before upgrade-schedule `up:`, then shielded, contracts, nullifiers; not the `StateLayer` declaration order), only once it holds a record, so a chain that never used a layer keeps the root it always had. *(positive only: defines a value)*
 
+## Governance windows and records (ADR-158)
+
+A block's *certified time* is its header timestamp in seconds. Under DAG-BFT it is the median proposal time of the committed sub-DAG's certified vertices, never behind the parent's, and the checkpoint that attests the block signs it. A window of `n` blocks is also `n` seconds of certified time (`NOMINAL_SECONDS_PER_BLOCK` = 1), laid out from the block that opened the proposal.
+
+- **GOV-1** A proposal's vote is over, its timelock has run and its grace has run only once **both** the height bound and the certified-time bound of that window have passed: the vote closes at the end of the first block past `voting_closes` and past `voting_closes_at`; it executes in the first block at or past `executable_from` and at or past `executable_at`; it expires only past `expires_after` and past `expires_at`. A vote is refused once the vote is over in both. A proposal whose height bound has passed while its certified time has not is filed under `g:tdue:<time u64 BE><id>` and settled by the first block whose certified time reaches that key. *(external vectors: crates/node/tests/governance_time_tests.rs)*
+- **GOV-2** A vote raises the voter's lock to hold until the proposal's `executable_at`; a stake unlock is refused while the block's height is below the lock's `unlock_height` or its certified time is below the lock's `hold_until`. *(external vectors: crates/node/tests/governance_time_tests.rs)*
+- **GOV-3** A council suite sunset is refused unless every sunset height it names is at least `COUNCIL_SUNSET_LEAD_BLOCKS` after the block executing it; its announcement may be any later height. *(external vectors: crates/node/tests/council_pause_tests.rs)*
+- **GOV-4** A governance schedule entry's activation must lie at least `MIN_UPGRADE_LEAD_BLOCKS` after the proposal's `executable_from`, at proposal and again at execution, and after the block that executes it. *(external vectors: crates/node/tests/upgrade_schedule_tests.rs)*
+- **GOV-5** Opening a proposal debits `PROPOSAL_STORAGE_FEE` from the proposer and credits it to the fee sink, besides the deposit; settlement and cancellation return the deposit and never the fee. *(external vectors: crates/node/tests/governance_time_tests.rs)*
+- **GOV-6** A proposal that settles or is cancelled at height `h` is filed under `g:prune:<h + SETTLED_PROPOSAL_PRUNE_BLOCKS u64 BE><id>`. From the governance prune activation height (`u64::MAX` until the format-freeze height is wired) the end-of-block pass deletes, in prune-key order and at most `MAX_PRUNED_RECORDS_PER_BLOCK` records per block, every ballot of each proposal whose prune height is reached, then its record and its prune key; a proposal whose ballots exceed the budget keeps its record and key until a later block deletes the rest. *(external vectors: crates/node/src/state/governance_settle_tests.rs)*
+
 ## Gaps
 
 - ROOT-5 is pinned by the accounts-only vectors: the node folds every layer it has and must still reproduce the reference's accounts-only root. No vector yet populates a layer.
@@ -41,6 +52,7 @@ order, and the first rule that fails is the result:
   height in proposal-identifier order (ADR-082 amendment 2026-11-13).
   `cancel_proposal` deletes both of a proposal's keys, and a proposal that
   settles at its vote close has its `executable_from` key deleted, so neither
-  holds a slot of the cap. No
+  holds a slot of the cap. The certified-time index `g:tdue:` (GOV-1) and the
+  prune index `g:prune:` (GOV-6) live under the same layer. No
   vector populates the governance layer, so the vectors are unchanged.
 - The sparse accounts tree (stateless mode, dark) has no vectors.

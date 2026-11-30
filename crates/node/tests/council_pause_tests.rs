@@ -274,23 +274,29 @@ fn approvals_signed_for_another_chain_are_refused() {
 fn a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version() {
     use custom_l1_node::state::upgrades::COUNCIL_SUNSET_LEAD_BLOCKS;
     use custom_l1_node::state::upgrades::SunsetSpec;
-    use maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
     use maya_crypto_pq::suite::SuiteId;
 
     let dir = TempDir::new().unwrap();
     let mut c = chain(&dir);
     let next = c.height() + 1;
-    let sunset = |announced_at: u64| CouncilKind::SunsetSuites {
+    let sunset = |announced_at: u64, sunset_height: u64| CouncilKind::SunsetSuites {
         announced_at,
         sunsets: vec![SunsetSpec {
             suite: SuiteId::MlDsa65.to_byte(),
-            sunset_height: announced_at + MIN_MIGRATION_WINDOW,
+            sunset_height,
             emergency: false,
         }],
     };
 
-    // One block under the council's compiled lead: refused, and nothing changes.
-    let short = council(sunset(next + COUNCIL_SUNSET_LEAD_BLOCKS - 1), 0, &[0, 1], 0);
+    // Decision 16(a), ADR-158: the council lead runs to the sunset height, and
+    // the announcement may come at the next block. One block under the lead:
+    // refused, and nothing changes.
+    let short = council(
+        sunset(next + 1, next + COUNCIL_SUNSET_LEAD_BLOCKS - 1),
+        0,
+        &[0, 1],
+        0,
+    );
     assert!(mine(&mut c, vec![short]).is_err());
     assert!(
         c.state()
@@ -302,11 +308,13 @@ fn a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version
             .is_none()
     );
 
-    // At the lead: accepted, and it is a sunset and nothing else.
+    // At the lead, announced at once: accepted, and it is a sunset and
+    // nothing else. End to end the lead alone (41.6 days at 1 block/s), not
+    // the lead to the announcement plus the migration window (71.6 days).
     mine(
         &mut c,
         vec![council(
-            sunset(next + COUNCIL_SUNSET_LEAD_BLOCKS),
+            sunset(next + 1, next + COUNCIL_SUNSET_LEAD_BLOCKS),
             0,
             &[0, 1],
             0,
@@ -322,7 +330,9 @@ fn a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version
         schedule
             .sunsets
             .entries()
-            .any(|s| s.suite == SuiteId::MlDsa65)
+            .any(|s| s.suite == SuiteId::MlDsa65
+                && s.announced_at == next + 1
+                && s.sunset_height == next + COUNCIL_SUNSET_LEAD_BLOCKS)
     );
 }
 

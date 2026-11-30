@@ -26,6 +26,9 @@ use tempfile::TempDir;
 /// different opening height.
 const VOTING: u64 = MIN_VOTING_BLOCKS + 10;
 
+/// A block whose certified time is fixed. The cap tests below never let a
+/// window run, so only the height index is exercised (decision 15's time
+/// index has its own tests in `governance_time_tests`).
 fn block_of(transactions: Vec<Transaction>) -> Block {
     Block::new(
         BlockHeader {

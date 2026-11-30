@@ -11,13 +11,17 @@ use std::time::{Duration, Instant};
 
 use maya_governance::Amount;
 use maya_governance::params::ParameterKey;
-use maya_governance::proposal::{Proposal, ProposalState, Schedule};
+use maya_governance::proposal::{Clock, Proposal, ProposalState, Schedule};
 use maya_governance::tally::Tally;
 use primitive_types::U256;
 use tempfile::TempDir;
 
+use crate::core::{Block, BlockHeader};
 use crate::governance::work::WorkRecord;
-use crate::governance::{DUE_PREFIX, ProposalRecord, TOTALS_KEY, Totals, due_key, proposal_key};
+use crate::governance::{
+    DUE_PREFIX, MAX_PRUNED_RECORDS_PER_BLOCK, ProposalRecord, TIME_DUE_PREFIX, TOTALS_KEY, Totals,
+    ballot_key, ballot_prefix, due_key, proposal_key, prune_key,
+};
 use crate::state::context::BlockContext;
 use crate::state::db::{Overlay, StateDB};
 
@@ -51,9 +55,15 @@ fn record(proposal: Proposal, changes: Vec<(u16, Amount)>) -> ProposalRecord {
     }
 }
 
+/// A block at `height` on a chain at exactly one block a second, so every
+/// window's height and certified-time bounds coincide (decision 15).
+fn nominal(height: u64) -> BlockContext {
+    BlockContext::at_height(height).with_timestamp(height)
+}
+
 fn run(db: &StateDB, height: u64, full_scan: bool) -> (crate::error::Result<()>, Overlay) {
     let mut overlay = Overlay::default();
-    let context = BlockContext::at_height(height);
+    let context = nominal(height);
     let result = if full_scan {
         db.settle_governance_full_scan(&mut overlay, context)
     } else {
@@ -71,7 +81,7 @@ fn run(db: &StateDB, height: u64, full_scan: bool) -> (crate::error::Result<()>,
 fn the_pass_reads_no_proposal_that_is_not_due() {
     let (db, _dir) = open();
     db.raw_put(&proposal_key(&id_of(0)), &[0xff]).unwrap();
-    let due = Proposal::open(0, 7_200, 14_400).unwrap();
+    let due = Proposal::open(Clock::nominal(0), 7_200, 14_400).unwrap();
     put(&db, &id_of(1), &record(due, Vec::new()), true);
     let closes = due.schedule.voting_closes + 1;
 
@@ -155,11 +165,16 @@ fn random_record(rng: &mut XorShift) -> ProposalRecord {
         },
         proposal: Proposal {
             state,
+            // The nominal clock: each time bound equals its height bound.
             schedule: Schedule {
                 created,
                 voting_closes,
                 executable_from,
                 expires_after,
+                opened_at: created,
+                voting_closes_at: voting_closes,
+                executable_at: executable_from,
+                expires_at: expires_after,
             },
             tally,
         },
@@ -176,7 +191,7 @@ fn effects(overlay: &Overlay) -> Effects {
     let records = overlay
         .records
         .iter()
-        .filter(|(key, _)| !key.starts_with(DUE_PREFIX))
+        .filter(|(key, _)| !key.starts_with(DUE_PREFIX) && !key.starts_with(TIME_DUE_PREFIX))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     (records, format!("{:?}", overlay.accounts))
@@ -253,7 +268,7 @@ fn the_indexed_pass_matches_the_full_scan_height_by_height() {
         let mut old = Overlay::default();
         let mut new = Overlay::default();
         for height in 0..=300 {
-            let context = BlockContext::at_height(height);
+            let context = nominal(height);
             let old_result = db.settle_governance_full_scan(&mut old, context);
             let new_result = db.settle_governance(&mut new, context);
             assert_eq!(
@@ -272,12 +287,132 @@ fn the_indexed_pass_matches_the_full_scan_height_by_height() {
     assert!(settled > 0, "the random sets must exercise some transition");
 }
 
+/// Decision 15 (ADR-158): the same height-by-height comparison when blocks do
+/// not come at one a second. Twice as fast, every height bound arrives before
+/// its certified time and only the certified-time index (`g:tdue:`) brings the
+/// proposal back; half as fast, the time arrives first and the height index
+/// alone suffices. Either way the indexed pass must settle exactly what the
+/// full scan settles, in the same block, and leave no index key behind.
+#[test]
+fn the_indexed_pass_matches_the_full_scan_when_blocks_are_fast_or_slow() {
+    // (certified time of a height, last height run): 2 blocks/s, 1 block/2 s.
+    let clocks: [(fn(u64) -> u64, u64); 2] = [(|h| h / 2, 700), (|h| h * 2, 300)];
+    let mut settled = 0_usize;
+    for (time_of, last) in clocks {
+        let mut rng = XorShift(0x5851_f42d_4c95_7f2d);
+        for _ in 0..10 {
+            let (db, _dir) = open();
+            let totals = Totals {
+                locked: U256::from(1_500),
+                work: WorkRecord {
+                    credit: 0,
+                    last_height: 0,
+                },
+            };
+            db.raw_put(TOTALS_KEY, &totals.encode()).unwrap();
+            for index in 0..30 {
+                let mut record = random_record(&mut rng);
+                record.proposal.state = ProposalState::Voting;
+                record.deposit = U256::from(1 + rng.below(5));
+                let id = id_of(3_000 + index);
+                db.raw_put(&proposal_key(&id), &record.encode()).unwrap();
+                for height in crate::state::governance_exec::due_heights(&record.proposal) {
+                    db.raw_put(&due_key(height, &id), &[]).unwrap();
+                }
+            }
+            let mut old = Overlay::default();
+            let mut new = Overlay::default();
+            for height in 0..=last {
+                let context = BlockContext::at_height(height).with_timestamp(time_of(height));
+                let old_result = db.settle_governance_full_scan(&mut old, context);
+                let new_result = db.settle_governance(&mut new, context);
+                assert_eq!(
+                    format!("{old_result:?}"),
+                    format!("{new_result:?}"),
+                    "height {height}"
+                );
+                assert_eq!(effects(&old), effects(&new), "height {height}");
+            }
+            settled += effects(&new).0.len();
+            assert!(
+                db.merged_records(&new, DUE_PREFIX).unwrap().is_empty()
+                    && db.merged_records(&new, TIME_DUE_PREFIX).unwrap().is_empty(),
+                "every index key is consumed or released once every window has passed"
+            );
+        }
+    }
+    assert!(settled > 0, "the random sets must exercise some transition");
+}
+
+/// Decision 17 (ADR-158): a settled proposal leaves state once its prune
+/// window has run, with every ballot cast on it, and only once pruning is
+/// active. More ballots than one block's budget are deleted over several
+/// blocks, smallest key first, with the record and its prune key kept until
+/// the last ballot has gone.
+#[test]
+fn a_settled_proposal_is_pruned_after_its_window_in_bounded_steps() {
+    let (db, _dir) = open();
+    let id = id_of(42);
+    let mut proposal = Proposal::open(Clock::nominal(1), 7_200, 14_400).unwrap();
+    proposal.state = ProposalState::Rejected;
+    put(&db, &id, &record(proposal, Vec::new()), false);
+    let extra = 44;
+    let voters = MAX_PRUNED_RECORDS_PER_BLOCK as u64 + extra;
+    for voter in 0..voters {
+        db.raw_put(&ballot_key(&id, &id_of(10_000 + voter)), &[1])
+            .unwrap();
+    }
+    let at = 100;
+    db.raw_put(&prune_key(at, &id), &[]).unwrap();
+
+    let apply = |height: u64, active: bool| {
+        let block = Block::new(
+            BlockHeader {
+                version: 0,
+                prev_hash: [0; 32],
+                state_root: [0; 32],
+                timestamp: height,
+                nonce: 0,
+                difficulty_target: [0xff; 32],
+                tx_root: [0; 32],
+            },
+            Vec::new(),
+        );
+        let context = if active {
+            nominal(height).with_governance_prune_activation(0)
+        } else {
+            nominal(height)
+        };
+        db.apply_block(&block, context).expect("apply");
+    };
+    let ballots = || db.scan_prefix(&ballot_prefix(&id)).unwrap().len() as u64;
+    let present = || db.raw_get(&proposal_key(&id)).unwrap().is_some();
+
+    apply(at - 1, true);
+    assert!(present() && ballots() == voters, "not before its window");
+    apply(at + 5, false);
+    assert!(
+        present() && ballots() == voters,
+        "not while pruning is dark"
+    );
+
+    apply(at, true);
+    assert_eq!(ballots(), extra, "one block's budget of ballots");
+    assert!(present(), "the record waits for its last ballot");
+    assert!(db.raw_get(&prune_key(at, &id)).unwrap().is_some());
+
+    apply(at + 1, true);
+    assert_eq!(ballots(), 0);
+    assert!(!present(), "the record is pruned with its last ballot");
+    assert!(db.raw_get(&prune_key(at, &id)).unwrap().is_none());
+}
+
 // --------------------------------------------------------------- measurement
 
 /// `n` open proposals whose vote closes long after any height measured here,
 /// with the index keys `propose` writes.
 fn seed_open(db: &StateDB, n: u64) {
-    let proposal = Proposal::open(1, 1_500_000, 3_000_000).unwrap();
+    let proposal = Proposal::open(Clock::nominal(1), 1_500_000, 3_000_000).unwrap();
     for index in 0..n {
         put(db, &id_of(index), &record(proposal, Vec::new()), true);
     }
@@ -317,9 +452,10 @@ fn measure_settlement_pass() {
     let height = 50_000;
     let cap = crate::state::governance_exec::MAX_PROPOSALS_DUE_PER_HEIGHT as u64;
     for index in 0..cap {
-        let mut proposal = Proposal::open(1, 7_200, 14_400).unwrap();
+        let mut proposal = Proposal::open(Clock::nominal(1), 7_200, 14_400).unwrap();
         proposal.state = ProposalState::Queued;
         proposal.schedule.executable_from = height;
+        proposal.schedule.executable_at = height;
         let change = (
             ParameterKey::DexProtocolFeeBps.tag(),
             Amount::from_u64(index),

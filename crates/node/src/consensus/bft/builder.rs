@@ -146,7 +146,13 @@ pub fn build_block(chain: &Chain, sub_dag: &SubDag, committee_size: usize) -> Re
     let anchor = &sub_dag.anchor.vertex;
     let parent = chain.get(&chain.tip()).map(|r| r.header.timestamp);
     let timestamp = (median_time_ms(sub_dag) / 1_000).max(parent.unwrap_or(0));
-    let context = chain.context_at(chain.height() + 1)?;
+    // Selection judges each transaction at the time the block will carry, as
+    // import will (`StateDB::stage_block` reads it from the header), so a
+    // governance transaction that depends on certified time is kept or dropped
+    // identically on both paths (decision 15, ADR-158).
+    let context = chain
+        .context_at(chain.height() + 1)?
+        .with_timestamp(timestamp);
     let target = chain.next_target(&chain.tip())?;
     let nonce = seal(anchor.epoch, anchor.round);
     settle_block(

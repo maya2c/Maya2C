@@ -95,6 +95,66 @@ pub fn due_height_prefix(height: u64) -> Vec<u8> {
     join(DUE_PREFIX, &[&height.to_be_bytes()])
 }
 
+/// Prefix of the certified-time settlement index:
+/// `g:tdue:<time u64 BE><proposal>` (decision 15, ADR-158).
+///
+/// A proposal's windows end at a height *and* a certified time. The height
+/// index above names it at the height; if the time has not come by then
+/// (blocks ran faster than one a second), the pass files it here under the
+/// time, and the block whose certified time reaches that key settles it. At
+/// most one key per proposal at a time, and only while its height bound has
+/// passed and its time bound has not.
+pub(crate) const TIME_DUE_PREFIX: &[u8] = b"g:tdue:";
+
+/// Storage key saying proposal `id` is due at certified time `time`.
+#[must_use]
+pub fn time_due_key(time: u64, id: &[u8; 32]) -> Vec<u8> {
+    join(TIME_DUE_PREFIX, &[&time.to_be_bytes(), id.as_slice()])
+}
+
+/// Prefix matching every proposal due at certified time `time`.
+#[must_use]
+pub fn time_due_prefix(time: u64) -> Vec<u8> {
+    join(TIME_DUE_PREFIX, &[&time.to_be_bytes()])
+}
+
+/// Prefix of the prune index: `g:prune:<height u64 BE><proposal>`
+/// (decision 17, ADR-158).
+///
+/// Written when a proposal settles, at the height its prune window ends. From
+/// genesis, so the schedule exists before pruning activates; read only once
+/// it has (`BlockContext::governance_prune_active`).
+pub(crate) const PRUNE_PREFIX: &[u8] = b"g:prune:";
+
+/// Blocks a settled proposal stays in state before it may be pruned: 30 days
+/// at one block per second (decision 17, ADR-158).
+///
+/// Long enough for every explorer, indexer and light client to have read the
+/// outcome from state, and longer than any window a proposal settled in.
+/// After it the record leaves the state root under this rule, published at
+/// genesis; the block that carried every vote stays in history.
+pub const SETTLED_PROPOSAL_PRUNE_BLOCKS: u64 = 2_592_000;
+
+/// Most records one block's prune pass deletes: proposal records and ballots
+/// together (decision 17, ADR-158).
+///
+/// A proposal with more ballots than this is pruned across several blocks,
+/// smallest key first, so the pass costs a bounded number of deletions per
+/// block however many voters a proposal had.
+pub const MAX_PRUNED_RECORDS_PER_BLOCK: usize = 256;
+
+/// Storage key saying proposal `id` may be pruned at `height`.
+#[must_use]
+pub fn prune_key(height: u64, id: &[u8; 32]) -> Vec<u8> {
+    join(PRUNE_PREFIX, &[&height.to_be_bytes(), id.as_slice()])
+}
+
+/// Prefix matching every ballot cast on proposal `id`.
+#[must_use]
+pub fn ballot_prefix(id: &[u8; 32]) -> Vec<u8> {
+    join(BALLOT_PREFIX, &[id.as_slice()])
+}
+
 /// Storage key for one proposal.
 #[must_use]
 pub fn proposal_key(id: &[u8; 32]) -> Vec<u8> {
