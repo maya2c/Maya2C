@@ -39,12 +39,53 @@ pub const PAGE_ENCODED_BYTES: usize = 4 * 1024 * 1024;
 /// Hard ceilings on one epoch's fetch, against a peer that never ends a
 /// history. A mainnet epoch of 3,600 blocks holds about 30,000 certificates at
 /// n = 4 and 50,000 at n = 7 (ADR-052 measurements): the records cap is 80 times
-/// that, the bytes cap about 4 times the n = 7 log.
+/// that. The bytes bound is [`max_epoch_bytes`], derived from the epoch length.
 pub const MAX_EPOCH_PAGES: u64 = 1 << 16;
 /// See [`MAX_EPOCH_PAGES`].
 pub const MAX_EPOCH_RECORDS: u64 = 1 << 22;
-/// See [`MAX_EPOCH_PAGES`].
-pub const MAX_EPOCH_BYTES: u64 = 4 << 30;
+/// DAG rounds one block can take: anchors sit on even rounds, so two, and
+/// twice that again for an anchor that times out and the one after it.
+const ROUNDS_PER_BLOCK: u64 = 4;
+
+/// Most log bytes one round's certificates can take: one certificate per
+/// member, each at most the largest record the log holds, with its 8-byte
+/// length prefix. Not the block's decode budget: every vertex may carry its own
+/// batch, or one lone payload of up to 4 MiB, whatever the block cap, so a
+/// round of n members certifies up to n of them (PR #702 review). A loose
+/// bound, deliberately: an honest follower must never refuse an honest epoch.
+const ROUND_BYTES: u64 =
+    (super::store::MAX_COMMITTEE as u64) * (8 + super::store::MAX_RECORD_BYTES as u64);
+
+// A record holds the largest lone payload a vertex may carry, so the per-record
+// term above covers the engine's receive bound.
+const _: () = assert!(super::store::MAX_RECORD_BYTES >= maya_dag_bft::LONE_PAYLOAD_BYTES);
+
+/// Most bytes one epoch of `epoch_blocks` blocks can log, at the compiled
+/// ceilings (ADR-155). Derived, not fixed: a 4 GiB constant was refuted by
+/// the 5 MiB block cap alone (3,600 x 5 MiB = 17.58 GiB per mainnet epoch),
+/// and any later raise of the cap would have refuted it again. Every record is
+/// still a certificate with a verified quorum for a slot not yet held, so the
+/// bound limits what a Byzantine quorum could make a node store, not what an
+/// honest peer can serve.
+#[must_use]
+pub const fn max_epoch_bytes(epoch_blocks: u64) -> u64 {
+    epoch_blocks
+        .saturating_mul(ROUNDS_PER_BLOCK)
+        .saturating_mul(ROUND_BYTES)
+}
+
+/// [`max_epoch_bytes`] for `chain`'s epoch length. A chain without staking
+/// has one epoch for its whole life, so only the record count bounds it.
+///
+/// # Errors
+///
+/// A damaged staking record.
+pub fn epoch_byte_bound(chain: &Chain) -> Result<u64> {
+    Ok(chain
+        .state()
+        .committed_staking()?
+        .map_or(u64::MAX, |r| max_epoch_bytes(r.epoch_blocks)))
+}
 
 /// How big one page may be: a record count and a JSON byte budget. The
 /// production values are [`PAGE`]; tests pass tiny ones so paging runs.
@@ -167,6 +208,8 @@ fn page_end(offset: u64, records: &[Vec<u8>]) -> u64 {
 /// [`NodeError::Decode`] for a refused certificate, a page that does not add
 /// up, a peer that makes no progress, or a ceiling exceeded; and
 /// [`NodeError::Storage`] for local I/O.
+// Each argument is an independent input of the one fetch; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 pub fn fetch_epoch(
     source: &impl CertSource,
     epoch: u64,
@@ -174,6 +217,7 @@ pub fn fetch_epoch(
     weights: Option<&[u64]>,
     dir: &Path,
     limits: PageLimits,
+    max_bytes: u64,
     tag: ChainTag,
 ) -> Result<Fetched> {
     // Each logged slot with the digest of its encoded bytes: a peer's copy of
@@ -219,7 +263,7 @@ pub fn fetch_epoch(
         }
         records += u64::try_from(page.records.len()).unwrap_or(u64::MAX);
         bytes += end - offset;
-        if records > MAX_EPOCH_RECORDS || bytes > MAX_EPOCH_BYTES {
+        if records > MAX_EPOCH_RECORDS || bytes > max_bytes {
             return Err(refuse("the epoch is larger than allowed"));
         }
         for record in &page.records {
@@ -432,6 +476,7 @@ pub fn sync(
                 weights.as_deref(),
                 dir,
                 limits,
+                epoch_byte_bound(chain)?,
                 ChainTag::from_genesis(chain.genesis()),
             )?;
             skipped += fetched.skipped;
@@ -499,11 +544,82 @@ mod tests {
             None,
             dir.path(),
             PAGE,
+            max_epoch_bytes(3_600),
             ChainTag([0; 32]),
         )
         .err()
         .unwrap();
         assert!(err.to_string().contains("byte budget"), "{err}");
+    }
+
+    #[test]
+    fn an_epoch_at_the_ceilings_fits_the_derived_bound() {
+        // Before ADR-155 the bound was a fixed 4 GiB; a mainnet epoch at the
+        // starting 5 MiB cap alone is 17.58 GiB.
+        let epoch = 3_600;
+        assert!(max_epoch_bytes(epoch) >= epoch * crate::state::fees::BLOCK_BYTES_CEILING);
+        assert_eq!(max_epoch_bytes(0), 0);
+        assert_eq!(
+            max_epoch_bytes(u64::MAX),
+            u64::MAX,
+            "saturates, never wraps"
+        );
+    }
+
+    /// Serves one page of one 100-byte record.
+    struct OneRecord;
+
+    impl CertSource for OneRecord {
+        fn current_epoch(&self) -> Result<u64> {
+            Ok(0)
+        }
+        fn page(&self, _: u64, offset: u64, _: usize) -> Result<CertPage> {
+            let records = vec![vec![0; 100]];
+            let next = page_end(offset, &records);
+            Ok(CertPage {
+                records,
+                next,
+                done: true,
+            })
+        }
+        fn checkpoint_of(&self, _: u64) -> Result<Option<Checkpoint>> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn an_epoch_past_the_byte_bound_is_refused_and_one_at_it_is_not() {
+        let fetch = |max_bytes: u64| {
+            let dir = tempfile::tempdir().unwrap();
+            let keys: Arc<[VerifyingKey]> = Vec::new().into();
+            fetch_epoch(
+                &OneRecord,
+                0,
+                &keys,
+                None,
+                dir.path(),
+                PAGE,
+                max_bytes,
+                ChainTag([0; 32]),
+            )
+            .err()
+            .unwrap()
+            .to_string()
+        };
+        // The record and its prefix: 108 log bytes.
+        assert!(fetch(107).contains("larger than allowed"));
+        let at = fetch(108);
+        assert!(!at.contains("larger than allowed"), "{at}");
+    }
+
+    #[test]
+    fn a_round_of_full_lone_payloads_fits_the_epoch_bound() {
+        // Every member of the largest committee certifying a lone 4 MiB
+        // payload in every round of a mainnet epoch: an honest epoch, larger
+        // than the block cap's decode budget (PR #702 review).
+        let per_round = super::super::store::MAX_COMMITTEE as u64
+            * (8 + maya_dag_bft::LONE_PAYLOAD_BYTES as u64);
+        assert!(max_epoch_bytes(3_600) >= 3_600 * ROUNDS_PER_BLOCK * per_round);
     }
 
     #[test]

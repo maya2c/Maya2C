@@ -94,6 +94,61 @@ fn outcome(ok: bool) -> &'static str {
     if ok { "ok" } else { "error" }
 }
 
+/// A block of `count` empty unsigned transactions: what the count rules judge.
+fn empty_block(count: u64) -> custom_l1_node::core::block::Block {
+    let txs = (0..count)
+        .map(|n| Transaction::new(vec![], vec![], n))
+        .collect();
+    custom_l1_node::core::block::Block::new(
+        custom_l1_node::core::block::BlockHeader {
+            version: 0,
+            prev_hash: [0; 32],
+            state_root: [0; 32],
+            timestamp: 0,
+            nonce: 0,
+            difficulty_target: [0xff; 32],
+            tx_root: [0; 32],
+        },
+        txs,
+    )
+}
+
+/// An unsigned deployment whose encoding is exactly `len` bytes: the block
+/// rules are judged on lengths alone, and a deployment's code sets its length
+/// to the byte. Vector entries stay under every per-transaction bound.
+fn tx_of_len(len: u64) -> Transaction {
+    use custom_l1_node::core::payload::{ContractDeploy, TxKind};
+    let deploy = |code_len: usize| {
+        Transaction::with_kind(
+            TxKind::DeployContract(ContractDeploy {
+                code: vec![0; code_len],
+            }),
+            0,
+        )
+    };
+    let base = deploy(0).to_bytes().len();
+    let tx = deploy(usize::try_from(len).unwrap() - base);
+    assert_eq!(
+        tx.to_bytes().len() as u64,
+        len,
+        "deployments encode linearly"
+    );
+    tx
+}
+
+/// A block whose transactions encode to `case["tx_lens"]` bytes each.
+fn block_of_lens(case: &Value) -> custom_l1_node::core::block::Block {
+    let txs = case["tx_lens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| tx_of_len(num(v)))
+        .collect();
+    let mut block = empty_block(0);
+    block.transactions = txs;
+    block
+}
+
 fn check(case: &Value) {
     let id = case["id"].as_str().unwrap();
     let expect = &case["expect"];
@@ -203,14 +258,19 @@ fn check(case: &Value) {
             );
         }
         "block_within_cap" => {
-            let lens: Vec<usize> = case["tx_lens"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| usize::try_from(num(v)).unwrap())
-                .collect();
-            let bytes = custom_l1_node::core::block::block_wire_len(lens.iter().copied());
-            assert_eq!(outcome(bytes <= num(&case["cap"])), want, "{id}");
+            // Judged by the node's own check, on a block of real entries
+            // (PR #702 review), not by restating the sum here.
+            let judged = block_of_lens(case).check_size_within(num(&case["cap"]), u64::MAX);
+            assert_eq!(outcome(judged.is_ok()), want, "{id}: {judged:?}");
+            if let Err(error) = judged {
+                assert!(
+                    matches!(
+                        error,
+                        custom_l1_node::error::NodeError::BlockTooLarge { .. }
+                    ),
+                    "{id}: {error:?}"
+                );
+            }
         }
         "block_size" => {
             let lens: Vec<usize> = case["tx_lens"]
@@ -227,6 +287,63 @@ fn check(case: &Value) {
                 .join(",");
             assert_eq!(bytes.to_string(), expect["bytes"].as_str().unwrap(), "{id}");
             assert_eq!(listed, expect["admitted"].as_str().unwrap(), "{id}");
+        }
+        "block_caps_range" => {
+            use maya_governance::params::ParameterKey;
+            for (key, name) in [
+                (ParameterKey::BlockMaxBytes, "bytes"),
+                (ParameterKey::BlockMaxTransactions, "transactions"),
+            ] {
+                let bounds = key.bounds();
+                let want = &expect[name];
+                for (got, field) in [
+                    (bounds.min, "min"),
+                    (bounds.default, "default"),
+                    (bounds.max, "max"),
+                ] {
+                    assert_eq!(
+                        got.saturating_to_u64().to_string(),
+                        want[field].as_str().unwrap(),
+                        "{id}: {name} {field}"
+                    );
+                }
+            }
+        }
+        "block_count_within_cap" => {
+            let block = empty_block(num(&case["count"]));
+            let judged = block.check_size_within(u64::MAX, num(&case["cap"]));
+            assert_eq!(outcome(judged.is_ok()), want, "{id}: {judged:?}");
+        }
+        "block_decode_count" => {
+            // A hand-written frame: the header, then the count claim. Building
+            // the block would take gigabytes at the ceiling (PR #702 review).
+            let mut bytes = empty_block(0).to_bytes();
+            bytes.truncate(custom_l1_node::core::block::HEADER_LEN);
+            bytes.extend_from_slice(&num(&case["count"]).to_le_bytes());
+            let decoded = custom_l1_node::core::block::Block::from_bytes(&bytes);
+            assert_eq!(outcome(decoded.is_ok()), want, "{id}");
+        }
+        "block_decode_frame" => {
+            let block = block_of_lens(case);
+            let bytes = block.to_bytes();
+            let decoded = custom_l1_node::core::block::Block::from_bytes(&bytes);
+            assert_eq!(
+                outcome(decoded.is_ok()),
+                want,
+                "{id}: {} bytes",
+                bytes.len()
+            );
+            if let Ok(back) = decoded {
+                assert_eq!(back, block, "{id}");
+            }
+        }
+        "decode_budget" => {
+            assert_eq!(
+                custom_l1_node::consensus::bft::builder::decode_budget(num(&case["cap"]))
+                    .to_string(),
+                expect["budget"].as_str().unwrap(),
+                "{id}"
+            );
         }
         "decode_cut" => {
             let lens: Vec<usize> = case["tx_lens"]

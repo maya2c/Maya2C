@@ -51,6 +51,78 @@ pub const fn header_version_ok(version: u8) -> bool {
 /// that the node's constant is this one.
 pub const MAX_BLOCK_BYTES: u64 = 5 * 1024 * 1024;
 
+/// CON-12: the lowest `block.max_bytes` a vote may set (4 MiB + 64 KiB).
+pub const BLOCK_BYTES_FLOOR: u64 = 4_259_840;
+
+/// CON-12: the highest `block.max_bytes` a vote may set, `BLOCK_BYTES_CEILING`.
+pub const BLOCK_BYTES_CEILING: u64 = 7 * 1024 * 1024;
+
+/// CON-12: `block.max_transactions` a chain starts with.
+pub const DEFAULT_BLOCK_TXS: u64 = 65_536;
+
+/// CON-12: the lowest `block.max_transactions` a vote may set.
+pub const BLOCK_TXS_FLOOR: u64 = 1_024;
+
+/// CON-12: the highest `block.max_transactions` a vote may set, and the most
+/// entries a decoder reads: the byte ceiling at nine bytes an entry.
+pub const BLOCK_TXS_CEILING: u64 = BLOCK_BYTES_CEILING / 9;
+
+/// CON-12: a block of `count` transactions is within the governed
+/// `block.max_transactions` in force.
+#[must_use]
+pub const fn count_within_cap(count: u64, max_txs: u64) -> bool {
+    count <= max_txs
+}
+
+/// CON-12: a decoder reads a block frame claiming `count` transactions only up
+/// to the ceiling, whatever cap is in force.
+#[must_use]
+pub const fn decodable_count(count: u64) -> bool {
+    count <= BLOCK_TXS_CEILING
+}
+
+/// CON-12: a decoder refuses a block frame longer than the byte ceiling
+/// before it decodes any entry, whatever cap is in force. A count above
+/// [`BLOCK_TXS_CEILING`] cannot fit a frame that passes this.
+#[must_use]
+pub const fn decodable_frame(frame_len: u64) -> bool {
+    frame_len <= BLOCK_BYTES_CEILING
+}
+
+/// The most bytes one test entry is given when a vector splits a block into
+/// transactions: below every per-transaction bound (`MAX_TX_BYTES`, the
+/// contract-code bound), so a vector judged by a node is judged on the block
+/// rule alone.
+pub const VECTOR_ENTRY_BYTES: u64 = 256 * 1024;
+
+/// Encoded lengths, each at most [`VECTOR_ENTRY_BYTES`] and at least a quarter
+/// of it, whose block is exactly `wire` bytes. `wire` is at least the
+/// overhead plus one entry's prefix.
+#[must_use]
+pub fn lens_for_block_of(wire: u64) -> Vec<u64> {
+    let mut body = wire - BLOCK_OVERHEAD;
+    let mut lens = Vec::new();
+    while body > 0 {
+        let take = if body <= 8 + VECTOR_ENTRY_BYTES {
+            body
+        } else if body < 8 + VECTOR_ENTRY_BYTES + 8 + VECTOR_ENTRY_BYTES / 4 {
+            // Leave the last entry at least a quarter of the most.
+            body - 8 - VECTOR_ENTRY_BYTES / 4
+        } else {
+            8 + VECTOR_ENTRY_BYTES
+        };
+        lens.push(take - 8);
+        body -= take;
+    }
+    lens
+}
+
+/// CON-13: `DECODE_BUDGET = ⌊3 × block.max_bytes / 2⌋` for the cap in force.
+#[must_use]
+pub const fn decode_budget(max_bytes: u64) -> u64 {
+    max_bytes * 3 / 2
+}
+
 /// CON-12: the header (145 bytes) and the transaction count (8).
 const BLOCK_OVERHEAD: u64 = 145 + 8;
 

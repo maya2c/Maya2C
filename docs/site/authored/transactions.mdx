@@ -251,7 +251,7 @@ certificate graph alone, with no clock in it (see [consensus](/guides/consensus/
 - Built and tested. Not audited.
 - Fee market: live where genesis sets `bft.fees` (ADR-029). The rise clamp and
   the ceiling are ADR-071, Proposed.
-- Block byte cap: 5 MiB, ADR-072, Proposed. See [consensus](/guides/consensus/).
+- Block byte cap: governed, starting at 5 MiB, a vote may set 4,259,840 bytes to 7 MiB (ADR-072, ADR-155). See [consensus](/guides/consensus/).
 - Coin: 24 decimals, one coin = $10^{24}$ base units (ADR-068). Consensus amount
   products are checked.
 - 256-bit amounts: implemented in the node path for transfers; the DEX

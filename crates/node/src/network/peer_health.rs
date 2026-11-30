@@ -189,6 +189,7 @@ pub fn classify_import(error: &NodeError) -> Option<Offence> {
     match error {
         NodeError::TxRootMismatch { .. }
         | NodeError::BlockTooLarge { .. }
+        | NodeError::BlockTooManyTransactions { .. }
         | NodeError::StateRootMismatch { .. }
         | NodeError::InvariantViolation(_)
         | NodeError::SignatureVerification
