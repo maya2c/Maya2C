@@ -28,31 +28,44 @@ struct Mac {
     me: ValidatorId,
 }
 
-/// `who`'s MAC for the slot (`round`, `author`) holding `digest`.
-fn mac(who: ValidatorId, round: u64, author: ValidatorId, digest: &Digest) -> Vec<u8> {
+/// `who`'s MAC for the slot (`epoch`, `round`, `author`) holding `digest`.
+fn mac_in(
+    who: ValidatorId,
+    epoch: u64,
+    round: u64,
+    author: ValidatorId,
+    digest: &Digest,
+) -> Vec<u8> {
     let key = blake3::hash(&who.to_le_bytes());
     blake3::keyed_hash(
         key.as_bytes(),
-        &maya_dag_bft::slot_message(b"mac", round, author, digest),
+        &maya_dag_bft::slot_message(b"mac", epoch, round, author, digest),
     )
     .as_bytes()
     .to_vec()
 }
 
+/// `who`'s MAC for the slot (`round`, `author`) of epoch 0, where these
+/// engines run.
+fn mac(who: ValidatorId, round: u64, author: ValidatorId, digest: &Digest) -> Vec<u8> {
+    mac_in(who, 0, round, author, digest)
+}
+
 impl Authenticator for Mac {
     fn sign(&self, ctx: SignContext, digest: &Digest) -> Vec<u8> {
-        mac(self.me, ctx.round, ctx.author, digest)
+        mac_in(self.me, ctx.epoch, ctx.round, ctx.author, digest)
     }
 
     fn verify(
         &self,
         signer: ValidatorId,
+        epoch: u64,
         round: u64,
         author: ValidatorId,
         digest: &Digest,
         signature: &[u8],
     ) -> bool {
-        signer < 4 && signature == mac(signer, round, author, digest)
+        signer < 4 && signature == mac_in(signer, epoch, round, author, digest)
     }
 }
 
@@ -534,10 +547,10 @@ fn a_certificate_buffered_before_a_resume_enters_once_the_horizon_reaches_it() {
 #[test]
 fn a_vote_signed_for_another_slot_does_not_count() {
     // CON-21: a genuine key's signature over the right digest, but for
-    // another round or author, is no vote for this vertex. Pins the round
-    // and author `on_vote` checks against: the vertex's own, not the vote's
-    // claim nor the voter.
-    for (round, author) in [(2, 0), (1, 1), (1, 2)] {
+    // another epoch, round or author, is no vote for this vertex. Pins the
+    // slot `on_vote` checks against: the vertex's own, not the vote's claim
+    // nor the voter. The vertex is round 1, author 0, epoch 0.
+    for (epoch, round, author) in [(0, 2, 0), (0, 1, 1), (0, 1, 2), (1, 1, 0)] {
         let mut ns = nodes(4);
         let out = ns[0].start(0);
         let Some((_, Message::Propose { vertex, .. })) = out.sends.first().cloned() else {
@@ -550,12 +563,15 @@ fn a_vote_signed_for_another_slot_does_not_count() {
                 digest,
                 round: 1,
                 voter,
-                signature: mac(voter, round, author, &digest),
+                signature: mac_in(voter, epoch, round, author, &digest),
             };
             let out = ns[0].handle(0, voter, vote);
             certified |= out.sends.iter().any(|(_, m)| matches!(m, Message::Cert(_)));
         }
-        assert!(!certified, "votes signed for ({round}, {author}) certified");
+        assert!(
+            !certified,
+            "votes signed for ({epoch}, {round}, {author}) certified"
+        );
     }
 }
 

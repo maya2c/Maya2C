@@ -8,7 +8,9 @@
 //!
 //! Eric chose option B1 on 2026-11-24: the signed bytes carry the round and
 //! author (`maya_dag_bft::slot_message`), so a signature obtained under a
-//! false label does not verify for the real slot.
+//! false label does not verify for the real slot. Since 2026-11-30 they carry
+//! the epoch too (review of #693, option (a)), so a false epoch is caught the
+//! same way.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -39,6 +41,7 @@ fn a_second_vertex_for_a_signed_slot_cannot_be_signed_under_another_label() {
     assert_ne!(first.digest(), second.digest());
     let honest = |v: &Vertex| Request {
         kind: Kind::Vertex,
+        epoch: v.epoch,
         round: v.round,
         author: v.author,
         digest: v.digest(),
@@ -53,20 +56,36 @@ fn a_second_vertex_for_a_signed_slot_cannot_be_signed_under_another_label() {
         Response::Refused(_)
     ));
 
-    // The same second vertex, labelled one round later.
-    let relabelled = Request {
-        round: second.round + 1,
-        ..honest(&second)
-    };
-    let Response::Signed(sig) = service.handle(&relabelled) else {
-        return; // refused: the false label was caught
-    };
-    // What a validator checks for `second` at its real slot.
+    // The same second vertex, labelled one round later, or one epoch later
+    // (rounds restart every epoch, so (round 5, epoch 2) is a slot the signer
+    // has never filled; decided 2026-11-30).
     let message = signed_message(&honest(&second));
-    let public: &[u8; validator::PUBLIC_KEY_LEN] = service.public_key().try_into().unwrap();
-    let sig: &[u8; validator::SIGNATURE_LEN] = sig.as_slice().try_into().unwrap();
-    assert!(
-        !validator::verify(public, &message, sig),
-        "a second vertex for slot (round 5, author 0) now carries a valid signature"
-    );
+    let public_key = service.public_key().to_vec();
+    let public: &[u8; validator::PUBLIC_KEY_LEN] = public_key.as_slice().try_into().unwrap();
+    for (what, relabelled) in [
+        (
+            "round",
+            Request {
+                round: second.round + 1,
+                ..honest(&second)
+            },
+        ),
+        (
+            "epoch",
+            Request {
+                epoch: second.epoch + 1,
+                ..honest(&second)
+            },
+        ),
+    ] {
+        let Response::Signed(sig) = service.handle(&relabelled) else {
+            continue; // refused: the false label was caught
+        };
+        // What a validator checks for `second` at its real slot.
+        let sig: &[u8; validator::SIGNATURE_LEN] = sig.as_slice().try_into().unwrap();
+        assert!(
+            !validator::verify(public, &message, sig),
+            "a second vertex for slot (epoch 1, round 5, author 0) now carries a valid signature under another {what}"
+        );
+    }
 }

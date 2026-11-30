@@ -54,12 +54,13 @@ pub fn attestation_digest(chain: &ChainTag, epoch: u64, height: u64, block: &[u8
 
 /// The bytes committee member `validator` signs to attest that block `block`
 /// is height `height` of the chain `chain`, in staking epoch `epoch`:
-/// `ATTEST_DOMAIN ‖ height ‖ validator (u32 LE) ‖ attestation_digest`
-/// ([`maya_dag_bft::slot_message`], CON-21). The height and the attester are
-/// signed as well as hashed, so a remote signer's one-block-per-height record
-/// protects the height the signature really fills (CT-05). That record is
-/// keyed by height alone, not by `(height, validator)`: the index changes
-/// between epochs and the epoch is only in the digest.
+/// `ATTEST_DOMAIN ‖ epoch ‖ height ‖ validator (u32 LE) ‖ attestation_digest`
+/// ([`maya_dag_bft::slot_message`], CON-21). The epoch, the height and the
+/// attester are signed as well as hashed, so a remote signer's
+/// one-block-per-height record protects the height the signature really
+/// fills (CT-05). That record is keyed by height alone, not by
+/// `(height, validator)` or `(epoch, height)`: the index changes between
+/// epochs, and heights, unlike rounds, never restart.
 #[must_use]
 pub fn attestation_bytes(
     chain: &ChainTag,
@@ -70,6 +71,7 @@ pub fn attestation_bytes(
 ) -> Vec<u8> {
     maya_dag_bft::slot_message(
         ATTEST_DOMAIN,
+        epoch,
         height,
         validator,
         &attestation_digest(chain, epoch, height, block),
@@ -488,7 +490,7 @@ mod tests {
         );
         assert_eq!(
             hex::encode(bytes),
-            "6d617961326320626c6f636b206174746573746174696f6e20763108070605040302010b0a0000bd4a636235f2a89676c5ee3936fe40ea291a20086f6e513eb00976615616e30d"
+            "6d617961326320626c6f636b206174746573746174696f6e207631030000000000000008070605040302010b0a0000bd4a636235f2a89676c5ee3936fe40ea291a20086f6e513eb00976615616e30d"
         );
     }
 

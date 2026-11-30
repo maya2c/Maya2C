@@ -455,7 +455,7 @@ impl<A: Authenticator> Validator<A> {
         let digest = v.digest();
         if !self
             .auth
-            .verify(v.author, v.round, v.author, &digest, signature)
+            .verify(v.author, v.epoch, v.round, v.author, &digest, signature)
         {
             return;
         }
@@ -496,6 +496,7 @@ impl<A: Authenticator> Validator<A> {
                     signature: self.auth.sign(
                         SignContext {
                             kind: SignKind::Vote,
+                            epoch: v.epoch,
                             round: v.round,
                             author: v.author,
                         },
@@ -550,9 +551,14 @@ impl<A: Authenticator> Validator<A> {
             || self.pending_digest != Some(digest)
             || voter >= self.committee.size()
             || votes.contains_key(&voter)
-            || !self
-                .auth
-                .verify(voter, vertex.round, vertex.author, &digest, &signature)
+            || !self.auth.verify(
+                voter,
+                vertex.epoch,
+                vertex.round,
+                vertex.author,
+                &digest,
+                &signature,
+            )
         {
             return;
         }
@@ -597,8 +603,14 @@ impl<A: Authenticator> Validator<A> {
             return;
         }
         let authentic = c.votes.iter().zip(&c.signatures).all(|(voter, sig)| {
-            self.auth
-                .verify(*voter, c.vertex.round, c.vertex.author, &digest, sig)
+            self.auth.verify(
+                *voter,
+                c.vertex.epoch,
+                c.vertex.round,
+                c.vertex.author,
+                &digest,
+                sig,
+            )
         });
         if authentic {
             self.accept(c, digest, from, out);
@@ -822,6 +834,7 @@ impl<A: Authenticator> Validator<A> {
         let signature = self.auth.sign(
             SignContext {
                 kind: SignKind::Proposal,
+                epoch: self.params.epoch,
                 round,
                 author: self.id,
             },

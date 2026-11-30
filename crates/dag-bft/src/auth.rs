@@ -20,9 +20,18 @@ use crate::vertex::{Digest, ValidatorId, Vertex};
 /// same bytes: part of the consensus wire format.
 pub const VOTE_DOMAIN: &[u8] = b"maya2c/dag-bft/vote/v1";
 
-/// The bytes a validator signs to fill the slot (`round`, `author`) with
-/// `digest`: `domain ‖ round (u64 LE) ‖ author (u32 LE) ‖ digest`, 32 + 12
-/// bytes after the domain (CON-21, ADR-033 amendment 2026-11-24).
+/// The bytes a validator signs to fill the slot (`epoch`, `round`,
+/// `author`) with `digest`:
+/// `domain ‖ epoch (u64 LE) ‖ round (u64 LE) ‖ author (u32 LE) ‖ digest`,
+/// 32 + 20 bytes after the domain (CON-21, ADR-033 amendments 2026-11-24 and
+/// 2026-11-30).
+///
+/// The epoch is signed because DAG rounds restart at 0 in every staking
+/// epoch: without it, `(round, author)` names a different slot in each epoch,
+/// and a remote signer that protects slots by what the signature commits to
+/// could not tell round 5 of epoch 3 from round 5 of epoch 4 (review of #693,
+/// decided 2026-11-30). With it, the signer keys its records by the same
+/// triple the signature fills.
 ///
 /// The author is written as four bytes although a [`ValidatorId`] is a
 /// `u16`: the certificate and digest encodings name validators at four bytes
@@ -32,14 +41,21 @@ pub const VOTE_DOMAIN: &[u8] = b"maya2c/dag-bft/vote/v1";
 /// The slot is in the signed bytes, not only in the request that asks for
 /// them (audit CT-05). A signer that refuses a second digest for one slot
 /// then protects the slot the *signature* fills: a request labelled with a
-/// false round or author yields a signature that verifies for that false
-/// slot and for no vertex that exists. Every verifier builds these bytes from
-/// the vertex it holds. One function for votes, proposals and attestations,
-/// so a local key and the remote signer cannot drift apart.
+/// false epoch, round or author yields a signature that verifies for that
+/// false slot and for no vertex that exists. Every verifier builds these
+/// bytes from the vertex it holds. One function for votes, proposals and
+/// attestations, so a local key and the remote signer cannot drift apart.
 #[must_use]
-pub fn slot_message(domain: &[u8], round: u64, author: ValidatorId, digest: &[u8; 32]) -> Vec<u8> {
-    let mut m = Vec::with_capacity(domain.len() + 8 + 4 + digest.len());
+pub fn slot_message(
+    domain: &[u8],
+    epoch: u64,
+    round: u64,
+    author: ValidatorId,
+    digest: &[u8; 32],
+) -> Vec<u8> {
+    let mut m = Vec::with_capacity(domain.len() + 8 + 8 + 4 + digest.len());
     m.extend_from_slice(domain);
+    m.extend_from_slice(&epoch.to_le_bytes());
     m.extend_from_slice(&round.to_le_bytes());
     m.extend_from_slice(&u32::from(author).to_le_bytes());
     m.extend_from_slice(digest);
@@ -48,8 +64,9 @@ pub fn slot_message(domain: &[u8], round: u64, author: ValidatorId, digest: &[u8
 
 /// What a signature is for (ADR-033). The kind is not signed (a proposal's
 /// signature is its author's vote, so both kinds sign the same bytes); the
-/// round and author are, through [`slot_message`]. A remote signer reads all
-/// three to apply slashing protection to the `(round, author)` slot.
+/// epoch, round and author are, through [`slot_message`]. A remote signer
+/// reads all four to apply slashing protection to the `(epoch, round,
+/// author)` slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignKind {
     /// This validator's own vertex.
@@ -63,7 +80,10 @@ pub enum SignKind {
 pub struct SignContext {
     /// Proposal or vote.
     pub kind: SignKind,
-    /// The vertex's round.
+    /// The vertex's committee epoch. Rounds restart at 0 in every epoch, so
+    /// the round alone does not name a slot.
+    pub epoch: u64,
+    /// The vertex's round within `epoch`.
     pub round: u64,
     /// The vertex's author (this validator itself for a proposal).
     pub author: ValidatorId,
@@ -77,11 +97,12 @@ pub trait Authenticator {
     fn sign(&self, ctx: SignContext, digest: &Digest) -> Vec<u8>;
 
     /// Whether `signature` is `signer`'s over `digest` for the vertex slot
-    /// (`round`, `author`), the vertex's own round and author. Must be false
-    /// for a signer outside the committee.
+    /// (`epoch`, `round`, `author`), the vertex's own epoch, round and
+    /// author. Must be false for a signer outside the committee.
     fn verify(
         &self,
         signer: ValidatorId,
+        epoch: u64,
         round: u64,
         author: ValidatorId,
         digest: &Digest,
@@ -106,6 +127,7 @@ impl Authenticator for Unauthenticated {
     fn verify(
         &self,
         _signer: ValidatorId,
+        _epoch: u64,
         _round: u64,
         _author: ValidatorId,
         _digest: &Digest,
@@ -143,8 +165,22 @@ impl Equivocation {
             && a.epoch == b.epoch
             && a.round == b.round
             && da != db
-            && auth.verify(a.author, a.round, a.author, &da, &self.first_signature)
-            && auth.verify(b.author, b.round, b.author, &db, &self.second_signature)
+            && auth.verify(
+                a.author,
+                a.epoch,
+                a.round,
+                a.author,
+                &da,
+                &self.first_signature,
+            )
+            && auth.verify(
+                b.author,
+                b.epoch,
+                b.round,
+                b.author,
+                &db,
+                &self.second_signature,
+            )
     }
 }
 
@@ -164,6 +200,7 @@ mod tests {
         fn verify(
             &self,
             signer: ValidatorId,
+            _epoch: u64,
             _round: u64,
             _author: ValidatorId,
             _digest: &Digest,
@@ -202,21 +239,43 @@ mod tests {
 
     /// The CON-21 vector: the layout any implementation must reproduce.
     #[test]
-    fn the_slot_message_is_domain_round_author_digest() {
-        let m = slot_message(b"D", 0x0102_0304_0506_0708, 0x0A0B, &[0xEE; 32]);
+    fn the_slot_message_is_domain_epoch_round_author_digest() {
+        let m = slot_message(
+            b"D",
+            0x1112_1314_1516_1718,
+            0x0102_0304_0506_0708,
+            0x0A0B,
+            &[0xEE; 32],
+        );
         // The author is four bytes even though ids are u16 today, so a wider
         // committee changes no signed byte (the width #696 hashes it at).
-        let mut want = vec![b'D', 8, 7, 6, 5, 4, 3, 2, 1, 0x0B, 0x0A, 0, 0];
+        let mut want = vec![b'D', 0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11];
+        want.extend_from_slice(&[8, 7, 6, 5, 4, 3, 2, 1, 0x0B, 0x0A, 0, 0]);
         want.extend_from_slice(&[0xEE; 32]);
         assert_eq!(m, want);
-        // Another round or another author is another message.
+        // Another epoch, round or author is another message.
+        let e = 0x1112_1314_1516_1718;
         assert_ne!(
             m,
-            slot_message(b"D", 0x0102_0304_0506_0709, 0x0A0B, &[0xEE; 32])
+            slot_message(b"D", e + 1, 0x0102_0304_0506_0708, 0x0A0B, &[0xEE; 32])
         );
         assert_ne!(
             m,
-            slot_message(b"D", 0x0102_0304_0506_0708, 0x0A0C, &[0xEE; 32])
+            slot_message(b"D", e, 0x0102_0304_0506_0709, 0x0A0B, &[0xEE; 32])
+        );
+        assert_ne!(
+            m,
+            slot_message(b"D", e, 0x0102_0304_0506_0708, 0x0A0C, &[0xEE; 32])
+        );
+    }
+
+    /// Rounds restart at 0 every epoch: round `r` of epoch `e + 1` is a new
+    /// slot, never the old one (review of #693, decided 2026-11-30).
+    #[test]
+    fn the_same_round_and_author_in_two_epochs_are_two_messages() {
+        assert_ne!(
+            slot_message(VOTE_DOMAIN, 3, 5, 1, &[7; 32]),
+            slot_message(VOTE_DOMAIN, 4, 5, 1, &[7; 32])
         );
     }
 }
