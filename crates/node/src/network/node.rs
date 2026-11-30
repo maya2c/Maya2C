@@ -453,9 +453,21 @@ pub struct Node {
     allow_private_addresses: bool,
     /// What the transport dials (`network::dial_policy`).
     dial_policy: Arc<DialPolicy>,
+    /// Report every `/l1/blocks` message `Ignore` (a DAG-BFT node).
+    ignore_block_gossip: bool,
 }
 
 impl Node {
+    /// Neither relays nor surfaces gossiped blocks. For a DAG-BFT node: it
+    /// imports no gossiped block (only the proof-of-work miner publishes on
+    /// `/l1/blocks`), so relaying them handed any peer free amplification:
+    /// each re-nonced or re-signed copy is new bytes, passes the frame check,
+    /// reaches every mesh, and is never imported, so its sender is never
+    /// scored. Ignoring changes no state, since nothing would import them.
+    pub fn ignore_block_gossip(&mut self) {
+        self.ignore_block_gossip = true;
+    }
+
     /// Lets this node dial and keep private, loopback and link-local addresses
     /// its peers advertise. For a local devnet only: on a public network these
     /// addresses are unreachable from elsewhere.
@@ -464,13 +476,14 @@ impl Node {
         self.dial_policy.allow_private();
     }
 
-    /// Exempts `peer` from the connection caps, inbound and outbound. For the
-    /// operator's pinned bootnodes: an inbound flood must not refuse the links
-    /// the node was told to keep (`network::ip_limits`).
+    /// Exempts `peer` from the per-source caps. For the operator's pinned
+    /// bootnodes: a flood from their address must not refuse the links the
+    /// node was told to keep (`network::ip_limits`). Deliberately not a
+    /// `connection_limits` bypass: that skipped the per-peer cap and every
+    /// total for the peer while its links still filled the totals others
+    /// meet, so a pinned peer that turned hostile could take every slot.
     pub fn reserve_peer(&mut self, peer: PeerId) {
-        let behaviour = self.swarm.behaviour_mut();
-        behaviour.limits.bypass_peer_id(&peer);
-        behaviour.ip_limits.reserve(peer);
+        self.swarm.behaviour_mut().ip_limits.reserve(peer);
     }
 
     /// The clock driving session rotation.
@@ -548,6 +561,7 @@ impl Node {
             allow_private_addresses: self.allow_private_addresses,
             dial_policy: self.dial_policy,
             recent_blocks: guard::RecentBlocks::default(),
+            ignore_block_gossip: self.ignore_block_gossip,
         };
         tokio::spawn(driver.run(command_rx));
 
@@ -594,6 +608,8 @@ struct NodeDriver {
     dial_policy: Arc<DialPolicy>,
     /// Blocks already accepted from gossip (`node::guard`).
     recent_blocks: guard::RecentBlocks,
+    /// Copied from [`Node`]: every gossiped block is ignored (DAG-BFT).
+    ignore_block_gossip: bool,
 }
 
 impl NodeDriver {
