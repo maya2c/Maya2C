@@ -38,7 +38,7 @@ Peer-to-peer:
    established inbound connections and 4 handshakes in flight. Loopback and
    memory-transport peers are not counted (a tunnel or a one-machine network sees
    every peer on 127.0.0.1). Bootnodes pinned with `/p2p/<id>` are exempt from the
-   caps.
+   per-source caps only (amended 2026-11-29, item 21).
 4. **Bootnodes must pin a peer id** at a public or DNS address, unless the operator
    passes `--allow-unpinned-bootnodes`. Local addresses (loopback, private ranges)
    are accepted unpinned for devnets. The k8s manifest, the operator and the docker
@@ -67,7 +67,7 @@ Catch-up:
    bodies are fetched in order, each checked against the linked id, until the round
    holds 1 GiB; that prefix is imported and the next round starts from it. A gap over
    the budget (a full epoch of 5 MiB blocks is about 18 GiB) takes several rounds and
-   is never refused. Amended 2026-11-22: the first version refused such a gap, which
+   is never refused (and a range answer over the RPC response cap is split, item 24). Amended 2026-11-22: the first version refused such a gap, which
    left an honest node that far behind stuck on every source until a snapshot restore.
    Under a `--trusted-block` (`Anchor::Checked`) whose height lies inside the gap, the
    trusted id is compared with the linked header id at that height before any body is
@@ -97,18 +97,24 @@ RPC:
     busiest. A cached report is served only for the exact (height, tip) it was walked
     at, and each walk replaces it: fork choice is heaviest work, so a reorg can lower
     the height, and a rule that served any newer cached height kept a branch's supply
-    the node had left (review of #655).
+    the node had left (review of #655). Callers are coalesced by walk, not by tip
+    (amended 2026-11-29, item 25).
 11. **Request bodies are capped** at two maximal transactions plus 64 KiB and must
     arrive within 30 s.
 12. **Many-record reads run on blocking threads** (`get_supply`,
     `get_balance_at_height`, `get_headers`, snapshot reads), and
     `get_balance_at_height` charges a per-client read budget (100,000 reads/s,
     burst 131,072) of `2 × depth + 3` before it walks. `get_headers` reads outside
-    the chain lock; the caller links the headers itself.
+    the chain lock; the caller links the headers itself. `get_headers` and
+    `get_blocks_by_height_range` charge the same budget, two reads a record
+    (amended 2026-11-29, item 26).
 13. **Storage and task failures answer `-32603 "internal node error"`**; the detail goes
     to the operator's log. Validation refusals keep their text.
 14. **`get_peers` drops direction, score and quarantine state** unless the server is
-    bound to loopback with peer addresses enabled (`with_peers`).
+    bound to loopback with peer addresses enabled (`with_peers`). No shipped binary
+    wires `with_peers` yet, so every production node serves the public view; the
+    status app reports the three fields as unknown, not as "not quarantined"
+    (amended 2026-11-29).
 15. **`threat_indicators` is paged:** optional `[after, limit]`, at most 256 per page.
     A page is read by seeking to `after` in the store (at most `limit` records), on a
     blocking thread and outside the chain lock, so paging through N indicators costs
@@ -220,3 +226,58 @@ Not done in this amendment, and why:
   until then (changing the live tunnel config needs `APPROVED:`).
 - Block-sync reads still run on the swarm task (P2P-04 residual); moving them
   to a blocking worker changes the request/response flow and is a separate change.
+
+## Amendment 2026-11-29 — second review of #655
+
+Still node-local; no wire format, validity rule, state root or consensus message
+changes, so no conformance vectors change. Each item has a test that fails without it.
+
+21. **A reserved peer is exempt from the per-source caps only.** Reserving a pinned
+    bootnode used to call `connection_limits`' `bypass_peer_id` as well, which skipped
+    the per-peer cap (2) and both totals (192 inbound, 256 established) for that peer
+    while its connections still counted in the totals every other peer meets. A pinned
+    peer that turned hostile (validators pin each other; joiners pin the seed) could
+    then open links without end, refuse every other inbound peer, then the node's own
+    dials. Now a reserved peer holds at most 2 connections in either direction
+    (`ip_limits::MAX_CONNECTIONS_PER_RESERVED_PEER`) and meets the totals like any
+    peer. The node's own dial to it still has room under an inbound flood, because
+    inbound is capped at 192 of 256. Test:
+    `ip_limits::a_reserved_peers_third_connection_is_refused`.
+22. **An IPv6 source is a /56, and a /48 holds at most four sources' worth.** Clouds
+    hand each customer a /56 or a /64 out of shared regional /48s, so a /48 per source
+    let one tenant's 8 links shut out its neighbours. Bans stay on the whole /48, so a
+    quarantined host cannot step to its next /56. Test:
+    `ip_limits::tenants_of_one_ipv6_slash_48_have_their_own_share_up_to_a_site_cap`.
+23. **The AWS seed Services preserve the client address**
+    (`aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true`).
+    IP targets over TCP do not keep it by default, and `externalTrafficPolicy: Local`
+    does not change that; without it every peer arrived from one of the balancer's
+    private addresses, and the per-source caps held each seed to about 24 inbound
+    links for the whole internet. The GKE component strips the attribute. Test:
+    `ip_limits_tests::shipped_aws_seed_services_preserve_the_client_address`.
+24. **Catch-up falls back on JSON-RPC codes, not text.** `-32601` (method not found,
+    which the bootstrap gateway answers in its own words) falls back to one block per
+    request; `-32008` (response over the 32 MiB cap, reached by 32 blocks averaging
+    over about 0.5 MiB) splits the range in halves, down to one block. A spent read
+    budget is retried with backoff like the certificate budget. Test:
+    `bootstrap::a_range_refusal_falls_back_on_its_code_not_its_text`.
+25. **Supply callers are coalesced by walk.** A caller takes the result of any walk
+    that started after it arrived (that walk read the chain after the caller did);
+    matching on the tip alone made every caller queued behind a walk that outlasted
+    a block walk again in turn. Test:
+    `market::callers_queued_behind_a_walk_the_tip_outran_share_one_walk`.
+26. **`get_headers` and `get_blocks_by_height_range` charge the read budget**, two
+    reads a header or block, before reading. Test:
+    `rpc_resource_bounds_tests::header_and_block_ranges_are_charged_by_the_reads_they_make`.
+27. **A DAG-BFT node reports every `/l1/blocks` message `Ignore`.** Only the
+    proof-of-work miner publishes there and only proof of work imports gossiped
+    blocks, yet every node accepted and relayed any block whose `tx_root` matched:
+    each re-nonced or re-signed copy was new bytes, reached every mesh and was never
+    imported, so its sender was never scored. Ignoring changes no state. Test:
+    `gossip_block_dedup_tests::a_dag_bft_node_neither_relays_nor_surfaces_gossiped_blocks`.
+28. **Indicator paging is tested where clients meet it**: through `serve()` with more
+    than one page (`rpc_resource_bounds_tests::threat_indicator_pages_cover_every_author_once_through_the_server`)
+    and in the firewall's loop against a paging fake
+    (`threat-firewall rpc::every_page_is_fetched_until_a_short_one`). `[]` returns the
+    first page only, which a client from before paging reads as the whole set: the
+    firewall pages, and `reference.tex` now says so.
