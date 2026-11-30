@@ -13,8 +13,9 @@
 //!   The end is kept in the council record (`last_pause_end`), not read back
 //!   from the breaker record, because an automatic trip overwrites that one;
 //!   every action advances the nonce, and so does a rotation's handover;
-//! - a council resume of a module also ends an automatic trip of it, and
-//!   starts the council's cooldown on that module like any other resume;
+//! - it never lifts or shortens an automatic trip still in force: a resume is
+//!   refused, and a pause over a trip keeps the later end under the trip's
+//!   name, so no later resume lifts it early;
 //! - it is recorded under the governance prefix, so it is in the state root
 //!   and every node enforces it identically.
 //!
@@ -373,18 +374,64 @@ impl StateDB {
             }
             // Ending a pause writes one that has already expired, so the
             // record still says who last acted and when.
-            CouncilKind::Resume { .. } => BreakerRecord {
-                module,
-                invariant: Invariant::CouncilPause,
-                tripped_at: context.height,
-                until: context.height,
-            },
+            CouncilKind::Resume { .. } => {
+                // Only a halt in force can be ended. A signed action has no
+                // expiry and a refused one stays pooled, so without this a
+                // resume refused during a trip lands by itself when the trip
+                // ends: it ends nothing, spends the nonce and starts the
+                // cooldown (review of PR #627, 2026-11-30).
+                let in_force = self
+                    .breaker(overlay, module)?
+                    .is_some_and(|b| b.holds_at(context.height));
+                if !in_force {
+                    return refuse(format!("{} has no pause in force to end", module.label()));
+                }
+                BreakerRecord {
+                    module,
+                    invariant: Invariant::CouncilPause,
+                    tripped_at: context.height,
+                    until: context.height,
+                }
+            }
         };
-        StateDB::put_record(overlay, guard_key(module), record.encode().to_vec());
+        // The council's own end, before any trip raises the written one.
         council.last_pause_end.insert(module_tag, record.until);
+        let record = self.over_trip(overlay, record, context.height)?;
+        StateDB::put_record(overlay, guard_key(module), record.encode().to_vec());
         council.nonce = council.nonce.saturating_add(1);
         StateDB::put_record(overlay, COUNCIL_KEY.to_vec(), council.encode());
         Ok(())
+    }
+
+    /// What a council pause or resume (`record`) writes over the module's
+    /// breaker. An automatic trip still in force is the invariant guard's
+    /// halt: a resume is refused, and a pause keeps the later end under the
+    /// trip's name, so it never shortens the trip and no later council resume
+    /// lifts it early (review of PR #544, 2026-11-17).
+    fn over_trip(
+        &self,
+        overlay: &Overlay,
+        record: BreakerRecord,
+        height: u64,
+    ) -> Result<BreakerRecord> {
+        let Some(trip) = self
+            .breaker(overlay, record.module)?
+            .filter(|b| b.invariant != Invariant::CouncilPause && b.holds_at(height))
+        else {
+            return Ok(record);
+        };
+        if !record.holds_at(height) {
+            return Err(NodeError::Network(format!(
+                "council action refused: {} is halted by the invariant guard ({}) until height {}",
+                record.module.label(),
+                trip.invariant.label(),
+                trip.until
+            )));
+        }
+        Ok(BreakerRecord {
+            until: trip.until.max(record.until),
+            ..trip
+        })
     }
 
     /// Schedules a suite sunset the council proposed (ADR-082). Only a sunset:
@@ -513,7 +560,11 @@ mod tests {
             last_pause_end: BTreeMap::new(),
         };
         assert_eq!(CouncilRecord::decode(&r.encode()).unwrap(), r);
-        assert_eq!(r.encode()[0], 2, "no rotation, no sunset: the version 2 base");
+        assert_eq!(
+            r.encode()[0],
+            2,
+            "no rotation, no sunset: the version 2 base"
+        );
         let extended = CouncilRecord {
             pending: Some(Rotation {
                 activation: 99,
@@ -585,11 +636,16 @@ mod tests {
         assert_eq!((rotated.pending, rotated.nonce), (None, 4));
     }
 
-    /// An automatic trip rewrites the module's breaker record. Before
-    /// 2026-11-14's review the cooldown was read from that record, so a trip
-    /// during the cooldown let the council pause again at once.
-    #[test]
-    fn an_automatic_trip_does_not_reset_the_council_renewal_cooldown() {
+    /// A council over a fresh state, and a builder for actions its first two
+    /// members approve.
+    fn rig(
+        max_pause_blocks: u64,
+    ) -> (
+        tempfile::TempDir,
+        StateDB,
+        Overlay,
+        impl Fn(CouncilKind, u64) -> CouncilAction,
+    ) {
         let dir = tempfile::TempDir::new().unwrap();
         let db = StateDB::open(dir.path()).unwrap();
         let chain = ChainTag::from_genesis([7; 32]);
@@ -600,7 +656,7 @@ mod tests {
         let mut overlay = Overlay::default();
         let council = CouncilRecord {
             threshold: 2,
-            max_pause_blocks: 10,
+            max_pause_blocks,
             nonce: 0,
             members: keys.iter().map(|k| k.verifying_key().to_bytes()).collect(),
             pending: None,
@@ -608,12 +664,9 @@ mod tests {
             last_pause_end: BTreeMap::new(),
         };
         StateDB::put_record(&mut overlay, COUNCIL_KEY.to_vec(), council.encode());
-        let pause = |nonce: u64| {
+        let act = move |kind: CouncilKind, nonce: u64| {
             let mut action = CouncilAction {
-                kind: CouncilKind::Pause {
-                    module: Module::Dex.tag(),
-                    blocks: 10,
-                },
+                kind,
                 nonce,
                 approvals: vec![],
             };
@@ -623,6 +676,133 @@ mod tests {
                 .collect();
             action
         };
+        (dir, db, overlay, act)
+    }
+
+    const fn dex_pause(blocks: u64) -> CouncilKind {
+        CouncilKind::Pause {
+            module: Module::Dex.tag(),
+            blocks,
+        }
+    }
+
+    const fn dex_resume() -> CouncilKind {
+        CouncilKind::Resume {
+            module: Module::Dex.tag(),
+        }
+    }
+
+    /// The council's power is the breaker's; before 2026-11-17 a council
+    /// resume wrote an expired record over a trip still in force.
+    #[test]
+    fn a_council_resume_does_not_lift_an_automatic_trip_in_force() {
+        let (_dir, db, mut overlay, act) = rig(10);
+        let trip =
+            StateDB::trip_breaker(&mut overlay, Module::Dex, Invariant::PoolValuePerShare, 5);
+        let err = db
+            .apply_council(
+                &mut overlay,
+                &act(dex_resume(), 0),
+                BlockContext::at_height(6),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("invariant guard"), "{err}");
+        assert!(db.require_module(&overlay, Module::Dex, 6).is_err());
+        assert_eq!(db.breaker(&overlay, Module::Dex).unwrap(), Some(trip));
+        // The refused action stays pooled and is proposed again. Once the trip
+        // has run out there is nothing to end, so it is still refused, and it
+        // neither spends the nonce nor starts the cooldown (review of PR #627).
+        let late = db
+            .apply_council(
+                &mut overlay,
+                &act(dex_resume(), 0),
+                BlockContext::at_height(trip.until),
+            )
+            .unwrap_err();
+        assert!(late.to_string().contains("no pause in force"), "{late}");
+        let stored = stored_council(&db, &overlay);
+        assert_eq!(stored.nonce, 0);
+        assert_eq!(stored.last_pause_end.get(&Module::Dex.tag()), None);
+        db.apply_council(
+            &mut overlay,
+            &act(dex_pause(10), 0),
+            BlockContext::at_height(trip.until),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_council_pause_neither_shortens_nor_relabels_an_automatic_trip() {
+        // Shorter than the trip: the trip stands as it was.
+        let (_dir, db, mut overlay, act) = rig(10);
+        let trip =
+            StateDB::trip_breaker(&mut overlay, Module::Dex, Invariant::PoolValuePerShare, 5);
+        db.apply_council(
+            &mut overlay,
+            &act(dex_pause(10), 0),
+            BlockContext::at_height(6),
+        )
+        .unwrap();
+        assert_eq!(db.breaker(&overlay, Module::Dex).unwrap(), Some(trip));
+        assert!(
+            db.require_module(&overlay, Module::Dex, trip.until - 1)
+                .is_err()
+        );
+        // CNL-5's last clause: the council record keeps the pause's own end
+        // (16), not the trip's (105), and the cooldown runs from it.
+        let dex = Module::Dex.tag();
+        assert_eq!(
+            stored_council(&db, &overlay).last_pause_end.get(&dex),
+            Some(&16)
+        );
+        let open_at = 16 + COUNCIL_RENEWAL_COOLDOWN_BLOCKS;
+        let err = db
+            .apply_council(
+                &mut overlay,
+                &act(dex_pause(10), 1),
+                BlockContext::at_height(open_at - 1),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("cooldown"), "{err}");
+        db.apply_council(
+            &mut overlay,
+            &act(dex_pause(10), 1),
+            BlockContext::at_height(open_at),
+        )
+        .unwrap();
+
+        // Longer: the later end, under the guard's name, so a council resume
+        // cannot lift it before then.
+        let (_dir, db, mut overlay, act) = rig(500);
+        let trip =
+            StateDB::trip_breaker(&mut overlay, Module::Dex, Invariant::PoolValuePerShare, 5);
+        db.apply_council(
+            &mut overlay,
+            &act(dex_pause(300), 0),
+            BlockContext::at_height(6),
+        )
+        .unwrap();
+        let held = db.breaker(&overlay, Module::Dex).unwrap().unwrap();
+        assert_eq!((held.invariant, held.until), (trip.invariant, 306));
+        let err = db
+            .apply_council(
+                &mut overlay,
+                &act(dex_resume(), 1),
+                BlockContext::at_height(7),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("invariant guard"), "{err}");
+        assert!(db.require_module(&overlay, Module::Dex, 305).is_err());
+        assert!(db.require_module(&overlay, Module::Dex, 306).is_ok());
+    }
+
+    /// An automatic trip rewrites the module's breaker record. Before
+    /// 2026-11-14's review the cooldown was read from that record, so a trip
+    /// during the cooldown let the council pause again at once.
+    #[test]
+    fn an_automatic_trip_does_not_reset_the_council_renewal_cooldown() {
+        let (_dir, db, mut overlay, act) = rig(10);
+        let pause = |nonce: u64| act(dex_pause(10), nonce);
         db.apply_council(&mut overlay, &pause(0), BlockContext::at_height(1))
             .unwrap();
         // The council pause ends at 11; an automatic trip lands at 20.
@@ -640,64 +820,50 @@ mod tests {
             .unwrap();
     }
 
-    /// CNL-3: a council resume of an automatic trip ends it at the resume's
-    /// height, and that height starts the council's cooldown on the module,
-    /// exactly as a resume of a council pause does (review of PR #544,
-    /// 2026-11-30: this half of the rule had no test).
+    /// The council record as staged.
+    fn stored_council(db: &StateDB, overlay: &Overlay) -> CouncilRecord {
+        CouncilRecord::decode(&db.record(overlay, COUNCIL_KEY).unwrap().unwrap()).unwrap()
+    }
+
+    /// CNL-3 with nothing in force: a resume of a module that is not halted
+    /// is refused, so it cannot start the council's cooldown on that module.
     #[test]
-    fn a_council_resume_of_an_automatic_trip_starts_the_council_cooldown() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let db = StateDB::open(dir.path()).unwrap();
-        let chain = ChainTag::from_genesis([8; 32]);
-        db.bind_chain(chain).unwrap();
-        let keys: Vec<_> = (0..3u8)
-            .map(|i| crate::crypto::keys::signing_key_from_seed(&[0x50 + i; 32]).unwrap())
-            .collect();
-        let mut overlay = Overlay::default();
-        let council = CouncilRecord {
-            threshold: 2,
-            max_pause_blocks: 10,
-            nonce: 0,
-            members: keys.iter().map(|k| k.verifying_key().to_bytes()).collect(),
-            pending: None,
-            last_sunset_at: None,
-            last_pause_end: BTreeMap::new(),
-        };
-        StateDB::put_record(&mut overlay, COUNCIL_KEY.to_vec(), council.encode());
-        let act = |kind: CouncilKind, nonce: u64| {
-            let mut action = CouncilAction {
-                kind,
-                nonce,
-                approvals: vec![],
-            };
-            let message = action.signing_message(&chain, &council.members);
-            action.approvals = (0..2u8)
-                .map(|i| (i, Box::new(keys[usize::from(i)].sign(&message).unwrap())))
-                .collect();
-            action
-        };
-        let dex = Module::Dex.tag();
-        StateDB::trip_breaker(&mut overlay, Module::Dex, Invariant::PoolValuePerShare, 5);
+    fn a_council_resume_with_nothing_in_force_is_refused_and_starts_no_cooldown() {
+        let (_dir, db, mut overlay, act) = rig(10);
+        let err = db
+            .apply_council(
+                &mut overlay,
+                &act(dex_resume(), 0),
+                BlockContext::at_height(8),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("no pause in force"), "{err}");
+        let stored = stored_council(&db, &overlay);
+        assert_eq!(
+            (stored.nonce, stored.last_pause_end.get(&Module::Dex.tag())),
+            (0, None)
+        );
+        // A pause in force can still be ended early, and the cooldown runs
+        // from the resume.
         db.apply_council(
             &mut overlay,
-            &act(CouncilKind::Resume { module: dex }, 0),
+            &act(dex_pause(10), 0),
             BlockContext::at_height(8),
         )
         .unwrap();
-        let stored = CouncilRecord::decode(&db.record(&overlay, COUNCIL_KEY).unwrap().unwrap())
-            .unwrap();
-        assert_eq!(stored.last_pause_end.get(&dex), Some(&8));
-        let pause = || CouncilKind::Pause {
-            module: dex,
-            blocks: 10,
-        };
-        let open_at = 8 + COUNCIL_RENEWAL_COOLDOWN_BLOCKS;
-        let err = db
-            .apply_council(&mut overlay, &act(pause(), 1), BlockContext::at_height(open_at - 1))
-            .unwrap_err();
-        assert!(err.to_string().contains("cooldown"), "{err}");
-        db.apply_council(&mut overlay, &act(pause(), 1), BlockContext::at_height(open_at))
-            .unwrap();
+        db.apply_council(
+            &mut overlay,
+            &act(dex_resume(), 1),
+            BlockContext::at_height(9),
+        )
+        .unwrap();
+        assert!(db.require_module(&overlay, Module::Dex, 9).is_ok());
+        assert_eq!(
+            stored_council(&db, &overlay)
+                .last_pause_end
+                .get(&Module::Dex.tag()),
+            Some(&9)
+        );
     }
 
     #[test]

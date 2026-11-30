@@ -385,8 +385,12 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    council can lift an automatic trip (resume) or replace it with a shorter
    council pause. A council resume always sets `last_pause_end` for the
    module, so lifting an automatic trip also starts the council's cooldown on
-   that module. Both are kept: lifting a trip is what the council is for, and
-   the cooldown only ever narrows what it may do next.
+   that module. Both were kept at first: lifting a trip is what the council is
+   for, and the cooldown only ever narrows what it may do next. Superseded by
+   the next amendment (PR #627): no council action lifts or shortens a trip in
+   force, so the council's early end of a pause that overlapped a trip waits
+   for that record to expire (an open question to Eric against ADR-050's
+   "ends a pause early"; see DECISIONS.md).
    *Ceiling on one pause (review of PR #544, 2026-11-17):* the cooldown bounds
    nothing if a genesis sets `max_pause_blocks` to years, and before this only
    0 was refused. `MAX_COUNCIL_PAUSE_BLOCKS` (86,400, equal to the cooldown, so
@@ -395,6 +399,27 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    anything above it. The recorded choice, six hours of blocks (DECISIONS.md,
    B30), is inside it; the ceremony rehearsal uses 21,600 and the proving run
    7,200.
+   *Council over an automatic trip (same review; on master before #544):*
+   `apply_council` wrote the module's breaker record without reading it, so
+   a council resume lifted an invariant-guard trip still in force, and a
+   short council pause shortened one. The council's power is meant to be
+   what the breaker's is, so a compromised quorum could reopen a module the
+   guard had just halted. **Decision:** while a trip holds, a council resume
+   is refused, and a council pause writes the trip's record with the later
+   of the two ends, keeping the trip's name so no later council resume lifts
+   it early. The council record still keeps the pause's own end for the
+   cooldown. Spec CNL-5.
+   *Follow-ups (review of PR #627, 2026-11-30):* a signed council action has
+   no expiry and a refused one stays pooled, so a resume refused during a
+   trip used to land by itself when the trip ended: it ended nothing, spent
+   the nonce and started the council's cooldown on the module. A council
+   resume is now refused when no breaker record of the module holds (CNL-3).
+   The mirror of CNL-5: a trip at the end of the block that carried a council
+   pause used to overwrite it with a 100-block record while the cooldown ran
+   from the pause's own end; the trip now keeps the later end under its own
+   name (CNL-6, `StateDB::trip_module`). *Residual:* a council action still
+   has no expiry height, so a cooldown-refused pause can land by itself when
+   the cooldown ends, and anyone holding the public approvals can carry it.
 3. **The council could not rotate.** If a key was lost or compromised, the
    only way to recover was re-genesis. **Decision:** a new action,
    `CouncilKind::Rotate` (wire kind 3). A quorum of the council *in force*
@@ -496,4 +521,9 @@ Pinned by `crates/node/tests/council_pause_tests.rs`:
 `a_genesis_council_of_more_than_32_members_is_refused`,
 `a_genesis_council_pause_longer_than_the_compiled_ceiling_is_refused`; and by the
 `state::council` unit tests `an_automatic_trip_does_not_reset_the_council_renewal_cooldown`
+`a_council_resume_does_not_lift_an_automatic_trip_in_force`,
+`a_council_pause_neither_shortens_nor_relabels_an_automatic_trip`,
+`a_council_resume_with_nothing_in_force_is_refused_and_starts_no_cooldown`;
+by `state::invariant_guard::anomaly`
+`a_trip_in_the_block_of_a_council_pause_keeps_the_pause_end`
 and `the_record_round_trips` (one form per record).

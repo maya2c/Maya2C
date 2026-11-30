@@ -656,7 +656,13 @@ fn a_rotation_takes_effect_at_its_height_and_not_before() {
     )
     .unwrap_err();
     assert!(early.contains("approvals"), "{early}");
-    at(&db, activation - 1, vec![council(resume(), 1, &[0, 1], 1)]).unwrap();
+    // A pause, so the resumes below have a halt in force to end (CNL-3).
+    at(
+        &db,
+        activation - 1,
+        vec![council(pause(Module::Vm, 3), 1, &[0, 1], 1)],
+    )
+    .unwrap();
 
     // At the height: the old members are no longer the council; the new are.
     // The handover advances the nonce (2 to 3), so nothing signed before it
@@ -954,7 +960,13 @@ fn the_renewal_cooldowns_survive_a_rotation() {
     let paused = at(
         &db,
         activation,
-        vec![council_with(pause(Module::Dex, 3), 4, &new_set, &[3, 4, 5], 3)],
+        vec![council_with(
+            pause(Module::Dex, 3),
+            4,
+            &new_set,
+            &[3, 4, 5],
+            3,
+        )],
     )
     .unwrap_err();
     assert!(paused.contains("cooldown"), "{paused}");
