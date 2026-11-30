@@ -687,6 +687,9 @@ impl Mempool {
     fn admit(&self, tx: Transaction, queued_at: Option<u64>) -> Result<Admitted> {
         let hash = tx.txid();
         let sender = tx.sender();
+        // STF-11: a keyless protocol address never sends, so the executor
+        // would refuse it; refusing here keeps it off the gossip mesh too.
+        crate::state::keyless::check_sender(&sender)?;
 
         // Cheap duplicate check before the expensive signature verification, so
         // repeated gossip of a known transaction costs almost nothing.

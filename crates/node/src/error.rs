@@ -117,6 +117,16 @@ pub enum NodeError {
         offered: primitive_types::U256,
     },
 
+    /// The transaction's sender is a keyless protocol address (STF-11): the
+    /// mining reserve, the fee collector, the fee sink or the promise-bond
+    /// reserve. No key exists for one, so a transaction that resolves to it is
+    /// refused whatever its signatures say.
+    #[error("sender {address} is a keyless protocol address and never sends (STF-11)")]
+    KeylessSender {
+        /// Hex-encoded sender address.
+        address: String,
+    },
+
     /// The sender cannot cover the transaction's outputs.
     #[error("insufficient balance for {address}: need {required}, have {available}")]
     InsufficientBalance {
