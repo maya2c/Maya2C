@@ -1084,6 +1084,46 @@ Eric chose "all format fixes" in the 2026-11-14 re-freeze MCQ. Two of them land 
 Eric: "we use only nightly of rust, don't ever download rust stable." `rust-toolchain.toml` already pinned `nightly-2026-07-15` (it needs `-Z build-std` for the eBPF program and the sanitizer flags for `fuzz/`), but other places still fetched stable: seven `toolchain: stable` CI jobs (ebpf-net ×3, offsec-sandbox harness, security-audit kani, geiger, consensus vectors), the wheel build's `"1.88"` (action input and manylinux rustup), the Ansible role's `maya_rust_version: "1.88"`, both production Dockerfiles (`FROM rust:1-alpine`), and all three cargo-deny jobs (the action's image is `FROM rust:1.85.0-alpine3.20`). In every case the download built nothing, because cargo runs inside the checkout and `rust-toolchain.toml` overrides the default; the CI logs say so ("nightly-2026-07-15 ... is currently in use (overridden by rust-toolchain.toml)"). `Dockerfile.pool` never copied the toolchain file, but it built nothing either: its stub stage copied 11 of the workspace's members (not `crates/node`, a path dependency of the pool) and a root `src/` that the move into `crates/` and `bins/` (8d0ff94e) removed on 2026-09-20, three hours after the toolchain file landed. *Corrected 2026-11-29: the first version of this entry said the pool binary was the one artefact a floating stable compiler built; no pool image could be built at all after that move.* `Dockerfile` cannot have built since `econ` became a member (9cdbd681, 2026-09-26) either, because it never copied `econ`. Both conclusions are read from the COPY lists against the member list; neither image was built to confirm them. Now: every job pins the nightly, the Dockerfiles start from a digest-pinned Alpine plus a SHA-256-checked `rustup-init --default-toolchain none` and install what the file names, cargo-deny is a SHA-256-checked release binary run on the pinned nightly, and `cargo xtask toolchain-check` (in the always-run `reality ledger` job) fails on any other selection. The `"1.88"` in the wheel build was not an MSRV check, because it never compiled; `rust-version = "1.88"` stays a declaration, checked for std APIs by clippy's `incompatible_msrv` and not for language syntax or dependency MSRVs. Not covered: the stable toolchain a GitHub-hosted runner image preinstalls (part of the image, not downloaded by any job). Details: docs/build.md, "Toolchain".
 
 Amendment, same day, after an adversarial review of the first version (PR #715). The gate read physical lines, took any `$`-value on trust and matched case-sensitively, so `curl https://sh.rustup.rs | sh -s -- -y`, `rustup update stable`, `toolchain: ${{ matrix.rust }}` over `rust: [stable]`, `from rust:1.85` and `Dtolnay/rust-toolchain@stable` all passed it. It now joins continuation lines and folded YAML scalars before matching; resolves every `$NAME` and `${{ env.NAME }}` against the file's own assignments and fails when there is none; refuses any other `${{ }}` expression; fails on rustup-init without `--default-toolchain`, on every rustup alias that installs, on `rust` images in `docker run` and `docker://`, on distribution Rust packages, on the devcontainer Rust feature, and on any GitHub action outside a reviewed list; and reads scripts, `build.rs`, Makefiles, `package.json` and `.cargo/config.toml` anywhere in the tree, plus the site's install data. It still reads no Markdown: a guide's fenced block is checked by review. The review also found both production Dockerfiles unbuildable (above): they now copy the whole workspace, `docker-toolchain.yml` builds both files up to a new `sources` stage, which runs `cargo metadata --locked` over the copied workspace, whenever a Dockerfile, the root manifest or the lock changes, both runtime stages use the digest-pinned Alpine, and every `cargo build` there is `--locked`. The images build the default (devnet) features, not `--features production`, as before. CONTRIBUTING.md and the site's Windows and GPU-miner steps installed stable through rustup's default; they now pass `--default-toolchain none`. Nothing bumps a cargo-deny pinned in a shell script, so `scripts/check_cargo_deny_pin.sh` (security-audit, scheduled) fails once a newer release is 30 days old.
+## 2026-11-24 — Call depth is bounded by the wasm, not the native stack (re-freeze R-6, G4 option b)
+
+Recursion used to stop where wasmtime's native stack check fired, and that
+point belongs to each validator's binary (10,915 levels on Windows release,
+10,919 on Linux release, same CPU, ADR-142 amendment 6): one fee-paying call
+recursing between the two split the state root. Eric's brief of 2026-11-24
+puts security first, and the area brief lists R-6 as a fix, so G4's option
+(b) is taken rather than (a), operating one binary, which nothing could
+enforce. Every module is rewritten before it compiles (`maya_vm::depth`,
+hand-written beside the shape scan, no new dependency): a counter of frame
+slots, each frame `8 + params + locals + max operand height`, trapping above
+16,384. Measured, the deepest admitted chain uses at most 26% of the 512 KiB
+native stack on x86-64 Windows for every shape tested, and a CI test fails
+if any shape passes a third on the platforms CI builds. The cost: 12 units of
+fuel per function call (every gas vector moved by exactly that) and a
+recursion depth of 1,487 for the smallest frame. Spec GAS-10 (10-vm-gas
+v0.4.0), ADR-142 amendment 8, vectors at 1,486, 1,487 and 1,488 levels.
+
+## 2026-11-24 — The call-depth bound counts what the compiler holds, and validates first (R-6 review)
+
+Two review findings on the bound above, both reproduced before the fix. One:
+the deployed bytes were rewritten before anything validated them, so a
+`global.set` one past the module's own globals became valid and wrote the
+counter, and an endless recursion ran into the native stack check again.
+The deployed bytes are now validated first (`maya_vm::depth::compile`, the
+one path deploy and execution share). Two: the frame weight counted what the
+wasm holds, not what Cranelift holds. Equal pure computations before and
+after a call are merged into one value kept live across it, which the wasm
+names nowhere; 64 such terms overflowed the native stack inside the bound.
+The weight now also counts every value an operator produces, 3 more for
+operators lowered to several values, one block parameter per open block for
+each `local.set`/`local.tee`, and 9 for the bound's own operators: an upper
+bound on the values a frame can hold, whatever is merged or spilled. With
+that, the budget doubled to 32,768 slots (worst case 8 bytes a slot, 256 KiB,
+half the native stack); measured, the deepest admitted chain held at most
+56,160 bytes (11%) over twelve shapes, four of them merged terms. The cost:
+heavier frames, so the vectors' frame recurses 1,090 deep (was 1,487) and a
+1,000-local frame 2 (was 15); a function weighing more than 32,768 slots traps
+on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
+1,090 and 1,091 levels.
 
 ## 2026-11-30 — curve25519-dalek is built with its serial backend, everywhere (RUSTSEC-2026-0620)
 
