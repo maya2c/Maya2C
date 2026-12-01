@@ -2018,7 +2018,7 @@ paths = "`crates/vm`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
+tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/depth_limit_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/compiler_pin_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
 
 [[subsystem]]
 id = "historical-pruning-archive-bootstrap"
@@ -3403,8 +3403,8 @@ paths = "`crates/signer`, `bins/maya2c-signer`, `crates/node/src/consensus/bft/r
 tier = "core"
 class = "REAL"
 status = "working"
-tests = ["crates/signer/tests/signer_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
-note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (round, author) slot, signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
+tests = ["crates/signer/tests/signer_tests.rs", "crates/signer/tests/epoch_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
+note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (epoch, round, author) slot, and the slot is inside the signed bytes (CT-05, spec CON-21), so a relabelled request cannot buy a second signature for one real slot; the epoch is signed and keys the records because rounds restart every epoch (2026-11-30), with the current and previous epoch kept, older ones refused, and one more than 2 ahead refused until the operator runs `maya2c-signer open-epoch`; signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
 
 [[subsystem]]
 id = "sealed-validator-keys"
