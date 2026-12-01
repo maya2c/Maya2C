@@ -30,12 +30,13 @@ use crate::core::block::{block_wire_len, transaction_wire_len, warmup_len};
 use crate::core::payload::ChannelId;
 use crate::core::{Block, ChainTag, Transaction};
 use crate::error::{NodeError, Result};
-use crate::state::account::{Account, Address};
+use crate::state::account::{ACCOUNT_LEN, Account, Address};
 use crate::state::balance_changes;
 use crate::state::channel::ChannelRecord;
 use crate::state::context::BlockContext;
 use crate::state::merkle::{HASH_LEN, account_leaf, merkle_path, merkle_root};
 use crate::state::proof::{AccountProof, LayerDigest, StateLayer};
+use crate::state::root_cache;
 use crate::state::shielded::ShieldedPool;
 use crate::state::undo::{RecordUndo, UndoEntry, UndoRecord};
 
@@ -173,6 +174,11 @@ pub(crate) struct Overlay {
     /// Serialized bytes of this block's transactions so far: what the next
     /// base fee steps from.
     pub(crate) fee_bytes: u64,
+    /// The root-cache plan the accounts root came from (ADR-062a), so the
+    /// commit stages the writes it already computed rather than walking the
+    /// tree again. Set by `root_with_overlay`; checked against the write
+    /// generation and the account changes before it is used.
+    pub(crate) root_plan: Option<root_cache::Plan>,
     /// Contract gas this block has spent, calls and deployments together,
     /// against `vm.max_block_gas` (ADR-142, GAS-2).
     pub(crate) vm_gas: u64,
@@ -200,6 +206,40 @@ impl Overlay {
 
 fn storage_err(e: rocksdb::Error) -> NodeError {
     NodeError::Storage(e.to_string())
+}
+
+/// What every preview and apply returns once a cache repair found that this
+/// node committed roots a full rebuild refutes (`StateDB::cache_refuted`).
+fn diverged() -> NodeError {
+    NodeError::Storage(
+        "sparse root cache: blocks this node committed carry state roots a full rebuild \
+         refutes; re-sync required (ADR-062a)"
+            .to_string(),
+    )
+}
+
+/// Where `StateDB::root_from` takes a sparse accounts root from (ADR-062a).
+/// Every source gives the same value; they differ in cost and in what checks
+/// the cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RootSource {
+    /// A build over every account: the reference.
+    Full,
+    /// The root cache when it is valid.
+    Cache,
+    /// The root cache, after checking it node by node against a full
+    /// rebuild: a preview at a height `root_cache::Counters::confirm_due`
+    /// picks.
+    Confirmed,
+}
+
+/// `overlay`'s account writes as root-cache changes, in address order.
+fn account_changes(overlay: &Overlay) -> Vec<root_cache::Change> {
+    overlay
+        .accounts
+        .iter()
+        .map(|(address, account)| (*address, Some(account.encode())))
+        .collect()
 }
 
 fn account_key(address: &Address) -> Vec<u8> {
@@ -289,6 +329,13 @@ pub struct StateDB {
     /// DAG caches for mining shares (ADR-044), built on the first share so a
     /// chain that does not mine never pays for one.
     pub(crate) mining_dag: OnceLock<std::sync::Arc<crate::crypto::dag::registry::CacheRegistry>>,
+    /// What the sparse root cache did since open (ADR-062a).
+    root_cache: root_cache::Counters,
+    /// The root the last checked block this process committed declared, and
+    /// the write generation its commit left: committed state is that block's
+    /// post-state while the generation has not moved since. What a cache
+    /// repair compares the full rebuild with (`StateDB::cache_refuted`).
+    declared_tip: std::sync::Mutex<Option<(u64, [u8; HASH_LEN])>>,
     /// Share proofs of work hashed (`StateDB::share_proofs`): a diagnostic,
     /// never read by consensus.
     pub(crate) share_proofs: std::sync::atomic::AtomicU64,
@@ -354,6 +401,8 @@ impl StateDB {
             preview: crate::state::preview::PreviewCache::default(),
             chain_tag: OnceLock::new(),
             mining_dag: OnceLock::new(),
+            root_cache: root_cache::Counters::default(),
+            declared_tip: std::sync::Mutex::new(None),
             share_proofs: std::sync::atomic::AtomicU64::new(0),
         })
     }
@@ -410,9 +459,14 @@ impl StateDB {
     ///
     /// Returns [`NodeError::Storage`] on a write failure.
     pub fn put_account(&self, address: &Address, account: &Account) -> Result<()> {
-        self.db
-            .put(account_key(address), account.encode())
-            .map_err(storage_err)
+        // Outside a commit path, so the root cache stops vouching for accounts.
+        // A write like any other, so a kept preview or root-cache plan made
+        // before it is not used after it.
+        let _writing = self.preview.begin_write();
+        let mut batch = WriteBatch::default();
+        batch.put(account_key(address), account.encode());
+        root_cache::stage_invalidate(&mut batch);
+        self.db.write(batch).map_err(storage_err)
     }
 
     /// Raw read by key. Internal plumbing for sibling state modules.
@@ -465,7 +519,12 @@ impl StateDB {
 
     pub(crate) fn raw_put(&self, key: &[u8], value: &[u8]) -> Result<()> {
         let _writing = self.preview.begin_write();
-        self.db.put(key, value).map_err(storage_err)
+        let mut batch = WriteBatch::default();
+        batch.put(key, value);
+        if key.starts_with(ACCOUNT_PREFIX) {
+            root_cache::stage_invalidate(&mut batch);
+        }
+        self.db.write(batch).map_err(storage_err)
     }
 
     /// Every key/value pair under `prefix`, in key order.
@@ -575,27 +634,67 @@ impl StateDB {
     /// # Errors
     ///
     /// Propagates read failures from [`StateDB::all_accounts`].
+    ///
+    /// Always the full rebuild, never the root cache (ADR-062a): this is the
+    /// reference the cache is checked against, at chain open and in tests.
     pub fn state_root(&self) -> Result<[u8; HASH_LEN]> {
-        self.root_with_overlay(&Overlay::new())
+        self.root_from(&Overlay::new(), RootSource::Full)
+            .map(|(root, _)| root)
     }
 
     /// Computes the state root that *would* result from applying `overlay`,
     /// without writing anything.
     ///
     /// This is what allows a block's committed state root to be checked before
-    /// the batch is durable.
-    fn root_with_overlay(&self, overlay: &Overlay) -> Result<[u8; HASH_LEN]> {
-        let mut merged: BTreeMap<Address, Account> = self.all_accounts()?.into_iter().collect();
-        for (address, account) in &overlay.accounts {
-            merged.insert(*address, *account);
-        }
+    /// the batch is durable. A sparse accounts root comes from the root cache
+    /// when it is valid, rehashing only the overlay's paths, and the cache
+    /// writes it implies are kept in `overlay.root_plan` for the commit
+    /// (ADR-062a).
+    pub(crate) fn root_with_overlay(&self, overlay: &mut Overlay) -> Result<[u8; HASH_LEN]> {
+        self.root_into(overlay, RootSource::Cache)
+    }
 
+    fn root_into(&self, overlay: &mut Overlay, source: RootSource) -> Result<[u8; HASH_LEN]> {
+        let (root, plan) = self.root_from(overlay, source)?;
+        overlay.root_plan = plan;
+        Ok(root)
+    }
+
+    /// The database itself, for the root-cache tests.
+    #[cfg(test)]
+    pub(crate) fn raw_db(&self) -> &DB {
+        &self.db
+    }
+
+    /// A committed write's guard, for the tests that land a write under it.
+    #[cfg(test)]
+    pub(crate) fn begin_write_for_test(&self) -> crate::state::preview::WriteGuard<'_> {
+        self.preview.begin_write()
+    }
+
+    /// The root after `overlay`, and, unless `source` is [`RootSource::Full`]
+    /// and when the accounts are sparse, the root-cache plan its accounts root
+    /// came from.
+    pub(crate) fn root_from(
+        &self,
+        overlay: &Overlay,
+        source: RootSource,
+    ) -> Result<([u8; HASH_LEN], Option<root_cache::Plan>)> {
         // Which tree is a fact about the state itself — the `sl:` marker — not
         // about a height, so `state_root()` answers without knowing one.
+        let mut plan = None;
         let accounts_root = if self.sparse_accounts(overlay)? {
-            crate::state::stateless::sparse_accounts_root(&merged)?
+            if source == RootSource::Full {
+                crate::state::stateless::sparse_accounts_root(&self.merged_accounts(overlay)?)?
+            } else {
+                let made = self.checked_plan(overlay, source == RootSource::Confirmed)?;
+                let root = made.root();
+                plan = Some(made);
+                root
+            }
         } else {
-            let leaves: Vec<[u8; HASH_LEN]> = merged
+            let leaves: Vec<[u8; HASH_LEN]> = self
+                .merged_accounts(overlay)?
                 .iter()
                 .map(|(address, account)| account_leaf(address, account))
                 .collect();
@@ -620,7 +719,248 @@ impl StateDB {
             root = digest.layer.fold(&root, &digest.root);
         }
 
-        Ok(root)
+        Ok((root, plan))
+    }
+
+    /// The root-cache plan for `overlay`, checked against a full rebuild when
+    /// `confirm` (the cache, node by node) or in a debug build (the root), and
+    /// rebuilt from every account on a difference (ADR-062a). Unit tests panic
+    /// on a root difference instead, so a cache bug fails them; a debug node
+    /// repairs, as a release node does at its periodic check.
+    fn checked_plan(&self, overlay: &Overlay, confirm: bool) -> Result<root_cache::Plan> {
+        if self.root_cache.diverged() {
+            return Err(diverged());
+        }
+        // The generation is read before the plan's snapshot, and it moves on
+        // entry to and exit from every write, so any write that lands after
+        // the snapshot makes the plan unfit for the commit.
+        let made = root_cache::plan(
+            &self.db,
+            self.preview.generation(),
+            account_changes(overlay),
+            &self.root_cache,
+        )?;
+        if !made.walked() {
+            return Ok(made);
+        }
+        if confirm && !root_cache::holds(&self.db)? {
+            self.cache_refuted("failed its periodic check against a full rebuild")?;
+            return made.rebuilt(&self.db, &self.root_cache);
+        }
+        // Every debug build, so every test that runs the sparse tree, checks
+        // the cache against the full rebuild (O(N) a block).
+        if cfg!(debug_assertions) && root_cache::cross_checked() {
+            let full =
+                crate::state::stateless::sparse_accounts_root(&self.merged_accounts(overlay)?)?;
+            if made.root() != full {
+                root_cache::cross_check_failed();
+                self.cache_refuted("disagrees with a full rebuild (debug cross-check)")?;
+                return made.rebuilt(&self.db, &self.root_cache);
+            }
+        }
+        Ok(made)
+    }
+
+    /// The cache just gave a root a full rebuild refutes (ADR-062a nets 2-4):
+    /// counts and logs the repair, then checks what this node already
+    /// committed. While no state write has landed since the last checked
+    /// commit, the full rebuild of committed state must be the root that
+    /// block declared. If it is not, the node committed its cache's wrong
+    /// roots, and a repair alone would put the right root in the next header
+    /// on top of them, where no restart's `check_tip_state` would see it (PR
+    /// #540 review). It stops instead, for the life of the process, without
+    /// writing: so `check_tip_state` refuses to open the database afterwards.
+    fn cache_refuted(&self, what: &str) -> Result<()> {
+        self.root_cache.note_repair(what);
+        let generation = self.preview.generation();
+        let recorded = *self
+            .declared_tip
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((at, declared)) = recorded else {
+            return Ok(());
+        };
+        if at != generation {
+            return Ok(());
+        }
+        let full = self.state_root()?;
+        // A write that landed during the rebuild makes it inconclusive.
+        if full != declared && self.preview.generation() == generation {
+            self.root_cache.diverge();
+            return Err(diverged());
+        }
+        Ok(())
+    }
+
+    /// Records, under the write guard that advanced from `generation`, that
+    /// committed state is the post-state of a block declaring `root`.
+    fn note_declared(&self, generation: u64, root: [u8; HASH_LEN]) {
+        // The guard's drop moves the generation once more (`state::preview`).
+        *self
+            .declared_tip
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((generation.wrapping_add(2), root));
+    }
+
+    /// Committed accounts with `overlay`'s written over them, in address order.
+    fn merged_accounts(&self, overlay: &Overlay) -> Result<BTreeMap<Address, Account>> {
+        let mut merged: BTreeMap<Address, Account> = self.all_accounts()?.into_iter().collect();
+        for (address, account) in &overlay.accounts {
+            merged.insert(*address, *account);
+        }
+        Ok(merged)
+    }
+
+    /// Stages the root cache for a commit whose account writes `changes`
+    /// gives (sorted, distinct), in the same batch (ADR-062a): `planned` when it
+    /// was made at `generation` for the same changes, else a fresh plan. A
+    /// post-state that is not sparse has no cache, so a later activation
+    /// starts from a rebuild. The caller holds the write guard `generation`
+    /// came from, so nothing writes between the plan and the commit.
+    ///
+    /// `changes` is called only for a sparse post-state: on the dense genesis
+    /// chain the change list (every touched account re-encoded) would be
+    /// built under the write guard and dropped (PR #540 review).
+    fn stage_root_cache(
+        &self,
+        batch: &mut WriteBatch,
+        changes: impl FnOnce() -> Vec<root_cache::Change>,
+        sparse_after: bool,
+        planned: Option<&root_cache::Plan>,
+        generation: u64,
+    ) -> Result<()> {
+        if !sparse_after {
+            root_cache::stage_invalidate(batch);
+            return Ok(());
+        }
+        let changes = changes();
+        if let Some(plan) = planned
+            && plan.fits(generation, &changes)
+        {
+            root_cache::stage(batch, plan);
+            return Ok(());
+        }
+        let plan = root_cache::plan(&self.db, generation, changes, &self.root_cache)?;
+        root_cache::stage(batch, &plan);
+        Ok(())
+    }
+
+    /// Stages `overlay`'s writes and the root cache that follows them: what
+    /// every apply path commits, besides its own journal. `generation` is what
+    /// the caller's write guard advanced from.
+    fn stage_commit(
+        &self,
+        batch: &mut WriteBatch,
+        overlay: &Overlay,
+        generation: u64,
+    ) -> Result<()> {
+        self.write_overlay(batch, overlay);
+        self.stage_root_cache(
+            batch,
+            || account_changes(overlay),
+            self.sparse_accounts(overlay)?,
+            overlay.root_plan.as_ref(),
+            generation,
+        )
+    }
+
+    /// Checks the root cache, node by node, against a full rebuild, and
+    /// rebuilds it on any difference. Run when a chain opens, which is where a
+    /// cache damaged on disk is caught. `true` when it held or was absent.
+    ///
+    /// O(N) reads and hashes, and O(N) memory for the account list (about
+    /// 72 B an account), beside `check_tip_state`'s own full `state_root()`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NodeError::Storage`] on a read or write failure.
+    pub fn verify_root_cache(&self) -> Result<bool> {
+        if root_cache::marker(&self.db)?.is_none() || root_cache::holds(&self.db)? {
+            return Ok(true);
+        }
+        self.root_cache
+            .note_repair("disagrees with a full rebuild at open");
+        // Straight to the database, not `write_batch`: the rebuild's
+        // `delete_range` would read as an account write and withdraw it.
+        let (writing, generation) = self.preview.begin_write_from();
+        let plan = root_cache::rebuild(&self.db, generation, &self.root_cache)?;
+        let mut batch = WriteBatch::default();
+        root_cache::stage(&mut batch, &plan);
+        let written = self.db.write(batch).map_err(storage_err);
+        drop(writing);
+        written?;
+        Ok(false)
+    }
+
+    /// What the root cache has done since this database opened (ADR-062a).
+    #[must_use]
+    pub fn root_cache_stats(&self) -> root_cache::RootCacheStats {
+        self.root_cache.stats()
+    }
+
+    /// Compares the root a block declares with the one staging computed. When
+    /// they differ and the accounts root came from the cache, the full rebuild
+    /// decides. If it differs from the cache's root, the cache is withdrawn,
+    /// whatever the block declares: kept, it would give this node's next
+    /// preview the same wrong root. If it matches the declaration the block is
+    /// accepted on it; otherwise it is refused on the rebuild's root. A wrong
+    /// cache then costs one rebuild, not a validator that refuses every honest
+    /// block (PR #540 review).
+    ///
+    /// The cost is asymmetric: accepting a valid block costs its touched
+    /// paths, refusing one whose root the cache does not give costs a full
+    /// rebuild first (what every block cost before ADR-062a). What bounds how
+    /// often a peer can make a node pay that is the header check that runs
+    /// before execution: `Chain::insert_block_inner` checks proof of work
+    /// before `apply_body` on a chain with `verify_pow`. A DAG-BFT chain
+    /// (`ChainConfig::dag_bft`, `verify_pow = false`) has no such check: a
+    /// builder applies its own blocks (`consensus::bft::builder::build_block`),
+    /// whose declared root is its own preview's, but a follower or a node in
+    /// catch-up applies peer-served blocks (`consensus::bft::catchup`), and a
+    /// wrong root there costs a walk plus a full rebuild before it is
+    /// refused. That is the cost every block had before ADR-062a. Catch-up
+    /// sources are the operator's (`--catch-up-from`), and the attested path
+    /// imports only blocks under a quorum-signed checkpoint.
+    pub(crate) fn check_declared_root(
+        &self,
+        overlay: &mut Overlay,
+        computed: [u8; HASH_LEN],
+        declared: &[u8; HASH_LEN],
+    ) -> Result<[u8; HASH_LEN]> {
+        if computed == *declared {
+            return Ok(computed);
+        }
+        if overlay
+            .root_plan
+            .as_ref()
+            .is_some_and(root_cache::Plan::walked)
+        {
+            let (full, _) = self.root_from(overlay, RootSource::Full)?;
+            if full != computed {
+                // Before the withdrawal: its write moves the generation the
+                // check of committed roots relies on.
+                self.cache_refuted("gave a root that the full rebuild refutes")?;
+                let mut batch = WriteBatch::default();
+                root_cache::stage_invalidate(&mut batch);
+                let writing = self.preview.begin_write();
+                let written = self.db.write(batch).map_err(storage_err);
+                drop(writing);
+                written?;
+                overlay.root_plan = None;
+            }
+            if full == *declared {
+                return Ok(full);
+            }
+            return Err(NodeError::StateRootMismatch {
+                expected: hex::encode(declared),
+                actual: hex::encode(full),
+            });
+        }
+        Err(NodeError::StateRootMismatch {
+            expected: hex::encode(declared),
+            actual: hex::encode(computed),
+        })
     }
 
     /// Builds a proof that `address` holds what committed state says it holds.
@@ -1051,15 +1391,15 @@ impl StateDB {
     /// Returns the first validation error encountered, or
     /// [`NodeError::Storage`] if the final batch write fails.
     pub fn apply_block(&self, block: &Block, context: BlockContext) -> Result<[u8; HASH_LEN]> {
-        let overlay = self.stage_block(block, context)?;
+        let mut overlay = self.stage_block(block, context)?;
 
-        let new_root = self.root_with_overlay(&overlay)?;
+        let new_root = self.root_with_overlay(&mut overlay)?;
 
         // Single atomic write. Until this line runs, the database has not been
         // touched by this block at all.
+        let (writing, generation) = self.preview.begin_write_from();
         let mut batch = WriteBatch::default();
-        self.write_overlay(&mut batch, &overlay);
-        let writing = self.preview.begin_write();
+        self.stage_commit(&mut batch, &overlay, generation)?;
         let written = self.db.write(batch).map_err(storage_err);
         drop(writing);
         written?;
@@ -1410,8 +1750,16 @@ impl StateDB {
         // preview stale, and `keep` then declines it.
         let staging = self.preview.begin_preview();
         let generation = self.preview.generation();
-        let overlay = self.stage_block(block, context)?;
-        let root = self.root_with_overlay(&overlay)?;
+        let mut overlay = self.stage_block(block, context)?;
+        // The root this node puts in its own header: nothing it does later
+        // refutes it, so the cache is checked here every `CONFIRM_EVERY`
+        // heights (ADR-062a).
+        let source = if self.root_cache.confirm_due(context.height) {
+            RootSource::Confirmed
+        } else {
+            RootSource::Cache
+        };
+        let root = self.root_into(&mut overlay, source)?;
         drop(staging);
         self.preview.keep(block, context, generation, overlay, root);
         Ok(root)
@@ -1455,7 +1803,32 @@ impl StateDB {
         extra: impl FnOnce(&mut WriteBatch),
     ) -> Result<[u8; HASH_LEN]> {
         let (overlay, new_root) = self.stage_checked(block, context)?;
-        let undo = self.capture_undo(&overlay)?;
+        self.commit_journaled_declaring(&overlay, block_id, extra, Some(new_root))?;
+        Ok(new_root)
+    }
+
+    /// Commits a staged `overlay` with its undo journal under `block_id`: the
+    /// write half of [`StateDB::apply_journaled_with`], which the root-cache
+    /// tests drive with overlays no signed block needs to produce.
+    pub(crate) fn commit_journaled(
+        &self,
+        overlay: &Overlay,
+        block_id: &[u8; HASH_LEN],
+        extra: impl FnOnce(&mut WriteBatch),
+    ) -> Result<()> {
+        self.commit_journaled_declaring(overlay, block_id, extra, None)
+    }
+
+    /// [`StateDB::commit_journaled`], recording `declared` as the root of the
+    /// committed block when it is one a header declared (`note_declared`).
+    fn commit_journaled_declaring(
+        &self,
+        overlay: &Overlay,
+        block_id: &[u8; HASH_LEN],
+        extra: impl FnOnce(&mut WriteBatch),
+        declared: Option<[u8; HASH_LEN]>,
+    ) -> Result<()> {
+        let undo = self.capture_undo(overlay)?;
 
         // The Mesh Data API's view of the block (`state::balance_changes`):
         // every balance it moved, from the same before/after pair the journal
@@ -1464,20 +1837,21 @@ impl StateDB {
             overlay.accounts.get(address).map(|a| a.balance)
         });
 
+        let (writing, generation) = self.preview.begin_write_from();
         let mut batch = WriteBatch::default();
-        self.write_overlay(&mut batch, &overlay);
+        self.stage_commit(&mut batch, overlay, generation)?;
         batch.put(undo_key(block_id), undo.encode());
         batch.put(
             balance_changes::balance_changes_key(block_id),
             balance_changes::encode(&moved),
         );
         extra(&mut batch);
-        let writing = self.preview.begin_write();
         let written = self.db.write(batch).map_err(storage_err);
+        if let (Ok(()), Some(root)) = (&written, declared) {
+            self.note_declared(generation, root);
+        }
         drop(writing);
-        written?;
-
-        Ok(new_root)
+        written
     }
 
     /// `(reused, recomputed)`: checked applies that took the block's kept
@@ -1500,7 +1874,12 @@ impl StateDB {
     }
 
     /// Writes a batch built elsewhere in the crate.
-    pub(crate) fn write_batch(&self, batch: WriteBatch) -> Result<()> {
+    pub(crate) fn write_batch(&self, mut batch: WriteBatch) -> Result<()> {
+        // Accounts written here bypass the root cache (snapshot import, a
+        // purge), so it stops vouching for them until a commit rebuilds it.
+        if root_cache::touches_accounts(&batch) {
+            root_cache::stage_invalidate(&mut batch);
+        }
         let writing = self.preview.begin_write();
         let written = self.db.write(batch).map_err(storage_err);
         drop(writing);
@@ -1576,10 +1955,35 @@ impl StateDB {
             }
         }
 
+        // The root cache follows the restored accounts. Sparse afterwards if
+        // the `sl:` marker survives the revert: restored by it, or untouched.
+        let changes = || {
+            let restored: BTreeMap<Address, Option<[u8; ACCOUNT_LEN]>> = undo
+                .entries
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.address,
+                        entry.previous.map(|account| account.encode()),
+                    )
+                })
+                .collect();
+            restored.into_iter().collect::<Vec<root_cache::Change>>()
+        };
+        let sparse_after = match undo
+            .records
+            .iter()
+            .find(|record| record.key == crate::state::stateless::SPARSE_ACCOUNTS_KEY)
+        {
+            Some(record) => record.previous.is_some(),
+            None => self.sparse_accounts(&Overlay::new())?,
+        };
+        let (writing, generation) = self.preview.begin_write_from();
+        self.stage_root_cache(&mut batch, changes, sparse_after, None, generation)?;
+
         batch.delete(&key);
         batch.delete(balance_changes::balance_changes_key(block_id));
         extra(&mut batch);
-        let writing = self.preview.begin_write();
         let written = self.db.write(batch).map_err(storage_err);
         drop(writing);
         written?;
@@ -1633,10 +2037,13 @@ impl StateDB {
     ) -> Result<[u8; HASH_LEN]> {
         let (overlay, new_root) = self.stage_checked(block, context)?;
 
+        let (writing, generation) = self.preview.begin_write_from();
         let mut batch = WriteBatch::default();
-        self.write_overlay(&mut batch, &overlay);
-        let writing = self.preview.begin_write();
+        self.stage_commit(&mut batch, &overlay, generation)?;
         let written = self.db.write(batch).map_err(storage_err);
+        if written.is_ok() {
+            self.note_declared(generation, new_root);
+        }
         drop(writing);
         written?;
 
@@ -1651,19 +2058,24 @@ impl StateDB {
         block: &Block,
         context: BlockContext,
     ) -> Result<(Overlay, [u8; HASH_LEN])> {
-        let (overlay, new_root) = if let Some(kept) = self.preview.take(block, context) {
+        if self.root_cache.diverged() {
+            return Err(diverged());
+        }
+        let (mut overlay, computed) = if let Some(kept) = self.preview.take(block, context) {
             kept
         } else {
-            let overlay = self.stage_block(block, context)?;
-            let root = self.root_with_overlay(&overlay)?;
+            let mut overlay = self.stage_block(block, context)?;
+            // A follower never previews, so the periodic check runs here too.
+            let source = if self.root_cache.confirm_due(context.height) {
+                RootSource::Confirmed
+            } else {
+                RootSource::Cache
+            };
+            let root = self.root_into(&mut overlay, source)?;
             (overlay, root)
         };
-        if new_root != block.header.state_root {
-            return Err(NodeError::StateRootMismatch {
-                expected: hex::encode(block.header.state_root),
-                actual: hex::encode(new_root),
-            });
-        }
+        let new_root =
+            self.check_declared_root(&mut overlay, computed, &block.header.state_root)?;
         Ok((overlay, new_root))
     }
 }
