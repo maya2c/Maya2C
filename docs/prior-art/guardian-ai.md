@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-10 (web search; sources cited below).
 
-Feature: CATALOG §I row `guardian-ai` ([docs/ecosystem/CATALOG.md](../ecosystem/CATALOG.md)). The design is ADR-077's advisory sentinels; the sentinel app exists, the AI tier does not. R0.
+Feature: `features.toml` `chain-sentinel` (`apps/sentinel`, REAL working) and ADR-077's advisory sentinels. The sentinel app exists; the AI tier does not.
 
 **Queries:** "Forta Hypernative onchain monitoring AI automated response pause contract 2026"; "AI agent guardian blockchain propose not execute human approval safety architecture 2026 paper".
 

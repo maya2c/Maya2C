@@ -6,6 +6,7 @@
 const PUBLISH_SDK: &str = include_str!("../../.github/workflows/publish_sdk.yml");
 const RELEASE_BINARIES: &str = include_str!("../../.github/workflows/release-binaries.yml");
 const SITE_LINKS: &str = include_str!("../../.github/workflows/site-links.yml");
+const SITE_PR: &str = include_str!("../../.github/workflows/site-pr.yml");
 const DEPENDABOT: &str = include_str!("../../.github/dependabot.yml");
 const SECURITY_AUDIT: &str = include_str!("../../.github/workflows/security-audit.yml");
 
@@ -179,6 +180,54 @@ mod tests {
     fn site_links_install_without_lifecycle_scripts() {
         assert!(SITE_LINKS.contains("npm ci --ignore-scripts"));
         assert!(SITE_LINKS.contains("persist-credentials: false"));
+    }
+
+    /// site-pr runs on pull requests, so on code nobody has reviewed yet: it
+    /// may build and test the site, never publish it or hold a write token.
+    #[test]
+    fn site_pr_builds_the_site_without_publishing() {
+        let on = block(SITE_PR, "on:");
+        assert!(on.contains("pull_request:"));
+        // A required check has to report on every PR; a paths filter would
+        // leave PRs outside it waiting on a check that never runs.
+        assert!(!on.contains("paths"), "site-pr is path-filtered again");
+        // pull_request_target runs with the base repository's secrets.
+        assert!(!SITE_PR.contains("pull_request_target"));
+        // Against the job's code, not the file: the header comment also says
+        // `npm run build`, so deleting the step would still match the file.
+        let job = code(SITE_PR, "  build:");
+        assert!(
+            job.contains("name: site build (PR)"),
+            "the required check name changed"
+        );
+        for step in [
+            "npm ci --ignore-scripts",
+            "persist-credentials: false",
+            "run: npm test",
+            "run: npm run build",
+        ] {
+            assert!(job.contains(step), "site-pr lost `{step}`");
+        }
+        for header in ["permissions:", "    permissions:"] {
+            let granted: Vec<String> = code(SITE_PR, header)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            assert_eq!(granted, ["contents: read"], "{header:?} grants more");
+        }
+        assert!(
+            !SITE_PR.contains(": write"),
+            "site-pr grants a write permission"
+        );
+        for publisher in [
+            "deploy-pages",
+            "upload-pages-artifact",
+            "attest-build-provenance",
+            "id-token",
+        ] {
+            assert!(!SITE_PR.contains(publisher), "site-pr names `{publisher}`");
+        }
     }
 
     #[test]

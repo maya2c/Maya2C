@@ -10,7 +10,7 @@ differ. W1 onwards count from the mainnet launch date.
 
 Size: S is up to a few days, M one to three weeks, L longer.
 
-## W0 (12 entries)
+## W0 (16 entries)
 
 Now, before genesis. Non-consensus work only; the frozen node binary is not touched.
 
@@ -26,10 +26,11 @@ Now, before genesis. Non-consensus work only; the frozen node binary is not touc
 
 **J. Trust you can verify (research 2026-11-10)**
 
-- `rebuilder-attestations`: A release is trusted because outsiders rebuilt it, not because CI says so
-- `claims-ledger`: Every number on the site and in announcements traces to the run that produced it
-- `supply-recompute`: Total supply is a figure anyone recomputes, not one the RPC asserts
-- `replay-anyone`: Any block's effects reproducible by anyone with one command
+- `rebuilder-attestations` (M): A release is trusted because outsiders rebuilt it, not because CI says so
+- `claims-ledger` (M): Every number on the site and in announcements traces to the run that produced it
+- `supply-recompute` (S): Total supply is a figure anyone recomputes, not one the RPC asserts
+- `replay-anyone` (S): Any block's effects reproducible by anyone with one command
+- `ceremony-transcript` (S): Genesis can be re-derived and checked by anyone, step by step. Due before genesis: the output is permanent.
 
 **K. Protection for people (research 2026-11-10)**
 
@@ -37,14 +38,17 @@ Now, before genesis. Non-consensus work only; the frozen node binary is not touc
 
 **L. Crypto that outlives us (research 2026-11-10)**
 
-- `algo-health`: Holders see, dated and sourced, how each suite stands
-- `hybrid-proofs`: "Two signatures" is only as strong as combiner and parser
+- `algo-health` (S): Holders see, dated and sourced, how each suite stands
+- `hybrid-proofs` (M): "Two signatures" is only as strong as combiner and parser
 
 **M. Rules nobody can bend (research 2026-11-10)**
 
-- `constitution`: Short list of rules no vote or council can change, each checkable
+- `exit-window` (S): Locked funds can exit before a rejected rule takes effect. Phases: the `const` check W0, the RPC W1.
+- `upgrade-explainer` (S): Plain-words view of what an upgrade switches on before voting or signing. Phases: fix F2 W0 (S), the AI summary W2 (M).
+- `supply-audit` (S): Anyone checks that no coins were printed. Phases: fix F1 W0 (S), the rest W1 (M).
+- `constitution` (S): Short list of rules no vote or council can change, each checkable
 
-## W1 (35 entries)
+## W1 (42 entries)
 
 Mainnet to +3 months. User apps and builder tools; no consensus changes.
 
@@ -56,6 +60,10 @@ Mainnet to +3 months. User apps and builder tools; no consensus changes.
 - `chat-expression` (L): Reactions, replies, disappearing and delete-for-both messages, custom emoji, profile themes, stories, pairwise anonymous identities, gifts as tips, safety pack. **Design only** ([ADR-140](../adr/ADR-140-chat-expression-and-privacy.md)); ten `planned` ledger entries
 - `explorer-v2` (M): Graphs, address pages in Bech32m, validator and mining pages, screenshot-diff CI (C10). Built on `feat/explorer-v2`; uptime not shown (RPC has no uptime); explorer baselines pending
 - `status-v2` (S): Public network status with a history of incidents and gate progress. Started 2026-11-10: the site's [Live network](https://maya2c.dev/network/) page draws validators, blocks and finality from the existing endpoints *(built on `feat/status-v2`: chained, operator-signed incident log; halt drafts; gate and SLO views; see architecture-vision.md)*
+
+**B. Money and commerce**
+
+- `merchant-checkout` (M): Payment links, QR invoices and a webhook for shops. **Built:** `apps/checkout`, ADR-091, `features.toml` `merchant-checkout` (working)
 
 **C. Identity and trust**
 
@@ -74,40 +82,46 @@ Mainnet to +3 months. User apps and builder tools; no consensus changes.
 
 **J. Trust you can verify (research 2026-11-10)**
 
-- `release-log-anchor`: A swapped or back-dated release is caught even if GitHub or Rekor is compromised. **Built on `feat/w1a-trust-apps`: `apps/trust-log`, `maya2c-trust release`; prints the anchor to submit, checks one on chain; no notary submit tool yet**
-- `public-invariant-monitor`: Anyone can watch for a conservation break or halt without trusting the foundation's watcher. **Status:** built, `apps/invariant-monitor` (features.toml `public-invariant-monitor`); not yet run against the live testnet
-- `signed-incidents`: Outages and attacks recorded so the foundation cannot quietly edit them later. **Built on `feat/w1a-trust-apps`: `apps/trust-log`, `maya2c-trust incident`; prints the anchor to submit, checks one on chain; no notary submit tool yet**
-- `validator-ledger`: Validator behaviour (signing, missed rounds, equivocation, stake concentration) public and derived only from signed consensus data. **Status:** CLI built, `apps/validator-ledger` (features.toml `validator-ledger`): checkpoint signers per epoch; stake, rounds and equivocation printed as MISSING; page and RPC not built
-- `foundation-canary`: Users learn if the foundation is compelled or compromised. **Built on `feat/w1a-trust-apps`: `apps/trust-log`, `maya2c-trust canary`; prints the anchor to submit, checks one on chain; no notary submit tool yet**
+- `release-log-anchor` (S): A swapped or back-dated release is caught even if GitHub or Rekor is compromised. **Built on `feat/w1a-trust-apps`: `apps/trust-log`, `maya2c-trust release`; prints the anchor to submit, checks one on chain; no notary submit tool yet**
+- `public-invariant-monitor` (M): Anyone can watch for a conservation break or halt without trusting the foundation's watcher. **Status:** built, `apps/invariant-monitor` (features.toml `public-invariant-monitor`); not yet run against the live testnet
+- `signed-incidents` (S): Outages and attacks recorded so the foundation cannot quietly edit them later. **Built on `feat/w1a-trust-apps`: `apps/trust-log`, `maya2c-trust incident`; prints the anchor to submit, checks one on chain; no notary submit tool yet**
+- `validator-ledger` (M): Validator behaviour (signing, missed rounds, equivocation, stake concentration) public and derived only from signed consensus data. **Status:** CLI built, `apps/validator-ledger` (features.toml `validator-ledger`): checkpoint signers per epoch; stake, rounds and equivocation printed as MISSING; page and RPC not built
+- `foundation-canary` (S): Users learn if the foundation is compelled or compromised. **Built on `feat/w1a-trust-apps`: `apps/trust-log`, `maya2c-trust canary`; prints the anchor to submit, checks one on chain; no notary submit tool yet**
 
 **K. Protection for people (research 2026-11-10)**
 
 - `undo-send` (M): Opt-in "undo send": a payment waits N blocks in escrow, the recipient sees it pending, the sender cancels until the stated height
-- `payee-check`: Payee confirmation like UK CoP / EU VoP without a central name database: the payee signs a label in the payment request; wallet shows Match / Close match / No match against the label and contacts
+- `payee-check` (M): Payee confirmation like UK CoP / EU VoP without a central name database: the payee signs a label in the payment request; wallet shows Match / Close match / No match against the label and contacts
 - `sim-firewall` (M): Simulate before signing; compare with what the app claimed; block a mismatch until read
+- `second-screen-check` (M): A second device reads open vault requests directly from the chain and shows them with Cancel, so a compromised desktop cannot change what it shows. Phases: desktop W1, phone W2.
+- `panic-sweep` (S): Panic button: phase 1 cancel every open request and alert guardians; phase 2 send escrow and balance to a recovery address committed under the reconfiguration delay. Phase 1 W1 (S), phase 2 W2 (M).
 - `cooling-off` (S): Large first payment to a new payee waits a short timer, then goes through undo-send; prompt asks bank-style push-fraud questions
 
 **L. Crypto that outlives us (research 2026-11-10)**
 
-- `evidence-records`: Archived history stays verifiable after its signing suite is sunset
-- `pq-peer-auth`: Close the documented active-impersonation gap
-- `key-age-warnings`: Wallets nudge rotation before a sunset
-- `light-sunset-witness`: Light clients and wallets learn upgrades and sunsets without trusting the caller (includes M's schedule-witness)
-- `lms-release-signing`: Signed updates stay trustworthy past a curve break
+- `hash-agility` (M): Every commitment rests on one hash family with no scheduled retirement. Phases: (a) W1 (M), (b) W4 (L).
+- `evidence-records` (M): Archived history stays verifiable after its signing suite is sunset
+- `pq-peer-auth` (M): Close the documented active-impersonation gap
+- `key-age-warnings` (S): Wallets nudge rotation before a sunset
+- `light-sunset-witness` (M): Light clients and wallets learn upgrades and sunsets without trusting the caller (includes M's schedule-witness)
+- `lms-release-signing` (M): Signed updates stay trustworthy past a curve break
 
 **M. Rules nobody can bend (research 2026-11-10)**
 
-- `mempool-stats`: See that block order is not exploited
-- `upgrade-readiness`: Everyone sees before height H whether enough validators run the new binary
+- `founder-ledger` (S): See what the founder holds and how fast it can be spent. Phases: addresses, vault and dashboard W1 (S); the lock-until-height tx kind W2 (M).
+- `equivocation-watch` (M): Anyone proves a validator cheated, publicly. Phases: W1, then W2 for what needs an activation height (new evidence kinds, a reward).
+- `treasury-ledger` (S): Any shared fund is spent only on chain within public limits. Phases: the explorer's no-treasury notice W1 (S), wiring a treasury W4 (L).
+- `mempool-stats` (M): See that block order is not exploited
+- `upgrade-readiness` (S): Everyone sees before height H whether enough validators run the new binary
 
 **N. Out of the box (research 2026-11-10)**
 
-- `flight-recorder`: After an incident anyone replays the network's decisions and checks the same state roots
-- `explain-block`: Anyone reads what a block or tx did, matching what the wallet showed
-- `promise-ledger`: Roadmap promises with a due height; misses reported automatically
-- `trust-facts`: Public sheet of the chain's trust computed only from evidence on disk, gaps scored as gaps
+- `flight-recorder` (M): After an incident anyone replays the network's decisions and checks the same state roots
+- `explain-block` (S): Anyone reads what a block or tx did, matching what the wallet showed
+- `promise-ledger` (S): Roadmap promises with a due height; misses reported automatically
+- `trust-facts` (S): Public sheet of the chain's trust computed only from evidence on disk, gaps scored as gaps
 
-## W2 (26 entries)
+## W2 (27 entries)
 
 +3 to +6 months. Commerce, identity and operator tools; consensus items only at a written activation height.
 
@@ -142,7 +156,7 @@ Mainnet to +3 months. User apps and builder tools; no consensus changes.
 
 **J. Trust you can verify (research 2026-11-10)**
 
-- `witnessed-checkpoints`: A light client can tell if it is shown a split view
+- `witnessed-checkpoints` (M): A light client can tell if it is shown a split view
 
 **K. Protection for people (research 2026-11-10)**
 
@@ -152,20 +166,21 @@ Mainnet to +3 months. User apps and builder tools; no consensus changes.
 
 **L. Crypto that outlives us (research 2026-11-10)**
 
-- `quantum-canary`: Public, costly signal that a hardness family is breakable, tied to a pre-agreed response
-- `sunset-migration`: When a suite sunsets, funds move to a surviving key without a hard fork or trusting the broken key
-- `backup-key-commit`: Survive a family break even if offline
-- `level5-hybrid`: Long-held value wants margin beyond category 1–3
+- `quantum-canary` (L): Public, costly signal that a hardness family is breakable, tied to a pre-agreed response
+- `sunset-migration` (L): When a suite sunsets, funds move to a surviving key without a hard fork or trusting the broken key
+- `backup-key-commit` (M): Survive a family break even if offline
+- `level5-hybrid` (M): Long-held value wants margin beyond category 1–3
+- `pq-randomness` (M): Randomness unpredictable after curve25519 falls. Phase 1 W2 (M), phase 2 W4 (L).
 
 **M. Rules nobody can bend (research 2026-11-10)**
 
-- `reserves-proof`: Exchanges and bridges listing MAYA prove they hold what they owe
+- `reserves-proof` (M): Exchanges and bridges listing MAYA prove they hold what they owe
 
 **N. Out of the box (research 2026-11-10)**
 
-- `bench-rerun`: Performance numbers as a spread of signed re-runs, not a best case
-- `exploit-bounty-ledger`: Researchers see a reproduced exploit gets paid without negotiation
-- `censorship-monitor`: Measured public evidence of exclusion per proposer
+- `bench-rerun` (M): Performance numbers as a spread of signed re-runs, not a best case
+- `exploit-bounty-ledger` (M): Researchers see a reproduced exploit gets paid without negotiation
+- `censorship-monitor` (M): Measured public evidence of exclusion per proposer
 
 ## W3 (22 entries)
 
@@ -210,12 +225,12 @@ Mainnet to +3 months. User apps and builder tools; no consensus changes.
 
 **M. Rules nobody can bend (research 2026-11-10)**
 
-- `holder-veto`: Stakers and holders can delay or block an upgrade they reject
+- `holder-veto` (L): Stakers and holders can delay or block an upgrade they reject
 
 **N. Out of the box (research 2026-11-10)**
 
-- `ai-receipts`: Every AI answer says which model and input produced it
-- `phone-watchers`: Citizens run cheap watchers catching withheld data or bad encoding
+- `ai-receipts` (M): Every AI answer says which model and input produced it
+- `phone-watchers` (L): Citizens run cheap watchers catching withheld data or bad encoding
 
 ## W4 (6 entries)
 

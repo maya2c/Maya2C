@@ -1688,53 +1688,58 @@ tests = []
 
 [[feature]]
 id = "P156"
-name = "Prompt 156 — Theoretical Horizon"
-domain = "Theoretical Horizon (prompts 156-160)"
-paths = "Interstellar light-cone consensus, Dyson photonic compute, AI self-mutation engines, 1,000-year quartz archival, total autonomous handover"
+name = "Prompt 156 — unallocated"
+domain = "Unallocated"
+paths = "—"
 tier = "frontier"
 class = "RESEARCH"
 status = "planned"
 tests = []
+note = "docs/trajectory.md defines no domain for prompts 156-160. This slot is recorded as unallocated rather than filled with an invented deliverable. Assign it before anything claims it."
 
 [[feature]]
 id = "P157"
-name = "Prompt 157 — Theoretical Horizon"
-domain = "Theoretical Horizon (prompts 156-160)"
-paths = "Interstellar light-cone consensus, Dyson photonic compute, AI self-mutation engines, 1,000-year quartz archival, total autonomous handover"
+name = "Prompt 157 — unallocated"
+domain = "Unallocated"
+paths = "—"
 tier = "frontier"
 class = "RESEARCH"
 status = "planned"
 tests = []
+note = "docs/trajectory.md defines no domain for prompts 156-160. This slot is recorded as unallocated rather than filled with an invented deliverable. Assign it before anything claims it."
 
 [[feature]]
 id = "P158"
-name = "Prompt 158 — Theoretical Horizon"
-domain = "Theoretical Horizon (prompts 156-160)"
-paths = "Interstellar light-cone consensus, Dyson photonic compute, AI self-mutation engines, 1,000-year quartz archival, total autonomous handover"
+name = "Prompt 158 — unallocated"
+domain = "Unallocated"
+paths = "—"
 tier = "frontier"
 class = "RESEARCH"
 status = "planned"
 tests = []
+note = "docs/trajectory.md defines no domain for prompts 156-160. This slot is recorded as unallocated rather than filled with an invented deliverable. Assign it before anything claims it."
 
 [[feature]]
 id = "P159"
-name = "Prompt 159 — Theoretical Horizon"
-domain = "Theoretical Horizon (prompts 156-160)"
-paths = "Interstellar light-cone consensus, Dyson photonic compute, AI self-mutation engines, 1,000-year quartz archival, total autonomous handover"
+name = "Prompt 159 — unallocated"
+domain = "Unallocated"
+paths = "—"
 tier = "frontier"
 class = "RESEARCH"
 status = "planned"
 tests = []
+note = "docs/trajectory.md defines no domain for prompts 156-160. This slot is recorded as unallocated rather than filled with an invented deliverable. Assign it before anything claims it."
 
 [[feature]]
 id = "P160"
-name = "Prompt 160 — Theoretical Horizon"
-domain = "Theoretical Horizon (prompts 156-160)"
-paths = "Interstellar light-cone consensus, Dyson photonic compute, AI self-mutation engines, 1,000-year quartz archival, total autonomous handover"
+name = "Prompt 160 — unallocated"
+domain = "Unallocated"
+paths = "—"
 tier = "frontier"
 class = "RESEARCH"
 status = "planned"
 tests = []
+note = "docs/trajectory.md defines no domain for prompts 156-160. This slot is recorded as unallocated rather than filled with an invented deliverable. Assign it before anything claims it."
 
 [[feature]]
 id = "P161"
