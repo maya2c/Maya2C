@@ -76,6 +76,9 @@ struct Link {
     inbound: bool,
     transport: Transport,
     connections: u32,
+    /// Live connections this node dialed. Counted separately so the dialed
+    /// status ends with the last outbound connection, not the first one.
+    outbound: u32,
 }
 
 /// Connected peers, kept by the swarm task from connection events.
@@ -86,37 +89,52 @@ pub struct LinkBook {
 
 impl LinkBook {
     /// A connection to `peer` opened. The first one fixes direction,
-    /// transport and start time; later ones only add to the count.
+    /// transport and start time; later ones only add to the counts.
     pub fn opened(&mut self, peer: PeerId, endpoint: &ConnectedPoint, now: Instant) {
         let (inbound, address) = match endpoint {
             ConnectedPoint::Dialer { address, .. } => (false, address),
             ConnectedPoint::Listener { send_back_addr, .. } => (true, send_back_addr),
         };
+        let outbound = u32::from(!inbound);
         self.links
             .entry(peer)
-            .and_modify(|l| l.connections = l.connections.saturating_add(1))
+            .and_modify(|l| {
+                l.connections = l.connections.saturating_add(1);
+                l.outbound = l.outbound.saturating_add(outbound);
+            })
             .or_insert(Link {
                 since: now,
                 inbound,
                 transport: Transport::of(address),
                 connections: 1,
+                outbound,
             });
     }
 
-    /// Whether this node dialed `peer` (its first live connection is
-    /// outbound): a peer the node chose, such as a bootnode, rather than one
-    /// that chose it. Block-sync serving keeps a share of its budget for these.
+    /// Whether this node dialed `peer`: its first connection was outbound and
+    /// an outbound connection to it is still open. Block-sync serving keeps a
+    /// share of its budget for these.
+    ///
+    /// "Dialed" means any outbound dial, not only a configured bootnode or
+    /// static peer: a Kademlia query dials the identities it finds, so a peer
+    /// advertised in the DHT can become dialed. What it cannot do is keep the
+    /// status over a connection it opened itself once the dial has closed.
     #[must_use]
     pub fn dialed(&self, peer: &PeerId) -> bool {
-        self.links.get(peer).is_some_and(|link| !link.inbound)
+        self.links
+            .get(peer)
+            .is_some_and(|link| !link.inbound && link.outbound > 0)
     }
 
-    /// A connection to `peer` closed, leaving `remaining` open.
-    pub fn closed(&mut self, peer: PeerId, remaining: u32) {
+    /// A connection to `peer` over `endpoint` closed, leaving `remaining` open.
+    pub fn closed(&mut self, peer: PeerId, endpoint: &ConnectedPoint, remaining: u32) {
         if remaining == 0 {
             self.links.remove(&peer);
         } else if let Some(l) = self.links.get_mut(&peer) {
             l.connections = remaining;
+            if endpoint.is_dialer() {
+                l.outbound = l.outbound.saturating_sub(1);
+            }
         }
     }
 
@@ -197,8 +215,24 @@ mod tests {
         assert!(book.dialed(&out));
         assert!(!book.dialed(&inn));
         assert!(!book.dialed(&PeerId::random()));
-        book.closed(out, 0);
+        book.closed(out, &dialer("/ip4/10.0.0.1/tcp/1"), 0);
         assert!(!book.dialed(&out), "a gone peer is not dialed");
+    }
+
+    /// A peer reached once by an outbound dial must not keep the dialed share
+    /// over an inbound connection it opened itself after that dial closed.
+    #[test]
+    fn a_dialed_peer_whose_outbound_connection_closed_is_no_longer_dialed() {
+        let (peer, now) = (PeerId::random(), Instant::now());
+        let mut book = LinkBook::default();
+        book.opened(peer, &dialer("/ip4/10.0.0.1/tcp/1"), now);
+        book.opened(peer, &listener("/ip4/10.0.0.1/tcp/2"), now);
+        assert!(book.dialed(&peer));
+        book.closed(peer, &dialer("/ip4/10.0.0.1/tcp/1"), 1);
+        assert!(
+            !book.dialed(&peer),
+            "the dialed status outlived the outbound connection"
+        );
     }
 
     #[test]
@@ -214,9 +248,9 @@ mod tests {
         assert_eq!(s[0].transport, Transport::WebSocket);
         assert_eq!(s[0].connections, 2);
 
-        book.closed(a, 1);
+        book.closed(a, &listener("/ip4/127.0.0.1/tcp/5000/ws"), 1);
         assert_eq!(book.snapshot(now)[0].connections, 1);
-        book.closed(a, 0);
+        book.closed(a, &dialer("/ip4/127.0.0.1/tcp/31100"), 0);
         assert!(book.snapshot(now).is_empty());
     }
 

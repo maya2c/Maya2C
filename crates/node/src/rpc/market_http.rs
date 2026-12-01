@@ -70,14 +70,16 @@ const MAX_MARKET_CONNECTIONS: usize = 256;
 /// when a timer is set, so the timer is set alongside it.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The longest one connection is kept, whatever it is doing. Every request
-/// here is a small read answered from a cache, so a minute is generous.
+/// The longest one connection is kept, whatever it is doing. A request is
+/// answered from the supply cache, or waits on the one scan a new tip needs
+/// ([`market::SupplyCache`] lets a single request per tip do it), so a minute
+/// is generous.
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(60);
 
-/// Requests per second one non-loopback address may make, sustained.
+/// Requests per second one public address may make, sustained.
 const REQUESTS_PER_SECOND: u32 = 5;
 
-/// Requests one non-loopback address may make in a burst.
+/// Requests one public address may make in a burst.
 const REQUEST_BURST: u32 = 20;
 
 /// The body a failed supply read answers with. The cause goes to the log; a
@@ -190,10 +192,27 @@ pub async fn serve(address: SocketAddr, state: Arc<MarketState>) -> std::io::Res
     Ok(MarketServer { address: bound })
 }
 
-/// Whether `client` may be served now. Loopback is exempt: behind a tunnel
-/// every client arrives from it, and the tunnel's own limits apply there.
+/// Whether `client` may be served now.
+///
+/// Loopback and private (RFC 1918, IPv6 unique-local) sources are exempt,
+/// because neither is a client: behind a tunnel every request arrives from
+/// loopback, and in the k8s deployment every request arrives from the
+/// ingress controller's pod address, the only source the `NetworkPolicy`
+/// lets reach this port. Keying the limit on either would put every public
+/// client in one shared bucket, so one client over 5 req/s would get
+/// aggregators refused. The proxy in front (nginx `limit-rps`, the tunnel)
+/// limits each real client; this limit is for a node whose port is reached
+/// directly from public addresses.
 fn admits(limiter: &RateLimiter, client: IpAddr) -> bool {
-    client.to_canonical().is_loopback() || limiter.check(client)
+    is_proxy_source(client) || limiter.check(client)
+}
+
+/// Whether `client` is loopback or a private-network address.
+fn is_proxy_source(client: IpAddr) -> bool {
+    match client.to_canonical() {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local(),
+    }
 }
 
 /// Answers one request from `client`: refused over its rate, otherwise routed
@@ -465,6 +484,63 @@ mod tests {
         assert!((0..REQUEST_BURST * 2).all(|_| admits(&limiter, loopback)));
         let mapped: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
         assert!(admits(&limiter, mapped), "mapped loopback is loopback");
+    }
+
+    /// In the k8s deployment every request reaches the node from the
+    /// ingress controller's pod address. Limiting that one address would put
+    /// every public client in one 5 req/s bucket, so private sources are
+    /// exempt like loopback (nginx limits each client before them).
+    #[test]
+    fn a_private_proxy_address_is_not_rate_limited() {
+        let limiter = RateLimiter::new(REQUESTS_PER_SECOND, REQUEST_BURST);
+        for proxy in [
+            "10.8.3.17",
+            "172.20.0.4",
+            "192.168.1.2",
+            "fd00::17",
+            "::ffff:10.0.0.1",
+        ] {
+            let proxy: IpAddr = proxy.parse().unwrap();
+            assert!(
+                (0..REQUEST_BURST * 2).all(|_| admits(&limiter, proxy)),
+                "{proxy} was limited"
+            );
+        }
+        // A public neighbour of a private range is still limited.
+        let public: IpAddr = "172.32.0.1".parse().unwrap();
+        assert!(!(0..REQUEST_BURST * 2).all(|_| admits(&limiter, public)));
+    }
+
+    /// `answer` itself refuses a public source past its burst, so removing the
+    /// `admits` call from it fails here, not only in the helper's own test.
+    #[tokio::test]
+    async fn answer_refuses_a_public_source_past_its_burst() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = Arc::new(MarketState::new(
+            chain(dir.path(), &[]),
+            MarketFeed::empty(),
+        ));
+        let limiter = Arc::new(RateLimiter::new(REQUESTS_PER_SECOND, REQUEST_BURST));
+        let public: IpAddr = "203.0.113.9".parse().unwrap();
+        let mut statuses = Vec::new();
+        for _ in 0..REQUEST_BURST * 2 {
+            let response = answer(
+                hyper::Method::GET,
+                "/healthz".to_owned(),
+                public,
+                Arc::clone(&state),
+                Arc::clone(&limiter),
+            )
+            .await
+            .unwrap();
+            statuses.push(response.status());
+        }
+        assert_eq!(statuses[0], StatusCode::OK);
+        assert_eq!(
+            statuses.last(),
+            Some(&StatusCode::TOO_MANY_REQUESTS),
+            "a public source was never refused"
+        );
     }
 
     #[tokio::test]
