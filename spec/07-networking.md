@@ -13,8 +13,17 @@ A second client need not copy these; they are one node's resource limits
 (ADR-147). Blocks whose parent is unknown are buffered up to 512 blocks and
 64 MiB of wire bytes in all, at most 8 under one parent; a block over the
 block byte cap, or whose body does not match its `tx_root`, is refused before
-it is buffered. When the pool is full, a block a buffered orphan waits on
-displaces the newest orphan nothing waits on. The block-sync request table and the RPC per-address
+it is buffered. One relay (or ancestor-walk responder) holds at most 64 places;
+a block from a relay at its share is refused before anything is displaced.
+Otherwise, when the pool is full, a block a buffered orphan waits on displaces
+the newest orphan nothing waits on. An orphan is dropped once the chain has
+grown more than 128 blocks past its height when buffered. The orphan pool runs
+only in `argonblake-pow` devnet mode; a DAG-BFT node never imports gossiped
+blocks. Gossiped transactions are checked off the swarm task, four at a time,
+with at most 1,024 waiting, 32 MiB of waiting bytes and 64 waiting per relay;
+transaction data over `MAX_TX_BYTES` is refused before it is queued, and a job
+whose relay was quarantined while it waited is ignored unchecked. The
+block-sync request table and the RPC per-address
 rate table evict their oldest entry at their ceiling rather than refusing a
 newcomer or growing. Block-sync serving sends one peer at most 48 MiB and all
 peers 256 MiB and 1,024 requests per 10 s window, a quarter of each kept for
