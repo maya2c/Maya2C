@@ -36,7 +36,7 @@ struct Cli {
     command: Commands,
 
     /// Lab configuration file
-    #[arg(long, default_value = "D:\\Maya2C-attacknet-control\\lab.toml")]
+    #[arg(long, default_value = "G:\\Maya2C-data\\lab\\attacknet-control\\lab.toml")]
     config: PathBuf,
 
     /// Enable verbose logging
@@ -216,13 +216,13 @@ fn verify_lab_context(config_path: &Path) -> Result<()> {
 
     // Verify no production keys in lab directories
     let base_dirs = [
-        "D:\\Maya2C-attacknet-v1",
-        "D:\\Maya2C-attacknet-v2",
-        "D:\\Maya2C-attacknet-v3",
-        "D:\\Maya2C-attacknet-v4",
-        "D:\\Maya2C-attacknet-bootnode",
-        "D:\\Maya2C-attacknet-adversary",
-        "D:\\Maya2C-attacknet-genesis",
+        "G:\\Maya2C-data\\lab\\attacknet-v1",
+        "G:\\Maya2C-data\\lab\\attacknet-v2",
+        "G:\\Maya2C-data\\lab\\attacknet-v3",
+        "G:\\Maya2C-data\\lab\\attacknet-v4",
+        "G:\\Maya2C-data\\lab\\attacknet-bootnode",
+        "G:\\Maya2C-data\\lab\\attacknet-adversary",
+        "G:\\Maya2C-data\\lab\\attacknet-genesis",
     ];
 
     for dir in &base_dirs {

@@ -124,7 +124,7 @@ function Invoke-Check {
 
 function Set-WatchdogPrincipal {
     $task = Get-ScheduledTask -TaskName $WatchdogTask -ErrorAction SilentlyContinue
-    if (-not $task) { throw "no '$WatchdogTask' task: run D:\Maya2C-testnet\start-testnet.ps1 setup first" }
+    if (-not $task) { throw "no '$WatchdogTask' task: run G:\Maya2C-data\live\testnet\start-testnet.ps1 setup first" }
     $user = $task.Principal.UserId
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Limited
     # Keep the task's own five-minute repeating trigger (a new -Once trigger's

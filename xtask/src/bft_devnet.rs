@@ -76,7 +76,7 @@ impl Measured {
 
 fn parse(args: &[String]) -> Result<Options> {
     let mut o = Options {
-        workdir: PathBuf::from("D:/Temp/maya-bft-devnet"),
+        workdir: std::env::temp_dir().join("maya-bft-devnet"),
         seconds: 60,
         transfers: 5,
         release: false,

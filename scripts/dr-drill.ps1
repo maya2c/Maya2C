@@ -12,13 +12,13 @@
 param([int]$Validator = 4, [int]$TimeoutMin = 30)
 
 $ErrorActionPreference = 'Stop'
-$drill = 'D:\Maya2C-drill'
-$pass = 'E:\Maya2C-secrets\validator.passphrase'
-$src = "D:\Maya2C-validators\v$Validator"
+$drill = 'G:\Maya2C-data\lab\drill'
+$pass = 'G:\Maya2C-data\secrets\validator.passphrase'
+$src = "G:\Maya2C-data\live\validators\v$Validator"
 $peer = "http://127.0.0.1:$(18600 + $Validator)"
 $seed = 'http://127.0.0.1:8545'
-$wallet = 'D:\Maya2C\target\debug\l1-wallet.exe'
-$log = "D:\Maya2C-ops\dr-drill-$(Get-Date -Format yyyyMMdd-HHmm).log"
+$wallet = 'G:\Maya2C\target\debug\l1-wallet.exe'
+$log = "G:\Maya2C-data\ops\ops\dr-drill-$(Get-Date -Format yyyyMMdd-HHmm).log"
 
 function Say([string]$m) { $line = "$(Get-Date -Format s) $m"; Write-Output $line; Add-Content $log $line }
 function Tip([string]$u) {
@@ -45,7 +45,7 @@ if (-not $ok) { Say "key FAILED: $($out | Select-Object -Last 1)"; exit 1 }
 
 # 2. The chain: a keyless node from a fresh disk, bootstrapped from a peer.
 $exe = "$drill\maya2c-drill.exe"
-Copy-Item 'D:\Maya2C-validators\bin4\maya2c-validator.exe' $exe
+Copy-Item 'G:\Maya2C-data\live\validators\bin4\maya2c-validator.exe' $exe
 # B49: the drill's trusted block. MAYA2C_TRUSTED_BLOCK (the operator's explorer
 # block) wins; otherwise the block is fetched from the two peers the drill catches
 # up from, which must agree at the lower tip. A fresh disk is not behind the window,
@@ -78,7 +78,7 @@ function Get-TrustedFlag([string[]]$Urls) {
 $override = $env:MAYA2C_TRUSTED_BLOCK
 $trusted = if ($override -match '^\d+:[0-9a-fA-F]{64}$') { "--trusted-block $override" } else { Get-TrustedFlag @($peer, $seed) }
 if (-not $trusted) { Say "no trusted block: the drill node starts without one" }
-$args = "--genesis D:\Maya2C-testnet\genesis.json --data-dir `"$drill\data`" --rpc-addr 127.0.0.1:18699 " +
+$args = "--genesis G:\Maya2C-data\live\testnet\genesis.json --data-dir `"$drill\data`" --rpc-addr 127.0.0.1:18699 " +
         "--p2p-port 31399 --allow-private-peers --bootnode /ip4/127.0.0.1/tcp/31100 --bootstrap-from $peer --catch-up-from $peer --catch-up-from $seed " +
         "$trusted " +
         "--prune-depth 3600 --snapshot-interval 3600 --snapshot-depth 3600"

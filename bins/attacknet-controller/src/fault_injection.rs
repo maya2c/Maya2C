@@ -521,7 +521,7 @@ impl FaultInjector {
         info!("Filling disk to {}% for {}", percent * 100.0, target);
 
         // Create a large file to simulate disk pressure
-        let data_dir = format!("D:\\Maya2C-attacknet-{}", target);
+        let data_dir = format!("G:\\Maya2C-data\\lab\\attacknet-{}", target);
         let fill_file = Path::new(&data_dir).join("DISK_PRESSURE_TEST.tmp");
 
         // Calculate size to write
@@ -562,7 +562,7 @@ impl FaultInjector {
 
         #[cfg(windows)]
         {
-            let data_dir = format!("D:\\Maya2C-attacknet-{}", target);
+            let data_dir = format!("G:\\Maya2C-data\\lab\\attacknet-{}", target);
             let output = Command::new("icacls")
                 .args([&data_dir, "/deny", "Everyone:(W)"])
                 .output()
@@ -588,7 +588,7 @@ impl FaultInjector {
             file_pattern, target, corruption_type
         );
 
-        let data_dir_path = format!("D:\\Maya2C-attacknet-{}", target);
+        let data_dir_path = format!("G:\\Maya2C-data\\lab\\attacknet-{}", target);
         let data_dir = Path::new(&data_dir_path);
 
         for entry in std::fs::read_dir(data_dir)? {
@@ -651,7 +651,7 @@ impl FaultInjector {
     async fn delete_file(&self, target: &str, file_pattern: &str) -> Result<()> {
         info!("Deleting file matching '{}' for {}", file_pattern, target);
 
-        let data_dir_path = format!("D:\\Maya2C-attacknet-{}", target);
+        let data_dir_path = format!("G:\\Maya2C-data\\lab\\attacknet-{}", target);
         let data_dir = Path::new(&data_dir_path);
 
         for entry in std::fs::read_dir(data_dir)? {
@@ -671,7 +671,7 @@ impl FaultInjector {
 
         #[cfg(windows)]
         {
-            let data_dir = format!("D:\\Maya2C-attacknet-{}", target);
+            let data_dir = format!("G:\\Maya2C-data\\lab\\attacknet-{}", target);
             let output = Command::new("fsutil")
                 .args(["quota", "enforce", &data_dir])
                 .output()

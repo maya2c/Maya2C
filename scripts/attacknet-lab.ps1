@@ -5,8 +5,8 @@ $ErrorActionPreference = "Stop"
 # Lab configuration
 $LAB_ID = "maya2c-attacknet-lab-v1"
 $CHAIN_ID = "maya2c-attacknet-lab"
-$BASE_DIR = "D:\Maya2C-attacknet"
-$REPO_DIR = "D:\Maya2C"
+$BASE_DIR = "G:\Maya2C-data\lab\attacknet"
+$REPO_DIR = "G:\Maya2C"
 $REPORTS_DIR = "$REPO_DIR\reports\attacknet"
 
 function Check-LabPrerequisites {

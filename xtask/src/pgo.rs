@@ -15,7 +15,7 @@
 //! this number.
 //!
 //! ```text
-//! cargo xtask pgo [--runs 3] [--work D:/Temp/maya-pgo] [--accounts 2000] [--per-account 5]
+//! cargo xtask pgo [--runs 3] [--work <TEMP>/maya-pgo] [--accounts 2000] [--per-account 5]
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ struct Options {
 fn options(args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         runs: 3,
-        work: PathBuf::from("D:/Temp/maya-pgo"),
+        work: std::env::temp_dir().join("maya-pgo"),
         accounts: "2000".into(),
         per_account: "5".into(),
     };

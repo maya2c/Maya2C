@@ -487,14 +487,14 @@ inhibit_rules:
 sources:
   validator_logs:
     type: "file"
-    include: ["D:\Maya2C-attacknet-v*/node.log"]
+    include: ["G:\Maya2C-data\lab\attacknet-v*/node.log"]
     read_from: "beginning"
     fingerprint:
       lines: 10
 
   infra_logs:
     type: "file"
-    include: ["D:\Maya2C-attacknet-*/*.log"]
+    include: ["G:\Maya2C-data\lab\attacknet-*/*.log"]
     read_from: "beginning"
 
 transforms:

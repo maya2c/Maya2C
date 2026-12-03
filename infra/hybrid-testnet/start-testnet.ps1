@@ -12,7 +12,7 @@
 # plain append-only file and nothing here has to stay alive afterwards.
 
 $ErrorActionPreference = 'Stop'
-$root = 'D:\Maya2C-testnet'
+$root = 'G:\Maya2C-data\live\testnet'
 $bin  = Join-Path $root 'bin'
 $logs = Join-Path $root 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
@@ -46,7 +46,7 @@ function Start-IfStopped([string]$name, [string]$command, [string]$log) {
 # 2026-10-19: the chain moved to the Oracle VM (4 validators); this PC only
 # runs the public services, reaching the VM through the SSH forwards below.
 <# Start-IfStopped 'maya2c-node' `
-    "`"$root\bin4\maya2c-node.exe`" --genesis genesis.json --config node-config.toml --data-dir data --rpc-addr 127.0.0.1:8545 --p2p-port 31100 --validator-key validator\validator.key.sealed --validator-passphrase-file E:\Maya2C-secrets\validator.passphrase --min-register-bond 1000000000 --ws-listen /ip4/127.0.0.1/tcp/31101/ws --snapshot-interval 3600 --snapshot-depth 3600 --prune-depth 3600" `
+    "`"$root\bin4\maya2c-node.exe`" --genesis genesis.json --config node-config.toml --data-dir data --rpc-addr 127.0.0.1:8545 --p2p-port 31100 --validator-key validator\validator.key.sealed --validator-passphrase-file G:\Maya2C-data\secrets\validator.passphrase --min-register-bond 1000000000 --ws-listen /ip4/127.0.0.1/tcp/31101/ws --snapshot-interval 3600 --snapshot-depth 3600 --prune-depth 3600" `
     'node.log' #>
 
 # 2026-10-21: one Oracle validator + four on this PC. The services read pc1
@@ -128,8 +128,8 @@ if (Test-Path $tunnelConfig) {
 # 2026-10-06 at height ~143,040, in the committee from epoch boundary
 # 144,000). With n = 4 the chain survives one of them down; two down halts
 # it, so the watchdog restarts any that stopped. Their keys and wallets are
-# in D:\Maya2C-validators (owner-only).
-$validators = 'D:\Maya2C-validators\pc\start-pc-validators.ps1'
+# in G:\Maya2C-data\live\validators (owner-only).
+$validators = 'G:\Maya2C-data\live\validators\pc\start-pc-validators.ps1'
 if (Test-Path $validators) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $validators
 }

@@ -374,3 +374,13 @@ Every 5 sessions, and on request: `reports/executive/<date>.md` — use the
   measurement, and propose the achievable version.
 
 [RISKS.md](RISKS.md) is reviewed every 10 sessions.
+
+## Coordination with auto-agent (API audit running in parallel)
+Another AI agent ("auto-agent") is auditing and fixing this project at the same time.
+- Before editing ANY file, read `_audit/COORDINATION.md`.
+- Do not edit files listed under "Active Claims" by [auto-agent].
+- Before editing, add your claim: `- [claude-code] path/to/file (time)`. Remove it when finished.
+- Avoid files modified in the last 20 minutes unless you modified them yourself.
+- Never run git commit, reset, checkout, stash, clean, rebase or push without asking Eric.
+- Do not edit or delete anything inside `_audit/`, except your own claim lines in COORDINATION.md.
+- Audit findings and fix plans are in `_audit/` - read them to avoid duplicate work.

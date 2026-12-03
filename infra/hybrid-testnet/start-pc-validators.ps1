@@ -21,7 +21,7 @@ if (-not $AllowSleep -and -not (Test-PlanCannotSleep)) {
     Write-Output "$(Get-Date -Format s) refusing PC validators: the AC power plan can sleep this PC. Fix: powercfg /change standby-timeout-ac 0 ; powercfg /change hibernate-timeout-ac 0"
     exit 1
 }
-$root = 'D:\Maya2C-validators\pc'
+$root = 'G:\Maya2C-data\live\validators\pc'
 $exe = Join-Path $root 'bin\maya2c-node.exe'
 $vm = '193.122.176.219'
 $oracle = @(
@@ -185,7 +185,7 @@ for ($i = 1; $i -le 4; $i++) {
         else { Write-Output "$(Get-Date -Format s) pc$($i): no trusted block; starting without one (a node behind the window will refuse)" }
     }
     $args ="--genesis `"$root\genesis.json`" --data-dir `"$dir\data`" --rpc-addr 127.0.0.1:$(if ($i -eq 1) { 8545 } else { 18700 + $i }) --p2p-port $(31400 + $i) --allow-private-peers " +
-        "--validator-key `"$dir\validator.key.sealed`" --validator-passphrase-file E:\Maya2C-secrets\pc$i.passphrase " +
+        "--validator-key `"$dir\validator.key.sealed`" --validator-passphrase-file G:\Maya2C-data\secrets\pc$i.passphrase " +
         "--min-register-bond 1000000000 --snapshot-interval 3600 --snapshot-depth 3600 --prune-depth 3600 " +
         (($src | ForEach-Object { "--catch-up-from $_ " }) -join '') + $trusted + $(if (-not (Test-Path (Join-Path $dir 'data/archive'))) { "--bootstrap-from http://127.0.0.1:18601 " }) + $(if ($i -eq 1) { $ws }) + ($boot -join ' ')
     $line = "`"$exe`" $args >> `"$dir\node.log`" 2>&1"

@@ -16,10 +16,10 @@
 # command (git, cargo) prints on stderr into a terminating error, and git
 # reports ordinary progress there. Native steps are checked by exit code.
 $ErrorActionPreference = 'Continue'
-$repo    = 'D:\Maya2C'
-$run     = 'D:\Maya2C-wt\attacknet-daily'
-$publish = 'D:\Maya2C-wt\attacknet-reports'
-$log     = 'D:\Maya2C-ops\attacknet-daily.log'
+$repo    = 'G:\Maya2C'
+$run     = 'G:\Maya2C-data\worktrees\attacknet-daily'
+$publish = 'G:\Maya2C-data\worktrees\attacknet-reports'
+$log     = 'G:\Maya2C-data\ops\ops\attacknet-daily.log'
 # Seven validators at about 150 MB each, plus an incremental build, and a
 # margin on top: the live testnet's validators (maya2c-validator.exe and the
 # seed) share this PC, and with n = 4, two of them failing an allocation
@@ -106,7 +106,7 @@ if ($freeGB -lt $minFreeCommitGB) {
 }
 
 if ($paused) {
-    & 'D:\Maya2C-peers\start-peers.ps1' -Count 8 | Out-Null
+    & 'G:\Maya2C-data\lab\peers\start-peers.ps1' -Count 8 | Out-Null
     Say "restarted the paused peers"
 }
 

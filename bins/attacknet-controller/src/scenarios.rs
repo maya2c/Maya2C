@@ -961,7 +961,7 @@ impl<'a> ScenarioRunner<'a> {
 
         #[cfg(windows)]
         {
-            let data_dir = format!("D:\\Maya2C-attacknet-{}", target);
+            let data_dir = format!("G:\\Maya2C-data\\lab\\attacknet-{}", target);
             let output = tokio::process::Command::new("icacls")
                 .args([&data_dir, "/grant", "Everyone:(W)"])
                 .output()
@@ -983,7 +983,7 @@ impl<'a> ScenarioRunner<'a> {
         info!("Cleaning up disk pressure for {}", target);
 
         let fill_file = PathBuf::from(format!(
-            "D:\\Maya2C-attacknet-{}\\DISK_PRESSURE_TEST.tmp",
+            "G:\\Maya2C-data\\lab\\attacknet-{}\\DISK_PRESSURE_TEST.tmp",
             target
         ));
         if fill_file.exists() {

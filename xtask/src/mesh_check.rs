@@ -35,7 +35,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         mesh_cli: PathBuf::from("D:/Tools/mesh-cli/mesh-cli.exe"),
         timeout: Duration::from_secs(900),
-        work: PathBuf::from("D:/Temp/maya-mesh"),
+        work: std::env::temp_dir().join("maya-mesh"),
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {

@@ -159,6 +159,7 @@ and an ADR first.
 | long-archive | Records that outlive their media (DNA and optical archival research) | dna-quaternary-archival-engine (planned) | research |
 | interplanetary | Delay-tolerant links and timing across light-minutes | ccsds-delay-tolerant-networking-bpv7 (planned) | invariant 9 (heights, never timestamps) reconciliation |
 | self-governing-evolution | Pre-shipped code turned on by vote, never code loaded from state | ADR-078 (Omega), ADR-082 | ADR-078 acceptance; invariant 13 (no governance value is a program) |
+| maya-protocol-suite | One protocol suite with an adaptive core that covers every need itself: no other protocol relied on, no gateways to legacy networks (Eric 2026-11-27: a bridge makes it look like one more option). Rides on IP links only as a carrier until Maya2C owns links; addresses from PQ keys, names on chain | libp2p PQ handshake, ADR-152 PQ peer auth, chat, mesh-network | research, RFC series, ADR; the adaptive core is a deterministic policy engine, AI advises only (models never in consensus) |
 
 ## I. Horizon ideas from science fiction (Eric 2026-11-10)
 
@@ -189,6 +190,7 @@ know it.
 | quantum-ready-keys | Keys that rotate to new algorithms with no user action (the quantum threat in thrillers) | R0 | suite registry, smart account | already partly true (G); UX for rotation |
 | guardian-ai | A defence AI that watches the network and proposes fixes but can never act alone (the rogue-AI warnings) | R0 | sentinel-ai, ADR-077 | ADR-077; this is the anti-Skynet design |
 | truth-stamps | Proving a photo or video is original and unedited since capture (deepfake thrillers) | R1 | notary, attested-hardware | C2PA exists; differentiator would be PQ signing at capture |
+| task-credits | Paying for a finished task in simple units, the way crews are paid in credits in space films (Eric 2026-11-27) | R0 | ADR-044 WorkClaim, escrow (B), compute-fabric, verified AI inference | bounty and work markets exist (Gitcoin, Golem, Bittensor); denominated in MAYA: a separate token is an economics decision plus a lawyer; avoid franchise names |
 
 The list is open: new ideas are added as rows here, each with its need, its
 rung and a prior-art check, and they wait their wave like everything else.
