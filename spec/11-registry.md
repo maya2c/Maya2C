@@ -340,6 +340,7 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c/staking/possession/v1` | validator key possession signing | live | `node/core/staking_payload.rs` |
 | `maya2c block attestation v1` | block attestation signing | live | `signer/service.rs` |
 | `maya2c block attestation digest v1` | block attestation digest | live | `node/consensus/bft/attest.rs` |
+| `maya2c rules lineage v1` | rules lineage over version entries (CON-14, #700) | live | `node/upgrade.rs` |
 | `maya2c dag-bft vote chain v1` | BFT vote chain | live | `node/consensus/bft/auth.rs` |
 | `maya2c/dag-bft/vote/v1` | BFT vote signing | live | `dag-bft/auth.rs` |
 | `maya2c/dag-bft/vertex/v2` | BFT vertex id | live | `dag-bft/vertex.rs` |
