@@ -36,8 +36,10 @@
 > ([proof](reports/sessions/2026-10-28-testnet-stopped.md)).
 > **Audit status:** reviewed by the founder and independent AI security
 > reviewers, with every test, proof and drill published; no independent human
-> audit; the AI reviewers are same-vendor models in separate sessions, not an
-> outside party ([SECURITY.md](SECURITY.md#audit-status)). Validators are run
+> audit. The AI reviewers are Anthropic models (the coding models' vendor) run
+> in sessions that did not write the change, with verdicts recorded on pull
+> requests from 2026-12-06; not an outside party
+> ([SECURITY.md](SECURITY.md#audit-status)). Validators are run
 > by one operator at launch
 > ([ADR-042](docs/adr/ADR-042-solo-launch-path.md)). Shielded transfers stay
 > off at genesis until their circuit is externally audited
@@ -157,9 +159,11 @@ test. Status meanings and the reasoning behind each subsystem:
 
 - **Reviewed by the founder and independent AI security reviewers, with every
   test, proof and drill published; no independent human audit.** The AI
-  reviewers are separate review sessions of the same vendor's models as the
-  ones that wrote the code, not an outside party
-  ([SECURITY.md](SECURITY.md#audit-status)). Fuzzing, Kani checks and
+  reviewers are Anthropic models (the coding models' vendor) run in sessions
+  that did not write the change, with verdicts recorded on pull requests from
+  2026-12-06; before that, most review was by the model that wrote the code.
+  They are not an outside party ([SECURITY.md](SECURITY.md#audit-status)).
+  Fuzzing, Kani checks and
   self-run attack rounds are not independent review
   ([docs/security-audit.md](docs/security-audit.md)).
 - Thirty active invariants, each pinned by a test: [docs/invariants.md](docs/invariants.md).

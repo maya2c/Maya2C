@@ -20,15 +20,29 @@ helps, but a clear description without one is still accepted.
 Reviewed by the founder and independent AI security reviewers, with every
 test, proof and drill published; no independent human audit.
 
-"Independent AI security reviewers" means this: AI models the project runs in
-separate review sessions that did not write the code under review, some of
-them a different model tier (Claude Fable) from the one that wrote most of the
-code (Claude Opus). They are not an outside party, and they come from the same
-vendor (Anthropic) as the models that write the code. What they found and what
-was done about it is recorded in [docs/audit/FINDINGS.md](docs/audit/FINDINGS.md)
-(self-run pre-audit rows), [docs/audit/KNOWN_ISSUES.md](docs/audit/KNOWN_ISSUES.md),
-dated entries in [DECISIONS.md](DECISIONS.md), and the review comments on each
-pull request. [RISKS.md](RISKS.md) R8 stays open for this reason.
+"Independent AI security reviewers" means only this, and nothing more:
+
+- **From 2026-12-06,** every security change is reviewed by AI models run in
+  separate sessions that did not write it: a second-key review (Claude Opus)
+  and an assurance review (Claude Fable, a different model tier). The verdicts
+  are recorded as a comment on the pull request; the first are on
+  [#736](https://github.com/maya2c/Maya2C/pull/736),
+  [#714](https://github.com/maya2c/Maya2C/pull/714) and
+  [#751](https://github.com/maya2c/Maya2C/pull/751) ("Security review record").
+- **Before 2026-12-06,** most review was done by the same model (Claude Opus)
+  that wrote the code, and most earlier pull requests have no recorded review.
+- **They are not an outside party.** They come from the same vendor
+  (Anthropic) as the models that write the code. There is no outside review
+  and no human code review on record: the founder approves decisions, and the
+  record does not say whether he reviews code line by line.
+- **Where findings go.** Fixed findings are recorded in
+  [docs/audit/FINDINGS.md](docs/audit/FINDINGS.md), whose rows are labelled
+  "self" or "self (not independent)" because the project found them itself,
+  and in dated [DECISIONS.md](DECISIONS.md) entries. Unfixed findings are held
+  privately until they are fixed: `.gitignore` keeps `/_audit/` out of this
+  public repository as "findings before disclosure".
+
+[RISKS.md](RISKS.md) R8 stays open for this reason.
 
 No independent firm has audited Maya2C's cryptography, consensus or
 contracts. What exists instead, and what it does not prove, is in
@@ -37,8 +51,9 @@ of ledger arithmetic, an unsafe-code survey, a self-review of the committee
 code, and self-run attack rounds. None of those is independent review.
 
 Mainnet launches with that status: no outside reviewers are engaged before
-mainnet, by the owner's decision of 2026-10-28, reaffirmed 2026-12-06 ([DECISIONS.md](DECISIONS.md),
-[ADR-042](docs/adr/ADR-042-solo-launch-path.md), amended). Shielded transfers stay
+mainnet, by the owner's decision recorded in [DECISIONS.md](DECISIONS.md)
+"2026-10-25 — Launch without an external audit", reaffirmed 2026-12-06
+([ADR-042](docs/adr/ADR-042-solo-launch-path.md), amended). Shielded transfers stay
 off until their circuit is externally audited (`CIRCUIT_IS_AUDITED = false`).
 
 ## Response targets

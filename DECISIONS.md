@@ -1141,20 +1141,30 @@ test, proof and drill published; no independent human audit."
 The trust-boundaries diagram box uses the short form "Founder + independent
 AI reviewers; every test, proof, drill published."
 
-"Independent AI security reviewers" means AI models run by the project in
-separate review sessions that did not write the code under review, some a
-different model tier (Claude Fable) from the one that wrote most of the code
-(Claude Opus). They are not an outside party and come from the same vendor as
-the coding models; SECURITY.md says so under the sentence, and RISKS.md R8
-stays Open.
+"Independent AI security reviewers" means only this (SECURITY.md § Audit
+status states it in full): from 2026-12-06, every security change is reviewed
+by AI models run in separate sessions that did not write it, a second-key
+review (Claude Opus) and an assurance review (Claude Fable, a different model
+tier), with the verdicts recorded as a comment on the pull request (first
+examples: #736, #714, #751). Before that, most review was by the same model
+(Claude Opus) that wrote the code, and most earlier pull requests have no
+recorded review. The reviewers are not an outside party and come from the
+same vendor (Anthropic) as the coding models; there is no outside review and
+no human code review on record. Fixed findings are recorded in
+`docs/audit/FINDINGS.md` (rows labelled "self" or "self (not independent)")
+and in dated entries here; unfixed findings are held privately until fixed
+(`.gitignore`: `/_audit/`, "findings before disclosure"). RISKS.md R8 stays
+Open.
 
-Dates: no outside reviewers before mainnet was decided on 2026-10-28 and
-reaffirmed on 2026-12-06; the wording above was decided on 2026-12-06.
+Dates: launching without an external audit was decided in the entry
+"2026-10-25 — Launch without an external audit" above and reaffirmed on
+2026-12-06; the wording above was decided on 2026-12-06.
 
-Supersedes, for this one sentence and its diagram short form only, the
-2026-10-25 entry's "never 'audited' or 'independent'". Rule 8 of
-`docs/agents/COLLABORATION.md` names the same exception; everywhere else both
-words stay barred until an external audit exists.
+Supersedes, for this one sentence, its diagram short forms and its defining
+paragraph only, the 2026-10-25 entry's "never 'audited' or 'independent'".
+Rule 8 of `docs/agents/COLLABORATION.md` names the same exception and lists
+the older files that call the November AI audit "independent"; everywhere
+else both words stay barred until an external audit exists.
 
 Why: no outside reviewers are engaged before mainnet, by Eric's decision.
 "Pending" implied an audit under way, and the label must be true. The facts
