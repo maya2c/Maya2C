@@ -501,17 +501,6 @@ fn every_field_of_a_genesis_upgrade_changes_the_id() {
                     ..u
                 },
             ),
-            // Refused at boot, but `genesis_id` hashes without validating,
-            // so the commitment to it is pinned here all the same: a
-            // genesis whose id ignored it would let two nodes disagree on
-            // a field the id claims to cover.
-            (
-                "shadow_blocks",
-                ProtocolUpgrade {
-                    shadow_blocks: 1,
-                    ..u
-                },
-            ),
         ]
     };
     let mut ids = vec![("base", genesis_id(&base))];
@@ -525,6 +514,24 @@ fn every_field_of_a_genesis_upgrade_changes_the_id() {
             assert_ne!(a, b, "{a_name} and {b_name} gave the same genesis id");
         }
     }
+    // `shadow_blocks`: a genesis carrying a non-zero value is refused before
+    // a block is built, so it is pinned on the commitment the genesis id is
+    // built from, which hashes without validating. An id that ignored it
+    // would let two nodes disagree on a field the id claims to cover.
+    let mut shadow = base.clone();
+    shadow.protocol_upgrades = vec![ProtocolUpgrade {
+        shadow_blocks: 1,
+        ..base.protocol_upgrades[0]
+    }];
+    assert!(
+        shadow.genesis_block().is_err(),
+        "a shadow run is refused at genesis"
+    );
+    assert_ne!(
+        base.chain_id_commitment(),
+        shadow.chain_id_commitment(),
+        "shadow_blocks left the genesis commitment unchanged"
+    );
 }
 
 #[test]
