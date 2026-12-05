@@ -992,9 +992,10 @@ pub struct AccountState {
 /// The fee presets for a transfer from account `index`, priced by the node.
 ///
 /// On a fee-market chain (ADR-029) each tier is a multiple of
-/// `base_fee x size`, and the fee must be paid to the collector the node
-/// names; a flat guess would be refused as underpaid. Where fees are off,
-/// the fixed tiers stand and nothing is required.
+/// `base_fee x size` plus a random tip below 2^32 base units, and the fee must
+/// be paid to the collector the node names; a flat guess would be refused as
+/// underpaid. Where fees are off, the fixed tiers stand and nothing is
+/// required.
 #[tauri::command]
 pub async fn fee_options(
     node_url: String,
@@ -1038,7 +1039,9 @@ pub async fn fee_options(
             .transfer_size(index, &quote.collector, nonce, &chain)
             .map_err(|e| e.to_string())
     })?;
-    let fees = payment::priced_fee_tiers(quote.base_fee, size).map_err(|e| e.to_string())?;
+    // Each tier carries one random tip below 2^32 base units (hook X6), drawn
+    // here so preview and signing reuse the same fee the person picked.
+    let fees = payment::offered_fee_tiers(quote.base_fee, size).map_err(|e| e.to_string())?;
     Ok(FeeTerms {
         collector: Some(quote.collector),
         base_fee: quote.base_fee.to_string(),

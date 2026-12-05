@@ -547,7 +547,8 @@ pub fn transfer_size(
 /// fee rises before inclusion. Standard is twice that, the command-line
 /// wallet's default; Priority is four times. The base fee is a per-byte rate
 /// (u64, ADR-046); the product is widened to 256 bits before it is multiplied,
-/// so no tier can wrap.
+/// so no tier can wrap. These are the untipped floors; what a wallet offers is
+/// [`offered_fee_tiers`].
 ///
 /// # Errors
 ///
@@ -565,6 +566,61 @@ pub fn priced_fee_tiers(
             .ok_or(WalletError::AmountOverflow)
     };
     Ok([required, tier(2)?, tier(4)?])
+}
+
+/// Width of the random tip every offered fee carries, in bits (hook X6,
+/// `docs/wallet-fee-tip.md`).
+///
+/// Drawn as one `u32`, so a tip is below `2^32` base units: under
+/// `4.3 x 10^-15` MAYA at 24 decimals (ADR-068). Adding a uniform value below
+/// `2^32` makes the fee's low 32 bits uniform whatever the quote was. A later
+/// keyed wallet signal can only hide in those bits if every launch-wallet fee
+/// has carried random ones from block 1. The command-line wallet
+/// (`l1_wallet::guard::FEE_TIP_BITS`) uses the same width; they must not drift.
+pub const FEE_TIP_BITS: u32 = u32::BITS;
+
+/// A uniformly random fee tip in `[0, 2^FEE_TIP_BITS)` base units, from OS entropy.
+///
+/// # Errors
+///
+/// [`WalletError::Entropy`] when the OS has no entropy to give. No fixed tip is
+/// substituted: a constant would mark the transaction out from every other.
+pub fn fee_tip() -> Result<primitive_types::U256> {
+    // One u32: FEE_TIP_BITS is u32::BITS, so the draw and the bound agree.
+    let mut bytes = [0u8; size_of::<u32>()];
+    getrandom::fill(&mut bytes).map_err(|e| {
+        WalletError::Entropy(format!("OS entropy unavailable for the fee tip: {e}"))
+    })?;
+    Ok(primitive_types::U256::from(u32::from_le_bytes(bytes)))
+}
+
+/// [`priced_fee_tiers`] with `tip` added to each tier: the fees the wallet
+/// offers. One tip per quote, so the tiers keep their order and spacing.
+///
+/// # Errors
+///
+/// [`WalletError::AmountOverflow`] if a tier plus the tip passes 2^256 - 1.
+pub fn tipped_fee_tiers(
+    base_fee: primitive_types::U256,
+    size: u64,
+    tip: primitive_types::U256,
+) -> Result<[primitive_types::U256; 3]> {
+    let [economy, standard, priority] = priced_fee_tiers(base_fee, size)?;
+    let add = |fee: primitive_types::U256| fee.checked_add(tip).ok_or(WalletError::AmountOverflow);
+    Ok([add(economy)?, add(standard)?, add(priority)?])
+}
+
+/// The fee tiers a wallet offers for a transfer: [`tipped_fee_tiers`] with a
+/// fresh [`fee_tip`].
+///
+/// # Errors
+///
+/// As [`tipped_fee_tiers`] and [`fee_tip`].
+pub fn offered_fee_tiers(
+    base_fee: primitive_types::U256,
+    size: u64,
+) -> Result<[primitive_types::U256; 3]> {
+    tipped_fee_tiers(base_fee, size, fee_tip()?)
 }
 
 /// The unsigned transfer, with the signer's public keys already in place.

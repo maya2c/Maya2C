@@ -56,8 +56,9 @@ pub use compose::{CircuitTrust, ShieldedComposer, SwapOutcome};
 pub use error::{Result, WalletError};
 pub use hd::{DerivationPath, generate_mnemonic, seed_from_mnemonic, validate_mnemonic};
 pub use payment::{
-    ChatRequest, FeeTier, PaymentRequest, SignedTransfer, check_fee_collector, priced_fee_tiers,
-    scan_payment_request, transfer_size,
+    ChatRequest, FEE_TIP_BITS, FeeTier, PaymentRequest, SignedTransfer, check_fee_collector,
+    fee_tip, offered_fee_tiers, priced_fee_tiers, scan_payment_request, tipped_fee_tiers,
+    transfer_size,
 };
 pub use vault::{MemoryStore, OsKeychain, SecretStore, Vault};
 pub use wallet::{Account, PendingTransfer, Wallet};

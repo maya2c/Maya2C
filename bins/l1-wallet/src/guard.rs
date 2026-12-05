@@ -143,20 +143,71 @@ pub fn check_collector(collector: &str) -> Result<()> {
     Ok(())
 }
 
-/// Chooses the fee to pay and refuses one above the cap.
+/// Width of the random tip a quoted fee carries, in bits (hook X6,
+/// `docs/wallet-fee-tip.md`).
 ///
-/// `requested` is the `--fee` value; `None` quotes `2 x base_fee x size` from
-/// the node. The cap is `max_fee` when given, else [`DEFAULT_MAX_FEE`]. It does
-/// not depend on the amount, so zero-amount kinds and dust transfers both get a cap.
+/// The tip is drawn as one `u32`, so the bound is `2^32` base units: at 24
+/// decimals (ADR-068) that is under `4.3 x 10^-15` MAYA. Adding a uniform value
+/// below `2^32` makes the fee's low 32 bits uniform whatever the quote was,
+/// which is the property a later keyed wallet signal needs: it can only hide
+/// in those bits if every launch-wallet fee has had random ones from block 1.
+/// The GUI wallet core (`maya_wallet_core::payment::FEE_TIP_BITS`) uses the
+/// same width; the two must not drift.
+pub const FEE_TIP_BITS: u32 = u32::BITS;
+
+/// A uniformly random fee tip in `[0, 2^FEE_TIP_BITS)` base units, from OS entropy.
 ///
 /// # Errors
 ///
-/// Returns an error for a bad or overflowing quote, or a fee above the cap.
+/// Returns an error when the OS has no entropy to give. No fixed tip is
+/// substituted: a constant would mark the transaction out from every other.
+pub fn fee_tip() -> Result<U256> {
+    // One u32: FEE_TIP_BITS is u32::BITS, so the draw and the bound agree.
+    let mut bytes = [0u8; size_of::<u32>()];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| anyhow!("OS entropy unavailable for the fee tip: {e}"))?;
+    Ok(U256::from(u32::from_le_bytes(bytes)))
+}
+
+/// Chooses the fee to pay and refuses one above the cap.
+///
+/// `requested` is the `--fee` value, paid exactly as typed. `None` quotes
+/// `2 x base_fee x size` from the node plus a fresh [`fee_tip`]. The cap is
+/// `max_fee` when given, else [`DEFAULT_MAX_FEE`], and it applies to the fee
+/// with its tip. It does not depend on the amount, so zero-amount kinds and
+/// dust transfers both get a cap.
+///
+/// # Errors
+///
+/// Returns an error for a bad or overflowing quote, no entropy for the tip, or
+/// a fee above the cap.
 pub fn quote_fee(
     info: &FeeInfo,
     size: u64,
     requested: Option<U256>,
     max_fee: Option<U256>,
+) -> Result<U256> {
+    let tip = if requested.is_some() {
+        U256::zero()
+    } else {
+        fee_tip()?
+    };
+    price_fee(info, size, requested, max_fee, tip)
+}
+
+/// [`quote_fee`] with the tip given rather than drawn, so every rule it applies
+/// has a deterministic test. `tip` is added to a quoted fee only; a
+/// `requested` fee is paid as it is.
+///
+/// # Errors
+///
+/// As [`quote_fee`], less the entropy failure.
+pub fn price_fee(
+    info: &FeeInfo,
+    size: u64,
+    requested: Option<U256>,
+    max_fee: Option<U256>,
+    tip: U256,
 ) -> Result<U256> {
     let fee = match requested {
         Some(fee) => fee,
@@ -167,6 +218,7 @@ pub fn quote_fee(
             base_fee
                 .checked_mul(U256::from(size))
                 .and_then(|f| f.checked_mul(U256::from(2u8)))
+                .and_then(|f| f.checked_add(tip))
                 .ok_or_else(|| anyhow!("the node quoted a fee past 2^256 - 1"))?
         }
     };
@@ -250,7 +302,7 @@ mod tests {
     #[test]
     fn a_quote_within_the_cap_is_paid() {
         let info = protocol_info("1");
-        let fee = quote_fee(&info, 13_000, None, None).unwrap();
+        let fee = price_fee(&info, 13_000, None, None, U256::zero()).unwrap();
         assert_eq!(fee, U256::from(26_000u32));
     }
 
@@ -258,7 +310,7 @@ mod tests {
     fn a_dust_transfer_pays_a_quote_within_the_absolute_cap() {
         // Amount 1 base unit: a relative cap would be 0 and refuse every fee.
         let info = protocol_info("1");
-        let fee = quote_fee(&info, 13_000, None, None).unwrap();
+        let fee = price_fee(&info, 13_000, None, None, U256::zero()).unwrap();
         assert_eq!(fee, U256::from(26_000u32));
         let warning = fee_warning(fee, U256::from(1u32)).expect("a dust fee is warned about");
         assert!(warning.contains("more than a tenth"), "{warning}");
@@ -274,7 +326,7 @@ mod tests {
     fn a_zero_amount_kind_gets_the_default_cap() {
         // Stake, governance and vault ops move no output amount; they must not be capped at zero.
         let info = protocol_info("1");
-        let fee = quote_fee(&info, 13_000, None, None).unwrap();
+        let fee = price_fee(&info, 13_000, None, None, U256::zero()).unwrap();
         assert_eq!(fee, U256::from(26_000u32));
     }
 
@@ -289,10 +341,112 @@ mod tests {
     #[test]
     fn max_fee_raises_the_cap_only_when_given() {
         let info = protocol_info("1000000000000");
-        let fee = quote_fee(&info, 1_000_000, None, Some(U256::MAX)).unwrap();
+        let fee = price_fee(&info, 1_000_000, None, Some(U256::MAX), U256::zero()).unwrap();
         assert_eq!(
             fee,
             U256::from(2u8) * U256::from(1_000_000_000_000u64) * U256::from(1_000_000u64)
+        );
+    }
+
+    // --- fee tip (hook X6) ---------------------------------------------------
+
+    /// `2^FEE_TIP_BITS`, the exclusive bound on a tip.
+    fn tip_bound() -> U256 {
+        U256::one() << FEE_TIP_BITS
+    }
+
+    /// The low `FEE_TIP_BITS` bits of a fee.
+    fn low_bits(fee: U256) -> U256 {
+        fee & (tip_bound() - U256::one())
+    }
+
+    #[test]
+    fn the_tip_width_matches_the_spec_vector_units() {
+        // 2^32 base units against spec/tests/units.json: 24 decimals, so the
+        // largest tip is below 10^10 base units, under 4.3 x 10^-15 of a coin.
+        // If the decimals ever fall, this bound must be revisited.
+        assert_eq!(FEE_TIP_BITS, 32);
+        assert!(tip_bound() < U256::from(10u64).pow(U256::from(10u8)));
+        assert!(tip_bound() < DEFAULT_MAX_FEE);
+    }
+
+    #[test]
+    fn a_given_tip_is_added_on_top_of_the_quote() {
+        let info = protocol_info("1");
+        let tip = U256::from(0xdead_beefu32);
+        let fee = price_fee(&info, 13_000, None, None, tip).unwrap();
+        assert_eq!(fee, U256::from(26_000u32) + tip);
+    }
+
+    #[test]
+    fn an_explicit_fee_is_paid_exactly_with_no_tip() {
+        let info = protocol_info("1");
+        let exact = U256::from(30_000u32);
+        assert_eq!(quote_fee(&info, 13_000, Some(exact), None).unwrap(), exact);
+        assert_eq!(
+            price_fee(&info, 13_000, Some(exact), None, U256::from(7u8)).unwrap(),
+            exact
+        );
+    }
+
+    #[test]
+    fn the_tip_counts_against_the_cap() {
+        // A quote of exactly the cap is signable; one base unit of tip over it is not.
+        let info = protocol_info("1");
+        let size = 1u64;
+        let cap = U256::from(2u8);
+        assert!(price_fee(&info, size, None, Some(cap), U256::zero()).is_ok());
+        let err = price_fee(&info, size, None, Some(cap), U256::one()).unwrap_err();
+        assert!(err.to_string().contains("above the cap"), "{err}");
+    }
+
+    #[test]
+    fn a_tip_that_would_pass_two_to_the_256_is_refused_not_wrapped() {
+        // 2 * (2^255 - 1) * 1 = 2^256 - 2; a tip of 2 wraps past the top.
+        let half = (U256::MAX >> 1u8).to_string();
+        let info = protocol_info(&half);
+        let err = price_fee(&info, 1, None, Some(U256::MAX), U256::from(2u8)).unwrap_err();
+        assert!(err.to_string().contains("past 2^256"), "{err}");
+    }
+
+    #[test]
+    fn two_quotes_of_one_transfer_differ_in_the_low_32_bits() {
+        // Same node quote, same size: only the tip differs. Two draws collide
+        // with probability 2^-32, so a failure here means the tip is not random.
+        let info = protocol_info("1");
+        let first = quote_fee(&info, 13_000, None, None).unwrap();
+        let second = quote_fee(&info, 13_000, None, None).unwrap();
+        assert_ne!(low_bits(first), low_bits(second));
+    }
+
+    #[test]
+    fn every_overpay_is_below_two_to_the_32_and_the_mean_is_near_half_of_it() {
+        // The overpay is the fee above 2 x base_fee x size. A uniform tip on
+        // [0, 2^32) has mean 2^31 and standard deviation 2^32 / sqrt(12); over
+        // 4096 draws the sample mean's deviation is 2^32 / sqrt(12 * 4096),
+        // under 2^26, so [2^30, 2^32) is more than 16 deviations wide on
+        // either side. Base fee 10^9 per byte keeps the quote itself far above
+        // the tip, as on a priced chain.
+        const DRAWS: u64 = 4096;
+        let info = protocol_info("1000000000");
+        let size = 13_000u64;
+        let required = U256::from(2u8) * U256::from(1_000_000_000u64) * U256::from(size);
+        let mut total = U256::zero();
+        for _ in 0..DRAWS {
+            let fee = quote_fee(&info, size, None, None).unwrap();
+            let overpay = fee - required;
+            assert!(overpay < tip_bound(), "overpay {overpay} reached 2^32");
+            total += overpay;
+        }
+        let mean = total / U256::from(DRAWS);
+        assert!(mean < tip_bound(), "mean overpay {mean}");
+        assert!(
+            mean > tip_bound() >> 2u8,
+            "mean overpay {mean} is not near 2^31"
+        );
+        assert!(
+            mean < (tip_bound() >> 2u8) * 3,
+            "mean overpay {mean} is not near 2^31"
         );
     }
 
