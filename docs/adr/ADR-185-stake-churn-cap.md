@@ -1,7 +1,10 @@
 # ADR-185: a compiled churn cap and an activation delay for committee stake
 
-- Status: Accepted (2026-12-06, Claude under Eric's authorisation of the pre-genesis
-  security fixes). Needs the two human reviews consensus changes ask for.
+- Status: Accepted **as a partial mitigation** (2026-12-06, Claude under Eric's
+  authorisation of the pre-genesis security fixes). It slows the cheap-stake takeover and
+  does not close it; see "What this does not close". The rate it fixes at genesis is an
+  owner security decision, still open (DECISIONS.md, 2026-12-06). Needs the two human
+  reviews consensus changes ask for.
 - Scope: consensus (staking operations, the epoch boundary, the staking record, the
   genesis staking rules), pre-genesis. Stacks on the re-freeze staking branch (PR #704)
   and takes effect at the re-genesis.
@@ -70,6 +73,49 @@ registering 100 validators of 1,000 in one epoch (fourteen times the committee):
 
 The flood is never refused, only paced: all of it enters eventually.
 
+## What this does not close (review, 2026-12-06)
+
+The pre-genesis assurance review of the takeover finding came after the first version of
+this ADR and rated this design, the minimal fix, as not closing it. The figures above
+confirm the review rather than answer it:
+
+- **The window is hours, the remedy is a month.** The launch epoch is 3,600 blocks
+  (`DEFAULT_EPOCH_BLOCKS`, `bins/genesis-ceremony/src/committee.rs`), one hour at one block
+  per second. Sixteen boundaries is about **16 hours**, and the activation delay of one
+  unbonding period is about **7 hours**. The countermeasure this ADR relied on, "see the
+  queue and react", is a new binary, and a scheduled upgrade needs
+  `MIN_UPGRADE_LEAD_BLOCKS` = 2,592,000 blocks (**30 days**,
+  `crates/governance/src/limits.rs`). A party that bonds a little over twice the committee
+  still holds two thirds within a day and can then refuse that upgrade. The stake it needs
+  is unchanged by the cap.
+- **Every delay is a block count.** Nothing bounds the block rate from below in wall time,
+  so a committee that produces blocks faster shortens every window here in proportion.
+- **Honest counter-stake does not help.** The queue is FIFO, so stake bonded in response to
+  a visible flood enters after the whole flood.
+- **The cap does not bind at launch.** With seven bonds of 1,000 the binding limit is how
+  fast an attacker can acquire coins, not `committee_stake ÷ 8`.
+- **The cap compounds.** 1/8 of a committee the attacker is joining grows with the
+  attacker's share; 2/3 follows in about ten epochs of entry whatever the starting size.
+
+The review's recommended design, which this change does not implement:
+
+1. **A bootstrap committee with an opening height written in the genesis document.**
+   `Register`, and delegation to validators outside the genesis set, are refused before
+   that height, and `cargo xtask genesis-check` refuses a value-bearing genesis without it.
+2. **After the opening height, entry and exit caps sized in days**, on the order of 0.1% of
+   committee weight per epoch rather than 12.5%, so that the window to reach two thirds is
+   longer than the upgrade lead.
+3. **A minimum stake age** before stake counts, measured in days.
+4. **A per-seat weight cap that splitting cannot evade**, unlike the per-operator-address
+   cap of ADR-040.
+
+The queue machinery here (ordered queues, a budget, the activation delay, the version-5
+record) carries a smaller rate and a longer delay unchanged: closing the gap is a change
+of `CHURN_DIVISOR`, the launch delay, and a genesis opening height, not a redesign. That
+follow-up is the remaining pre-genesis work on this finding, and it stays open until it
+lands. Because the divisor is compiled and the delay is hashed into the genesis id, the
+rate that ships at genesis is an owner security decision, not an engineering default.
+
 ## Consequences
 
 - **Penalties are not capped.** A jail, a slash or a tombstone takes effect at once,
@@ -93,16 +139,30 @@ The flood is never refused, only paced: all of it enters eventually.
   keep its node up until admitted, or be jailed for downtime like any other member.
 - **State roots move** for every chain with staking that bonds or withdraws after this
   change: the record carries the queues. Running testnets re-genesis with the re-freeze.
+- **Queue items stay within their position and their validator** (amendment 2026-12-06,
+  from review). The record decoder refuses an item naming an unknown validator, and the
+  node decodes the record on every block, so a reachable state with such an item halts the
+  chain. The first version reached one: a slash rounded each entry down separately, so two
+  entries of one delegation kept a unit more than the delegation; a full withdrawal left
+  that unit queued; and only `activate`'s budgeted walk dropped items of removed
+  validators, which a congested or not-yet-ready queue never reaches. Now a slash clamps
+  each position's entries (excess newest first) and waiting withdrawals to the position,
+  and the boundary drops every item of a removed validator straight after the removal,
+  outside the walk. Pinned by `crates/staking/tests/churn_queue_integrity.rs` (the trace,
+  and random operation sequences checked against every rule the decoder enforces) and
+  `crates/node/tests/stake_churn_record_tests.rs` (the same, through the record bytes).
 - **Bootstrap.** While the committee's voting stake is zero the cap does not bind (there
   is nothing to take over, and a cap of zero would keep a chain without genesis bonds
   empty for ever). Genesis bonds are the committee at once.
 
 ## Alternatives
 
-- **A genesis bootstrap committee with a written exit height.** Simpler to state, but it
-  replaces one cliff (anyone, now) with another (anyone, at the exit height), and it puts a
-  date in the genesis that someone must defend later. Kept as the fallback if this change
-  cannot be reviewed in time.
+- **A genesis bootstrap committee with a written opening height.** The first version of
+  this ADR set it aside because it replaces one cliff (anyone, now) with another (anyone,
+  at the opening height). That objection holds only if the opening is abrupt; with the
+  queues of this ADR at a rate sized in days behind it, the opening is paced too. The
+  assurance review recommends it, and it is the follow-up named above, not a rejected
+  alternative.
 - **A cap per validator or per operator.** Bypassed by registering more of them.
 - **A cap as a governance parameter.** Raisable by whoever holds the committee: the cap is
   for the case where that is the attacker.
