@@ -12,7 +12,11 @@ network stack; a key loaded into that process is one sandbox escape or memory
 disclosure away from theft. A mainnet validator signs through `maya2c-signer`
 with `--remote-signer <ADDR>`, `--signer-pin`, `--validator-pubkey` and
 `--signer-identity` (ADR-033). With neither flag the node starts as an
-observer. Devnet and testnet builds still accept `--validator-key`.
+observer. A build without the `production` feature (`cargo build`, the
+localnet and proving harnesses) still accepts `--validator-key`. The published
+release binaries are production builds, so they refuse it on every chain,
+testnet included (ADR-181, Consequences). `cargo xtask ceremony-rehearsal`
+shows the remote-signer start for seven validators.
 
 The same binary also refuses to serve a mainnet genesis whose contract VM can
 run (`vm_activation_height` other than `u64::MAX`). Mainnet launches with the

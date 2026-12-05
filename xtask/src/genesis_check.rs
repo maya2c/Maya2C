@@ -611,6 +611,24 @@ mod tests {
         }
     }
 
+    /// `genesis-ceremony` on `maya-proving-1` writes neither stake weighting
+    /// nor a VM height; `cargo xtask proving` must add both or its setup fails
+    /// here before any node starts.
+    #[test]
+    fn vm_sandbox_escape_key_theft_the_proving_genesis_passes_the_check() {
+        let mainnet = genesis(20, true, &EVEN);
+        let ceremony =
+            genesis(20, false, &EVEN).replace("\"vm_activation_height\":18446744073709551615,", "");
+        assert!(!check(&ceremony).unwrap().is_empty());
+        let mut proving: serde_json::Value = serde_json::from_str(&ceremony).unwrap();
+        crate::proving::as_mainnet(&mut proving);
+        assert!(check(&proving.to_string()).unwrap().is_empty());
+        assert_eq!(
+            proving,
+            serde_json::from_str::<serde_json::Value>(&mainnet).unwrap()
+        );
+    }
+
     #[test]
     fn a_non_genesis_file_is_an_error_not_a_pass() {
         assert!(check("{}").is_err());

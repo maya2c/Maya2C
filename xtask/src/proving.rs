@@ -163,15 +163,26 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
             .args(["--timestamp", &now.to_string(), "--out-dir"])
             .arg(&out),
     )?;
-    // Mainnet's id gets stake weighting from the tool; this id does not, so
-    // it is set here, the one difference from a mainnet genesis.
     let path = out.join("genesis.json");
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let mut genesis: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    genesis["bft"]["staking"]["stake_weighted"] = json!(true);
+    as_mainnet(&mut genesis);
     std::fs::write(&path, genesis.to_string()).map_err(|e| e.to_string())?;
     crate::genesis_check::run(&[path.to_string_lossy().into_owned()])?;
     Ok(path)
+}
+
+/// The settings the ceremony gives only a value-bearing chain id, set here so
+/// the proving chain runs as mainnet will. These are the only differences
+/// from a mainnet genesis.
+///
+/// - Stake-weighted voting.
+/// - The contract VM off (ADR-181). Without it the ceremony writes no height,
+///   which is block zero, and the proving run would execute contracts that
+///   mainnet refuses. `genesis-check` would also refuse the file.
+pub(crate) fn as_mainnet(genesis: &mut Value) {
+    genesis["bft"]["staking"]["stake_weighted"] = json!(true);
+    genesis["vm_activation_height"] = json!(u64::MAX);
 }
 
 fn start_node(work: &Path, genesis: &Path, i: u16) -> Result<std::process::Child> {

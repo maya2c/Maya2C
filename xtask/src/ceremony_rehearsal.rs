@@ -3,14 +3,19 @@
 //! `docs/runbooks/regenesis-checklist.md`, then the chain that genesis makes,
 //! run as seven validators on this machine.
 //!
-//! 1. Seven sealed ML-DSA-87 validator keys (`maya2c-node
-//!    --generate-validator-key`, production build), seven operator payout
-//!    addresses, three council keys (`genesis-ceremony council key`).
+//! 1. Seven validator keys, each created inside its own `maya2c-signer`
+//!    (`maya2c-signer init`) and never written anywhere else, with the
+//!    signer's channel identity and the node's (`maya2c-node
+//!    --generate-signer-identity`, production build); seven operator payout
+//!    addresses; three council keys (`genesis-ceremony council key`).
 //! 2. `genesis-ceremony` on `maya-mainnet` with `--supply 0`, the mining
 //!    reserve priced from `mining.json` by the rule `genesis-check` applies,
 //!    and every bond exactly `--min-self-bond`.
 //! 3. `cargo xtask genesis-check` on the output.
-//! 4. Seven validators from that genesis, and the checks: one chain with
+//! 4. Seven signers, then seven production validators from that genesis, each
+//!    signing through its own signer (`--remote-signer`): a production build
+//!    refuses `--validator-key` (ADR-181), so this is the only way a mainnet
+//!    validator signs, and the rehearsal runs it. The checks: one chain with
 //!    blocks committed, `get_chain_info` names `maya-mainnet`, `get_supply`
 //!    equals reserve + 7 x bond, addresses print as `maya1…`, and (unless
 //!    `--no-mining`) a mined share is paid from the reserve with nothing
@@ -44,6 +49,8 @@ const MAX_PAUSE_BLOCKS: &str = "21600";
 /// Clear of the live testnet ports and Windows' reserved 31249-31448.
 const P2P_BASE: u16 = 36_100;
 const RPC_BASE: u16 = 36_200;
+/// One `maya2c-signer` per validator.
+const SIGNER_BASE: u16 = 36_300;
 /// Throwaway: it seals keys that live in a temp directory and nowhere else.
 const PASSPHRASE: &str = "ceremony-rehearsal-throwaway-passphrase";
 const MINER_NODE: u16 = 1;
@@ -94,7 +101,7 @@ fn build() -> Result<()> {
     if std::env::var_os(devnet::BIN_DIR_ENV).is_some() {
         return Ok(());
     }
-    devnet::build(&["genesis-ceremony", "l1-wallet"])?;
+    devnet::build(&["genesis-ceremony", "l1-wallet", "maya2c-signer"])?;
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args([
             "build",
@@ -139,22 +146,60 @@ fn path(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// Keys, addresses and council halves; returns the `validators.txt` path.
-fn keys(work: &Path, opts: &Opts) -> Result<PathBuf> {
+/// What validator `i`'s node needs to reach its signer, and the signer needs
+/// to admit the node.
+struct Signer {
+    /// The validator public key the signer holds.
+    validator_pubkey: String,
+    /// The signer's channel public key, which the node pins.
+    pin: String,
+    /// The node's channel public key, the one the signer admits.
+    node: String,
+}
+
+fn signer_addr(i: u16) -> String {
+    format!("127.0.0.1:{}", SIGNER_BASE + i)
+}
+
+/// Validator `i`'s key and the signer's channel identity, both created by
+/// `maya2c-signer init` in `v{i}/signer`, and the node's channel identity.
+fn signer_keys(dir: &Path, pass: &Path) -> Result<Signer> {
+    let keystores = dir.join("signer");
+    std::fs::create_dir_all(&keystores).map_err(|e| format!("{}: {e}", keystores.display()))?;
+    let init = |name: &str| {
+        devnet::output(
+            Command::new(devnet::bin("maya2c-signer"))
+                .args(["init", "--keystore"])
+                .arg(keystores.join(name))
+                .arg("--passphrase-file")
+                .arg(pass),
+        )
+        .map(|pk| pk.trim().to_owned())
+    };
+    let node = devnet::output(
+        Command::new(node_bin())
+            .arg("--generate-signer-identity")
+            .arg(dir.join("signer-identity")),
+    )?;
+    Ok(Signer {
+        validator_pubkey: init("validator.json")?,
+        pin: init("identity.json")?,
+        node: node.trim().to_owned(),
+    })
+}
+
+/// Keys, addresses and council halves; returns the `validators.txt` path and
+/// each validator's signer.
+fn keys(work: &Path, opts: &Opts) -> Result<(PathBuf, Vec<Signer>)> {
     let pass = work.join("passphrase");
     std::fs::write(&pass, PASSPHRASE).map_err(|e| format!("passphrase: {e}"))?;
     let bond = opts.bond_coins * maya_amount::ONE_COIN;
     let mut lines = vec!["# label key operator bond".to_owned()];
+    let mut signers = Vec::new();
     for i in 0..VALIDATORS {
         let dir = work.join(format!("v{i}"));
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let key = devnet::output(
-            Command::new(node_bin())
-                .arg("--generate-validator-key")
-                .arg(dir.join("validator.key"))
-                .arg("--validator-passphrase-file")
-                .arg(&pass),
-        )?;
+        let signer = signer_keys(&dir, &pass)?;
         let wallet = devnet::output(
             Command::new(devnet::bin("l1-wallet"))
                 .env("L1_WALLET_PASSWORD", PASSPHRASE)
@@ -163,7 +208,11 @@ fn keys(work: &Path, opts: &Opts) -> Result<PathBuf> {
                 .arg("generate"),
         )?;
         let operator = devnet::field(&wallet, "address").ok_or("l1-wallet printed no address")?;
-        lines.push(format!("v{i} {} {operator} {bond}", key.trim()));
+        lines.push(format!(
+            "v{i} {} {operator} {bond}",
+            signer.validator_pubkey
+        ));
+        signers.push(signer);
     }
     let validators = work.join("validators.txt");
     std::fs::write(&validators, lines.join("\n") + "\n")
@@ -187,7 +236,7 @@ fn keys(work: &Path, opts: &Opts) -> Result<PathBuf> {
         std::fs::copy(keys_dir.join(&name), public.join(&name))
             .map_err(|e| format!("{name}: {e}"))?;
     }
-    Ok(validators)
+    Ok((validators, signers))
 }
 
 /// `genesis-ceremony` with the decided mainnet values; returns the reserve.
@@ -231,7 +280,31 @@ fn ceremony(work: &Path, validators: &Path, bond: u128) -> Result<String> {
     Ok(reserve)
 }
 
-fn start(work: &Path, i: u16) -> Result<Child> {
+/// `maya2c-signer serve` for validator `i`, admitting only that node.
+fn start_signer(work: &Path, i: u16, signer: &Signer) -> Result<Child> {
+    let dir = work.join(format!("v{i}")).join("signer");
+    devnet::start(
+        &dir,
+        "maya2c-signer",
+        &[
+            "serve",
+            "--keystore",
+            &path(&dir.join("validator.json")),
+            "--passphrase-file",
+            &path(&work.join("passphrase")),
+            "--protection",
+            &path(&dir.join("protection.jsonl")),
+            "--identity-keystore",
+            &path(&dir.join("identity.json")),
+            "--allow-node",
+            &signer.node,
+            "--listen",
+            &signer_addr(i),
+        ],
+    )
+}
+
+fn start(work: &Path, i: u16, signer: &Signer) -> Result<Child> {
     let dir = work.join(format!("v{i}"));
     let log =
         std::fs::File::create(dir.join("node.log")).map_err(|e| format!("node {i} log: {e}"))?;
@@ -242,10 +315,15 @@ fn start(work: &Path, i: u16) -> Result<Child> {
         .arg(&dir)
         .args(["--rpc-addr", &format!("127.0.0.1:{}", RPC_BASE + i)])
         .args(["--p2p-port", &(P2P_BASE + i).to_string()])
-        .arg("--validator-key")
-        .arg(dir.join("validator.key"))
-        .arg("--validator-passphrase-file")
-        .arg(work.join("passphrase"))
+        .args([
+            "--remote-signer",
+            &signer_addr(i),
+            "--signer-pin",
+            &signer.pin,
+        ])
+        .args(["--validator-pubkey", &signer.validator_pubkey])
+        .arg("--signer-identity")
+        .arg(dir.join("signer-identity"))
         .arg("--allow-private-peers");
     for peer in (0..VALIDATORS).filter(|p| *p != i) {
         cmd.args([
@@ -336,7 +414,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
 fn rehearse(opts: &Opts) -> Result<()> {
     let work = &opts.work;
-    for port in (0..VALIDATORS).flat_map(|i| [P2P_BASE + i, RPC_BASE + i]) {
+    for port in (0..VALIDATORS).flat_map(|i| [P2P_BASE + i, RPC_BASE + i, SIGNER_BASE + i]) {
         std::net::TcpListener::bind(("127.0.0.1", port))
             .map_err(|e| format!("port {port} is in use: {e}"))?;
     }
@@ -346,15 +424,21 @@ fn rehearse(opts: &Opts) -> Result<()> {
     }
     std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     let bond = opts.bond_coins * maya_amount::ONE_COIN;
-    let validators = keys(work, opts)?;
+    let (validators, signers) = keys(work, opts)?;
     let reserve = ceremony(work, &validators, bond)?;
     let genesis = path(&work.join("out/genesis.json"));
     genesis_check::run(std::slice::from_ref(&genesis))?;
 
     let mut checks = Checks(Vec::new());
+    // Declared first so the nodes stop before their signers.
+    let mut signer_procs = Procs::default();
+    for (i, signer) in (0..VALIDATORS).zip(&signers) {
+        signer_procs.push(start_signer(work, i, signer)?);
+        devnet::wait_for_http(&signer_addr(i))?;
+    }
     let mut nodes = Procs::default();
-    for i in 0..VALIDATORS {
-        nodes.push(start(work, i)?);
+    for (i, signer) in (0..VALIDATORS).zip(&signers) {
+        nodes.push(start(work, i, signer)?);
     }
     let started = Instant::now();
     let mut tip = None;

@@ -68,10 +68,20 @@ chain has nothing to enable until the review exists.
   (tokens, NFTs, games) waits for the review and the upgrade.
 - Every genesis that names no VM height, every existing test and the testnet
   run as before: the compiled default is zero.
-- A mainnet operator must run `maya2c-signer`. The foundation runbooks that
-  start a validator with `--validator-key` describe testnet builds; a
-  production binary given that flag refuses to start, with the fix in the
-  message.
+- A mainnet operator must run `maya2c-signer`. A production binary given
+  `--validator-key` refuses to start, with the fix in the message.
+  `cargo xtask ceremony-rehearsal` runs its seven production validators the
+  mainnet way, each through its own `maya2c-signer`, so the one signing path
+  mainnet allows is rehearsed end to end.
+- Open: the published release binaries are production builds, and
+  `scripts/join-testnet.sh` starts them with `--validator-key`. A testnet
+  validator that upgrades to a release carrying this change stops at start
+  until that script moves to `maya2c-signer` (which the release does not yet
+  ship) or the refusal is keyed to the chain id rather than the build feature.
+  That choice is left to review; it is not made here.
+- `cargo xtask proving` sets the VM off in its genesis as mainnet has it
+  (`proving::as_mainnet`), so the proving chain does not run contracts that
+  mainnet refuses.
 - The remote signer moves the key out of the node process, not off the
   machine: a sandbox escape followed by a local privilege escalation still
   reaches it. Running the signer on separate hardware is an operator choice
