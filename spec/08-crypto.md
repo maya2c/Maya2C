@@ -16,10 +16,14 @@
 
 ## Key derivation
 
-Every key the chain sees is the image of a secret seed under the fixed
-functions below. A holder who kept the seed can recompute the key and show
-that it is theirs, which is what any later ownership proof after a suite is
-retired would rest on (ADR-159); no such proof is built today. Consensus sees
+An account key derived from a retained chain key or mnemonic is the image of
+that seed under the fixed functions below. A holder who kept the seed can
+recompute the key and show that it is theirs, which is what any later
+ownership proof after a suite is retired would rest on (ADR-159); no such
+proof is built today. A key whose maker did not keep the seed (today the
+genesis ceremony's root, treasury and council keys and `l1-wallet generate`,
+ADR-159) is outside that promise, and council (0x10) keys, made from a fresh
+`ξ` with no context, are outside these rules altogether. Consensus sees
 only public keys, so none of these functions is checked by a node, but each
 is pinned by `spec/tests/keys.json`: changing one moves every account derived
 under it.
@@ -44,7 +48,7 @@ first `n` bytes of BLAKE3's derive-key mode with context string `c` (32 when
 
 - **CRY-10** A 32-byte chain key `K` names one account key per suite. **0x30:** `s_L = BLAKE3("custom-l1-node.hybrid-seed.ml-dsa-65.v1" ‖ K)` and `s_H = BLAKE3("custom-l1-node.hybrid-seed.slh-dsa-sha2-128s.v1" ‖ K)`; the ML-DSA-65 half is `ML-DSA.KeyGen_internal(ξ = s_L)` (FIPS 204), and the SLH-DSA-SHA2-128s half is `slh_keygen_internal(SK.seed, SK.prf, PK.seed)` (FIPS 205) over the three 16-byte thirds, in that order, of `BLAKE3-XOF("maya2c.slh-dsa-sha2-128s.seed.v1" ‖ s_H, 48)`; the public key is `ml_dsa_pk ‖ slh_pk`, 1,984 bytes. **0x10, 0x11:** `ξ = derive-key(context, K)` and the key is `ML-DSA.KeyGen_internal(ξ)` for ML-DSA-65 or ML-DSA-87. **0x20, 0x21:** `derive-key(context, K, 3n)` split into thirds as `SK.seed ‖ SK.prf ‖ PK.seed`, with `n = 16` for SLH-DSA-SHA2-128s and `n = 32` for SLH-DSA-SHAKE-256f. **Addresses:** an untagged frame's sender is TX-2's `BLAKE3("custom-l1-node.address.v3" ‖ pk)`; a suite-tagged sender is `derive-key("maya2c 2026-09-21 suite-tagged account address v1", suite ‖ pk)`. One 0x30 key therefore controls two addresses, one per frame family. *(external vectors: spec/tests/keys.json)*
 - **CRY-11** A validator key is `ML-DSA.KeyGen_internal(ξ)` over ML-DSA-87, where `ξ` is the validator's own 32-byte seed with no domain step: `ξ` is what the sealed keystore holds and what a backup must keep. Its id is `derive-key("maya2c validator id v1", pk)` (CRY-7). The 0x11 account key reaches `ξ` through a context, so one 32-byte secret used as both a chain key and a validator seed gives two different keys. *(external vectors: spec/tests/keys.json)*
-- **CRY-12** A wallet turns a BIP-39 mnemonic into chain keys. The seed is PBKDF2-HMAC-SHA512 with 2,048 iterations and 64 bytes of output; the password is the mnemonic's English-wordlist words joined by single spaces, and the salt is `"mnemonic" ‖ passphrase`, the passphrase as its UTF-8 bytes. The wallet does not NFKD-normalise the passphrase, so a passphrase already in NFKD, which includes every ASCII one, gives BIP-39's seed. From the seed, SLIP-0010 over the ed25519 curve: the master is `I = HMAC-SHA512("ed25519 seed", seed)`, each child is `I = HMAC-SHA512(c, 0x00 ‖ k ‖ index as 4 bytes big-endian)` with `k = I[0..32]` and `c = I[32..64]` of the parent, and every index is hardened (a non-hardened index is refused). The account path is `m/44'/2992'/account'/0'/index'` (SLIP-44 coin type 2992), and `K` is `k` at that path. A generated mnemonic has 24 words (256 bits). A key made without a mnemonic (`l1-wallet generate`) has a 32-byte chain key from health-tested OS entropy as its only seed. No standard defines hierarchical derivation for ML-DSA or SLH-DSA, so another BIP-39 wallet given the same words derives none of these keys. *(external vectors: spec/tests/keys.json)*
+- **CRY-12** A wallet turns a BIP-39 mnemonic into chain keys. The seed is PBKDF2-HMAC-SHA512 with 2,048 iterations and 64 bytes of output; the password is the mnemonic's English-wordlist words joined by single spaces, and the salt is `"mnemonic" ‖ passphrase`, the passphrase as its UTF-8 bytes. The wallet does not NFKD-normalise the passphrase, so a passphrase already in NFKD, which includes every ASCII one, gives BIP-39's seed. From the seed, SLIP-0010 over the ed25519 curve: the master is `I = HMAC-SHA512("ed25519 seed", seed)`, each child is `I = HMAC-SHA512(c, 0x00 ‖ k ‖ index as 4 bytes big-endian)` with `k = I[0..32]` and `c = I[32..64]` of the parent, and every index is hardened (a non-hardened index is refused). The account path is `m/44'/2992'/account'/0'/index'` (SLIP-44 coin type 2992), and `K` is `k` at that path. A generated mnemonic has 24 words (256 bits). A key made without a mnemonic (`l1-wallet generate`) has a 32-byte chain key from health-tested OS entropy as its only seed, and its keystore holds the expanded key, not that chain key. No standard defines hierarchical derivation for ML-DSA or SLH-DSA, so another BIP-39 wallet given the same words derives none of these keys. *(external vectors: spec/tests/keys.json)*
 
 `spec/tests/keys.json` §`derivation` carries, for two mnemonics, every
 intermediate value above and the public key and addresses of each of the five

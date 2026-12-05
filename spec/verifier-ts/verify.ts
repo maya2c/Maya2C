@@ -396,7 +396,14 @@ function slip10(seed: Uint8Array, path: string): Uint8Array {
   let i = hmac512(text("ed25519 seed"), seed);
   for (const p of parts) {
     if (!p.endsWith("'")) throw new Error(`${path}: ${p} is not hardened`);
-    const index = (Number(p.slice(0, -1)) | HARDENED) >>> 0;
+    // The wallet refuses an index at or past 2^31 (hd.rs); OR-ing the hardened
+    // bit into one would silently alias it to a smaller index, and Number()
+    // of a non-digit string is NaN, which ORs to index 0.
+    const digits = p.slice(0, -1);
+    if (!/^[0-9]+$/.test(digits)) throw new Error(`${path}: ${p} is not a decimal index`);
+    const raw = Number(digits);
+    if (raw >= HARDENED) throw new Error(`${path}: ${p} is out of range`);
+    const index = (raw | HARDENED) >>> 0;
     i = hmac512(i.subarray(32), concat(Uint8Array.of(0), i.subarray(0, 32), be32(index)));
   }
   return i.subarray(0, 32);

@@ -101,12 +101,20 @@ pub fn validator_id(public_key: &[u8]) -> [u8; 32] {
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>, String> {
+    // Byte-wise over ASCII only: slicing a `&str` at an odd byte offset of a
+    // multi-byte character would panic instead of reporting a bad vector.
+    if !s.is_ascii() {
+        return Err("non-ASCII hex".to_string());
+    }
     if !s.len().is_multiple_of(2) {
         return Err(format!("odd-length hex {s}"));
     }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|e| e.to_string()))
+    s.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let digits = std::str::from_utf8(pair).map_err(|e| e.to_string())?;
+            u8::from_str_radix(digits, 16).map_err(|e| e.to_string())
+        })
         .collect()
 }
 
@@ -137,6 +145,10 @@ pub fn check(derivation: &Value) -> Result<usize, String> {
     let validators = derivation["validators"]
         .as_array()
         .ok_or("derivation: no validators")?;
+    // An empty list would pass every check below vacuously; the TS verifier
+    // refuses it too.
+    expect(!accounts.is_empty(), "derivation: accounts is empty")?;
+    expect(!validators.is_empty(), "derivation: validators is empty")?;
     for a in accounts {
         let name = a["name"].as_str().unwrap_or("?");
         let chain_key: [u8; 32] = field(a, "chain_key", name)?
@@ -250,8 +262,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_changed_chain_key_is_refused() {
+    fn pinned() -> Value {
         let doc: Value = serde_json::from_str(
             &std::fs::read_to_string(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/tests/keys.json"),
@@ -259,7 +270,31 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let mut d = doc["derivation"].clone();
+        doc["derivation"].clone()
+    }
+
+    #[test]
+    fn an_empty_case_list_is_refused() {
+        let mut d = pinned();
+        d["validators"] = Value::Array(Vec::new());
+        assert_eq!(check(&d), Err("derivation: validators is empty".to_string()));
+        let mut d = pinned();
+        d["accounts"] = Value::Array(Vec::new());
+        assert_eq!(check(&d), Err("derivation: accounts is empty".to_string()));
+    }
+
+    #[test]
+    fn non_ascii_hex_is_an_error_not_a_panic() {
+        // "é" is two bytes, so a byte-offset slice of it would split a char.
+        assert!(unhex("0é0").is_err());
+        assert!(unhex("é").is_err());
+        assert!(unhex("zz").is_err());
+        assert_eq!(unhex("00ff"), Ok(vec![0x00, 0xff]));
+    }
+
+    #[test]
+    fn a_changed_chain_key_is_refused() {
+        let mut d = pinned();
         assert_eq!(check(&d), Ok(3));
         let key = d["accounts"][0]["chain_key"].as_str().unwrap().to_string();
         let flipped = format!("{}{}", if &key[..1] == "0" { "1" } else { "0" }, &key[1..]);
