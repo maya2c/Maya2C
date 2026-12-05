@@ -15,6 +15,10 @@ on:
   schedule:
     # Saturday 01:00 UTC, 300 minutes a target.
     - cron: "0 1 * * 6"
+    # Tuesday and Thursday 01:00 UTC, 120 minutes a target: the runners are
+    # free on a public repository, and a search that only runs on weekends
+    # leaves a week's commits unfuzzed beyond nightly.yml's 10 minutes.
+    - cron: "0 1 * * 2,4"
   workflow_dispatch:
     inputs:
       minutes:
@@ -59,7 +63,8 @@ jobs:
           sparse-checkout-cone-mode: false
       - id: list
         env:
-          MINUTES: ${{ inputs.minutes || '300' }}
+          # A dispatch names its budget; the mid-week schedule is shorter.
+          MINUTES: ${{ inputs.minutes || (github.event.schedule == '0 1 * * 2,4' && '120') || '300' }}
           TARGET: ${{ inputs.target || 'all' }}
         run: |
           [[ "$MINUTES" =~ ^[0-9]+$ ]] && [ "$MINUTES" -ge 1 ] && [ "$MINUTES" -le 320 ] \

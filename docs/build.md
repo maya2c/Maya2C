@@ -239,8 +239,8 @@ is a person's commit, made after reading the run.
 | `cargo xtask bench-tps`, `bench-finality` | `benchmarks.yml` `localnet` | weekly, dispatch | `--profile perf`; four validators on one VM |
 | `state_root_scaling` example | `benchmarks.yml` `state-root` | weekly, dispatch | |
 | `scripts/dudect.sh` | `benchmarks.yml` `dudect` | weekly, dispatch | shared host raises the noise floor |
-| Long fuzzing | `fuzz-campaign.yml` | weekly, dispatch | up to 320 min a target, fork mode; corpus uploaded |
-| `cargo xtask attacknet` (five variants) | `attacknet.yml` | weekly, dispatch | one runner per variant |
+| Long fuzzing | `fuzz-campaign.yml` | Sat 300 min, Tue/Thu 120 min, dispatch | every `fuzz/` target on its own runner, fork mode; corpus uploaded |
+| `cargo xtask attacknet` (five variants) | `attacknet.yml` | Sat 1 round, Wed 3 rounds, dispatch | one runner per variant |
 | `cargo xtask proving` | `proving-segment.yml` | dispatch | **1-5 h segment only**; the 24 h run cannot move (6 h job limit, no resume) |
 | `cargo xtask sweep --clean` | `sweep.yml` | weekly, dispatch | Linux, dev profile without debug info |
 | Heavy Kani harnesses | `kani-heavy.yml` (already there) | nightly | raw log now uploaded |
