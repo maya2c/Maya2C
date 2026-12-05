@@ -1132,9 +1132,29 @@ curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for
 ## 2026-12-06 — The audit label states what happened: no independent human audit (Eric)
 
 Eric retired the label "external audit pending" (ADR-042 gate 7, entry of
-2026-10-05 above). Every current-state document now says exactly:
+2026-10-05 above). Every current-state document that carried that label
+(SECURITY.md, README.md, the diagrams and their README, the site FAQ,
+EXCHANGES.md, the OSTIF application) now says exactly, and llms.txt and the
+announcement draft add it where they state audit status:
 "Reviewed by the founder and independent AI security reviewers, with every
 test, proof and drill published; no independent human audit."
+The trust-boundaries diagram box uses the short form "Founder + independent
+AI reviewers; every test, proof, drill published."
+
+"Independent AI security reviewers" means AI models run by the project in
+separate review sessions that did not write the code under review, some a
+different model tier (Claude Fable) from the one that wrote most of the code
+(Claude Opus). They are not an outside party and come from the same vendor as
+the coding models; SECURITY.md says so under the sentence, and RISKS.md R8
+stays Open.
+
+Dates: no outside reviewers before mainnet was decided on 2026-10-28 and
+reaffirmed on 2026-12-06; the wording above was decided on 2026-12-06.
+
+Supersedes, for this one sentence and its diagram short form only, the
+2026-10-25 entry's "never 'audited' or 'independent'". Rule 8 of
+`docs/agents/COLLABORATION.md` names the same exception; everywhere else both
+words stay barred until an external audit exists.
 
 Why: no outside reviewers are engaged before mainnet, by Eric's decision.
 "Pending" implied an audit under way, and the label must be true. The facts

@@ -38,7 +38,11 @@ What is not ready, stated as plainly:
 - Contracts cannot yet check who called them, so ownership contracts wait
   for ADR-026.
 - The fee market is inactive.
-- Nothing has been audited externally.
+- Nothing has been audited externally. Reviewed by the founder and
+  independent AI security reviewers, with every test, proof and drill
+  published; no independent human audit. The AI reviewers are separate
+  review sessions of the same vendor's models, not an outside party
+  ([SECURITY.md](../../SECURITY.md#audit-status)).
 
 Where Maya2C stands against the best public numbers, including where it is
 worse: [beat-bar status](BEAT_BAR_STATUS.md).

@@ -4,7 +4,9 @@ Status: **mainnet has not launched.** The public network is `maya-testnet-1`.
 Everything below is the node as the code stands on `master`, with the source
 for each statement. **Audit status:** reviewed by the founder and independent
 AI security reviewers, with every test, proof and drill published; no
-independent human audit. A self-review is not an audit.
+independent human audit. The AI reviewers are separate sessions of the same
+vendor's models as the ones that wrote the code, not an outside party
+([SECURITY.md](../../SECURITY.md#audit-status)). A self-review is not an audit.
 
 ## Finality: one confirmation is final
 

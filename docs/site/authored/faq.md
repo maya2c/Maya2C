@@ -91,7 +91,9 @@ decentralized validator set.
   [Security audit](/reference/security-audit/).
 - **Status at mainnet:** reviewed by the founder and independent AI security
   reviewers, with every test, proof and drill published; no independent human
-  audit. No outside reviewers are engaged before mainnet
+  audit. The AI reviewers are separate review sessions of the same vendor's
+  models as the ones that wrote the code, not an outside party. No outside
+  reviewers are engaged before mainnet
   ([ADR-042](https://github.com/maya2c/Maya2C/blob/master/docs/adr/ADR-042-solo-launch-path.md), amended 2026-12-06).
 
 ## How do I run a node or a wallet?

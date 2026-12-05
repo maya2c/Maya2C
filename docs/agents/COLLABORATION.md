@@ -36,7 +36,13 @@ the start of a session.
    exists (Standing Order 10). One exception, Eric's decision of 2026-12-06
    (DECISIONS.md): the audit-status sentence "Reviewed by the founder and
    independent AI security reviewers, with every test, proof and drill
-   published; no independent human audit." is used verbatim.
+   published; no independent human audit." is used verbatim, together with
+   its diagram short forms ("Founder + independent AI reviewers; every test,
+   proof, drill published." in `trust-boundaries.svg`, "no independent human
+   audit" in `roadmap.svg`) and the lines that define the phrase (SECURITY.md
+   § Audit status, RISKS.md R8). Those AI reviewers are separate sessions of
+   the same vendor's models, not an outside party; no other use of either
+   word is allowed.
 
 ## Task queue (Gemini)
 
