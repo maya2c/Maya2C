@@ -6,6 +6,7 @@ pub mod codec;
 pub mod council_payload;
 pub mod describe;
 pub mod dex_payload;
+pub mod expiry;
 pub mod governance_payload;
 pub mod htlc_payload;
 pub mod identity_payload;
