@@ -895,7 +895,8 @@ impl Mempool {
 
     /// A committed round's bookkeeping: removes `included`, then prunes the
     /// `dropped` entries that can never execute. Returns how many dropped
-    /// entries were pruned. The driver reports `included` only after the block
+    /// entries were pruned; the expiry evictions below are not in that count
+    /// (call [`Mempool::evict_expired`] to count them). The driver reports `included` only after the block
     /// committed, so the gap check already starts past those nonces and the
     /// two calls give the same result in either order.
     ///
@@ -922,9 +923,12 @@ impl Mempool {
 
     /// Removes every pooled entry that `height` is past the signed
     /// `valid_until` of (TX-7), and returns how many. [`Mempool::settle_round`]
-    /// runs it at the admission height each round, so an entry leaves the pool
-    /// the round no block can include it any more, not when a builder trips
-    /// over it. A comparison per entry: no state read and no signature.
+    /// runs it at the admission height each committed DAG-BFT round, so an
+    /// entry leaves the pool the round no block can include it any more, not
+    /// when a builder trips over it. A comparison per entry: no state read and
+    /// no signature. The proof-of-work devnet miner settles no rounds and so
+    /// never calls it; there an expired entry holds pool room until displaced,
+    /// and block building and `stage_transaction` still refuse it.
     pub fn evict_expired(&self, height: u64) -> usize {
         let expired = self.scan(|hash, tx| tx.check_signed_terms(height).is_err().then_some(*hash));
         self.remove_all(&expired)

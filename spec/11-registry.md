@@ -277,13 +277,14 @@ is `live`; the byte and its decoder land with ADR-155.
 
 The high nibble of the block header's version byte (CON-16, ADR-143). On
 master the header carries no hash id and every hash is BLAKE3, which is id 0,
-so id 0 is `live`. The `HashId` type lands with #705, which accepts 0,
-refuses the rest, and adds its row check to the test.
+so id 0 is `live`. The `HashId` type lands with ADR-143 (#573), which
+accepts 0 and refuses the rest; the test holds `HashId::from_byte` to these
+rows.
 
 <!-- registry:hashid -->
 | Id | Function | Status | Owner |
 |---|---|---|---|
-| 0 | BLAKE3 | live | id field added by ADR-143 (#705) |
+| 0 | BLAKE3 | live | id field added by ADR-143 (#573) |
 | 1 | SHA3-256 | reserved | hook X2 |
 | 2-15 | — | unassigned | — |
 
@@ -307,9 +308,9 @@ SDKs, the light client) are outside the scan and are not listed.
 <!-- registry:domain -->
 | Domain | Use | Status | Owner |
 |---|---|---|---|
-| `custom-l1-node.tx.v4` | hybrid transaction signing | live | `node/core/transaction.rs` |
-| `custom-l1-node.tx.suite.v2` | suite-tagged transaction signing | live | `node/core/suite_tx.rs` |
-| `custom-l1-node.tx.multisig.v2` | multisig transaction signing | live | `node/core/multisig_tx.rs` |
+| `custom-l1-node.tx.v5` | hybrid transaction signing | live | `node/core/transaction.rs` (ADR-143) |
+| `custom-l1-node.tx.suite.v3` | suite-tagged transaction signing | live | `node/core/suite_tx.rs` (ADR-143) |
+| `custom-l1-node.tx.multisig.v3` | multisig transaction signing | live | `node/core/multisig_tx.rs` (ADR-143) |
 | `custom-l1-node.txid.v1` | transaction id | live | `node/core/transaction.rs` |
 | `custom-l1-node tx leaf v1` | block transaction leaf | live | `node/core/block.rs` |
 | `custom-l1-node header id v1` | block id | live | `node/core/block.rs` |
@@ -414,18 +415,36 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c.island-batch.v1` | offline payment batch | reserved | hook X10 |
 | `maya2c.beacon-checkpoint.v1` | compact signed checkpoint | reserved | hooks X8, X21 |
 
+## R11a. Transaction flag bits
+
+The signed `flags` byte that every transaction frame carries after
+`valid_until` (TX-7, ADR-143). A set bit whose row is not `live` makes the
+transaction invalid at every height (`ReservedTxFlags`); a bit turns `live`
+only in the binary that implements it, at its feature bit's activation.
+
+<!-- registry:txflag -->
+| Bit | Flag | Status | Owner |
+|---|---|---|---|
+| 0 | claim window (`TX_FLAG_CLAIM_WINDOW`) | reserved | hook X5, activates with feature bit 50 `CLAIM_WINDOW` |
+| 1-7 | — | unassigned | — |
+
 ## R12. Annex item types
 
 Typed items in the consensus part of the annex frame (wire 15). An item whose
 type is not `live` is refused until its feature bit is active. The frame
 itself is reserved (R5); nothing decodes these yet.
 
+Types 1 and 2 are `never`: TX-7 puts the expiry (`valid_until`) and the claim
+flag (R11a bit 0) in the signed body of every transaction frame, so an annex
+that carried them as well could disagree with the body. The body is the one
+place each lives.
+
 <!-- registry:annex -->
 | Type | Item | Status | Owner |
 |---|---|---|---|
 | 0 | — | never | — |
-| 1 | `valid_until` | reserved | hook X20 |
-| 2 | claim flag | reserved | hook X5 |
+| 1 | `valid_until` | never | superseded by TX-7 (ADR-143): the signed body carries it |
+| 2 | claim flag | never | superseded by TX-7 (ADR-143): R11a bit 0 |
 | 3 | `display_digest` | reserved | hook X20 |
 | 4 | `effects_digest` | reserved | hook X20 |
 | 5 | mandate reference | reserved | hook X19 |

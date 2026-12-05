@@ -134,8 +134,11 @@ ever signed under the layout without the terms.
   verified-signature cache before it answers from memory: the cache key has
   no height, so a cached signature must not let an expired frame through.
   The height-free `verify` checks the flags.
-- The mempool refuses an expired transaction at admission (tip + 1) and
-  evicts every pooled entry past its expiry each committed round.
+- The mempool refuses an expired transaction at admission (tip + 1) and,
+  on a DAG-BFT node, evicts every pooled entry past its expiry each committed
+  round (`Mempool::settle_round`). The proof-of-work devnet miner settles no
+  rounds, so there an expired entry holds pool room until displaced; block
+  building and staging still refuse it.
 
 **All four versions, not only the default.** The launch wallets sign v5/v6,
 the default account suite is the v7 `0x30` envelope, and multisig accounts
@@ -150,9 +153,10 @@ nothing now.
 
 **Consequences.** Every frame grows by 9 bytes. Every signature and txid
 changes again; re-genesis is planned. The Ledger review parses and shows the
-expiry and refuses a set flag. The comparison is the shared expiry rule that
-council actions also use (STF-9); `check_signed_terms` adopts the shared
-helper when it lands, without changing what it accepts.
+expiry and refuses a set flag, and so does the desktop wallet's confirmation
+screen. The comparison is the shared expiry rule (STF-9):
+`check_signed_terms` calls `core::expiry::check` with `Require::Optional`
+today; the council path adopts it in a later change.
 
 Pinned by `crates/node/tests/signed_header_tests.rs` (`a_transaction_is_valid_at_its_valid_until_and_refused_one_block_later`,
 `a_set_flag_is_refused_at_every_height_and_by_the_height_free_verify`,
@@ -160,4 +164,14 @@ Pinned by `crates/node/tests/signed_header_tests.rs` (`a_transaction_is_valid_at
 `a_v5_signature_with_one_expiry_does_not_authorize_a_v7_frame_with_another`,
 `the_apply_path_applies_at_valid_until_and_refuses_one_block_later`,
 `the_mempool_refuses_an_expired_transaction_and_evicts_one_that_expires`),
-`spec/tests/encoding.json` and the Ledger parity fixture.
+`spec/tests/encoding.json`, the `tx_terms` vectors in
+`spec/tests/state_transitions.json` and the Ledger parity fixture.
+
+**Registry (spec/11, ADR-156).** R11 lists `tx.v5`, `tx.suite.v3` and
+`tx.multisig.v3` as the live transaction domains; R11a is the flag-bit table
+(bit 0 reserved for the claim window, hook X5, activating with feature bit 50
+`CLAIM_WINDOW`); R12's annex types 1 (`valid_until`) and 2 (claim flag) are
+`never`, because the signed body carries both and an annex copy could
+disagree with it; R10's `HashId` is this ADR's. `reservation_table_tests`
+holds the code to all four. The registry PR (#729) merges first; this one
+carries its tables and changes only those rows.

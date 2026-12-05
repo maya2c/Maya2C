@@ -1139,7 +1139,7 @@ curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for
 
 - **`valid_until ‖ flags` after the nonce, in v5, v6, v7 and v8 (TX-7).** Signed, encoded and hashed into the id. A transaction is invalid above a non-zero `valid_until` and valid at it; `0` is no expiry. All four frames, because the launch wallets sign v5/v6, the default `0x30` account signs v7 and multisig accounts sign v8; one left out would need a new wire version after genesis.
 - **`flags` must be 0.** Bit 0 is reserved for the claim window (hook X5). Any value decodes; a set bit is refused at every height until a binary that implements it activates it.
-- **Checked before any signature and past the verified-signature cache.** The cache key has no height, so the check runs on every call. The mempool refuses an expired transaction at tip + 1 and evicts expired entries each committed round.
+- **Checked before any signature and past the verified-signature cache.** The cache key has no height, so the check runs on every call. The mempool refuses an expired transaction at tip + 1 and, on a DAG-BFT node, evicts expired entries each committed round (the proof-of-work devnet miner settles no rounds; there an expired entry holds pool room until displaced, and building and staging still refuse it).
 - **Domains unchanged.** `tx.v5`, `tx.suite.v3` and `tx.multisig.v3` arrived in the same unmerged PR (#573), and no signature under the layout without the terms was ever persisted.
 
 ## 2026-12-05 — Genesis reservation numbers confirmed (ADR-156, spec/11)

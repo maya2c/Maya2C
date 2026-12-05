@@ -228,8 +228,9 @@ fn run_stf_case(keys: &BTreeMap<String, HybridSigningKey>, case: &Value) {
     }
 }
 
-/// STF-9 against `core::expiry::check`, the comparison the transaction (L2.1)
-/// and council (L6.4) paths will call. Nothing in the node calls it yet.
+/// STF-9 against `core::expiry::check`. The transaction path calls it today
+/// (`Transaction::check_signed_terms`, `Require::Optional`); the council path
+/// (L6.4) is still to come.
 fn run_expiry_case(case: &Value) {
     let id = case["id"].as_str().unwrap();
     let require = match case["require"].as_str().unwrap() {
@@ -261,6 +262,28 @@ fn run_expiry_case(case: &Value) {
     }
 }
 
+/// TX-7 against `Transaction::check_signed_terms`, the check apply, the
+/// mempool and the verified-signature cache all run.
+fn run_tx_terms_case(case: &Value) {
+    let id = case["id"].as_str().unwrap();
+    let mut tx = Transaction::new(Vec::new(), Vec::new(), 0);
+    tx.valid_until = num(&case["valid_until"]);
+    tx.flags = u8::try_from(case["flags"].as_u64().unwrap()).unwrap();
+    let got = match tx.check_signed_terms(num(&case["height"])) {
+        Ok(()) => "ok",
+        Err(NodeError::ReservedTxFlags { .. }) => "ReservedTxFlags",
+        Err(NodeError::SignedActionExpired { .. }) => "Expired",
+        Err(other) => panic!("{id}: unexpected error {other:?}"),
+    };
+    let expect = &case["expect"];
+    let want = if expect["result"] == "ok" {
+        "ok"
+    } else {
+        expect["error"].as_str().unwrap()
+    };
+    assert_eq!(got, want, "{id}: TX-7 terms");
+}
+
 #[test]
 fn state_transition_vectors() {
     let keys = node_keys();
@@ -269,6 +292,8 @@ fn state_transition_vectors() {
     for case in cases {
         if case["fn"] == "expiry" {
             run_expiry_case(case);
+        } else if case["fn"] == "tx_terms" {
+            run_tx_terms_case(case);
         } else {
             run_stf_case(&keys, case);
         }

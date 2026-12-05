@@ -997,6 +997,7 @@ pub mod send {
                                 <div><span>"Chain"</span><span class="mono">{c.chain_prefix}</span></div>
                                 <div><span>"From"</span><span class="mono">{c.sender}</span></div>
                                 <div><span>"Nonce"</span><span>{c.nonce}</span></div>
+                                <div><span>"Valid until"</span><span>{c.valid_until}</span></div>
                                 <div><span>"Signing hash"</span><span class="mono">{c.signing_hash}</span></div>
                                 {c.details
                                     .into_iter()

@@ -979,6 +979,116 @@
         "STF-9"
       ],
       "valid_until": "1001000"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "flags": 0,
+      "fn": "tx_terms",
+      "height": "1000",
+      "id": "tx-terms-no-expiry-no-flags",
+      "rules": [
+        "TX-7"
+      ],
+      "valid_until": "0"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "flags": 0,
+      "fn": "tx_terms",
+      "height": "1000",
+      "id": "tx-terms-at-valid-until",
+      "rules": [
+        "TX-7"
+      ],
+      "valid_until": "1000"
+    },
+    {
+      "expect": {
+        "error": "Expired",
+        "result": "error"
+      },
+      "flags": 0,
+      "fn": "tx_terms",
+      "height": "1001",
+      "id": "tx-terms-one-past-valid-until",
+      "rules": [
+        "TX-7"
+      ],
+      "valid_until": "1000"
+    },
+    {
+      "expect": {
+        "error": "ReservedTxFlags",
+        "result": "error"
+      },
+      "flags": 1,
+      "fn": "tx_terms",
+      "height": "1000",
+      "id": "tx-terms-claim-window-bit-reserved",
+      "rules": [
+        "TX-7"
+      ],
+      "valid_until": "0"
+    },
+    {
+      "expect": {
+        "error": "ReservedTxFlags",
+        "result": "error"
+      },
+      "flags": 128,
+      "fn": "tx_terms",
+      "height": "1000",
+      "id": "tx-terms-high-bit-reserved",
+      "rules": [
+        "TX-7"
+      ],
+      "valid_until": "0"
+    },
+    {
+      "expect": {
+        "error": "ReservedTxFlags",
+        "result": "error"
+      },
+      "flags": 1,
+      "fn": "tx_terms",
+      "height": "0",
+      "id": "tx-terms-flag-refused-at-height-zero",
+      "rules": [
+        "TX-7"
+      ],
+      "valid_until": "0"
+    },
+    {
+      "expect": {
+        "error": "ReservedTxFlags",
+        "result": "error"
+      },
+      "flags": 1,
+      "fn": "tx_terms",
+      "height": "1000",
+      "id": "tx-terms-flag-refused-before-expiry",
+      "rules": [
+        "TX-7"
+      ],
+      "valid_until": "1000"
+    },
+    {
+      "expect": {
+        "error": "ReservedTxFlags",
+        "result": "error"
+      },
+      "flags": 255,
+      "fn": "tx_terms",
+      "height": "1001",
+      "id": "tx-terms-flag-reported-before-expired",
+      "rules": [
+        "TX-7"
+      ],
+      "valid_until": "1000"
     }
   ],
   "format": 1,

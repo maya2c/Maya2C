@@ -19,9 +19,10 @@ order, and the first rule that fails is the result:
 ## Signed-action expiry
 
 A signed action may carry an expiry height `valid_until: u64` inside its signed
-bytes: the last block height its signer accepts. The transaction frames and the
-council action gain the field in later changes (owner decisions 2026-11-30 #4
-and #7); this rule is the one comparison all of them call. Reference:
+bytes: the last block height its signer accepts. Every transaction frame
+carries the field (TX-7) and its check calls this rule with an optional expiry;
+the council action gains the field in a later change (owner decisions
+2026-11-30 #4 and #7). This rule is the one comparison all of them call. Reference:
 `crates/spec-ref/src/stf.rs` `check_expiry`. Node: `core::expiry::check`.
 
 - **STF-9** An action applied in a block at height `h` is checked in this order, and the first clause that fails is the result: (1) when the action's kind requires an expiry (a council action), `valid_until = 0` is `ExpiryMissing`; (2) a non-zero `valid_until < h` is `Expired`, and `valid_until = h` is still valid; (3) when the kind requires an expiry, `valid_until − h` greater than the kind's compiled horizon `max_ahead` is `ExpiryTooFar`. For a kind that does not require one (a transaction), `valid_until = 0` means no expiry. Heights only: no clock enters the rule.

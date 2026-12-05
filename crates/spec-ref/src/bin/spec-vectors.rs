@@ -292,13 +292,14 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
         .into_iter()
         .chain(declared_root_cases(k))
         .chain(expiry_cases())
+        .chain(tx_terms_cases())
         .collect();
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
 }
 
-/// STF-9: the expiry comparison alone, `"fn": "expiry"`. No frame carries the
-/// field yet, so these pin the rule the transaction and council paths will
-/// call, at its boundaries: the last valid height, one past it, zero, the
+/// STF-9: the expiry comparison alone, `"fn": "expiry"`. The transaction path
+/// calls it with an optional expiry (TX-7, also the `tx_terms` vectors) and the
+/// council path will call it with a required one; these pin it at its boundaries: the last valid height, one past it, zero, the
 /// required-expiry horizon, and the horizon's extremes (`max_ahead` of 0 and
 /// `u64::MAX`, where a plain-u64 `h + max_ahead` would diverge from the
 /// subtracting and widening forms).
@@ -386,6 +387,33 @@ fn expiry_cases() -> Vec<Value> {
                 case["max_ahead"] = max_ahead;
             }
             case
+        })
+        .collect()
+}
+
+/// TX-7: a transaction's signed terms at a height, `"fn": "tx_terms"`. The
+/// flags refusal holds at every height and is checked before the expiry, so a
+/// frame both flagged and expired reports the flags.
+fn tx_terms_cases() -> Vec<Value> {
+    const H: u64 = 1_000;
+    let table: [(&str, u64, u8, u64); 8] = [
+        ("tx-terms-no-expiry-no-flags", 0, 0, H),
+        ("tx-terms-at-valid-until", H, 0, H),
+        ("tx-terms-one-past-valid-until", H, 0, H + 1),
+        ("tx-terms-claim-window-bit-reserved", 0, 0x01, H),
+        ("tx-terms-high-bit-reserved", 0, 0x80, H),
+        ("tx-terms-flag-refused-at-height-zero", 0, 0x01, 0),
+        ("tx-terms-flag-refused-before-expiry", H, 0x01, H),
+        ("tx-terms-flag-reported-before-expired", H, 0xFF, H + 1),
+    ];
+    table
+        .iter()
+        .map(|(id, valid_until, flags, height)| {
+            let expect = match wire::check_terms(*valid_until, *flags, *height) {
+                Ok(()) => json!({"result": "ok"}),
+                Err(why) => json!({"result": "error", "error": why}),
+            };
+            json!({"id": id, "rules": ["TX-7"], "fn": "tx_terms", "valid_until": valid_until.to_string(), "flags": flags, "height": height.to_string(), "expect": expect})
         })
         .collect()
 }
@@ -504,6 +532,16 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
         signature: None,
         ..signed.clone()
     };
+    // TX-7: any flags value decodes; refusing a set bit is a validity rule
+    // (the `tx_terms` vectors), so these frames are well formed.
+    let claim_flag = Frame {
+        flags: 0x01,
+        ..unsigned.clone()
+    };
+    let high_flag = Frame {
+        flags: 0x80,
+        ..unsigned.clone()
+    };
     // TX-5: what the frame signs depends on the chain it is meant for; any
     // fixed genesis id shows the layout.
     let chain_tag = [0x5A; 32];
@@ -535,6 +573,8 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
     let cases = vec![
         good("signed-transfer", &signed),
         good("unsigned-transfer", &unsigned),
+        good("unsigned-transfer-flags-01-decodes", &claim_flag),
+        good("unsigned-transfer-flags-80-decodes", &high_flag),
         bad("single-signature-era-version", &["ENC-1"], vec![4]),
         bad("unknown-version", &["ENC-1"], vec![9]),
         bad("signature-flag-2", &["ENC-4"], flag2),

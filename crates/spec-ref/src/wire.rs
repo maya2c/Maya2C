@@ -128,3 +128,23 @@ pub fn address_of(public_key: &[u8]) -> Address {
     bytes.extend_from_slice(public_key);
     *blake3::hash(&bytes).as_bytes()
 }
+
+/// TX-7: the flag bits an activation has turned on. None: bit 0 is reserved
+/// for the claim window (spec/11 R11a), so every set bit is refused.
+pub const TX_FLAGS_ACTIVE: u8 = 0;
+
+/// TX-7: whether a frame's signed terms let it execute at `height`. The flags
+/// come first, because their refusal does not depend on the height; then
+/// STF-9 with an optional expiry.
+///
+/// # Errors
+///
+/// `"ReservedTxFlags"` for a set bit no activation turned on, else
+/// `"Expired"` for a height past a non-zero `valid_until`.
+pub fn check_terms(valid_until: u64, flags: u8, height: u64) -> Result<(), &'static str> {
+    if flags & !TX_FLAGS_ACTIVE != 0 {
+        return Err("ReservedTxFlags");
+    }
+    crate::stf::check_expiry(valid_until, height, crate::stf::ExpiryRule::Optional)
+        .map_err(crate::stf::ExpiryRejection::name)
+}

@@ -537,8 +537,11 @@ fn the_mempool_refuses_an_expired_transaction_and_evicts_one_that_expires() {
 
     // Tip 2: no block can include it any more, so the round evicts it...
     extend_to(&mut chain, 2);
-    assert_eq!(pool.settle_round(&[], &[]), 0, "nothing was dropped");
+    // `settle_round` counts only pruned `dropped` entries (none here); the
+    // expiry pass is the same `evict_expired` call, whose count this checks.
+    assert_eq!(pool.settle_round(&[], &[]), 0, "no dropped entry to prune");
     assert!(!pool.contains(&short.txid()), "evicted once it expired");
+    assert_eq!(pool.evict_expired(3), 0, "the round already evicted it");
     // ...and it is refused when it arrives again.
     let err = pool.insert(short).expect_err("refused once expired");
     assert!(

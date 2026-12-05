@@ -88,6 +88,13 @@ function stateTransitions(keys: Map<string, string>): number {
       check(got === (c.expect.result === "ok" ? null : c.expect.error), `${c.id}: expiry refused by ${got}`);
       continue;
     }
+    if (c.fn === "tx_terms") {
+      // TX-7: any set flag is refused at every height (no bit is active),
+      // checked before the expiry, which is STF-9 with an optional expiry.
+      const got = c.flags !== 0 ? "ReservedTxFlags" : expiryRefusal(BigInt(c.valid_until), BigInt(c.height), false, 0n);
+      check(got === (c.expect.result === "ok" ? null : c.expect.error), `${c.id}: terms refused by ${got}`);
+      continue;
+    }
     const pre: State = new Map(c.pre.map((a: any) => [addr(a.account), { balance: BigInt(a.balance), nonce: BigInt(a.nonce) }]));
     check(root(pre) === c.pre_root, `${c.id}: pre_root`);
     const post: State = new Map([...pre].map(([k, v]) => [k, { ...v }]));
@@ -368,9 +375,10 @@ function mining(): number {
 
 // --------------------------------------------------------------- consensus
 // CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
-// digest`, recomputed from the spec text. Only these cases are replayed here;
-// the rest of consensus.json (retargeting, fork choice, block sizes) is
-// checked against the node by crates/node/tests/consensus_conformance.rs.
+// digest`, recomputed from the spec text, and CON-10 / CON-16's header
+// version byte. Only these cases are replayed here; the rest of
+// consensus.json (retargeting, fork choice, block sizes) is checked against
+// the node by crates/node/tests/consensus_conformance.rs.
 const le32 = (v: bigint) => leN(v, 4);
 function slotMessage(domain: string, epoch: bigint, round: bigint, author: bigint, digest: Uint8Array): Uint8Array {
   return concat(text(domain), le64(epoch), le64(round), le32(author), digest);
@@ -393,12 +401,19 @@ function consensus(): number {
       const got = slotMessage("maya2c block attestation v1", bigOf(c.epoch), bigOf(c.height), bigOf(c.validator), digest);
       check(toHex(got) === c.expect.bytes, `${c.id}: attestation signed bytes`);
       replayed++;
+    } else if (c.fn === "header_version") {
+      // CON-10: the low nibble is the layout, 0 only; CON-16: the high nibble
+      // is the hash id, 0 (BLAKE3) only. The layout is checked first.
+      const v = Number(c.version);
+      const got = (v & 0x0f) !== 0 ? "UnsupportedHeaderVersion" : v >> 4 !== 0 ? "UnknownHashId" : null;
+      check(got === (c.expect.result === "ok" ? null : c.expect.error), `${c.id}: header version refused by ${got}`);
+      replayed++;
     }
   }
   check(replayed > 0, "consensus.json: no CON-21 signed-bytes cases");
   return replayed;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_replayed: consensus(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);
