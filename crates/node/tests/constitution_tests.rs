@@ -8,14 +8,20 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use custom_l1_node::crypto::suites::{SuiteSunset, SuiteSunsets};
+use custom_l1_node::crypto::suites::{SuiteSunset, SuiteSunsets, check_parameter};
 use custom_l1_node::error::NodeError;
-use custom_l1_node::state::constitution::ChainRule;
+use custom_l1_node::state::constitution::{
+    ChainRule, MAINNET_ALLOWED, MAX_COUNCIL_TERM_BLOCKS, MIN_COUNCIL_TERM_BLOCKS,
+    admit_council_action, admit_council_term, admit_entry, admit_param_change, admit_suite_change,
+    is_classical_only, is_value_bearing,
+};
 use custom_l1_node::state::upgrades::{EffectiveSchedule, ScheduleRequest, SunsetSpec};
-use custom_l1_node::upgrade::{FeatureSet, UpgradeSchedule};
-use maya_crypto_pq::agility::{MIN_EMERGENCY_WINDOW, MIN_MIGRATION_WINDOW};
+use custom_l1_node::upgrade::{FeatureSet, SUPPORTED_PROTOCOL_VERSION, UpgradeSchedule};
+use maya_crypto_pq::agility::{MIN_EMERGENCY_WINDOW, MIN_MIGRATION_WINDOW, Network, SuitePolicy};
 use maya_crypto_pq::suite::SuiteId;
-use maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS;
+use maya_dex::Amount;
+use maya_governance::limits::{MAX_SCHEDULE_HORIZON_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS};
+use maya_governance::params::{ALL_KEYS, ParameterKey};
 
 const NOW: u64 = 1_000;
 const ACTIVATION: u64 = NOW + MIN_UPGRADE_LEAD_BLOCKS;
@@ -163,4 +169,164 @@ fn cns3_an_emergency_may_retire_the_broken_family_while_the_other_lives() {
         spec(SuiteId::SlhDsaShake256f, true),
     ]);
     admit(&empty_schedule(), &request, SuiteId::MlDsa87).unwrap();
+}
+
+#[test]
+fn cns3_the_check_alone_refuses_what_admission_refuses() {
+    // The pure function, for callers that are not the schedule (L5.5's canary
+    // path, the agility layer): one hash-based suite left is enough.
+    let at = |suite, emergency| SuiteSunset {
+        suite,
+        announced_at: ACTIVATION,
+        sunset_height: ACTIVATION + MIN_MIGRATION_WINDOW,
+        emergency,
+    };
+    admit_suite_change(&[]).unwrap();
+    admit_suite_change(&[at(SuiteId::SlhDsaShake256f, false)]).unwrap();
+    // Refused although the hybrid 0x30 is still live: it stands on both
+    // assumptions at once, so it keeps neither family alive.
+    refused_by(
+        admit_suite_change(&[
+            at(SuiteId::SlhDsaShake256f, false),
+            at(SuiteId::SlhDsaSha2_128s, false),
+        ]),
+        "CNS-3",
+    );
+    // Retiring a suite mainnet never permitted changes nothing.
+    admit_suite_change(&[at(SuiteId::Ed25519, false)]).unwrap();
+}
+
+// --- CNS-1: the compiled mainnet allow-list, and the devnet path ---
+
+fn version_entry(features: u128) -> ScheduleRequest {
+    ScheduleRequest {
+        version: Some(SUPPORTED_PROTOCOL_VERSION),
+        features: FeatureSet(features),
+        rules_digest: [0x72; 32],
+        ..sunsets(Vec::new())
+    }
+}
+
+#[test]
+fn cns1_a_value_bearing_chain_refuses_dvp_at_scheduling() {
+    assert!(is_value_bearing("maya2c-mainnet"));
+    assert_eq!(MAINNET_ALLOWED & FeatureSet::DVP, 0);
+    let entry = version_entry(FeatureSet::DVP);
+    refused_by(
+        admit_entry(ChainRule::value_bearing_at(NOW), &entry),
+        "CNS-1",
+    );
+    refused_by(admit(&empty_schedule(), &entry, SuiteId::MlDsa87), "CNS-1");
+}
+
+#[test]
+fn cns1_a_chain_that_carries_no_value_may_schedule_dvp() {
+    // The devnet path: the halt-at-activation model, no allow-list.
+    assert!(!is_value_bearing("maya-devnet"));
+    let entry = version_entry(FeatureSet::DVP);
+    admit_entry(ChainRule::DEVNET, &entry).unwrap();
+    empty_schedule()
+        .admit(
+            &entry,
+            NOW,
+            MIN_UPGRADE_LEAD_BLOCKS,
+            SuiteId::MlDsa87,
+            ChainRule::DEVNET,
+        )
+        .unwrap();
+}
+
+// --- CNS-2: no classical-only signature path ---
+
+#[test]
+fn cns2_no_suite_mainnet_permits_is_classical_only() {
+    let policy = SuitePolicy::genesis(Network::Mainnet);
+    for suite in SuiteId::ALL {
+        if policy.permitted(suite) {
+            assert!(!is_classical_only(suite), "{suite:?}");
+        }
+    }
+    assert!(is_classical_only(SuiteId::Ed25519));
+    assert!(!policy.permitted(SuiteId::Ed25519));
+    // Consensus keys are ML-DSA-87 (CRY-4).
+    assert!(!is_classical_only(SuiteId::MlDsa87));
+}
+
+#[test]
+fn cns2_a_vote_cannot_make_a_classical_suite_the_default() {
+    for byte in 0x00..=0x0f_u64 {
+        refused_by(
+            admit_param_change(ParameterKey::DefaultSignatureSuite, Amount::from_u64(byte)),
+            "CNS-2",
+        );
+        // Through the one node-side check every parameter change passes, at
+        // proposal and at execution.
+        refused_by(
+            check_parameter(
+                ParameterKey::DefaultSignatureSuite,
+                Amount::from_u64(byte),
+                &SuiteSunsets::EMPTY,
+            ),
+            "CNS-2",
+        );
+    }
+    for suite in [
+        SuiteId::MlDsa65,
+        SuiteId::MlDsa87,
+        SuiteId::SlhDsaShake256f,
+        SuiteId::HybridMlDsa65SlhDsa128s,
+    ] {
+        admit_param_change(
+            ParameterKey::DefaultSignatureSuite,
+            Amount::from_u64(u64::from(suite.to_byte())),
+        )
+        .unwrap();
+    }
+}
+
+// --- CNS-4: no governable parameter mints ---
+
+#[test]
+fn cns4_every_governable_parameter_is_classified_and_none_mints() {
+    // No key this binary defines touches issuance, so the promise holds by
+    // construction and no crafted value of a defined key can break it. What
+    // can break it is a new key nobody classified, which the constitution
+    // refuses; this test fails as soon as such a key joins `ALL_KEYS`.
+    for key in ALL_KEYS {
+        let bounds = key.bounds();
+        for value in [bounds.min, bounds.default, bounds.max] {
+            admit_param_change(*key, value).unwrap_or_else(|e| panic!("{}: {e}", key.label()));
+        }
+    }
+}
+
+// --- CNS-5: council powers expire ---
+
+#[test]
+fn cns5_a_council_power_must_carry_an_expiry_within_the_term_bounds() {
+    const GRANTED: u64 = 7;
+    assert_eq!(MIN_COUNCIL_TERM_BLOCKS, 2 * MIN_UPGRADE_LEAD_BLOCKS);
+    assert_eq!(MAX_COUNCIL_TERM_BLOCKS, MAX_SCHEDULE_HORIZON_BLOCKS);
+    refused_by(admit_council_term(GRANTED, 0), "CNS-5");
+    refused_by(
+        admit_council_term(GRANTED, GRANTED + MIN_COUNCIL_TERM_BLOCKS - 1),
+        "CNS-5",
+    );
+    refused_by(
+        admit_council_term(GRANTED, GRANTED + MAX_COUNCIL_TERM_BLOCKS + 1),
+        "CNS-5",
+    );
+    refused_by(admit_council_term(GRANTED, u64::MAX), "CNS-5");
+    admit_council_term(GRANTED, GRANTED + MIN_COUNCIL_TERM_BLOCKS).unwrap();
+    admit_council_term(GRANTED, GRANTED + MAX_COUNCIL_TERM_BLOCKS).unwrap();
+}
+
+#[test]
+fn cns5_a_council_act_at_or_after_the_expiry_is_refused() {
+    const EXPIRES: u64 = 5_000_000;
+    admit_council_action(EXPIRES, EXPIRES - 1).unwrap();
+    refused_by(admit_council_action(EXPIRES, EXPIRES), "CNS-5");
+    refused_by(admit_council_action(EXPIRES, EXPIRES + 1), "CNS-5");
+    refused_by(admit_council_action(EXPIRES, u64::MAX), "CNS-5");
+    refused_by(admit_council_action(0, 0), "CNS-5");
 }

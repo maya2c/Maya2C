@@ -1186,3 +1186,18 @@ ADR-155 amendment 2026-12-06.
 ## 2026-12-05 — Genesis reservation numbers confirmed (ADR-156, spec/11)
 
 The owner confirms the renumbering in spec/11-registry.md: the genesis hooks take payload tags 69-74, state layers 22-26 (prefixes `pw:` and `pb:`), feature bits 47-62 and wire/txid kind 15, the next free values after ADR-086 and ADR-135. A read-only check of origin/master (60f77a14) and a separate design review both found no collision; ADR-135:119 names the same next-free values on its own. Released values (feature bits 11-17, wire and txid 11) stay unused before genesis, and ADR-108's bit 16 follows ADR-135's release. The registry gains R14, the signature-suite and KEM id tables, with `0x31` reserved for the Fortress suite (ML-DSA-87 + SLH-DSA-SHA2-256s), to be built after genesis; KEM `0x31` is a separate namespace. Recorded in the same review: block-time constants written for 15 s blocks get fixed before genesis in their own PR, and the u64 → u128 feature-set widening (#506, then #700) lands only if green by 2026-12-15, otherwise mainnet launches on u64.
+
+## 2026-12-06 — The compiled constitution holds only what admission can see (ADR-170, hook X9)
+
+The mechanical X9 promises are now spec rules CNS-1 to CNS-4 in spec/11 R13,
+each a pure check in `state::constitution` with its own test, and invariant 35
+names them. CNS-5 (council expiry) is written and tested but waits for the
+council record's expiry field (hook X16) before any path calls it. The
+promises an admission check cannot see (Eric's corrected X9 wording on
+balances, records leaving the state and delegated keys, plus account proofs)
+stay in R13 as written promises, stated as such. CNS-3 follows #691's family
+floor, under which an emergency may retire a broken family while the other
+lives, not the stricter "two families at every height" of the first draft:
+keeping a broken suite signing leaves its accounts forgeable. That choice and
+a proposed council-term ceiling (the schedule horizon) are open for Eric in
+ADR-170.

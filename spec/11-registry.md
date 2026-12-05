@@ -434,25 +434,30 @@ itself is reserved (R5); nothing decodes these yet.
 ## R13. Promises
 
 Promises the chain keeps against its own governance (owner decision
-2026-11-30, hook X9). The first five are mechanical: each is an admission
-check that refuses a scheduled upgrade entry, a governable parameter change
-or a council action that would break it.
+2026-11-30, hook X9; [ADR-170](../docs/adr/ADR-170-compiled-constitution.md);
+invariant 35). The mechanical ones are compiled checks in
+`crates/node/src/state/constitution.rs`: each refuses a scheduled upgrade
+entry, a governable parameter change or a council act that would break it.
+They are pure functions of what the entry, change or act names, so every node
+running a binary reaches the same verdict, and no vote can change them: only a
+new binary can, and a binary that loosens one breaks the promise in the open.
 
-**Planned rules, not yet rule lines.** They take the rule form
-(`- **CNS-n**`), and with it a place in `cargo xtask spec-coverage`, in the
-same PR as the constitution module that checks them and their vectors. Kept
-out of that form until then, they do not count as consensus gaps, and the
-launch gate's "no consensus rule without vectors" check stays green.
+- **CNS-1** On a value-bearing chain (its genesis chain id contains `mainnet`, case and surrounding spaces ignored), an upgrade-schedule entry naming any feature bit outside the compiled mainnet allow-list `MAINNET_ALLOWED` in force at the checking block's height is refused, at the proposal and at execution (CON-14 states the record and the height rule). A chain that carries no value may schedule any bit, under the halt-at-activation model of CON-15. *(external vectors: crates/node/tests/constitution_tests.rs)*
+- **CNS-2** No suite whose signatures are classical-only (an id in the `0x0_` range of R14, or a registry row claiming no post-quantum security) is allowed for accounts or for consensus keys. The binary does not compile if a suite the registry lets sign on mainnet is classical-only, and a `DefaultSignatureSuite` change naming a byte in `0x00..=0x0f` or a classical-only suite is refused at the proposal and at execution, whatever the parameter's governance bounds say. *(external vectors: crates/node/tests/constitution_tests.rs)*
+- **CNS-3** An upgrade-schedule entry (governance's `ScheduleUpgrade` or the council's `SunsetSuites`) is refused when, counting every sunset already written and every sunset it adds as having taken effect, a post-quantum family would have no suite that mainnet permits and that carries no sunset, unless that family has an emergency sunset among the entries and the other family keeps such a suite. The families are lattice (`0x1_`) and hash-based (`0x2_`); hybrids (`0x3_`) count toward neither. So ordinary sunsets never retire a family, an emergency sunset may retire the broken family, and nothing retires both. The rule reads the set of entries, never their order. *(external vectors: crates/node/tests/constitution_tests.rs)*
+- **CNS-4** No governable parameter change raises issuance above the compiled emission schedule. Every `ParameterKey` this binary defines is classified issuance-neutral in the constitution (none mints), and a change to a key the constitution does not classify is refused at the proposal and at execution, so a later key cannot become governable without that decision being written into a binary. *(external vectors: crates/node/tests/constitution_tests.rs)*
 
-- CNS-1 (planned): On a value-bearing chain, an upgrade entry naming a feature bit outside the compiled mainnet allow-list is refused when it is scheduled. A chain id that is not value-bearing may schedule any implemented bit.
-- CNS-2 (planned): No suite whose signatures are classical-only is ever added to the suites allowed for accounts or for consensus keys.
-- CNS-3 (planned): At least two signature families stay allowed for accounts at every height; an entry or sunset that would leave fewer is refused.
-- CNS-4 (planned): No governable parameter change raises issuance above the compiled emission schedule.
-- CNS-5 (planned): Every council power carries an expiry height, and an action at or after it is refused.
+Planned, not yet a rule line: CNS-5. The check exists (`admit_council_term`,
+`admit_council_action`) and its tests pass, but the council record carries no
+expiry height until the council-expiry change (hook X16) adds one, so no
+council path calls it yet. It takes the rule form in that change.
+
+- CNS-5 (planned): Every council power carries an expiry height. A term is granted or renewed for at least `MIN_COUNCIL_TERM_BLOCKS` (twice the governance upgrade lead) and at most `MAX_COUNCIL_TERM_BLOCKS` (the schedule horizon, pending the owner's confirmation in ADR-170), and an act at or after the expiry is refused.
 
 The rest are written promises. No admission check can see what code does,
 only what an entry names, so these are held by pinned vectors that only grow,
-by certificates that name the rules they were made under, and in the open:
+by certificates that name the rules they were made under, and in the open. No
+compiled check enforces them:
 
 - No balance is reduced except by a fee, or a bond or lock its owner posted under a published rule.
 - No record leaves the state except under a rule published at genesis, or into the permanent graveyard.

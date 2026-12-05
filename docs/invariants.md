@@ -322,3 +322,23 @@ phase that did it.
     ceiling moves on the notice a version gets (ADR-082 amendment 2026-11-15; pinned by
     `crates/node/tests/governance_tests.rs`
     `a_block_validity_parameter_takes_effect_only_at_its_scheduled_height`).
+35. **No scheduled entry, governable parameter change or council act breaks a
+    compiled promise.** The mechanical promises of spec/11 R13 are pure checks
+    in `crates/node/src/state/constitution.rs`, run at the proposal and at
+    execution: a value-bearing chain refuses any feature bit outside
+    `MAINNET_ALLOWED` (CNS-1); no classical-only suite may sign on mainnet (a
+    compile-time assertion) or be voted the default (CNS-2); no schedule entry
+    leaves the lattice or the hash-based family without a permitted suite free
+    of sunsets, except an emergency that retires the broken family while the
+    other lives, and nothing retires both (CNS-3); and a parameter key the
+    constitution does not classify as issuance-neutral is refused (CNS-4).
+    Compiled, so every node of a binary agrees and no vote moves them. What an
+    admission check cannot see (transfer semantics, how records leave the
+    state, delegation) is a written promise in R13, not part of this
+    invariant. The council's expiry (CNS-5) joins it when the council record
+    carries one. Pinned by `crates/node/tests/constitution_tests.rs`
+    (`cns1_a_value_bearing_chain_refuses_dvp_at_scheduling`,
+    `cns2_a_vote_cannot_make_a_classical_suite_the_default`,
+    `cns3_an_ordinary_entry_cannot_retire_every_hash_based_suite`,
+    `cns3_no_entry_retires_both_families_even_by_emergency`,
+    `cns4_every_governable_parameter_is_classified_and_none_mints`) — ADR-170.
