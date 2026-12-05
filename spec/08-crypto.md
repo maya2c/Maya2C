@@ -61,6 +61,36 @@ bytes of each ML-DSA key (`ρ`, the first output of FIPS 204's
 `H(ξ ‖ k ‖ l)`), with `node:crypto`. The SLH-DSA keys' `PK.seed` is the
 first `n` bytes of the public key, so both checkers confirm it too.
 
+### Two seeds (split custody)
+
+CRY-10 derives both halves of a 0x30 key from one chain key. The halves need
+not share one: the lattice half and the hash half can be held by two parties,
+each with its own seed, and neither party learns the other's. A thief then has
+to obtain both seeds, or break both signature families. This is a wallet
+arrangement. A node sees the same 1,984-byte key and 11,165-byte signature as
+for a single-seed key and cannot tell the two apart, so no consensus rule
+changes.
+
+- **CRY-13** A 0x30 key may take its two halves from two chain keys. The lattice holder computes `s_L` from its chain key `K_A` and the hash holder computes `s_H` from its chain key `K_B`, each with CRY-10's step for its half and nothing else; the key is `ml_dsa_pk(s_L) ‖ slh_pk(s_H)`, and `K_A = K_B` gives exactly the CRY-10 key. Each holder signs the same bytes on its own with its half, and the 0x30 signature is the lattice holder's signature followed by the hash holder's (CRY-2). Both halves sign deterministically with an empty FIPS context, as every 0x30 signer does: the txid hashes the signature bytes (TX-3), so a hedged half would give one transaction a second txid each time it was re-signed. Either holder may run the whole CRY-10 derivation on its own chain key and discard the other half; the half it keeps is the same. Both addresses of CRY-10 apply to the joined key. *(external vectors: spec/tests/split_keys.json)*
+
+`spec/tests/split_keys.json` pins one split key. Its lattice holder is
+`keys.json` account `d0` and its hash holder is `d1`, so each half equals the
+matching half of that account's own 0x30 key. It carries both seeds, the hash
+half's seed expansion, both public-key halves, both addresses, a message, and
+the two half-signatures. `crates/crypto-pq/tests/split_hybrid_tests.rs`
+writes it. That test makes the lattice half with the `ml-dsa` crate directly
+and the hash half with `sig::signing_key_from_seed`, and only verifies through
+the 0x30 suite. It also checks that each half signs the same bytes twice, and
+that a half from any third seed, a lone half or swapped halves are refused.
+`crates/spec-ref` recomputes the hash steps, the links to `d0` and `d1`, and
+the addresses. The TypeScript verifier does the same, rebuilds the ML-DSA-65
+half from `s_L`, and verifies both half-signatures with `node:crypto` where
+the Node runtime has ML-DSA and SLH-DSA (it prints when it does not).
+
+Recovery is per half. Proving control of a split account after a suite is
+retired would take two seed proofs, one from each holder. That rescue path is
+not built (ADR-159).
+
 Evidence outside `spec/tests/`: `crates/crypto-pq/tests/acvp_tests.rs`
 (NIST ACVP vectors), `kem_kat_tests.rs`, and `spec/tests/keys.json`, whose
 addresses both the reference and the TypeScript verifier recompute.
