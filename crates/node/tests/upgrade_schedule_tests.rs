@@ -422,7 +422,11 @@ fn work_claim_halts_this_binary_at_activation_until_its_adr_is_accepted() {
     let genesis = GenesisConfig {
         protocol_upgrades: vec![ProtocolUpgrade {
             features: FeatureSet(FeatureSet::WORK_CLAIM),
-            ..ProtocolUpgrade::new(SUPPORTED_PROTOCOL_VERSION, FIRST_LEGAL_ACTIVATION, [0x72; 32])
+            ..ProtocolUpgrade::new(
+                SUPPORTED_PROTOCOL_VERSION,
+                FIRST_LEGAL_ACTIVATION,
+                [0x72; 32],
+            )
         }],
         ..genesis_named("work-claim-guard")
     };

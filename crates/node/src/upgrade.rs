@@ -497,8 +497,16 @@ mod tests {
             ..up(3, 20)
         };
         let forward = rules_lineage(&genesis, &[a, b]);
-        assert_eq!(forward, rules_lineage(&genesis, &[b, a]), "file order is irrelevant");
-        assert_ne!(forward, rules_lineage(&[8; 32], &[a, b]), "bound to the chain");
+        assert_eq!(
+            forward,
+            rules_lineage(&genesis, &[b, a]),
+            "file order is irrelevant"
+        );
+        assert_ne!(
+            forward,
+            rules_lineage(&[8; 32], &[a, b]),
+            "bound to the chain"
+        );
         let moved = ProtocolUpgrade {
             activation_height: 21,
             ..b

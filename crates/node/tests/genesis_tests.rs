@@ -520,7 +520,9 @@ fn every_field_of_a_genesis_upgrade_changes_the_id() {
 fn a_genesis_upgrade_without_a_rules_digest_or_with_a_shadow_run_is_refused() {
     let mut unnamed = config();
     unnamed.protocol_upgrades = vec![ProtocolUpgrade::new(2, 100, [0; 32])];
-    let err = unnamed.validate().expect_err("a zero rules digest is refused");
+    let err = unnamed
+        .validate()
+        .expect_err("a zero rules digest is refused");
     assert!(err.to_string().contains("no rules digest"), "{err}");
 
     let mut shadow = config();

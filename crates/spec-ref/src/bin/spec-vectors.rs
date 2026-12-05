@@ -1259,9 +1259,18 @@ fn upgrade_record_cases() -> Vec<Value> {
     vec![
         ok("upgrade-record-every-field", &full),
         ok("upgrade-record-rules-only", &bare),
-        refused("upgrade-record-zero-rules-digest", upgrade::encode(&zero_digest)),
-        refused("upgrade-record-vector-root-without-length", upgrade::encode(&root_only)),
-        refused("upgrade-record-vector-length-without-root", upgrade::encode(&len_only)),
+        refused(
+            "upgrade-record-zero-rules-digest",
+            upgrade::encode(&zero_digest),
+        ),
+        refused(
+            "upgrade-record-vector-root-without-length",
+            upgrade::encode(&root_only),
+        ),
+        refused(
+            "upgrade-record-vector-length-without-root",
+            upgrade::encode(&len_only),
+        ),
         refused("upgrade-record-other-layout", other_layout),
         refused("upgrade-record-first-cut-61-bytes", first_cut),
         refused("upgrade-record-trailing-byte", trailing),
