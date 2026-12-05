@@ -2018,7 +2018,7 @@ paths = "`crates/vm`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
+tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/depth_limit_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/compiler_pin_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
 
 [[subsystem]]
 id = "historical-pruning-archive-bootstrap"
@@ -2349,7 +2349,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "planned"
 tests = []
-note = "ADR-079, Proposed 2026-11-03; build after mainnet. Planned means no code: WorkClaim kind 1 is unassigned, no escrow state exists, and no multi-GPU scheduler is recorded. Verification rung (d), TEE attestation, is blocked until invariant 11 is reconciled; the repository's invariant 11 is the oracle rule. No throughput or speed-up figure has been measured."
+note = "ADR-079, Proposed 2026-11-03; build after mainnet. Planned means no code: WorkClaim carries a WorkKind byte since 2026-11-15 but kind 1 is undefined (refused at decode), no escrow state exists, and no multi-GPU scheduler is recorded. Verification rung (d), TEE attestation, is blocked until invariant 11 is reconciled; the repository's invariant 11 is the oracle rule. No throughput or speed-up figure has been measured."
 
 [[subsystem]]
 id = "hub-gpu-auto-tuner"
@@ -3045,7 +3045,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crate:custom-l1-node", "crates/node/tests/mining_rewards_tests.rs", "crates/node/tests/mempool_resubmission_tests.rs"]
-note = "ADR-044. Miners never order blocks; shares are MiningShare transactions checked by hashimoto_light against a per-epoch target and paid from MINING_RESERVE, never minted. get_mining_work RPC hands each miner its header. The CLI miner (--mine) hashes on CPU in light mode; the GPU dataset path is not wired. Off on a chain whose genesis has no bft.mining; not yet on the testnet."
+note = "ADR-044. Miners never order blocks; shares are MiningShare transactions checked by hashimoto_light against a per-epoch target and paid from MINING_RESERVE, never minted. Every share and work claim starts with a closed WorkKind byte (0 = DAG PoW; any other byte refused at decode, MINE-11, ADR-044 amendment 2026-11-15). Work claims never switch on while the compiled WORK_CLAIM_ADR_ACCEPTED = false: bit 4 is outside FeatureSet::IMPLEMENTED (a genesis naming it is refused at boot, on a chain that carries no value a governance entry halts the node at its activation; on a value-bearing chain it is refused at scheduling, CON-14), and the mempool refuses the transaction. get_mining_work RPC hands each miner its header. The CLI miner (--mine) hashes on CPU in light mode; the GPU dataset path is not wired. Off on a chain whose genesis has no bft.mining; not yet on the testnet."
 
 [[subsystem]]
 id = "maya2c-hub"
@@ -3371,7 +3371,7 @@ tier = "core"
 class = "REAL"
 status = "working"
 tests = ["crates/node/tests/upgrade_rehearsal.rs", "crates/node/tests/upgrade_schedule_tests.rs", "crates/node/tests/upgrade_record_tests.rs"]
-note = "Master Prompt 15 §4, ADR-082. Room to grow (ADR-155): a 128-bit feature set and the release hash an upgrade names, in the proposal, the versioned 61-byte `up:v` record and the genesis id (upgrade_record_tests.rs). The schedule is committed state (`up:`): genesis seeds it, governance ScheduleUpgrade and the security council's sunset write it, with a compiled lead (invariant 34). A block at an unsupported version's height is refused with 'upgrade required before height H'. Dark features join any version. Headers carry no version field; the header byte is a flag-day tag (ADR-082). The two-binary late-node rehearsal is not run in one process: the halt is checked against the compiled SUPPORTED_PROTOCOL_VERSION."
+note = "Master Prompt 15 §4, ADR-082. Room to grow (ADR-155): a 128-bit feature set and the release hash an upgrade names, in the proposal, the versioned 61-byte `up:v` record and the genesis id (upgrade_record_tests.rs). The schedule is committed state (`up:`): genesis seeds it, governance ScheduleUpgrade and the security council's sunset write it, with a compiled lead (invariant 34). A block at an unsupported version's height is refused with 'upgrade required before height H'. Dark features join any version. On a value-bearing chain (chain id contains 'mainnet') an entry with a bit outside the compiled allow-list state/constitution.rs MAINNET_ALLOWED is refused at scheduling, never halted on (owner decision 2026-11-30 #14, ADR-082 amendment 2026-12-05, CON-14; upgrade_schedule_tests.rs work_claim_is_refused_at_scheduling_on_a_value_bearing_chain_not_at_activation). Headers carry no version field; the header byte is a flag-day tag (ADR-082). The two-binary late-node rehearsal is not run in one process: the halt is checked against the compiled SUPPORTED_PROTOCOL_VERSION."
 
 [[subsystem]]
 id = "hash-migration-rehearsal"
@@ -3403,8 +3403,8 @@ paths = "`crates/signer`, `bins/maya2c-signer`, `crates/node/src/consensus/bft/r
 tier = "core"
 class = "REAL"
 status = "working"
-tests = ["crates/signer/tests/signer_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
-note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (round, author) slot, signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
+tests = ["crates/signer/tests/signer_tests.rs", "crates/signer/tests/epoch_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
+note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (epoch, round, author) slot, and the slot is inside the signed bytes (CT-05, spec CON-21), so a relabelled request cannot buy a second signature for one real slot; the epoch is signed and keys the records because rounds restart every epoch (2026-11-30), with the current and previous epoch kept, older ones refused, and one more than 2 ahead refused until the operator runs `maya2c-signer open-epoch`; signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
 
 [[subsystem]]
 id = "sealed-validator-keys"

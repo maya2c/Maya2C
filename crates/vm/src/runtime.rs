@@ -437,7 +437,25 @@ impl Vm {
                 limit: usize::try_from(gas::MAX_COLD_CALL_FUEL).unwrap_or(usize::MAX),
             });
         }
-        let module = Module::new(&self.engine, wasm).map_err(|e| VmError::from_compile(&e))?;
+        // Compiled as it will run: validated, then with the call-depth bound
+        // (`crate::depth::compile`).
+        let module = crate::depth::compile(&self.engine, wasm)?;
+        // A function whose own frame weighs more than the whole call-depth
+        // budget traps on entry at any depth (GAS-10): it can never run, so
+        // the module is refused here, where one deploy pays, instead of being
+        // stored with a path that fails on every call and locks what it guards.
+        let budget = crate::depth::DEPTH_LIMIT_SLOTS;
+        if let Some(&heaviest) = crate::depth::frame_slots(wasm)?
+            .iter()
+            .filter(|&&slots| slots > budget)
+            .max()
+        {
+            return Err(VmError::SizeLimit {
+                what: "function frame slots",
+                actual: heaviest as usize,
+                limit: budget as usize,
+            });
+        }
 
         // Names only. The linker checks the *types* at instantiation, and it
         // has to: a signature mismatch is a different failure with a different
@@ -511,6 +529,13 @@ impl Vm {
         state: Traced<S>,
     ) -> Execution<Traced<S>> {
         let cell = state.site_cell();
+        // The backtrace reports offsets into the module that runs, which is
+        // the depth-bounded rewrite; a debugger reads the deployed bytes'
+        // DWARF, so each offset is translated back. Bytes the rewrite
+        // refuses never run, and then no site is recorded at all.
+        let offsets = crate::depth::instrument_mapped(wasm)
+            .map(|(_, map)| map)
+            .unwrap_or_default();
         let prepare = move |store: &mut Store<CallContext<Traced<S>>>| {
             store.call_hook(move |ctx, hook| {
                 if matches!(hook, CallHook::CallingHost) {
@@ -518,7 +543,8 @@ impl Vm {
                         offset: WasmBacktrace::capture(&ctx)
                             .frames()
                             .first()
-                            .and_then(FrameInfo::module_offset),
+                            .and_then(FrameInfo::module_offset)
+                            .and_then(|at| offsets.deployed(at)),
                         fuel_left: ctx.get_fuel().ok(),
                     };
                     *cell

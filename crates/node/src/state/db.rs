@@ -286,6 +286,10 @@ pub struct StateDB {
     /// Set once on initialization and required for all transaction verification
     /// (ADR-036: chain-bound signatures).
     chain_tag: OnceLock<ChainTag>,
+    /// Whether the bound chain carries value (`constitution::admit_entry`),
+    /// from its genesis chain id through `ChainConfig`. Unset reads as
+    /// value-bearing, so a path that never sets it refuses more, never less.
+    value_bearing: OnceLock<bool>,
     /// DAG caches for mining shares (ADR-044), built on the first share so a
     /// chain that does not mine never pays for one.
     pub(crate) mining_dag: OnceLock<std::sync::Arc<crate::crypto::dag::registry::CacheRegistry>>,
@@ -353,6 +357,7 @@ impl StateDB {
             verified: crate::state::verified::VerifiedCache::default(),
             preview: crate::state::preview::PreviewCache::default(),
             chain_tag: OnceLock::new(),
+            value_bearing: OnceLock::new(),
             mining_dag: OnceLock::new(),
             share_proofs: std::sync::atomic::AtomicU64::new(0),
         })
@@ -377,6 +382,41 @@ impl StateDB {
             stored: hex::encode(bound.as_bytes()),
             configured: hex::encode(tag.as_bytes()),
         })
+    }
+
+    /// Records whether the bound chain carries value: the genesis's chain id
+    /// read by `constitution::is_value_bearing`, through
+    /// `ChainConfig::value_bearing`. Setting the same answer again is a no-op;
+    /// a different one is refused, so one database never runs two admission
+    /// rules.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Storage`] if it was already set to the other answer.
+    pub fn bind_value_bearing(&self, value_bearing: bool) -> Result<()> {
+        if *self.value_bearing.get_or_init(|| value_bearing) == value_bearing {
+            return Ok(());
+        }
+        Err(NodeError::Storage(format!(
+            "state already bound as value_bearing = {}",
+            !value_bearing
+        )))
+    }
+
+    /// Whether the bound chain carries value; `true` until
+    /// [`Self::bind_value_bearing`] says otherwise.
+    #[must_use]
+    pub fn chain_is_value_bearing(&self) -> bool {
+        self.value_bearing.get().copied().unwrap_or(true)
+    }
+
+    /// The allow-list inputs for a schedule check run by the block at `height`.
+    #[must_use]
+    pub fn chain_rule_at(&self, height: u64) -> crate::state::constitution::ChainRule {
+        crate::state::constitution::ChainRule {
+            value_bearing: self.chain_is_value_bearing(),
+            height,
+        }
     }
 
     /// Returns the chain tag this database is bound to, or an error if not yet bound.

@@ -15,7 +15,7 @@ use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
 use maya_spec_ref::stf::{Account, Transfer, apply_block};
 use maya_spec_ref::wire::{self, Frame};
-use maya_spec_ref::{Address, consensus, fees, header, mining, root};
+use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
 use serde_json::{Value, json};
 
 fn hex(bytes: &[u8]) -> String {
@@ -691,6 +691,7 @@ fn consensus_vectors() -> Value {
         verification_cases(),
         block_size_cases(),
         decode_fair_cases(),
+        signed_bytes_cases(),
     ]
     .into_iter()
     .flatten()
@@ -873,6 +874,7 @@ fn mining_vectors() -> Value {
     mine_retarget_cases(&mut cases);
     validate_cases(&mut cases);
     share_header_and_target_cases(&mut cases);
+    work_kind_cases(&mut cases);
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/09-mining.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
 }
 
@@ -1058,6 +1060,44 @@ fn share_header_and_target_cases(cases: &mut Vec<Value>) {
     }
 }
 
+/// MINE-11: a share's and a claim's payload under kind 0, 1 and 255.
+fn work_kind_cases(cases: &mut Vec<Value>) {
+    let mut share = vec![0u8];
+    share.extend_from_slice(&7u64.to_le_bytes());
+    share.extend_from_slice(&9u64.to_le_bytes());
+    let mut claim = vec![0u8];
+    claim.extend_from_slice(&[0x33; 32]);
+    for (payload_type, base, len) in [
+        ("mining_share", share, mining::SHARE_PAYLOAD_LEN),
+        ("work_claim", claim, mining::CLAIM_PAYLOAD_LEN),
+    ] {
+        for kind in [0u8, 1, 255] {
+            let mut payload = base.clone();
+            payload[0] = kind;
+            let expect = match mining::work_payload(&payload, len) {
+                Ok(()) => json!({"result": "ok"}),
+                Err(rule) => json!({"result": "error", "error": rule}),
+            };
+            let id = if kind == 0 {
+                format!("{payload_type}-kind-0")
+            } else {
+                format!("refuse-{payload_type}-kind-{kind}")
+            };
+            cases.push(json!({"id": id, "rules": ["MINE-11"], "fn": "work_payload", "payload_type": payload_type, "payload": hex(&payload), "expect": expect}));
+        }
+        // The exact-length half of MINE-11, with kind 0 so only the length is
+        // wrong: one byte short (a pre-kind 16-byte share or 32-byte claim
+        // whose first byte happens to be 0 decodes this way) and one trailing.
+        let mut long = base.clone();
+        long.push(0);
+        for payload in [&base[..len - 1], &long[..]] {
+            assert!(mining::work_payload(payload, len).is_err());
+            let id = format!("refuse-{payload_type}-len-{}", payload.len());
+            cases.push(json!({"id": id, "rules": ["MINE-11"], "fn": "work_payload", "payload_type": payload_type, "payload": hex(payload), "expect": {"result": "error", "error": "MINE-11"}}));
+        }
+    }
+}
+
 fn main() {
     let check = std::env::args().any(|a| a == "--check");
     let k = keys();
@@ -1093,6 +1133,60 @@ fn main() {
 /// CON-13 fair share: deficit round-robin over authors. `authors`, `lens` and
 /// `keys` are parallel lists in commit order; the expectation is the spec-ref
 /// oracle's, so the committed vectors and the oracle cannot drift apart.
+/// CON-21: the exact bytes a vote or an attestation signs. The pairs that
+/// differ only in the epoch pin that round `r` of epoch `e + 1` is a different
+/// message from round `r` of epoch `e` (rounds restart every epoch).
+fn signed_bytes_cases() -> Vec<Value> {
+    let chain = [0x11; 32];
+    let votes: [(&str, u64, u64, u32, [u8; 32]); 4] = [
+        (
+            "vote-bytes-layout",
+            0x1112_1314_1516_1718,
+            0x0102_0304_0506_0708,
+            0x0A0B,
+            [0x22; 32],
+        ),
+        ("vote-bytes-epoch-3-round-5", 3, 5, 1, [0x44; 32]),
+        ("vote-bytes-epoch-4-round-5", 4, 5, 1, [0x44; 32]),
+        ("vote-bytes-genesis-epoch-round-1", 0, 1, 0, [0x55; 32]),
+    ];
+    let attestations: [(&str, u64, u64, u32, [u8; 32]); 3] = [
+        (
+            "attestation-bytes-layout",
+            3,
+            0x0102_0304_0506_0708,
+            0x0A0B,
+            [0x33; 32],
+        ),
+        (
+            "attestation-bytes-epoch-3-height-100",
+            3,
+            100,
+            2,
+            [0x66; 32],
+        ),
+        (
+            "attestation-bytes-epoch-4-height-100",
+            4,
+            100,
+            2,
+            [0x66; 32],
+        ),
+    ];
+    let mut cases: Vec<Value> = votes
+        .iter()
+        .map(|(id, epoch, round, author, digest)| {
+            let bytes = signing::vote_signed_bytes(&chain, *epoch, *round, *author, digest);
+            json!({"id": id, "rules": ["CON-21"], "fn": "vote_signed_bytes", "chain_tag": hex(&chain), "epoch": epoch.to_string(), "round": round.to_string(), "author": author.to_string(), "vertex_digest": hex(digest), "expect": {"result": "ok", "bytes": hex(&bytes)}})
+        })
+        .collect();
+    cases.extend(attestations.iter().map(|(id, epoch, height, validator, block)| {
+        let bytes = signing::attestation_signed_bytes(&chain, *epoch, *height, *validator, block);
+        json!({"id": id, "rules": ["CON-21"], "fn": "attestation_signed_bytes", "chain_tag": hex(&chain), "epoch": epoch.to_string(), "height": height.to_string(), "validator": validator.to_string(), "block": hex(block), "expect": {"result": "ok", "bytes": hex(&bytes)}})
+    }));
+    cases
+}
+
 fn decode_fair_cases() -> Vec<Value> {
     let mib = 1u64 << 20;
     let case =

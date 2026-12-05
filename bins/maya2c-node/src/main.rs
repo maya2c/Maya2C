@@ -93,21 +93,12 @@ const ROTATION_HEIGHT_SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
 /// network stalling on the same block.
 const DAG_PREPARE_LOOKAHEAD: u64 = 100;
 
-/// Chain ids treated as carrying real value.
-///
-/// A node serving one of these refuses to start while the shielded pool's
-/// circuit is unaudited, because a missing constraint lets anyone mint hidden
-/// coins that no supply audit would reveal.
-const VALUE_BEARING_CHAINS: &[&str] = &["maya-mainnet", "mainnet"];
-
-/// Whether `chain_id` names a value-bearing network. Case and surrounding
-/// space are ignored: `Maya-Mainnet` is not a way around the guard.
-fn is_value_bearing(chain_id: &str) -> bool {
-    let id = chain_id.trim();
-    VALUE_BEARING_CHAINS
-        .iter()
-        .any(|v| v.eq_ignore_ascii_case(id))
-}
+// Whether `chain_id` names a value-bearing network.
+//
+// One definition for the node, the governance allow-list and the genesis
+// ceremony: an id the allow-list treats as carrying value must not slip past
+// this startup guard by spelling (`maya2c-mainnet`, `Maya-Mainnet`).
+use custom_l1_node::state::constitution::is_value_bearing;
 
 /// Refuses to serve a value-bearing chain whose shielded pool can run on an
 /// unaudited circuit.
@@ -1388,7 +1379,14 @@ mod tests {
 
     #[test]
     fn the_guard_is_not_fooled_by_case_or_spaces() {
-        for name in ["Maya-Mainnet", "MAINNET", " maya-mainnet ", "Mainnet"] {
+        for name in [
+            "Maya-Mainnet",
+            "MAINNET",
+            " maya-mainnet ",
+            "Mainnet",
+            "maya2c-mainnet",
+            "maya-mainnet-1",
+        ] {
             assert!(check_shielded_guard(name, 0, false).is_err(), "{name:?}");
             assert!(check_shielded_guard(name, SHIELDED_NEVER, false).is_ok());
         }

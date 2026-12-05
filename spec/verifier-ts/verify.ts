@@ -336,11 +336,49 @@ function mining(): number {
     } else if (c.fn === "meets_target") {
       const met = bigOf("0x" + c.digest) <= bigOf("0x" + c.target);
       check(met === (c.expect.result === "ok"), `${c.id}: meets target`);
+    } else if (c.fn === "work_payload") {
+      // MINE-11: kind 0 only, exact length (kind ‖ epoch ‖ nonce, or kind ‖ beneficiary).
+      const p = fromHex(c.payload);
+      const len = c.payload_type === "mining_share" ? 1 + 8 + 8 : 1 + 32;
+      check((p.length === len && p[0] === 0) === (c.expect.result === "ok"), `${c.id}: work payload`);
     } else check(false, `${c.id}: unknown fn ${c.fn}`);
   }
   return doc.cases.length;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), keys: keys.size };
+// --------------------------------------------------------------- consensus
+// CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
+// digest`, recomputed from the spec text. Only these cases are replayed here;
+// the rest of consensus.json (retargeting, fork choice, block sizes) is
+// checked against the node by crates/node/tests/consensus_conformance.rs.
+const le32 = (v: bigint) => leN(v, 4);
+function slotMessage(domain: string, epoch: bigint, round: bigint, author: bigint, digest: Uint8Array): Uint8Array {
+  return concat(text(domain), le64(epoch), le64(round), le32(author), digest);
+}
+
+function consensus(): number {
+  const doc = load("consensus.json");
+  let replayed = 0;
+  for (const c of doc.cases) {
+    if (c.fn === "vote_signed_bytes") {
+      const bound = deriveKey("maya2c dag-bft vote chain v1", concat(fromHex(c.chain_tag), fromHex(c.vertex_digest)));
+      const got = slotMessage("maya2c/dag-bft/vote/v1", bigOf(c.epoch), bigOf(c.round), bigOf(c.author), bound);
+      check(toHex(got) === c.expect.bytes, `${c.id}: vote signed bytes`);
+      replayed++;
+    } else if (c.fn === "attestation_signed_bytes") {
+      const digest = deriveKey(
+        "maya2c block attestation digest v1",
+        concat(fromHex(c.chain_tag), le64(bigOf(c.epoch)), le64(bigOf(c.height)), fromHex(c.block)),
+      );
+      const got = slotMessage("maya2c block attestation v1", bigOf(c.epoch), bigOf(c.height), bigOf(c.validator), digest);
+      check(toHex(got) === c.expect.bytes, `${c.id}: attestation signed bytes`);
+      replayed++;
+    }
+  }
+  check(replayed > 0, "consensus.json: no CON-21 signed-bytes cases");
+  return replayed;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);

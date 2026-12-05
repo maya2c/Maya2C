@@ -20,6 +20,7 @@
 
 use crate::crypto::suites::{SuiteSunset, SuiteSunsets};
 use crate::error::{NodeError, Result};
+use crate::state::constitution::ChainRule;
 use crate::state::db::{Overlay, StateDB};
 use crate::state::vault::MAX_DELAY_BLOCKS;
 use crate::upgrade::{
@@ -142,12 +143,21 @@ impl EffectiveSchedule {
     /// and any sunset the genesis policy would refuse (a duplicate, the default
     /// suite, or a window shorter than the minimum).
     ///
-    /// Feature bits this binary does not implement (undefined ones, and zkML)
-    /// are admitted on a version entry: the entry is then unsupported here and [`Self::check_halt`] stops
-    /// the node at its activation (ADR-082 amendment). Refusing them would make
+    /// On a chain that does not carry value, feature bits this binary does not
+    /// implement (undefined ones, and zkML) are admitted on a version entry:
+    /// the entry is then unsupported here and [`Self::check_halt`] stops the
+    /// node at its activation (ADR-082 amendment). Refusing them would make
     /// every older binary reject the block that schedules a later binary's
     /// feature, a fork at the vote. Governance gains nothing it lacked: it can
     /// already schedule a version this binary does not implement.
+    ///
+    /// When `rule.value_bearing`, any bit outside the allow-list in force at
+    /// `rule.height` ([`crate::state::constitution::mainnet_allowed_at`]) is
+    /// refused here instead (owner decision 14, ADR-082 amendment 2026-12-05):
+    /// the list is compiled, so every node of a binary applies the same rule,
+    /// and widening it takes a new binary before the vote rather than a halt
+    /// after it. `rule.height` is the block running the check, which differs
+    /// from `now` on the proposal path (`now` is the last execution height).
     ///
     /// # Errors
     ///
@@ -158,6 +168,7 @@ impl EffectiveSchedule {
         now: u64,
         min_lead: u64,
         default_suite: SuiteId,
+        rule: ChainRule,
     ) -> Result<()> {
         let refuse = |reason: String| Err(NodeError::Governance { reason });
         if request.version.is_none() && request.sunsets.is_empty() {
@@ -169,6 +180,7 @@ impl EffectiveSchedule {
         if request.version.is_none() && request.binary_hash != [0; 32] {
             return refuse("a sunset-only entry names no release".into());
         }
+        crate::state::constitution::admit_entry(rule, request)?;
         // Heights are bounded above as well as below. Without a horizon one far
         // entry would fix the floor for every later entry of its kind.
         let horizon = now.saturating_add(MAX_SCHEDULE_HORIZON_BLOCKS);
@@ -414,6 +426,8 @@ mod tests {
     use maya_governance::params::ParameterKey;
 
     const NOW: u64 = 1_000;
+    /// The halt-at-activation model: a chain that carries no value.
+    const DEVNET: ChainRule = ChainRule::DEVNET;
     const DEFAULT: SuiteId = SuiteId::MlDsa87;
     const WINDOW: u64 = maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 
@@ -482,6 +496,7 @@ mod tests {
                 NOW,
                 MIN_UPGRADE_LEAD_BLOCKS,
                 DEFAULT,
+                DEVNET,
             )
             .expect("a version after a far sunset is admitted");
     }
@@ -507,7 +522,7 @@ mod tests {
             ..version_at(between)
         };
         schedule
-            .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT)
+            .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
             .expect("a version between a version and a later sunset is admitted");
     }
 
@@ -516,7 +531,13 @@ mod tests {
         let beyond = NOW + MAX_SCHEDULE_HORIZON_BLOCKS + 1;
         assert!(
             empty()
-                .admit(&version_at(beyond), NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT)
+                .admit(
+                    &version_at(beyond),
+                    NOW,
+                    MIN_UPGRADE_LEAD_BLOCKS,
+                    DEFAULT,
+                    DEVNET
+                )
                 .is_err()
         );
         // A sunset whose sunset height passes the horizon is refused too.
@@ -527,7 +548,8 @@ mod tests {
                     &council_sunset(late_sunset, SuiteId::MlDsa65),
                     NOW,
                     COUNCIL_SUNSET_LEAD_BLOCKS,
-                    DEFAULT
+                    DEFAULT,
+                    DEVNET
                 )
                 .is_err()
         );
@@ -540,13 +562,19 @@ mod tests {
         let sunset = council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65);
         assert!(
             empty()
-                .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65)
+                .admit(
+                    &sunset,
+                    NOW,
+                    COUNCIL_SUNSET_LEAD_BLOCKS,
+                    SuiteId::MlDsa65,
+                    DEVNET
+                )
                 .is_err()
         );
         // Once governance has moved the default to ML-DSA-87, it is admitted.
         assert!(
             empty()
-                .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT)
+                .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT, DEVNET)
                 .is_ok()
         );
     }
@@ -580,7 +608,7 @@ mod tests {
         let request = council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::Ed25519);
         assert!(
             empty()
-                .admit(&request, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT)
+                .admit(&request, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT, DEVNET)
                 .is_err()
         );
     }
@@ -598,7 +626,7 @@ mod tests {
             ..version_at(activation)
         };
         empty()
-            .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT)
+            .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
             .expect("admitted");
         let (entry, _) = EffectiveSchedule::entry_for(&request);
         let schedule = UpgradeSchedule::new(entry.into_iter().collect()).unwrap();
@@ -618,7 +646,7 @@ mod tests {
             ..council_sunset(announced, SuiteId::MlDsa65)
         };
         let err = empty()
-            .admit(&named, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT)
+            .admit(&named, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
             .expect_err("a sunset-only entry with a release hash is refused");
         assert!(err.to_string().contains("names no release"), "{err}");
         empty()
@@ -627,7 +655,57 @@ mod tests {
                 NOW,
                 MIN_UPGRADE_LEAD_BLOCKS,
                 DEFAULT,
+                DEVNET,
             )
             .expect("the same entry with no release hash is admitted");
+    }
+
+    #[test]
+    fn a_value_bearing_chain_refuses_a_bit_outside_the_allow_list_at_admission() {
+        // Owner decision 14: on a chain that carries value, the same entries
+        // that halt a devnet at activation are refused when they are written.
+        let activation = NOW + MIN_UPGRADE_LEAD_BLOCKS;
+        for bit in [
+            FeatureSet::WORK_CLAIM,
+            FeatureSet::DVP,
+            FeatureSet::ZKML,
+            1 << 63,
+        ] {
+            let request = ScheduleRequest {
+                features: FeatureSet(bit),
+                ..version_at(activation)
+            };
+            assert!(
+                empty()
+                    .admit(
+                        &request,
+                        NOW,
+                        MIN_UPGRADE_LEAD_BLOCKS,
+                        DEFAULT,
+                        ChainRule::value_bearing_at(NOW)
+                    )
+                    .is_err(),
+                "bit {bit:#x} on a value-bearing chain"
+            );
+            assert!(
+                empty()
+                    .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
+                    .is_ok(),
+                "bit {bit:#x} on a devnet"
+            );
+        }
+        let allowed = ScheduleRequest {
+            features: FeatureSet(crate::state::constitution::MAINNET_ALLOWED),
+            ..version_at(activation)
+        };
+        empty()
+            .admit(
+                &allowed,
+                NOW,
+                MIN_UPGRADE_LEAD_BLOCKS,
+                DEFAULT,
+                ChainRule::value_bearing_at(NOW),
+            )
+            .expect("the allow-list itself is admitted");
     }
 }

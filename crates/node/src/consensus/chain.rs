@@ -97,6 +97,13 @@ pub struct ChainConfig {
     /// `shielded_activation_height` (ADR-037). Every block context the chain
     /// builds carries it ([`Chain::context_at`]).
     pub shielded_activation: u64,
+    /// Whether the chain carries value, so a schedule entry naming a feature
+    /// bit outside `constitution::MAINNET_ALLOWED` is refused at scheduling
+    /// (owner decision 14, ADR-082 amendment 2026-12-05). `true` in every
+    /// constructor, so a tool that builds its configuration by hand refuses
+    /// more, never less; [`crate::genesis::GenesisConfig::chain_config`] sets
+    /// it from the chain id. [`Chain::open`] binds it to the state database.
+    pub value_bearing: bool,
 }
 
 impl Default for ChainConfig {
@@ -107,6 +114,7 @@ impl Default for ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            value_bearing: true,
         }
     }
 }
@@ -127,6 +135,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            value_bearing: true,
         }
     }
 
@@ -157,6 +166,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            value_bearing: true,
         }
     }
 
@@ -165,6 +175,14 @@ impl ChainConfig {
     #[must_use]
     pub fn with_shielded_activation(mut self, height: u64) -> Self {
         self.shielded_activation = height;
+        self
+    }
+
+    /// The same configuration, value-bearing or not (see
+    /// [`Self::value_bearing`]).
+    #[must_use]
+    pub fn with_value_bearing(mut self, value_bearing: bool) -> Self {
+        self.value_bearing = value_bearing;
         self
     }
 

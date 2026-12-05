@@ -76,6 +76,10 @@ fn governance_written_entry() -> ProtocolUpgrade {
     let dir = TempDir::new().unwrap();
     let db = StateDB::open(dir.path()).unwrap();
     common::bind(&db);
+    // A chain that carries no value keeps the halt model for an unknown bit;
+    // a value-bearing one refuses it at the proposal (ADR-082 amendment
+    // 2026-12-05, pinned in `upgrade_schedule_tests.rs`).
+    db.bind_value_bearing(false).unwrap();
     let holders: Vec<HybridSigningKey> = (0..2).map(|_| generate_signing_key().unwrap()).collect();
     for holder in &holders {
         db.put_account(
