@@ -44,6 +44,9 @@ struct Genesis {
     /// Absent means the pool runs from block zero (ADR-037).
     #[serde(default)]
     shielded_activation_height: Option<u64>,
+    /// Absent means contracts run from block zero (ADR-181).
+    #[serde(default)]
+    vm_activation_height: Option<u64>,
     /// Unix seconds, checked against the clock the caller passes in.
     timestamp: u64,
     /// Premined balances. Mainnet allows exactly one: the keyless reserve.
@@ -387,6 +390,15 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
     if g.shielded_activation_height != Some(u64::MAX) {
         out.push("shielded pool is not off: its circuit is unaudited (ADR-037)".to_string());
     }
+    // Contract code runs in the validator's process; until the VM has had an
+    // external review a sandbox escape there is a key theft (ADR-181). Absent
+    // is refused too: it means block zero.
+    if g.vm_activation_height != Some(u64::MAX) {
+        out.push(
+            "contract VM is not off: it runs in the validator process unreviewed (ADR-181)"
+                .to_string(),
+        );
+    }
     if !g.bft.staking.stake_weighted {
         out.push("voting is not stake-weighted".to_string());
     }
@@ -505,7 +517,7 @@ mod tests {
         let reserve = allocation(&mining_reserve_address(), RESERVE);
         let mining = mining();
         format!(
-            "{{\"difficulty_bits\":{difficulty},\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
+            "{{\"difficulty_bits\":{difficulty},\"shielded_activation_height\":18446744073709551615,\"vm_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
              {mining}\
              \"fees\":{{\"min_base_fee\":\"1000000\"}},\
              \"staking\":{{\"stake_weighted\":{weighted},\"epoch_blocks\":3600,\
@@ -583,6 +595,20 @@ mod tests {
         );
         let zero = genesis(20, true, &EVEN).replace("18446744073709551615", "0");
         assert!(!check(&zero).unwrap().is_empty());
+    }
+
+    #[test]
+    fn vm_sandbox_escape_key_theft_a_genesis_with_the_vm_on_fails() {
+        let off = "\"vm_activation_height\":18446744073709551615,";
+        for on in [
+            genesis(20, true, &EVEN).replace(off, ""),
+            genesis(20, true, &EVEN).replace(off, "\"vm_activation_height\":0,"),
+            genesis(20, true, &EVEN).replace(off, "\"vm_activation_height\":1000,"),
+        ] {
+            let found = check(&on).unwrap();
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].contains("contract VM is not off"), "{found:?}");
+        }
     }
 
     #[test]

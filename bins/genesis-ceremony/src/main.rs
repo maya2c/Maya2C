@@ -466,7 +466,28 @@ fn launch_config(
                 maya_zk_stark::pool::circuit_is_audited(),
             ))
         },
+        vm_activation_height: vm_activation_for(&args.chain_id),
         bft,
+    }
+}
+
+/// The `vm_activation_height` a genesis for `chain_id` gets (ADR-181).
+///
+/// A value-bearing chain gets "never": contract code runs in the validator's
+/// process, and the VM has had no external review. Any other genesis names
+/// none, which is block zero, so a testnet keeps its contracts and its id.
+/// A reviewed mainnet height is a deliberate change here and in
+/// `cargo xtask genesis-check`, never a flag an operator can pass by mistake.
+fn vm_activation_for(chain_id: &str) -> Option<u64> {
+    is_value_bearing(chain_id).then_some(u64::MAX)
+}
+
+/// How the commitment sheet states the VM's setting.
+fn vm_line(config: &GenesisConfig) -> &'static str {
+    match config.vm_activation_height {
+        Some(u64::MAX) => "Contract VM: off (ADR-181: a later upgrade may turn it on)\n",
+        Some(0) | None => "Contract VM: on from block zero\n",
+        Some(_) => "Contract VM: on from a scheduled height\n",
     }
 }
 
@@ -764,6 +785,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
 
     let sheet = sheet
+        + vm_line(&config)
         + &consensus_section(committee.as_deref())
         + &council
             .as_ref()
@@ -1161,6 +1183,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
     );
 
     let sheet = sheet
+        + vm_line(&config)
         + &consensus_section(committee.as_deref())
         + &council
             .as_ref()
@@ -1222,6 +1245,17 @@ mod shielded_tests {
         // Named, not left out: an unnamed pool is off (P4).
         assert_eq!(shielded_activation_for("maya-testnet-1", false), 0);
         assert_eq!(shielded_activation_for("maya-genesis-rc1", false), 0);
+    }
+
+    #[test]
+    fn vm_sandbox_escape_key_theft_only_a_value_bearing_genesis_keeps_the_vm_off() {
+        use super::vm_activation_for;
+        for chain in ["maya-mainnet", "MAINNET", " mainnet ", "maya2c-mainnet"] {
+            assert_eq!(vm_activation_for(chain), Some(u64::MAX), "{chain:?}");
+        }
+        for chain in ["maya-testnet-1", "maya-genesis-rc1", "maya-devnet"] {
+            assert_eq!(vm_activation_for(chain), None, "{chain:?}");
+        }
     }
 
     #[test]

@@ -145,6 +145,7 @@ fn seed_newer_version(state_dir: &PathBuf) {
         suite_deprecations: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
+        vm_activation_height: None,
         bft: None,
     };
     let state = StateDB::open(state_dir).unwrap();

@@ -31,6 +31,7 @@ fn config(treasury: Option<TreasuryGenesis>) -> GenesisConfig {
         suite_deprecations: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
+        vm_activation_height: None,
         bft: None,
     }
 }

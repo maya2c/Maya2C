@@ -57,6 +57,14 @@ pub struct BlockContext {
     /// [`SHIELDED_ACTIVATION_HEIGHT`] is the default for every genesis that
     /// does not name one.
     pub shielded_activation: u64,
+    /// First height at which contracts deploy and run (ADR-181).
+    ///
+    /// A genesis parameter, as the shielded height is
+    /// (`GenesisConfig::vm_activation_height`): a testnet runs the VM from
+    /// block zero, mainnet launches with it off. The chain sets it from its
+    /// configuration; [`VM_ACTIVATION_HEIGHT`] is the default for every
+    /// genesis that does not name one.
+    pub vm_activation: u64,
     /// First height at which work claims are credited.
     ///
     /// [`WORK_CLAIM_ACTIVATION_HEIGHT`] everywhere the node builds a context,
@@ -85,6 +93,19 @@ pub const SHIELDED_ACTIVATION_HEIGHT: u64 = 0;
 /// The shielded activation height meaning "never": the pool stays off until a
 /// later protocol upgrade schedules it (ADR-037).
 pub const SHIELDED_NEVER: u64 = u64::MAX;
+
+/// First height at which contracts deploy and run, for a genesis that names
+/// none: zero, which is what every network meant before ADR-181. Absent stays
+/// zero rather than "never" so a running testnet's contracts and genesis id
+/// are untouched; a value-bearing genesis is held to [`VM_NEVER`] by the
+/// ceremony, `cargo xtask genesis-check` and the node's start guard instead.
+pub const VM_ACTIVATION_HEIGHT: u64 = 0;
+
+/// The VM activation height meaning "never" (ADR-181). Contract code runs in
+/// the validator's process, so mainnet launches with deploy and call refused
+/// until a later upgrade schedules a height after an external review. Turning
+/// it on later is an upgrade; turning it off once contracts hold value is not.
+pub const VM_NEVER: u64 = u64::MAX;
 
 /// First height at which RWA delivery-versus-payment swaps execute: none.
 ///
@@ -199,6 +220,7 @@ impl BlockContext {
             threat_intel_activation: THREAT_INTEL_ACTIVATION_HEIGHT,
             iot_activation: IOT_ACTIVATION_HEIGHT,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            vm_activation: VM_ACTIVATION_HEIGHT,
             work_claim_activation: WORK_CLAIM_ACTIVATION_HEIGHT,
             dvp_activation: DVP_ACTIVATION_HEIGHT,
             rwa_strict_activation: RWA_STRICT_ISSUERS_ACTIVATION_HEIGHT,
@@ -207,8 +229,8 @@ impl BlockContext {
     }
 
     /// The same context with every dark feature at the height the upgrade
-    /// schedule gives it (ADR-082). The shielded height is not a dark feature
-    /// and is left alone.
+    /// schedule gives it (ADR-082). The shielded and VM heights are genesis
+    /// parameters, not dark features, and are left alone.
     #[must_use]
     pub const fn with_features(self, features: FeatureActivations) -> Self {
         Self {
@@ -261,6 +283,22 @@ impl BlockContext {
     #[must_use]
     pub const fn shielded_active(self) -> bool {
         self.height >= self.shielded_activation
+    }
+
+    /// The same context with contract deploys and calls active from `height`
+    /// on.
+    #[must_use]
+    pub const fn with_vm_activation(self, height: u64) -> Self {
+        Self {
+            vm_activation: height,
+            ..self
+        }
+    }
+
+    /// Whether contract deploys and calls execute in this block.
+    #[must_use]
+    pub const fn vm_active(self) -> bool {
+        self.height >= self.vm_activation
     }
 
     /// The same context with attack attestations active from `height` on.

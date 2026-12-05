@@ -1,8 +1,22 @@
 # Validator start guards
 
-Two start-up checks that protect a validator from its own machine and its own
-network. Neither changes consensus: they decide whether a node starts, and
-what it dials.
+Start-up checks that protect a validator from its own machine, its own
+network and its own process. None changes consensus: they decide whether a
+node starts, and what it dials.
+
+## Key outside the node (production builds)
+
+A `--features production` build refuses `--validator-key` and stops before it
+reads the file (ADR-181). The node runs contract code, the RPC server and the
+network stack; a key loaded into that process is one sandbox escape or memory
+disclosure away from theft. A mainnet validator signs through `maya2c-signer`
+with `--remote-signer <ADDR>`, `--signer-pin`, `--validator-pubkey` and
+`--signer-identity` (ADR-033). With neither flag the node starts as an
+observer. Devnet and testnet builds still accept `--validator-key`.
+
+The same binary also refuses to serve a mainnet genesis whose contract VM can
+run (`vm_activation_height` other than `u64::MAX`). Mainnet launches with the
+VM off until it has had an external review.
 
 ## Windows power plan
 

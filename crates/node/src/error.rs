@@ -434,6 +434,16 @@ pub enum NodeError {
         activation: u64,
     },
 
+    /// A contract deployment or call before the chain's VM activation height
+    /// (ADR-181): mainnet launches with the VM off.
+    #[error("contract transactions are not active at height {height} (from {activation})")]
+    VmInactive {
+        /// Height of the block that carried it.
+        height: u64,
+        /// First height at which contracts run; `u64::MAX` means never.
+        activation: u64,
+    },
+
     /// A work claim before the chain's work-claim activation height. Work
     /// credit is voting weight, and at launch it is stake-only: a claim has no
     /// share proof behind it, so it is refused rather than credited.

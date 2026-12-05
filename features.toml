@@ -2018,7 +2018,8 @@ paths = "`crates/vm`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/depth_limit_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/compiler_pin_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
+tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/depth_limit_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/compiler_pin_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs", "crates/node/tests/vm_activation_tests.rs"]
+note = "Deploy and call run only from the genesis's vm_activation_height (ADR-181, spec VMA-1). Absent means block zero, so testnets run contracts; a value-bearing genesis names u64::MAX (ceremony, xtask genesis-check and the node's start guard enforce it) until the VM has an external review. A production node refuses --validator-key and signs through --remote-signer."
 
 [[subsystem]]
 id = "historical-pruning-archive-bootstrap"

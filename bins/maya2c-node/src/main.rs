@@ -132,6 +132,44 @@ fn check_shielded_guard(
     Ok(())
 }
 
+/// Refuses to serve a value-bearing chain whose contracts can run (ADR-181).
+///
+/// Contract code executes inside this process. Until the VM has had an
+/// external review, a sandbox escape is assumed possible, and on a chain that
+/// holds value it would reach everything the process holds. A genesis that
+/// keeps the VM off for good (`vm_activation_height` = `u64::MAX`) is the one
+/// configuration allowed; a later reviewed height is a deliberate change here,
+/// as the shielded guard's audit flag is.
+fn check_vm_guard(chain_id: &str, vm_activation: u64) -> Result<(), String> {
+    if is_value_bearing(chain_id) && vm_activation != custom_l1_node::state::context::VM_NEVER {
+        return Err(format!(
+            "{chain_id} is a value-bearing network and its genesis lets contracts run from \
+             height {vm_activation}; mainnet launches with the VM off \
+             (vm_activation_height = 18446744073709551615, ADR-181)"
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a validator key file in a production build (ADR-181): a mainnet
+/// validator signs through `maya2c-signer` (`--remote-signer`, ADR-033), so the
+/// key never shares a process with the network stack, the RPC server or
+/// contract execution. A key loaded here would be one memory-disclosure or
+/// sandbox-escape bug away from theft, and a stolen validator key signs
+/// equivocations that slash its bond. Without either flag the node observes,
+/// which holds no key and is allowed.
+fn check_signer_source(key_file: bool, production: bool) -> Result<(), String> {
+    if production && key_file {
+        return Err(
+            "production build: --validator-key loads the validator key into this process; \
+             a mainnet validator signs through maya2c-signer with --remote-signer \
+             (ADR-033, ADR-181)"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 /// `HEIGHT:HEX` (64 hex characters) for `--trusted-block`.
 fn parse_trusted_block(
     text: &str,
@@ -366,7 +404,8 @@ fn print_usage() {
          on a recent chain. Only for a key that signed nothing this epoch: otherwise it can sign\n                           \
          a round twice, which is equivocation and is slashed\n  \
          --allow-sleep        Windows: start a validator even if the AC power plan can sleep the PC\n  \
-         --validator-key <PATH>  DAG-BFT validator key; without it the node observes\n  \
+         --validator-key <PATH>  DAG-BFT validator key; without it the node observes.\n                           \
+         Not in production builds (ADR-181): a mainnet validator uses --remote-signer\n  \
          --generate-validator-key <PATH>  write a new validator key, print its public key;\n                           \
          sealed when a passphrase file is set (ADR-049)\n  \
          --validator-passphrase-file <PATH>  passphrase of a sealed validator key,\n                           \
@@ -821,6 +860,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let mut args = parse_args()?;
+    // Before anything reads the key file or opens a socket.
+    check_signer_source(args.validator_key.is_some(), cfg!(feature = "production"))?;
 
     // The file first, then the flags over it. A flag beats the file so an
     // operator can override one setting for one run without editing state that
@@ -875,6 +916,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         config.shielded_activation(),
         maya_zk_stark::pool::circuit_is_audited(),
     )?;
+    check_vm_guard(&config.chain_id, config.vm_activation())?;
 
     // Tuned from the configuration rather than `Options::default()`, whose
     // 8 MiB block cache makes almost every account read reach the disk.
@@ -1392,6 +1434,44 @@ mod tests {
             assert!(check_shielded_guard(name, 0, false).is_err(), "{name:?}");
             assert!(check_shielded_guard(name, SHIELDED_NEVER, false).is_ok());
         }
+    }
+
+    /// Finding `vm-sandbox-escape-key-theft`, node half: a production
+    /// build never loads a validator key file into the node's process.
+    #[test]
+    fn vm_sandbox_escape_key_theft_production_refuses_a_key_file() {
+        assert!(check_signer_source(true, true).is_err());
+        // An observer holds no key; a remote signer holds it elsewhere.
+        assert!(check_signer_source(false, true).is_ok());
+        // Devnets and testnets keep the key-file path.
+        assert!(check_signer_source(true, false).is_ok());
+        assert!(check_signer_source(false, false).is_ok());
+    }
+
+    /// The flag this build was compiled with is the one main passes, so a
+    /// production binary run with `--validator-key` stops before reading it.
+    #[test]
+    fn vm_sandbox_escape_key_theft_this_build_decides_the_signer() {
+        let production = cfg!(feature = "production");
+        assert_eq!(check_signer_source(true, production).is_err(), production);
+    }
+
+    /// Finding `vm-sandbox-escape-key-theft`, genesis half: a value-bearing
+    /// chain whose VM can run is refused at start; one that keeps it off for
+    /// good starts.
+    #[test]
+    fn vm_sandbox_escape_key_theft_mainnet_refuses_a_running_vm() {
+        use custom_l1_node::state::context::{VM_ACTIVATION_HEIGHT, VM_NEVER};
+        for name in ["maya-mainnet", "MAINNET", " maya-mainnet "] {
+            for activation in [VM_ACTIVATION_HEIGHT, 1, 1_000_000, VM_NEVER - 1] {
+                assert!(
+                    check_vm_guard(name, activation).is_err(),
+                    "{name:?} at {activation}"
+                );
+            }
+            assert!(check_vm_guard(name, VM_NEVER).is_ok(), "{name:?}");
+        }
+        assert!(check_vm_guard("maya-testnet-1", VM_ACTIVATION_HEIGHT).is_ok());
     }
 
     #[test]
