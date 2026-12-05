@@ -60,6 +60,13 @@ pub struct Confirmation {
     pub sender: String,
     /// Nonce the transaction carries.
     pub nonce: u64,
+    /// The signed expiry (TX-7): `Block N`, the last height it may execute
+    /// at, or `No expiry`. Signed, so a relayer cannot extend it; shown so a
+    /// host-built frame's expiry is never invisible.
+    pub valid_until: String,
+    /// The signed flags byte (TX-7). No bit is active, so the network refuses
+    /// any non-zero value; a set bit also raises [`RESERVED_FLAGS`].
+    pub flags: u8,
     /// Transfers only: the first output's recipient, grouped Bech32m.
     pub recipient: Option<String>,
     /// Transfers only: the first output's amount, in display units.
@@ -115,6 +122,17 @@ pub fn confirmation_with(tx: &Transaction, chain: &ChainTag, ctx: &Context) -> C
     details.extend(extra_details(&tx.kind));
     let (description, details) = bech32m_text(network, described.summary, details);
     let effects = effects_of(tx);
+    // The wallet built the transaction, so the claim is its own simulation:
+    // no app is asking. A dApp's claim enters here once one can.
+    let mut warnings: Vec<String> = review(&effects, &effects, ctx)
+        .into_iter()
+        .map(|w| warning_text(w).to_string())
+        .collect();
+    if tx.flags != 0 {
+        // Same refusal as the Ledger review (apps/ledger-maya2c/src/review.rs),
+        // put first: the network refuses this frame at every height.
+        warnings.insert(0, RESERVED_FLAGS.to_string());
+    }
     Confirmation {
         signing_hash: hex::encode(blake3::hash(&tx.signing_bytes(chain)).as_bytes()),
         description,
@@ -125,17 +143,29 @@ pub fn confirmation_with(tx: &Transaction, chain: &ChainTag, ctx: &Context) -> C
         chain_id,
         sender: grouped(network, &tx.sender()),
         nonce: tx.nonce,
+        valid_until: valid_until_text(tx.valid_until),
+        flags: tx.flags,
         recipient,
         amount,
         fee,
         fee_exceeds_amount,
         recipient_unchecked: false,
-        // The wallet built the transaction, so the claim is its own simulation:
-        // no app is asking. A dApp's claim enters here once one can.
-        warnings: review(&effects, &effects, ctx)
-            .into_iter()
-            .map(|w| warning_text(w).to_string())
-            .collect(),
+        warnings,
+    }
+}
+
+/// Raised when a transaction sets a TX-7 flag bit: none is active, so the
+/// network would refuse it whatever the height.
+pub const RESERVED_FLAGS: &str =
+    "This transaction sets a reserved flag. The network refuses it; do not sign.";
+
+/// `Block N` for a signed expiry, `No expiry` for `0` (TX-7).
+#[must_use]
+pub fn valid_until_text(valid_until: u64) -> String {
+    if valid_until == 0 {
+        "No expiry".to_string()
+    } else {
+        format!("Block {valid_until}")
     }
 }
 
@@ -291,6 +321,10 @@ pub fn approval_message(shown: &Confirmation) -> String {
     lines.push(format!("Address prefix: {}", shown.address_prefix));
     lines.push(format!("Chain: {}", shown.chain_prefix));
     lines.push(format!("Nonce: {}", shown.nonce));
+    lines.push(format!("Valid until: {}", shown.valid_until));
+    if shown.flags != 0 {
+        lines.push(format!("Flags: 0x{:02x}", shown.flags));
+    }
     lines.join("\n")
 }
 
@@ -306,5 +340,36 @@ mod tests {
         assert_eq!(shown.to_ascii_lowercase(), hex::encode(address));
         assert_eq!(hex::decode(&shown).unwrap(), address);
         assert_ne!(shown, hex::encode(address), "letters must carry case");
+    }
+
+    fn shown_with(valid_until: u64, flags: u8) -> Confirmation {
+        let mut tx = Transaction::new(Vec::new(), Vec::new(), 3);
+        tx.valid_until = valid_until;
+        tx.flags = flags;
+        confirmation(&tx, &ChainTag::from_genesis([7; 32]))
+    }
+
+    #[test]
+    fn the_signed_expiry_is_shown() {
+        let none = shown_with(0, 0);
+        assert_eq!(none.valid_until, "No expiry");
+        assert!(approval_message(&none).contains("Valid until: No expiry"));
+        let some = shown_with(1_000_000, 0);
+        assert_eq!(some.valid_until, "Block 1000000");
+        assert!(approval_message(&some).contains("Valid until: Block 1000000"));
+        assert!(!some.warnings.iter().any(|w| w == RESERVED_FLAGS));
+    }
+
+    #[test]
+    fn a_set_flag_is_warned_first_and_shown() {
+        let flagged = shown_with(0, 0x01);
+        assert_eq!(flagged.flags, 1);
+        assert_eq!(
+            flagged.warnings.first().map(String::as_str),
+            Some(RESERVED_FLAGS)
+        );
+        let message = approval_message(&flagged);
+        assert!(message.starts_with(&format!("Warning: {RESERVED_FLAGS}")));
+        assert!(message.contains("Flags: 0x01"));
     }
 }

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
-use maya_spec_ref::stf::{Account, Transfer, apply_block};
+use maya_spec_ref::stf::{Account, ExpiryRule, Transfer, apply_block, check_expiry};
 use maya_spec_ref::wire::{self, Frame};
 use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
 use serde_json::{Value, json};
@@ -288,8 +288,134 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
         ),
         stf_case(k, "empty-state", &["ROOT-3"], &json!([]), &json!([])),
     ];
-    let cases: Vec<Value> = cases.into_iter().chain(declared_root_cases(k)).collect();
+    let cases: Vec<Value> = cases
+        .into_iter()
+        .chain(declared_root_cases(k))
+        .chain(expiry_cases())
+        .chain(tx_terms_cases())
+        .collect();
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
+
+/// STF-9: the expiry comparison alone, `"fn": "expiry"`. The transaction path
+/// calls it with an optional expiry (TX-7, also the `tx_terms` vectors) and the
+/// council path will call it with a required one; these pin it at its boundaries: the last valid height, one past it, zero, the
+/// required-expiry horizon, and the horizon's extremes (`max_ahead` of 0 and
+/// `u64::MAX`, where a plain-u64 `h + max_ahead` would diverge from the
+/// subtracting and widening forms).
+///
+/// The two `presigned-far-future` cases pin what the horizon does *not* do: it
+/// is measured from the applying height, so an action pre-signed with a far
+/// expiry is refused early and accepted once the chain is within `max_ahead`
+/// of it. Bounding a signature's age needs a signed anchor (spec/03 STF-9).
+fn expiry_cases() -> Vec<Value> {
+    const H: u64 = 1_000;
+    const TTL: u64 = 50;
+    const FAR: u64 = H + 1_000_000;
+    let optional = ExpiryRule::Optional;
+    let required = ExpiryRule::Required { max_ahead: TTL };
+    let unbounded = ExpiryRule::Required {
+        max_ahead: u64::MAX,
+    };
+    let same_block = ExpiryRule::Required { max_ahead: 0 };
+    let table: [(&str, u64, u64, ExpiryRule); 16] = [
+        ("expiry-at-last-height-valid", H, H, optional),
+        ("expiry-one-past-refused", H, H + 1, optional),
+        ("expiry-zero-means-never", 0, H, optional),
+        ("expiry-zero-at-max-height", 0, u64::MAX, optional),
+        ("expiry-max-never-passes", u64::MAX, u64::MAX, optional),
+        ("expiry-ahead-valid", H + 1, H, optional),
+        ("expiry-required-zero-refused", 0, H, required),
+        ("expiry-required-at-horizon-valid", H + TTL, H, required),
+        (
+            "expiry-required-past-horizon-refused",
+            H + TTL + 1,
+            H,
+            required,
+        ),
+        ("expiry-required-one-past-refused", H, H + 1, required),
+        (
+            "expiry-required-max-past-horizon",
+            u64::MAX,
+            u64::MAX - TTL - 1,
+            required,
+        ),
+        (
+            "expiry-required-unbounded-max-valid",
+            u64::MAX,
+            0,
+            unbounded,
+        ),
+        (
+            "expiry-required-zero-horizon-same-height-valid",
+            H,
+            H,
+            same_block,
+        ),
+        (
+            "expiry-required-zero-horizon-next-height-refused",
+            H + 1,
+            H,
+            same_block,
+        ),
+        (
+            "expiry-required-presigned-far-future-refused-early",
+            FAR,
+            H,
+            required,
+        ),
+        (
+            "expiry-required-presigned-far-future-lands-in-window",
+            FAR,
+            FAR - TTL,
+            required,
+        ),
+    ];
+    table
+        .iter()
+        .map(|(id, valid_until, height, rule)| {
+            let (kind, max_ahead) = match rule {
+                ExpiryRule::Optional => ("optional", Value::Null),
+                ExpiryRule::Required { max_ahead } => ("required", json!(max_ahead.to_string())),
+            };
+            let expect = match check_expiry(*valid_until, *height, *rule) {
+                Ok(()) => json!({"result": "ok"}),
+                Err(why) => json!({"result": "error", "error": why.name()}),
+            };
+            let mut case = json!({"id": id, "rules": ["STF-9"], "fn": "expiry", "valid_until": valid_until.to_string(), "height": height.to_string(), "require": kind, "expect": expect});
+            if !max_ahead.is_null() {
+                case["max_ahead"] = max_ahead;
+            }
+            case
+        })
+        .collect()
+}
+
+/// TX-7: a transaction's signed terms at a height, `"fn": "tx_terms"`. The
+/// flags refusal holds at every height and is checked before the expiry, so a
+/// frame both flagged and expired reports the flags.
+fn tx_terms_cases() -> Vec<Value> {
+    const H: u64 = 1_000;
+    let table: [(&str, u64, u8, u64); 8] = [
+        ("tx-terms-no-expiry-no-flags", 0, 0, H),
+        ("tx-terms-at-valid-until", H, 0, H),
+        ("tx-terms-one-past-valid-until", H, 0, H + 1),
+        ("tx-terms-claim-window-bit-reserved", 0, 0x01, H),
+        ("tx-terms-high-bit-reserved", 0, 0x80, H),
+        ("tx-terms-flag-refused-at-height-zero", 0, 0x01, 0),
+        ("tx-terms-flag-refused-before-expiry", H, 0x01, H),
+        ("tx-terms-flag-reported-before-expired", H, 0xFF, H + 1),
+    ];
+    table
+        .iter()
+        .map(|(id, valid_until, flags, height)| {
+            let expect = match wire::check_terms(*valid_until, *flags, *height) {
+                Ok(()) => json!({"result": "ok"}),
+                Err(why) => json!({"result": "error", "error": why}),
+            };
+            json!({"id": id, "rules": ["TX-7"], "fn": "tx_terms", "valid_until": valid_until.to_string(), "flags": flags, "height": height.to_string(), "expect": expect})
+        })
+        .collect()
 }
 
 fn fee_vectors() -> Value {
@@ -397,19 +523,33 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
         ],
         public_key: pattern(wire::HYBRID_PK, 3),
         nonce: 9,
+        // TX-7: a real expiry, so its bytes are visible in the layout.
+        valid_until: 1_000_000,
+        flags: 0,
         signature: Some(pattern(wire::HYBRID_SIG, 101)),
     };
     let unsigned = Frame {
         signature: None,
         ..signed.clone()
     };
+    // TX-7: any flags value decodes; refusing a set bit is a validity rule
+    // (the `tx_terms` vectors), so these frames are well formed.
+    let claim_flag = Frame {
+        flags: 0x01,
+        ..unsigned.clone()
+    };
+    let high_flag = Frame {
+        flags: 0x80,
+        ..unsigned.clone()
+    };
     // TX-5: what the frame signs depends on the chain it is meant for; any
     // fixed genesis id shows the layout.
     let chain_tag = [0x5A; 32];
     let good = |id: &str, f: &Frame| {
-        json!({"id": id, "rules": ["ENC-1", "ENC-2", "ENC-3", "ENC-4", "ENC-5", "ENC-6", "ENC-7", "ENC-8", "TX-2", "TX-3", "TX-5"], "bytes": hex(&wire::encode(f)),
+        json!({"id": id, "rules": ["ENC-1", "ENC-2", "ENC-3", "ENC-4", "ENC-5", "ENC-6", "ENC-7", "ENC-8", "TX-2", "TX-3", "TX-5", "TX-6", "TX-7"], "bytes": hex(&wire::encode(f)),
                "chain_tag": hex(&chain_tag),
                "expect": {"result": "ok", "txid": hex(&wire::txid(f)), "sender": hex(&wire::address_of(&f.public_key)), "nonce": f.nonce.to_string(),
+                          "valid_until": f.valid_until.to_string(), "flags": f.flags,
                           "signing_bytes_blake3": hex(blake3::hash(&wire::signing_bytes(f, &chain_tag)).as_bytes())}})
     };
     let bad = |id: &str, rules: &[&str], bytes: Vec<u8>| json!({"id": id, "rules": rules, "bytes": hex(&bytes), "expect": {"result": "error", "error": "Decode"}});
@@ -418,6 +558,11 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
     *flag2.last_mut().unwrap() = 2;
     let mut trailing = full.clone();
     trailing.push(0);
+    // TX-7: the pre-TX-7 layout, nonce straight to the signature flag, is a
+    // frame with bytes missing, not a frame with no expiry.
+    let mut no_terms = wire::encode(&unsigned);
+    let end = no_terms.len();
+    no_terms.drain(end - 10..end - 1);
     let mut too_many = vec![wire::WIRE_VERSION_TRANSFER];
     too_many.extend_from_slice(&0u64.to_le_bytes());
     too_many.extend_from_slice(&(wire::MAX_COLLECTION_LEN + 1).to_le_bytes());
@@ -428,11 +573,14 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
     let cases = vec![
         good("signed-transfer", &signed),
         good("unsigned-transfer", &unsigned),
+        good("unsigned-transfer-flags-01-decodes", &claim_flag),
+        good("unsigned-transfer-flags-80-decodes", &high_flag),
         bad("single-signature-era-version", &["ENC-1"], vec![4]),
         bad("unknown-version", &["ENC-1"], vec![9]),
         bad("signature-flag-2", &["ENC-4"], flag2),
         bad("trailing-byte", &["ENC-2", "ENC-5"], trailing),
         bad("truncated", &["ENC-5"], full[..full.len() - 1].to_vec()),
+        bad("frame-without-signed-terms", &["ENC-5", "TX-7"], no_terms),
         bad("count-above-maximum", &["ENC-6"], too_many),
         bad("count-exceeds-input", &["ENC-3", "ENC-7"], short_count),
     ];
@@ -566,19 +714,25 @@ fn prune_cases() -> Vec<Value> {
         .collect()
 }
 
-/// CON-10: a header version other than 0 is invalid.
+/// CON-10: a header layout other than 0 is invalid; CON-16: so is a hash id
+/// other than 0 (the version byte's high nibble, ADR-143).
 fn header_version_cases() -> Vec<Value> {
-    [("header-version-zero", 0u8), ("header-version-one-is-invalid", 1), ("header-version-max-is-invalid", 255)]
-        .iter()
-        .map(|(id, version)| {
-            let expect = if consensus::header_version_ok(*version) {
-                json!({"result": "ok"})
-            } else {
-                json!({"result": "error", "error": "UnsupportedHeaderVersion"})
-            };
-            json!({"id": id, "rules": ["CON-10"], "fn": "header_version", "version": version, "expect": expect})
-        })
-        .collect()
+    [
+        ("header-version-zero", 0u8, &["CON-10", "CON-16"][..]),
+        ("header-version-one-is-invalid", 1, &["CON-10"][..]),
+        ("header-version-max-is-invalid", 255, &["CON-10"][..]),
+        ("header-hash-id-one-is-invalid", 0x10, &["CON-16"][..]),
+        ("header-hash-id-max-is-invalid", 0xF0, &["CON-16"][..]),
+    ]
+    .iter()
+    .map(|(id, version, rules)| {
+        let expect = match consensus::header_version(*version) {
+            Ok(()) => json!({"result": "ok"}),
+            Err(why) => json!({"result": "error", "error": why}),
+        };
+        json!({"id": id, "rules": rules, "fn": "header_version", "version": version, "expect": expect})
+    })
+    .collect()
 }
 
 /// CON-12: the wire size of a block, the transactions a cap admits (first-fit,
@@ -714,6 +868,8 @@ fn header_vectors(k: &BTreeMap<String, Address>) -> Value {
             outputs: vec![(k["k1"], Balance::from(5 + n))],
             public_key: pattern(wire::HYBRID_PK, 7),
             nonce: n,
+            valid_until: 0,
+            flags: 0,
             signature: (n == 0).then(|| pattern(wire::HYBRID_SIG, 9)),
         })
         .collect();

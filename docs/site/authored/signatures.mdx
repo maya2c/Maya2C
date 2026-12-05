@@ -76,8 +76,11 @@ verify:  ML-DSA verify(pk_ML, m, σ_ML)   AND
          AND  blake3(domain ‖ pk_ML ‖ pk_SLH) == sender address
 ```
 
-Both halves sign `TX_DOMAIN ‖ chain_tag ‖ body`, so a signature cannot be
-moved to another chain (ADR-036) or re-attached to a different key pair.
+Both halves sign `TX_DOMAIN ‖ chain_tag ‖ version ‖ suite ‖ body`, where
+`version ‖ suite` is the signed header (TX-6, ADR-143: the wire version, then
+`0x30` for versions 5 and 6), so a signature cannot be moved to another chain
+(ADR-036), re-read under another wire version, or re-attached to a different
+key pair.
 
 ### Python: sign and verify messages
 

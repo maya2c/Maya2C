@@ -69,6 +69,8 @@ From `crates/node/src/core/transaction.rs`:
 | `inputs` | references `(prev_tx, index)` to earlier outputs |
 | `outputs` | `(amount: U256, recipient: [u8; 32])` pairs, amounts in base units |
 | `nonce` | replay counter; the account's next expected value |
+| `valid_until` | last height the transaction may execute at; `0` is no expiry (TX-7, signed) |
+| `flags` | signed flags; must be `0`, bit 0 reserved for a claim window (TX-7) |
 | `kind` | what it does; `TxKind::Transfer` adds nothing to the encoding |
 | `public_key` | both public keys, ML-DSA-65 and SLH-DSA-SHA2-128s |
 | `signature` | both signatures, present or absent, never half |
@@ -83,8 +85,8 @@ is the thing the hybrid exists to rule out
 ### What gets signed
 
 ```text
-TX_DOMAIN     = "custom-l1-node.tx.v4"
-signing_bytes = TX_DOMAIN ‖ chain_tag ‖ body_bytes()        (signature excluded)
+TX_DOMAIN     = "custom-l1-node.tx.v5"
+signing_bytes = TX_DOMAIN ‖ chain_tag ‖ version ‖ suite ‖ body_bytes()   (signature excluded)
 TXID_DOMAIN   = "custom-l1-node.txid.v1"
 txid          = BLAKE3(TXID_DOMAIN ‖ kind ‖ body ‖ σ_ML ‖ σ_SLH)   (hybrid)
 ```
@@ -92,6 +94,10 @@ txid          = BLAKE3(TXID_DOMAIN ‖ kind ‖ body ‖ σ_ML ‖ σ_SLH)   (hy
 The txid hashes the signatures too, so re-signing changes the id. Signing is
 deterministic (see [signatures](/guides/signatures/)), so one payload signed
 by one key pair always gives one id.
+
+`version ‖ suite` is the wire version and the suite the signature is under
+(`0x30` for 5 and 6, the frame's suite for 7, `0x00` for 8), so a signature
+made for one version never verifies another (ADR-143).
 
 The chain tag is the genesis block id (ADR-036). A transaction signed for one
 Maya2C network cannot verify on another. The txid is chain-independent and only
@@ -149,8 +155,9 @@ Flags are those of `bins/l1-wallet/src/main.rs`: `--keystore` (default
 ## The predicate
 
 Let $\mathcal{L}$ be the ledger state and $\sigma = (\sigma_{\text{ML}}, \sigma_{\text{SLH}})$
-the signature pair over $m = \mathrm{TX\_DOMAIN} \,\|\, c \,\|\, \mathrm{body}$,
-where $c$ is the chain tag. A transaction $\tau$ is applicable to $\mathcal{L}$
+the signature pair over $m = \mathrm{TX\_DOMAIN} \,\|\, c \,\|\, v \,\|\, s \,\|\, \mathrm{body}$,
+where $c$ is the chain tag, $v$ the wire version and $s$ the suite
+(`0x30` for versions 5 and 6; TX-6, ADR-143). A transaction $\tau$ is applicable to $\mathcal{L}$
 exactly when
 
 $$
