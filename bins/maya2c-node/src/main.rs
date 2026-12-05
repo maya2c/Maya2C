@@ -370,11 +370,11 @@ fn print_usage() {
          --i-know-this-validator-never-signed  start a committee validator whose <data-dir>/bft is missing\n                           \
          on a recent chain. Only for a key that signed nothing this epoch: otherwise it can sign\n                           \
          a round twice, which is equivocation and is slashed\n  \
-         --doppelganger-rounds <N>  a validator listens for N rounds of other validators' proposals\n                           \
-         (default 8) before it signs, and refuses to sign if it sees its own key signing\n                           \
-         elsewhere (ADR-182). 0 turns the listen off\n  \
-         --doppelganger-window-ms <MS>  longest that listen lasts (default 15000), for a committee\n                           \
-         that restarts all at once and has no proposals to show\n  \
+         --doppelganger-rounds <N>  a validator listens for N new certified rounds (default 8),\n                           \
+         and at least 5 s plus up to 5 s at random, before it signs; it refuses to sign if it\n                           \
+         sees its own key signing elsewhere, then or later (ADR-182). 0 turns the listen off\n  \
+         --doppelganger-window-ms <MS>  longest that listen lasts before the random part (default\n                           \
+         15000), for a committee that restarts all at once and has no rounds to show\n  \
          --allow-sleep        Windows: start a validator even if the AC power plan can sleep the PC\n  \
          --validator-key <PATH>  DAG-BFT validator key; without it the node observes\n  \
          --generate-validator-key <PATH>  write a new validator key, print its public key;\n                           \

@@ -32,8 +32,8 @@ only a *missing* log, not a stale one or a second process.
 
 ## Decision
 
-Two guards, both node-local. Neither changes a validity rule, a message format, a
-state root or what any other node accepts.
+Two guards with two supporting changes, all node-local. None changes a validity
+rule, a message format, a state root or what any other node accepts.
 
 1. **Directory lock.** A node running DAG-BFT takes an exclusive OS lock on
    `<data-dir>/bft/instance.lock` before it opens the state or `bft/`, and holds it
@@ -61,15 +61,51 @@ state root or what any other node accepts.
    raise the alarm or count toward ending the listen, so a forged frame in a
    validator's name cannot keep it from signing.
 
-   The listen ends when the node has seen authentic proposals from other validators
-   in `--doppelganger-rounds` distinct rounds (default 8), or after
-   `--doppelganger-window-ms` (default 15,000 ms), whichever comes first. The node
-   then boots as the validator from its own log — the restart path — and signs.
-   The time bound exists because a committee that restarts all at once has no
-   proposals to show, and a listen that waited for rounds would wait for ever. A
-   twin on a stalled network still re-sends its pending proposal every resend
-   interval (half the anchor timeout, 500 ms by default), so it is seen inside the
-   window. `--doppelganger-rounds 0` turns the listen off; the node then warns.
+   The listen lasts at least a **floor** (5,000 ms) that nothing on the network can
+   shorten. After the floor it ends once the node has seen authentic **certificates**
+   for `--doppelganger-rounds` new rounds (default 8), or at
+   `--doppelganger-window-ms` (default 15,000 ms), whichever comes first. Both
+   deadlines carry the same random **jitter** of up to 5,000 ms, drawn per listen.
+   The node then boots as the validator from its own log — the restart path — and
+   signs. `--doppelganger-rounds 0` turns the listen off; the node then warns.
+
+   - *Why certificates, and only new ones.* A round counts only if it is above
+     every round the node knew when the listen started (the engine's DAG and its
+     own log) and above every round already counted. Proposals never count: one
+     Byzantine member can sign proposals for any rounds it likes, while a
+     certificate needs a quorum. Replayed certificates name rounds the node already
+     knows. Replays of certificates the node missed while it was down still count,
+     which is why the floor exists.
+   - *Why a floor.* A twin on a stalled or lagging network re-sends its pending
+     proposal every resend interval (half the anchor timeout, 500 ms by default).
+     Five seconds is ten of them, and fast rounds under load cannot cut it short.
+   - *Why a window.* A committee that restarts all at once has no rounds to show,
+     and a listen that waited for rounds would wait for ever.
+   - *Why jitter.* Two instances that start together (a shared power loss, or one
+     epoch boundary seating both) would otherwise end their listens together and
+     sign together. With jitter one usually ends first and the other, still
+     listening, sees it.
+   - *Why not outside the committee.* A key that is not in the epoch's committee
+     (jailed, or not yet seated) signs nothing, and neither does its twin, so a
+     listen spent there proves nothing. Its clock does not run: the listen starts
+     at the epoch boundary where the key is seated, from scratch.
+
+3. **The watch stays on after the listen.** Once the driver signs, every proposal
+   and vote is added to the watch as the safety log records it, and every
+   attestation as it is made, before either is sent. An authentic frame by this key
+   that this process did not sign makes the driver boot back into an observer at
+   once, report `DuplicateInstance` once, and never sign again in this process. Two
+   instances that both got past their listens therefore stop at the first round in
+   which both sign, instead of equivocating for as long as both run.
+
+4. **A keyless observer sends no fetch.** A listening validator runs as an observer
+   with no committee index, so a fetch for missing parents would leave with
+   `from = BROADCAST`. Every peer's frame check judges that forged and punishes the
+   sender (quarantine, gossip blacklist, an IP ban), and no peer answers it anyway
+   (`on_fetch` ignores a sender outside the committee). Before this change a
+   restarted validator would have been quarantined by its direct peers just before
+   it began to sign. The same defect existed for plain observers on master; the
+   fix covers them too (`absorb`, `driver.rs`).
 
    The listen starts after catch-up, so its window is spent on the live network and
    its attestation threshold is the tip this node will sign above. A certificate
@@ -77,26 +113,51 @@ state root or what any other node accepts.
 
 ## Consequences
 
-- A restart of a validator costs a delay before it signs again: typically eight
-  rounds of the live network, at most fifteen seconds. A full-committee restart
-  (including the genesis launch) waits the whole window once.
-- A twin is caught only if it signs while this node listens. A second instance
-  started *after* this node's listen ended is caught by that second instance's own
-  listen (it sees this node signing), not by this one. Both guards together mean
-  that, of two instances, the one that starts later refuses.
+- A restart of a validator costs a delay before it signs again: at least five
+  seconds plus the jitter, at most twenty. A full-committee restart (including the
+  genesis launch) waits the whole window once. A validator restarted while jailed
+  stays an observer until the epoch that seats it, then listens.
+- What is caught, and what is not:
+  - A twin that signs while this node listens: refused before this node signs.
+  - A second instance started after this node's listen ended: its own listen sees
+    this node signing, and it never signs.
+  - Two instances that both got past their listens without seeing each other
+    (listens that overlapped and ended within one propagation delay of each other
+    despite the jitter, or both seated at one epoch boundary): **not prevented**.
+    Both sign the first round they reach, which can be one equivocation per seat;
+    each then sees the other's frame and stops. The cost is bounded to about one
+    round and a seat that stops signing, not removed. With several seats on one
+    host restored together, that is one round of equivocation per seat.
+  - A twin whose frames never reach this node (a partition between the two) is
+    not seen by either watch.
+  So the guarantee is "the later instance refuses, and two instances that both
+  start signing stop after about one round", not "equivocation cannot happen".
 - The lock covers one host. Two hosts with copies of one directory are covered only
-  by the listen. The register's further items stay open: always signing through the
-  signer's slashing database on one host, persisting own attestations before send,
-  a backup format that seals the key with its safety log, a correlated-slash cap,
-  and runbook text telling operators to keep `bft/` across re-syncs.
+  by the listen and the live watch. The register's further items stay open: always
+  signing through the signer's slashing database on one host (which would make two
+  instances impossible rather than detected), persisting own attestations before
+  send, a backup format that seals the key with its safety log, a correlated-slash
+  cap, and runbook text telling operators to keep `bft/` across re-syncs. Also open:
+  the overlap case above, and a drill across two machines; neither is closed here.
+- A live watch keeps every slot this process signed in the current epoch in memory
+  (a proposal and at most one vote per member per round, plus one attestation per
+  height) and drops it at the epoch switch. It also decodes every gossiped DAG frame
+  once more before the engine does; signatures are verified only for the rare frame
+  that names this key. The cost of that extra decode on a full block is MISSING
+  (not measured).
 - An own attestation from before a crash, re-gossiped above the restarted node's
   tip, would be read as a twin's. Gossip does not replay old messages after its
   short cache window, so this needs a crash and restart inside that window; the cost
   is one refused start that a second restart clears.
-- Tests: `doppelganger.rs` unit tests (what is sighted, what is not, how the listen
-  ends, the lock refusing a second holder and releasing on drop);
-  `crates/node/tests/bft_node_tests.rs`
+- Tests: `doppelganger.rs` unit tests (what is sighted, what is not; the floor,
+  rounds and window; replayed certificates and one member's proposals not ending
+  the listen; no listen outside the committee and a fresh one on being seated; the
+  live watch sighting a twin and not its own frames; the lock refusing a second
+  holder and releasing on drop); `crates/node/tests/bft_node_tests.rs`
   `duplicate_instance_equivocation_self_slash_a_twin_from_a_restored_backup_never_signs`
   (a restored backup beside the live validator: forged frames ignored, one refusal,
-  zero signed frames) and
-  `a_restarted_validator_with_no_twin_listens_then_signs_without_equivocating`.
+  zero signed frames),
+  `duplicate_instance_equivocation_self_slash_a_twin_that_heard_nothing_stops_at_its_first_sighting`
+  (a twin past its listen stops at its first sighting and signs nothing after) and
+  `a_restarted_validator_with_no_twin_listens_then_signs_without_equivocating`
+  (nothing a listening validator sends is judged forged by a peer).

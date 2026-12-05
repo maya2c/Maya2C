@@ -83,10 +83,14 @@ one validator that is building, not following: a follower can only serve
 checkpoints at or below its own tip, and a list of followers alone recovers
 slowly or not at all.
 
-A restarted validator first listens as an observer (ADR-182: eight rounds or
-fifteen seconds, `--doppelganger-rounds`, `--doppelganger-window-ms`). If it
-prints `another instance of this validator`, a second process is signing with
-the same key: a restored backup, a second start, or a standby host. Find and
+A restarted validator first listens as an observer (ADR-182: at least five
+seconds, then eight new certified rounds or fifteen seconds, plus up to five
+seconds at random; `--doppelganger-rounds`, `--doppelganger-window-ms`). A key
+that is jailed stays an observer until the epoch that seats it. If the node
+prints `Another process is signing with this validator's key` (while listening,
+or later while signing), a second process is signing with the same key: a
+restored backup, a second start, or a standby host. Both may already have signed
+one round; check for equivocation evidence against this validator. Find and
 stop that process before anything else; do not restart this one with the listen
 off. `instance.lock` in `bft/` is held by the running process and released when
 it exits; never delete it to get past the refusal.

@@ -238,6 +238,9 @@ pub struct BftDriver {
     /// Listening for another instance of this validator before signing
     /// (ADR-182, `listen`). The engine is an observer until it ends.
     listening: Option<listen::Listening>,
+    /// After the listen: the same watch, fed what this process signs, so a
+    /// twin whose listen overlapped this one's is still seen (ADR-182).
+    live_watch: Option<super::doppelganger::Watch>,
 }
 
 impl core::fmt::Debug for BftDriver {
@@ -397,6 +400,7 @@ impl BftDriver {
             overtaken_since: None,
             halted: false,
             listening: None,
+            live_watch: None,
         };
         // Own proposals and votes first: they set the round, so replaying
         // certificates cannot make the engine sign a slot it already signed.
@@ -491,15 +495,15 @@ impl BftDriver {
     ///
     /// A storage or chain fault. A frame that does not decode, names another
     /// epoch, or is addressed to someone else is not an error; it is ignored.
-    /// While listening ([`BftDriver::open_listening`]),
-    /// [`NodeError::DuplicateInstance`] once, for an authentic frame this
-    /// validator's key signed that its safety log does not hold.
+    /// While listening ([`BftDriver::open_listening`]), and while signing
+    /// after a listen, [`NodeError::DuplicateInstance`] once, for an authentic
+    /// frame this validator's key signed that this process did not.
     pub fn on_frame(&mut self, chain: &mut Chain, now_ms: u64, bytes: &[u8]) -> Result<Step> {
         let mut step = Step::default();
         if self.halted {
             return Ok(step);
         }
-        self.listen_frame(bytes)?;
+        self.listen_frame(chain, now_ms, bytes)?;
         if bytes.first() == Some(&ATTEST_FRAME) {
             self.on_attestation(chain, bytes, &mut step);
             return Ok(step);
@@ -629,6 +633,9 @@ impl BftDriver {
             validator: id,
             signature,
         };
+        if let Some(watch) = self.live_watch.as_mut() {
+            watch.note_attestation(height, block);
+        }
         step.frames.push(attestation.encode());
         self.collect(attestation, &tag, step);
     }
@@ -762,6 +769,14 @@ impl BftDriver {
             self.log_certificate(c)?;
         }
         for (dest, message) in out.sends {
+            // A keyless observer (a listening validator among them) has no
+            // committee index, so its fetch would leave as from = BROADCAST.
+            // Every peer's frame check judges that forged and punishes the
+            // sender, and no peer would answer it (`on_fetch` ignores a
+            // sender outside the committee), so it is not sent.
+            if self.id.is_none() && matches!(message, Message::Fetch(_)) {
+                continue;
+            }
             let to = match dest {
                 Dest::All => BROADCAST,
                 Dest::To(v) => v,
@@ -775,6 +790,7 @@ impl BftDriver {
             match &envelope.message {
                 Message::Propose { .. } | Message::Vote { .. } => {
                     self.store.record_own(&envelope)?;
+                    self.note_own(&envelope);
                 }
                 Message::Cert(_) | Message::Fetch(_) => {}
             }
@@ -915,11 +931,15 @@ impl BftDriver {
         };
         // A listen in progress carries over: the new engine is booted
         // without the key too, and the listen moves to the new epoch's log.
+        // A live watch carries over too, and moves now: the new engine
+        // already signs.
         let listening = self.listening.take();
+        let live_watch = self.live_watch.take();
         *self = next;
         self.closing = Some(closing);
         self.listening = listening;
-        Ok(())
+        self.live_watch = live_watch;
+        self.rearm_live(chain, now_ms, &step.frames)
     }
 
     /// Whether the anchor `(epoch, round)` is at or behind the tip's seal.

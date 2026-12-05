@@ -1125,7 +1125,9 @@ fn duplicate_instance_equivocation_self_slash_a_twin_from_a_restored_backup_neve
     let mut chain = open_chain(&mesh._root.path().join("state-twin"), true);
     let listen = Listen {
         rounds: 8,
+        floor_ms: 2_000,
         window_ms: 60_000,
+        jitter_ms: 0,
     };
     let (mut twin, opening) =
         BftDriver::open_listening(&mesh.setups[2], &backup, &mut chain, mesh.now, listen).unwrap();
@@ -1186,10 +1188,14 @@ fn duplicate_instance_equivocation_self_slash_a_twin_from_a_restored_backup_neve
 
 /// ADR-182: an ordinary restart with no twin listens, signs nothing while it
 /// does, then boots as the validator from its own log and rejoins without
-/// equivocating.
+/// equivocating. Behind by three blocks, its observer engine meets
+/// certificates with missing parents; nothing it sends while listening may be
+/// a frame its peers judge forged, or they would punish and quarantine it
+/// just before it starts signing.
 #[test]
 fn a_restarted_validator_with_no_twin_listens_then_signs_without_equivocating() {
     use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::network::FrameCheck;
 
     let mut mesh = Mesh::new(0);
     mesh.run_to(3);
@@ -1201,7 +1207,9 @@ fn a_restarted_validator_with_no_twin_listens_then_signs_without_equivocating() 
     m.chain = open_chain(&m.state_dir, false);
     let listen = Listen {
         rounds: 4,
+        floor_ms: 1_000,
         window_ms: 60_000,
+        jitter_ms: 0,
     };
     let (driver, step) =
         BftDriver::open_listening(&mesh.setups[2], &m.bft_dir, &mut m.chain, mesh.now, listen)
@@ -1220,6 +1228,14 @@ fn a_restarted_validator_with_no_twin_listens_then_signs_without_equivocating() 
             .map(|(_, f)| f)
             .collect();
         assert_eq!(signed_frames(&own), 0, "signed while listening");
+        let judge = mesh.members[0].driver.as_ref().unwrap();
+        for frame in &own {
+            assert_ne!(
+                judge.check_frame(frame),
+                FrameCheck::Forged,
+                "a listening validator sent a frame its peers punish"
+            );
+        }
         assert!(rounds < 80, "the listen never ended");
         mesh.rounds(1);
         rounds += 1;
@@ -1246,4 +1262,77 @@ fn a_restarted_validator_with_no_twin_listens_then_signs_without_equivocating() 
         mesh.equivocations, 0,
         "signed a slot twice after the listen"
     );
+}
+
+/// ADR-182, register `duplicate-instance-equivocation-self-slash`: a twin
+/// whose listen overlapped the original's, or ended while the original was
+/// silent, finishes its listen having seen nothing and starts signing. The
+/// watch stays on: at the first authentic frame by its key that it did not
+/// sign, it boots back into an observer, says so once, and signs nothing more.
+#[test]
+fn duplicate_instance_equivocation_self_slash_a_twin_that_heard_nothing_stops_at_its_first_sighting()
+ {
+    use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::error::NodeError;
+
+    let mut mesh = Mesh::new(0);
+    mesh.run_to(2);
+    let backup = mesh._root.path().join("bft-2-backup");
+    copy_dir(&mesh.members[2].bft_dir, &backup);
+    let target = mesh.members[0].chain.height() + 3;
+    mesh.run_to(target);
+
+    let mut chain = open_chain(&mesh._root.path().join("state-twin"), true);
+    let listen = Listen {
+        rounds: 8,
+        floor_ms: 500,
+        window_ms: 1_000,
+        jitter_ms: 0,
+    };
+    let (mut twin, _) =
+        BftDriver::open_listening(&mesh.setups[2], &backup, &mut chain, mesh.now, listen).unwrap();
+    // Cut off while it listens: the window passes with nothing heard.
+    let booted = twin.on_tick(&mut chain, mesh.now + 1_000).unwrap();
+    assert!(!twin.is_listening(), "{:?}", booted.notices);
+    assert_eq!(twin.validator_id(), Some(2), "the listen ended unheard");
+
+    let mut refusals = Vec::new();
+    let mut signed_after = 0;
+    mesh.tap = Some(Vec::new());
+    for _ in 0..12 {
+        mesh.rounds(1);
+        let frames = mesh.tap.replace(Vec::new()).unwrap();
+        for (_, frame) in frames {
+            match twin.on_frame(&mut chain, mesh.now, &frame) {
+                Ok(step) if !refusals.is_empty() => signed_after += signed_frames(&step.frames),
+                Ok(_) => {}
+                Err(e) => refusals.push(e),
+            }
+        }
+        match twin.on_tick(&mut chain, mesh.now) {
+            Ok(step) if !refusals.is_empty() => signed_after += signed_frames(&step.frames),
+            Ok(_) => {}
+            Err(e) => refusals.push(e),
+        }
+    }
+    assert_eq!(refusals.len(), 1, "said once: {refusals:?}");
+    assert!(
+        matches!(&refusals[0], NodeError::DuplicateInstance(m) if m.contains("validator 2")),
+        "{}",
+        refusals[0]
+    );
+    assert_eq!(
+        signed_after, 0,
+        "signed {signed_after} frame(s) after the sighting"
+    );
+    assert_eq!(
+        twin.validator_id(),
+        None,
+        "still holds the key in its engine"
+    );
+    assert!(
+        twin.is_listening(),
+        "a refusing driver reports itself listening"
+    );
+    assert_eq!(mesh.equivocations, 0);
 }

@@ -8,6 +8,13 @@
 //! the same path a restart takes, safety log first, so it resumes exactly
 //! where its log says it stopped. When the listen sees the key signing
 //! something the log does not hold, the driver stays an observer for good.
+//!
+//! After the listen the watch stays on, live: every proposal, vote and
+//! attestation this process signs is noted before it is sent, and a frame by
+//! this key that the process did not sign makes the driver boot back into an
+//! observer for good. Two instances whose listens overlapped then stop at the
+//! first round in which both sign, instead of equivocating for as long as
+//! both run.
 
 use std::sync::Arc;
 
@@ -15,9 +22,11 @@ use maya_dag_bft::ValidatorId;
 
 use super::{BftDriver, BftSetup, EpochCommittee, Step};
 use crate::consensus::Chain;
-use crate::consensus::bft::doppelganger::{Listen, Seen, Watch};
+use crate::consensus::bft::attest::{ATTEST_FRAME, Attestation};
+use crate::consensus::bft::doppelganger::{Listen, Seen, Start, Watch};
 use crate::consensus::bft::remote::ValidatorKey;
 use crate::consensus::bft::store::read_own;
+use crate::consensus::bft::wire::Envelope;
 use crate::error::{NodeError, Result};
 use crate::network::FrameCheck;
 
@@ -30,6 +39,12 @@ pub(super) struct Listening {
     /// this process. Sticky for the reason `halted` is: the other instance
     /// does not go away because this one stopped looking.
     refused: bool,
+}
+
+/// A uniformly random `u64` for the listen's jitter. An OS that cannot give
+/// one costs the jitter, never the start: the listen still runs.
+fn random_u64() -> u64 {
+    getrandom::u64().unwrap_or(0)
 }
 
 impl BftDriver {
@@ -79,15 +94,32 @@ impl BftDriver {
                 "a driver that already signs cannot listen first".to_string(),
             ));
         }
-        let me = self.index_of(&signer);
+        let start = self.listen_start(&signer, listen, chain.height(), now_ms);
         let own = read_own(&self.dir, self.epoch)?;
-        let watch = Watch::new(listen, self.epoch, me, &own, chain.height(), now_ms);
         self.listening = Some(Listening {
             signer,
-            watch,
+            watch: Watch::new(listen, start, &own),
             refused: false,
         });
         Ok(())
+    }
+
+    /// Where a listen for `signer` starts in this driver's epoch.
+    fn listen_start(
+        &self,
+        signer: &ValidatorKey,
+        listen: Listen,
+        above_height: u64,
+        now_ms: u64,
+    ) -> Start {
+        Start {
+            epoch: self.epoch,
+            me: self.index_of(signer),
+            above_height,
+            frontier: self.engine.dag().highest_round(),
+            now_ms,
+            jitter_ms: listen.jitter_from(random_u64()),
+        }
     }
 
     /// Whether this driver is still listening before it signs, including one
@@ -105,16 +137,24 @@ impl BftDriver {
             .and_then(|i| ValidatorId::try_from(i).ok())
     }
 
-    /// Judges one frame while listening. Called before the frame reaches
-    /// the engine, so a sighting is caught however the engine treats it.
+    /// Judges one frame while listening, or while signing after a listen.
+    /// Called before the frame reaches the engine, so a sighting is caught
+    /// however the engine treats it.
     ///
     /// # Errors
     ///
     /// [`NodeError::DuplicateInstance`] the first time an authentic frame
-    /// shows this key signing elsewhere.
-    pub(super) fn listen_frame(&mut self, bytes: &[u8]) -> Result<()> {
-        let seen = match &self.listening {
-            Some(l) if !l.refused => l.watch.classify(bytes),
+    /// shows this key signing elsewhere; a storage or chain fault while a
+    /// signing driver boots back into an observer.
+    pub(super) fn listen_frame(
+        &mut self,
+        chain: &mut Chain,
+        now_ms: u64,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let seen = match (&self.listening, &self.live_watch) {
+            (Some(l), _) if !l.refused => l.watch.classify(bytes),
+            (None, Some(w)) => w.classify(bytes),
             _ => return Ok(()),
         };
         if seen == Seen::Nothing {
@@ -125,25 +165,121 @@ impl BftDriver {
         if self.check_frame(bytes) != FrameCheck::Authentic {
             return Ok(());
         }
-        let Some(listening) = self.listening.as_mut() else {
-            return Ok(());
-        };
-        match seen {
-            Seen::Nothing => Ok(()),
+        let what = match seen {
+            Seen::Nothing => return Ok(()),
             Seen::Round(round) => {
-                listening.watch.count_round(round);
-                Ok(())
+                if let Some(listening) = self.listening.as_mut() {
+                    listening.watch.count_round(round);
+                }
+                return Ok(());
             }
-            Seen::Sighting(what) => {
-                listening.refused = true;
-                Err(NodeError::DuplicateInstance(format!(
-                    "the network carries {what}. Another process is signing with this \
-                     validator's key (a restored backup or snapshot, a second start, or a \
-                     failover host). This node will not sign: stop the other instance, keep \
-                     the safety log of the one that signed, and restart"
-                )))
+            Seen::Sighting(what) => what,
+        };
+        if let Some(listening) = self.listening.as_mut() {
+            listening.refused = true;
+        } else if let (Some(signer), Some(watch)) = (self.signer.clone(), self.live_watch.take()) {
+            // Signing already: stop, before this frame or the next tick can
+            // reach an engine that holds the key.
+            self.reboot(None, chain, now_ms, &mut Step::default())?;
+            self.listening = Some(Listening {
+                signer,
+                watch,
+                refused: true,
+            });
+        }
+        Err(NodeError::DuplicateInstance(format!(
+            "the network carries {what}. Another process is signing with this validator's key \
+             (a restored backup or snapshot, a second start, or a failover host). This node will \
+             not sign: stop the other instance, keep the safety log of the one that signed, and \
+             restart"
+        )))
+    }
+
+    /// Boots this driver again in its epoch, with `signer` or as an observer,
+    /// keeping what outlives an engine: attestations, the closing epoch, and
+    /// whether it follows attested blocks.
+    fn reboot(
+        &mut self,
+        signer: Option<ValidatorKey>,
+        chain: &mut Chain,
+        now_ms: u64,
+        step: &mut Step,
+    ) -> Result<()> {
+        let committee = EpochCommittee {
+            keys: Arc::clone(&self.committee),
+            weights: self.weights.clone(),
+        };
+        let was_following = self.follower;
+        let mut next = Self::boot(
+            signer,
+            self.params,
+            self.dir.clone(),
+            self.epoch,
+            &committee,
+            chain,
+            now_ms,
+            step,
+        )?;
+        next.attestations = std::mem::take(&mut self.attestations);
+        next.closing = self.closing.take();
+        *self = next;
+        if was_following {
+            self.follow_attested(chain);
+        }
+        Ok(())
+    }
+
+    /// Notes a proposal or vote this process made durable, for the live
+    /// watch: its echo must not read as a twin's.
+    pub(super) fn note_own(&mut self, envelope: &Envelope) {
+        if let Some(watch) = self.live_watch.as_mut() {
+            watch.note_own(envelope);
+        }
+    }
+
+    /// Notes every attestation of this epoch by this validator in `frames`
+    /// (what a boot just produced) for the live watch.
+    fn note_attestations(&mut self, frames: &[Vec<u8>]) {
+        let (Some(watch), Some(me)) = (self.live_watch.as_mut(), self.id) else {
+            return;
+        };
+        for frame in frames.iter().filter(|f| f.first() == Some(&ATTEST_FRAME)) {
+            if let Ok(a) = Attestation::decode(frame)
+                && a.validator == me
+                && a.epoch == self.epoch
+            {
+                watch.note_attestation(a.height, a.block);
             }
         }
+    }
+
+    /// Moves the live watch to the epoch this driver just switched to,
+    /// comparing with that epoch's log as the boot left it. `frames` are what
+    /// the switch produced, which may hold attestations of the new epoch.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Storage`] if the new epoch's safety log cannot be read.
+    pub(super) fn rearm_live(
+        &mut self,
+        chain: &Chain,
+        now_ms: u64,
+        frames: &[Vec<u8>],
+    ) -> Result<()> {
+        let Some(signer) = self.signer.clone() else {
+            return Ok(());
+        };
+        let Some(listen) = self.live_watch.as_ref().map(Watch::listen) else {
+            return Ok(());
+        };
+        let start = self.listen_start(&signer, listen, chain.height(), now_ms);
+        let own = read_own(&self.dir, self.epoch)?;
+        if let Some(watch) = self.live_watch.as_mut() {
+            watch.rearm(start, &own);
+            watch.go_live(&own);
+        }
+        self.note_attestations(frames);
+        Ok(())
     }
 
     /// Periodic work while listening: follows an epoch switch, and ends the
@@ -161,10 +297,15 @@ impl BftDriver {
             return Ok(None);
         }
         if listening.watch.epoch() != self.epoch {
-            let me = self.index_of(&listening.signer);
+            let start = self.listen_start(
+                &listening.signer,
+                listening.watch.listen(),
+                chain.height(),
+                now_ms,
+            );
             let own = read_own(&self.dir, self.epoch)?;
             if let Some(l) = self.listening.as_mut() {
-                l.watch.rearm(self.epoch, me, &own);
+                l.watch.rearm(start, &own);
             }
             return Ok(None);
         }
@@ -174,31 +315,25 @@ impl BftDriver {
         // Cloned, not taken: a boot that fails leaves the listen in place, so
         // the next tick tries again instead of leaving a keyless driver behind.
         let signer = listening.signer.clone();
+        let mut watch = listening.watch.clone();
         let mut step = Step::default();
-        let committee = EpochCommittee {
-            keys: Arc::clone(&self.committee),
-            weights: self.weights.clone(),
-        };
-        let was_following = self.follower;
-        let mut next = Self::boot(
-            Some(signer),
-            self.params,
-            self.dir.clone(),
-            self.epoch,
-            &committee,
-            chain,
-            now_ms,
-            &mut step,
-        )?;
-        next.attestations = std::mem::take(&mut self.attestations);
-        next.closing = self.closing.take();
-        *self = next;
-        if was_following {
-            self.follow_attested(chain);
-        }
+        self.reboot(Some(signer), chain, now_ms, &mut step)?;
+        // The log as the boot left it: everything this process has signed.
+        // Unreadable now, the watch compares with nothing, so an echo of this
+        // process's own frame stops it signing: the safe way to be wrong.
+        let own = read_own(&self.dir, self.epoch).unwrap_or_else(|e| {
+            step.notices.push(format!(
+                "doppelganger: could not re-read the safety log ({e}); any echo of this \
+                 validator's own frames will be taken for another instance"
+            ));
+            Vec::new()
+        });
+        watch.go_live(&own);
+        self.live_watch = Some(watch);
+        self.note_attestations(&step.frames);
         step.notices.push(format!(
             "doppelganger listen over: no other instance of this validator seen; signing as \
-             validator {} from round {}",
+             validator {} from round {}, and still watching for one",
             self.id
                 .map_or_else(|| "none".to_string(), |id| id.to_string()),
             self.engine.round()
