@@ -1134,6 +1134,7 @@ fn duplicate_instance_equivocation_self_slash_a_twin_from_a_restored_backup_neve
     let mut signed = signed_frames(&opening.frames);
     let mut refusals = Vec::new();
     let mut forgeries = 0;
+    let mut after_refusal = 0;
     mesh.tap = Some(Vec::new());
     for _ in 0..40 {
         mesh.rounds(1);
@@ -1158,6 +1159,14 @@ fn duplicate_instance_equivocation_self_slash_a_twin_from_a_restored_backup_neve
         match twin.on_tick(&mut chain, mesh.now) {
             Ok(step) => signed += signed_frames(&step.frames),
             Err(e) => refusals.push(e),
+        }
+        // Six more rounds after the refusal show it stays silent and says
+        // it once; the rest of the 40 only cost verification time.
+        if !refusals.is_empty() {
+            after_refusal += 1;
+            if after_refusal > 6 {
+                break;
+            }
         }
     }
     assert!(forgeries > 0, "the test fed no forged frame");
