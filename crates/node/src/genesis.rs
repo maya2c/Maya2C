@@ -1060,6 +1060,10 @@ impl GenesisConfig {
         // Genesis bonds are eligible for epoch 0's rewards, not pending.
         state.pending_self.clear();
         state.pending_delegations.clear();
+        // And they are the committee at once: the churn cap and the
+        // activation delay (ADR-185) pace stake entering a running chain,
+        // and genesis is where the first committee is written down.
+        state.entering.clear();
         let weights = crate::state::staking::stake_weights(&state, &active);
         let record = StakingRecord {
             staking: state,

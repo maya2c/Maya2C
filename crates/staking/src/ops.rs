@@ -9,7 +9,7 @@ use maya_amount::Amount;
 use crate::epoch::MIN_COMMITTEE;
 use crate::params::bps_of;
 use crate::types::{
-    Address, Effect, StakeError, Staking, Status, Unbonding, ValidatorId, ValidatorRecord,
+    Address, Effect, Leave, StakeError, Staking, Status, Unbonding, ValidatorId, ValidatorRecord,
 };
 
 impl Staking {
@@ -35,6 +35,8 @@ impl Staking {
         if self.validators.contains_key(&id) || self.retired.contains(&id) {
             return Err(StakeError::AlreadyRegistered);
         }
+        // New stake waits its delay and its turn before it votes (ADR-185).
+        self.queue_entry(operator, id, bond, false)?;
         self.validators.insert(
             id,
             ValidatorRecord {
@@ -61,10 +63,14 @@ impl Staking {
         amount: Amount,
     ) -> Result<Vec<Effect>, StakeError> {
         let v = self.operated_mut(operator, &id)?;
-        v.self_bond = v
+        let bond = v
             .self_bond
             .checked_add(amount)
             .ok_or(StakeError::Overflow)?;
+        self.queue_entry(operator, id, amount, false)?;
+        if let Some(v) = self.validators.get_mut(&id) {
+            v.self_bond = bond;
+        }
         add_pending(&mut self.pending_self, id, amount)?;
         Ok(vec![Effect::Debit(operator, amount)])
     }
@@ -72,6 +78,12 @@ impl Staking {
     /// Starts unbonding `amount` of the operator's own bond. What remains must
     /// be zero or at least the minimum: a validator is either properly bonded
     /// or leaving.
+    ///
+    /// Stake that has not entered the committee leaves first and at once.
+    /// The rest is a withdrawal under the leave cap (ADR-185): it starts now
+    /// when the cap has room, else waits its turn still bonded, seated and
+    /// slashable, and starts at a later boundary with the release epoch it
+    /// would have had then.
     ///
     /// A whole-bond exit that would leave fewer than [`MIN_COMMITTEE`]
     /// eligible validators waits instead (CON-07): the validator stays bonded,
@@ -93,9 +105,12 @@ impl Staking {
             return Err(StakeError::BelowMinimum);
         }
         let min = self.params.min_self_bond;
+        // Already asked for and still waiting: bonded, but not available.
+        let waiting = self.leaving_of(operator, id, false);
         let v = self.operated_mut(operator, &id)?;
         let rest = v
             .self_bond
+            .saturating_sub(waiting)
             .checked_sub(amount)
             .ok_or(StakeError::InsufficientStake)?;
         if !rest.is_zero() && rest < min {
@@ -112,7 +127,28 @@ impl Staking {
             self.exits.insert(id);
             return Ok(Vec::new());
         }
-        self.start_self_unbond(operator, id, amount)?;
+        // Checked now, so admitting the withdrawal at a boundary cannot fail
+        // on it.
+        self.release_epoch()?;
+        let mut amount = amount;
+        // A whole exit is one withdrawal: its cost is the validator's whole
+        // voting stake, whatever part of the bond never entered.
+        if !rest.is_zero() {
+            let fresh = amount.min(self.entering_of(operator, id, false));
+            if !fresh.is_zero() {
+                self.start_self_unbond(operator, id, fresh)?;
+                amount = amount.saturating_sub(fresh);
+            }
+            if amount.is_zero() {
+                return Ok(Vec::new());
+            }
+        }
+        self.request_leave(Leave {
+            owner: operator,
+            validator: id,
+            amount,
+            delegation: false,
+        })?;
         Ok(Vec::new())
     }
 
@@ -141,6 +177,7 @@ impl Staking {
             .checked_sub(amount)
             .ok_or(StakeError::InsufficientStake)?;
         drain_pending(&mut self.pending_self, id, amount);
+        self.drain_entering(owner, id, false, amount);
         self.push_unbonding(Unbonding {
             owner,
             validator: id,
@@ -180,13 +217,16 @@ impl Staking {
             .delegated
             .checked_add(amount)
             .ok_or(StakeError::Overflow)?;
+        self.queue_entry(delegator, id, amount, true)?;
         let entry = self
             .delegations
             .entry((delegator, id))
             .or_insert(Amount::ZERO);
         let new_entry = entry.checked_add(amount).ok_or(StakeError::Overflow)?;
         *entry = new_entry;
-        v.delegated = delegated;
+        if let Some(v) = self.validators.get_mut(&id) {
+            v.delegated = delegated;
+        }
         add_pending(&mut self.pending_delegations, (delegator, id), amount)?;
         Ok(vec![Effect::Debit(delegator, amount)])
     }
@@ -206,19 +246,60 @@ impl Staking {
         id: ValidatorId,
         amount: Amount,
     ) -> Result<Vec<Effect>, StakeError> {
-        let release_epoch = self.release_epoch()?;
+        self.release_epoch()?;
         let key = (delegator, id);
         let current = *self
             .delegations
             .get(&key)
             .ok_or(StakeError::InsufficientStake)?;
-        let rest = current
+        // Already asked for and still waiting: delegated, but not available.
+        let available = current.saturating_sub(self.leaving_of(delegator, id, true));
+        let rest = available
             .checked_sub(amount)
             .ok_or(StakeError::InsufficientStake)?;
         let min = self.params.min_delegation;
         if amount.is_zero() || (!rest.is_zero() && (rest < min || amount < min)) {
             return Err(StakeError::BelowMinimum);
         }
+        if !self.validators.contains_key(&id) {
+            return Err(StakeError::UnknownValidator);
+        }
+        // Stake that has not entered leaves first and at once; the rest is a
+        // withdrawal under the leave cap (ADR-185), as for `unbond`.
+        let fresh = amount.min(self.entering_of(delegator, id, true));
+        if !fresh.is_zero() {
+            self.start_undelegate(delegator, id, fresh)?;
+        }
+        let amount = amount.saturating_sub(fresh);
+        if !amount.is_zero() {
+            self.request_leave(Leave {
+                owner: delegator,
+                validator: id,
+                amount,
+                delegation: true,
+            })?;
+        }
+        Ok(Vec::new())
+    }
+
+    /// Moves `amount` of a delegation into the unbonding queue. The caller
+    /// has checked the amount and the minimums.
+    pub(crate) fn start_undelegate(
+        &mut self,
+        delegator: Address,
+        id: ValidatorId,
+        amount: Amount,
+    ) -> Result<(), StakeError> {
+        let release_epoch = self.release_epoch()?;
+        let key = (delegator, id);
+        let current = self
+            .delegations
+            .get(&key)
+            .copied()
+            .ok_or(StakeError::InsufficientStake)?;
+        let rest = current
+            .checked_sub(amount)
+            .ok_or(StakeError::InsufficientStake)?;
         let v = self
             .validators
             .get_mut(&id)
@@ -233,13 +314,13 @@ impl Staking {
             self.delegations.insert(key, rest);
         }
         drain_pending(&mut self.pending_delegations, key, amount);
+        self.drain_entering(delegator, id, true, amount);
         self.push_unbonding(Unbonding {
             owner: delegator,
             validator: id,
             amount,
             release_epoch,
-        })?;
-        Ok(Vec::new())
+        })
     }
 
     /// Adds `u` to the unbonding queue, folded into the entry with the same
@@ -284,6 +365,8 @@ impl Staking {
         }
         self.retired.insert(id);
         self.exits.remove(&id);
+        // Its bond can never leave now; delegators still may.
+        self.leaving.retain(|l| l.delegation || l.validator != id);
         // CON-07: the slash and the tombstone are immediate, but at the floor
         // the seat is held until a replacement exists (`end_epoch`), so one
         // offence cannot shrink the committee below `MIN_COMMITTEE`. Mid-epoch
@@ -339,6 +422,20 @@ impl Staking {
         }
         self.pending_self.retain(|_, a| !a.is_zero());
         self.pending_delegations.retain(|_, a| !a.is_zero());
+        // Waiting stake and waiting withdrawals shrink with what they stand
+        // for, so neither claims more than is left (ADR-185).
+        for e in &mut self.entering {
+            if e.validator == id {
+                e.amount = e.amount.saturating_sub(bps_of(e.amount, bps));
+            }
+        }
+        for l in &mut self.leaving {
+            if l.validator == id {
+                l.amount = l.amount.saturating_sub(bps_of(l.amount, bps));
+            }
+        }
+        self.entering.retain(|e| !e.amount.is_zero());
+        self.leaving.retain(|l| !l.amount.is_zero());
         Ok(burned)
     }
 

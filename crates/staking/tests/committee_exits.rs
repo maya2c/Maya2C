@@ -53,8 +53,11 @@ fn a_whole_bond_exit_at_the_floor_waits_for_a_replacement() {
         assert_eq!(s.active.len(), MIN_COMMITTEE);
         assert!(s.active.contains(&id(4)));
     }
-    // A replacement bonds: the exit starts at the next boundary.
+    // A replacement bonds. It counts once its stake has entered (ADR-185):
+    // at the next boundary, so the exit starts at the one after.
     s.register(account(5), id(5), a(10_000), 0).unwrap();
+    boundary(&mut s);
+    assert!(s.active.contains(&id(4)) && s.active.contains(&id(5)));
     boundary(&mut s);
     assert_eq!(s.active.len(), MIN_COMMITTEE);
     assert!(!s.active.contains(&id(4)) && s.active.contains(&id(5)));

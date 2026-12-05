@@ -138,7 +138,7 @@ struct Staking {
     rules: Option<StakingRules>,
 }
 
-/// `bft.staking.rules`, the six values the genesis id hashes (STK-18).
+/// `bft.staking.rules`, the seven values the genesis id hashes (STK-18).
 #[derive(Deserialize, Debug, PartialEq, Eq)]
 struct StakingRules {
     unbonding_epochs: u64,
@@ -147,6 +147,7 @@ struct StakingRules {
     downtime_threshold_bps: u16,
     jail_epochs: u64,
     max_commission_bps: u16,
+    activation_delay_epochs: u64,
 }
 
 /// The rules a mainnet launches with: `genesis-ceremony`'s
@@ -161,6 +162,7 @@ const LAUNCH_STAKING_RULES: StakingRules = StakingRules {
     downtime_threshold_bps: 5_000,
     jail_epochs: 2,
     max_commission_bps: 2_000,
+    activation_delay_epochs: 7,
 };
 
 fn units_opt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u128>, D::Error> {
@@ -555,7 +557,7 @@ mod tests {
     }
 
     /// The staking rules every passing fixture writes out.
-    const RULES: &str = "\"rules\":{\"unbonding_epochs\":7,\"double_sign_slash_bps\":5000,\"downtime_slash_bps\":100,\"downtime_threshold_bps\":5000,\"jail_epochs\":2,\"max_commission_bps\":2000}";
+    const RULES: &str = "\"rules\":{\"unbonding_epochs\":7,\"double_sign_slash_bps\":5000,\"downtime_slash_bps\":100,\"downtime_threshold_bps\":5000,\"jail_epochs\":2,\"max_commission_bps\":2000,\"activation_delay_epochs\":7}";
 
     #[test]
     fn unwritten_staking_rules_fail() {
@@ -582,6 +584,7 @@ mod tests {
             ("jail_epochs\":2", "jail_epochs\":0"),
             ("unbonding_epochs\":7", "unbonding_epochs\":1"),
             ("max_commission_bps\":2000", "max_commission_bps\":10000"),
+            ("activation_delay_epochs\":7", "activation_delay_epochs\":0"),
         ] {
             let changed = genesis(20, true, &EVEN).replace(field, value);
             assert_ne!(

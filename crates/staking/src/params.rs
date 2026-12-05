@@ -18,6 +18,17 @@ pub const MAX_UNBONDING_EPOCHS: u64 = 1 << 32;
 /// there refuses every block at that height. Mainnet runs 2.
 pub const MAX_JAIL_EPOCHS: u64 = 1 << 32;
 
+/// Longest activation delay a parameter set may name, for the same reason:
+/// `epoch + activation_delay_epochs` is computed at every bond.
+pub const MAX_ACTIVATION_DELAY_EPOCHS: u64 = 1 << 32;
+
+/// The churn cap (ADR-185), compiled, not a parameter: at most
+/// `1 / CHURN_DIVISOR` of the committee's stake may enter per epoch, and
+/// separately at most that much may leave by withdrawal. A parameter could be
+/// raised by whoever already holds the committee; a constant needs every
+/// node's operator to install a new binary.
+pub const CHURN_DIVISOR: u64 = 8;
+
 /// Staking parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {
@@ -43,6 +54,11 @@ pub struct Params {
     pub jail_epochs: u64,
     /// Highest commission a validator may set.
     pub max_commission_bps: u16,
+    /// Epochs new stake waits before it may count toward the committee
+    /// (ADR-185). A value-bearing genesis sets at least `unbonding_epochs`,
+    /// so stake bought for an attack is locked at least as long as stake
+    /// leaving after one.
+    pub activation_delay_epochs: u64,
 }
 
 impl Params {
@@ -58,11 +74,13 @@ impl Params {
         downtime_threshold_bps: 5_000,
         jail_epochs: 2,
         max_commission_bps: 2_000,
+        activation_delay_epochs: 0,
     };
 
     /// Whether every basis-point field is at most 100%, the unbonding delay
-    /// is at least one epoch, and neither delay passes its maximum
-    /// ([`MAX_UNBONDING_EPOCHS`], [`MAX_JAIL_EPOCHS`]). At zero, funds would
+    /// is at least one epoch, and no delay passes its maximum
+    /// ([`MAX_UNBONDING_EPOCHS`], [`MAX_JAIL_EPOCHS`],
+    /// [`MAX_ACTIVATION_DELAY_EPOCHS`]). At zero, funds would
     /// leave at the next boundary and the window in which evidence can still
     /// slash them would be empty.
     #[must_use]
@@ -75,6 +93,7 @@ impl Params {
             && self.unbonding_epochs > 0
             && self.unbonding_epochs <= MAX_UNBONDING_EPOCHS
             && self.jail_epochs <= MAX_JAIL_EPOCHS
+            && self.activation_delay_epochs <= MAX_ACTIVATION_DELAY_EPOCHS
             && !self.min_self_bond.is_zero()
     }
 }

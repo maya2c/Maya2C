@@ -393,10 +393,13 @@ fn a_registration_joins_the_committee_and_evidence_removes_an_equivocator() {
     let genesis_committee = mesh.committee(0);
     assert_eq!(genesis_committee.len(), GENESIS_VALIDATORS);
 
-    // A newcomer registers with twice the genesis bond.
+    // A newcomer registers with twice the genesis bond. The churn cap
+    // (ADR-185) lets 1/8 of the committee's stake in per boundary, so it
+    // is seated with 5,000 at the first and leads from the second
+    // (5,000 + 45,000 / 8 = 10,625 > 10,000).
     mesh.submit(&register(4, 20_000, 0));
-    mesh.run_until(|m| m.all_in_epoch(1));
-    assert!(mesh.all_in_epoch(1), "no epoch boundary reached");
+    mesh.run_until(|m| m.all_in_epoch(2));
+    assert!(mesh.all_in_epoch(2), "no epoch boundary reached");
     mesh.agree();
     let committee = mesh.committee(0);
     let newcomer = validator_id(&validator_key(4).verifying_key().to_bytes());
@@ -696,6 +699,21 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
         .as_mut()
         .unwrap()
         .rules = Some(StakingRules::DEVNET);
+    // ADR-185: the devnet's zero activation delay lets bought stake vote at
+    // the next boundary; a value-bearing chain delays it one unbonding period.
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("activation_delay_epochs 0"), "{err}");
+    mainnet
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .rules = Some(StakingRules {
+        activation_delay_epochs: StakingRules::DEVNET.unbonding_epochs,
+        ..StakingRules::DEVNET
+    });
     // Seven seats under one operator: the CON-06 cap returns weights
     // unchanged below five operators, so the genesis must name five.
     let err = mainnet.validate().unwrap_err().to_string();

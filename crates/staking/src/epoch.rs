@@ -62,6 +62,9 @@ impl Staking {
         participation: &Participation,
         reward_pool: Amount,
     ) -> Result<EpochOutcome, StakeError> {
+        // The ending committee's stake, before this boundary changes it: the
+        // churn cap for both directions (ADR-185).
+        let budget = self.churn_budget();
         let mut out = EpochOutcome::default();
         let unpaid = self.punish_downtime(participation, &mut out)?;
         self.pay_rewards(&unpaid, reward_pool, &mut out)?;
@@ -70,6 +73,8 @@ impl Staking {
         // Before the epoch moves on, so an exit that waited releases
         // `unbonding_epochs` after this boundary, like an unbond sent now.
         self.process_exits()?;
+        self.process_leaves(budget)?;
+        self.left = Amount::ZERO;
         self.epoch = self.epoch.checked_add(1).ok_or(StakeError::Overflow)?;
         self.release(&mut out);
         // A record with funds still unbonding stays, even at zero stake: evidence
@@ -85,6 +90,9 @@ impl Staking {
         self.validators.retain(|id, v| {
             v.status == Status::Tombstoned || !v.total().is_zero() || unbonding.contains(id)
         });
+        // After the epoch number moved, so stake bonded `activation_delay_epochs`
+        // ago is ready; before selection, so what enters ranks now.
+        self.activate(budget);
         self.active = self.next_committee();
         out.active.clone_from(&self.active);
         Ok(out)

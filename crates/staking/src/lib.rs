@@ -11,7 +11,8 @@
 //! |---|---|
 //! | minimum self bond, commission cap | [`Staking::register`] |
 //! | delegation, unbonding delay | [`Staking::delegate`], [`Staking::undelegate`] |
-//! | active set: top `max_validators` by total stake, ties by id | [`Staking::end_epoch`] |
+//! | active set: top `max_validators` by voting stake, ties by id | [`Staking::end_epoch`] |
+//! | activation delay, churn cap: 1/8 of committee stake in, 1/8 out, per epoch | [`Staking::end_epoch`], [`Staking::churn_budget`] |
 //! | double-sign: slash, tombstone forever | [`Staking::slash_double_sign`] |
 //! | downtime: slash, jail | [`Staking::end_epoch`] with [`Participation`] |
 //! | committee floor: exits and tombstones wait for a replacement | [`Staking::unbond`], [`Staking::end_epoch`] |
@@ -32,6 +33,7 @@
 
 extern crate alloc;
 
+mod churn;
 mod concentration;
 mod epoch;
 mod ops;
@@ -45,7 +47,10 @@ pub use maya_amount::Amount;
 
 pub use concentration::{Concentration, concentration};
 pub use epoch::{EpochOutcome, MAX_HELD_TOMBSTONES, MIN_COMMITTEE, Participation};
-pub use params::{MAX_JAIL_EPOCHS, MAX_UNBONDING_EPOCHS, Params};
+pub use params::{
+    CHURN_DIVISOR, MAX_ACTIVATION_DELAY_EPOCHS, MAX_JAIL_EPOCHS, MAX_UNBONDING_EPOCHS, Params,
+};
 pub use types::{
-    Address, Effect, Stake, StakeError, Staking, Status, Unbonding, ValidatorId, ValidatorRecord,
+    Address, Effect, Entry, Leave, Stake, StakeError, Staking, Status, Unbonding, ValidatorId,
+    ValidatorRecord,
 };
