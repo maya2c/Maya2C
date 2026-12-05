@@ -96,3 +96,25 @@ is acted on: a new genesis that carries over the last finalised state root
 and a committee without the missing seats, signed off by the remaining
 validators and announced. The owner decides it; Claude prepares the state
 export and the announcement, and nothing more.
+
+## A node reports `halted` after seeing conflicting quorums (ADR-184)
+
+`get_bft_status` says `"halted": true` and the log has a line starting
+`bft: HALTED:`. The node saw two quorums of the committee sign conflicting
+history (two certificates for one DAG slot, or a checkpoint naming another
+block than its own) and stopped on purpose: it proposes, votes, attests and
+imports nothing, and keeps serving reads. Restarting does not change that.
+
+1. Do not clear it to "get the chain moving". Two valid quorums mean more than
+   a third of the committee's keys signed both sides, or a safety bug. Treat
+   it as a key compromise (`key-compromise.md`) until shown otherwise.
+2. The evidence is in `<data-dir>/bft/`: `halt.json` (reason, one line,
+   evidence file name) and `halt-evidence-*.bin`. Copy both off the host
+   before anything else.
+3. Other nodes that verify the evidence halt too. A node whose block is the
+   one a quorum checkpoint named does not halt on that checkpoint; that is
+   expected.
+4. Only after the cause is understood, and the committee keys are safe or
+   replaced, the operator runs `maya2c-node --data-dir <dir> --clear-halt`
+   and restarts. Evidence files are kept. If the conflicting certificate is
+   still in circulation the node halts again.

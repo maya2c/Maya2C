@@ -67,4 +67,21 @@ page, a page that makes no progress, and any certificate without a quorum
 epoch's committee. A page must end where its records end, and a finished epoch
 is complete only if the replayed history contains its attested end (the epoch's
 final checkpoint, a quorum-signed block id at a height). A peer's `done` is not
-evidence of completeness. Vectors: NOT YET (gap). Node: `crates/node/src/consensus/bft/certsync.rs`.
+evidence of completeness. A valid certificate for a slot the node already
+logged, certifying another vertex, halts the node (below). Vectors: NOT YET (gap). Node: `crates/node/src/consensus/bft/certsync.rs`.
+
+The conflicting-quorum tripwire (ADR-184) is node policy, not a validity rule:
+no block or state root depends on it, and it has no rule ID. A node halts, by a
+flag that persists across restarts and that only an operator clears, when it
+holds two certificates for one `(epoch, round, author)` slot with different
+vertex digests, each with a quorum of valid signatures from the epoch's
+committee; or a quorum checkpoint naming another block than the node's own at
+its height (within 65,536 blocks of its tip). A halted node proposes, votes,
+attests, builds and imports nothing, and serves reads. The evidence is gossiped
+as a frame whose first byte is `0xA9`: kind 1 is two length-prefixed (u32 LE)
+certificates in the certificate-log encoding, kind 2 is a checkpoint (epoch,
+height, block id, then per signer its u16 LE index and u16 LE length-prefixed
+signature, in index order), after a version byte of 1. A receiver verifies it
+against the committee of its epoch and halts on a certificate pair, or on a
+checkpoint that contradicts its own history. Vectors: NOT YET (gap). Node:
+`crates/node/src/consensus/bft/tripwire.rs`, `crates/node/src/consensus/halt.rs`.

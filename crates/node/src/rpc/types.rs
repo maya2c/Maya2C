@@ -125,6 +125,12 @@ pub struct BftStatus {
     /// Following attested blocks after a catch-up (ADR-038), rather than
     /// building its own.
     pub follower: bool,
+    /// Stopped taking part in finality: conflicting quorums seen (ADR-184,
+    /// until an operator clears the flag) or an upgrade this binary does not
+    /// implement (ADR-082). The node still serves reads. Defaults to false
+    /// when read from a node that predates the field.
+    #[serde(default)]
+    pub halted: bool,
 }
 
 /// The newest quorum-attested block (ADR-038), as `get_checkpoint` serves

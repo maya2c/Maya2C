@@ -1,0 +1,110 @@
+# ADR-184: Conflicting-quorum tripwire and the node-local halt flag
+
+- Status: Accepted (re-freeze; node policy, no validity rule changes)
+- Date: 2026-12-06
+- Related: ADR-027 (DAG-BFT in the node), ADR-038 (attestations and checkpoints),
+  ADR-052 (catch-up by certificate replay), ADR-082 (the schedule halt),
+  ADR-077 (AI proposes, never acts)
+
+## Context
+
+Under DAG-BFT a certificate is a vertex with a quorum of committee signatures,
+and a checkpoint is a block with a quorum of attestations. With at most f
+faulty members, quorum intersection makes two certificates for one
+`(epoch, round, author)` slot impossible, and two checkpoints for one height
+likewise. When one appears anyway, more than f committee keys have signed both
+sides: the keys were captured, or there is a safety bug. Signatures can no
+longer say which side is honest.
+
+Before this ADR the node saw such evidence and carried on:
+
+- `certsync::fetch_epoch` verified a peer's conflicting copy of a logged slot,
+  counted it in `Fetched::equivocations`, and continued ("counted, not logged,
+  not used"). A test pinned that behaviour.
+- The live engine drops any certificate for a slot it already holds before
+  looking at it, so a second quorum arriving by gossip was never even seen.
+- A checkpoint that named another block than the node's own at that height was
+  not compared with anything.
+
+So two finalized histories could form while every node stayed up. The
+survival design for a break of both signature families, and the worst case
+"a supermajority of validator keys captured", both rely on the chain halting
+rather than forking. Nothing made that true for BFT safety faults.
+
+## Decision
+
+1. **A persistent node-local halt flag** (`crates/node/src/consensus/halt.rs`):
+   `halt.json` in the node's DAG-BFT directory (`<data-dir>/bft`), written
+   durably (temporary file, fsync, rename). It records a reason, one line of
+   detail and the evidence file's name. The first reason wins: a second trip
+   never overwrites it. An unreadable flag still halts. Nothing in the node
+   clears it; the operator does, with `maya2c-node --clear-halt`, after
+   reviewing the evidence. The reason is an enum so a later halt (the
+   break-glass halt of the dual-family plan) sets the same flag with a reason
+   of its own; every consumer reads only whether the flag exists.
+
+2. **A halted node takes no part in finality and keeps serving reads.** The
+   driver proposes, votes, attests and builds nothing; `certsync` fetches
+   nothing; the binary's checkpoint import (startup catch-up and the follow
+   loop) imports nothing. `get_bft_status` reports `halted: true` (also set by
+   the ADR-082 schedule halt). RPC reads, the mempool and gossip relay continue.
+
+3. **Three triggers** (`crates/node/src/consensus/bft/tripwire.rs`,
+   `driver/halt.rs`):
+   - a gossiped certificate for a slot the engine holds, with a different
+     vertex digest and a quorum of valid signatures (checked before the
+     engine, which would drop it unread). A re-broadcast is recognised by its
+     votes and signatures before any hashing, and the same vertex under other
+     signatures is not a conflict;
+   - a peer's certificate during certificate replay that conflicts with the
+     logged copy, both verified (`certsync`): the fetch fails and the node halts;
+   - a quorum checkpoint, formed by the node's own collectors or received as
+     evidence, that names a different block than the node's own at that
+     height, within 65,536 blocks of the tip.
+
+4. **Evidence is kept and gossiped, and every receiver verifies it itself.**
+   The evidence (the two certificates, or the checkpoint) is written beside
+   the flag as `halt-evidence-<hash>.bin`, and gossiped on the BFT topic as a
+   frame with its own first byte (`0xA9`). Gossip relays it only after the BFT
+   loop verifies it against the committee of its epoch. A receiver halts on a
+   certificate pair after verifying both quorums; on a checkpoint only if its
+   own block at that height differs. A restarted halted node gossips its
+   evidence again. Forged or same-vertex evidence halts nobody.
+
+5. **No float, no wall clock, no `HashMap` order** in any of it; the record has
+   no timestamp (the file's own time suffices for an operator).
+
+## Consequences
+
+- D2 ("halt rather than fork") now holds for BFT safety faults a node can see.
+  It is a fail-stop: once more than f keys are captured, liveness is given up
+  on purpose. Bringing the chain back is a human decision (re-key, re-genesis
+  or clearing the flag), never an automatic one, and never an AI's (ADR-077).
+- A determinism bug that makes one node's block differ from a quorum
+  checkpoint now halts that node instead of letting it run on a private
+  history. That is the intended behaviour; at most the minority halts.
+- Evidence of two near-full vertices exceeds the 5 MiB gossip bound on a BFT
+  frame. Such a pair halts the node that saw it and is kept on disk, but is
+  not gossiped; peers halt when the conflicting certificate itself reaches
+  them. A compact header-only evidence format needs a different vertex digest,
+  which is a re-genesis change tracked separately.
+- A checkpoint is judged only within 65,536 blocks of the tip, so a replayed
+  old checkpoint cannot make a node walk its whole history.
+- `Fetched::equivocations` and `Synced::equivocations` are removed: a
+  conflicting copy is no longer counted, it halts.
+- Not covered here, and still open: conflicting attestations at or below the
+  newest checkpoint are dropped before they are counted (`attest.rs`), so a
+  second checkpoint at an already checkpointed height is not formed locally;
+  attestation equivocation is not yet slashable. Both belong to the
+  attestation-evidence work, not to this ADR.
+- The break-glass halt reuses the flag (`HaltReason` gains a variant); the
+  import refusal and RPC report come with it for free.
+
+## Tests
+
+`crates/node/tests/bft_follower_tests.rs`:
+`conflicting_quorum_tripwire_a_valid_conflicting_copy_halts_the_sync_and_the_restart`,
+`conflicting_quorum_tripwire_a_live_second_certificate_halts_and_the_evidence_spreads`,
+`conflicting_quorum_tripwire_forged_evidence_halts_nobody`,
+`conflicting_quorum_tripwire_a_checkpoint_of_another_block_halts_only_the_node_it_contradicts`;
+unit tests in `consensus/halt.rs` and `consensus/bft/tripwire.rs`.

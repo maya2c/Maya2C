@@ -13,6 +13,10 @@
 //!   epoch's final checkpoint, which a quorum signed (ADR-038): after the replay
 //!   the node's own history must contain that block at that height, so a
 //!   truncated or gapped log is refused, never accepted as a shorter history.
+//!
+//! A valid certificate for a slot the node already logged, with another
+//! vertex, is two quorums for one slot: the node halts on it (ADR-184) and the
+//! fetch fails. A halted node fetches nothing.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,9 +28,11 @@ use super::attest::Checkpoint;
 use super::auth::MlDsaAuthenticator;
 use super::builder::unseal;
 use super::store::{CertPage, SafetyStore, encoded_len, for_each_certificate};
+use super::tripwire::{self, Evidence};
 use super::wire::{decode_certificate, encode_certificate};
 use super::{BftDriver, BftSetup};
 use crate::consensus::chain::Chain;
+use crate::consensus::halt;
 use crate::core::ChainTag;
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
@@ -147,9 +153,6 @@ pub struct Fetched {
     pub written: usize,
     /// Undecodable records skipped in the local log while reading it.
     pub skipped: u64,
-    /// Valid certificates for a logged slot with different bytes: equivocation
-    /// evidence. Counted, not logged, not used.
-    pub equivocations: usize,
 }
 
 /// The end of one page: the offset after its last record, by the same count
@@ -164,7 +167,8 @@ fn page_end(offset: u64, records: &[Vec<u8>]) -> u64 {
 /// before the next is requested. A page must end where its records end, and
 /// any page that is not the last must carry records: a peer cannot stall the
 /// fetch, and cannot grow it past the ceilings. Already-logged certificates are
-/// skipped before their signatures are checked.
+/// skipped before their signatures are checked. A valid certificate for a
+/// logged slot with another vertex halts the node (ADR-184).
 ///
 /// `done` is taken as the peer's word here only in the sense that the fetch
 /// stops; completeness is checked after the replay, in [`sync`].
@@ -172,7 +176,8 @@ fn page_end(offset: u64, records: &[Vec<u8>]) -> u64 {
 /// # Errors
 ///
 /// [`NodeError::Decode`] for a refused certificate, a page that does not add
-/// up, a peer that makes no progress, or a ceiling exceeded; and
+/// up, a peer that makes no progress, a ceiling exceeded, a node already
+/// halted, or a conflicting quorum (which also halts it); and
 /// [`NodeError::Storage`] for local I/O.
 pub fn fetch_epoch(
     source: &impl CertSource,
@@ -183,6 +188,7 @@ pub fn fetch_epoch(
     limits: PageLimits,
     tag: ChainTag,
 ) -> Result<Fetched> {
+    refuse_if_halted(dir)?;
     // Each logged slot with the digest of its encoded bytes: a peer's copy of
     // a logged slot is skipped only if it is byte-identical, and otherwise
     // refused, so a forged copy is not silently passed over.
@@ -198,7 +204,6 @@ pub fn fetch_epoch(
     let mut fetched = Fetched {
         written: 0,
         skipped,
-        equivocations: 0,
     };
     let (mut offset, mut pages, mut records, mut bytes) = (0_u64, 0_u64, 0_u64, 0_u64);
     loop {
@@ -237,12 +242,14 @@ pub fn fetch_epoch(
                 Some(logged) if *logged == digest => continue,
                 Some(_) => {
                     // A different copy of a logged slot must still be valid to
-                    // count. Two valid certificates for one slot are two quorums
-                    // signing two vertices: evidence of equivocation. It is kept
-                    // out of the log and the first copy stays. Forged copies are
-                    // refused, so a peer cannot stall catch-up with one.
+                    // count: forged copies are refused, so a peer cannot stall
+                    // catch-up with one, and cannot halt the node with one.
                     verify_certificate(&c, epoch, keys, weights, tag)?;
-                    fetched.equivocations += 1;
+                    // The same vertex under other signatures is a re-signed
+                    // copy, not a second quorum; the first copy stays.
+                    if let Some(evidence) = conflict_with_logged(dir, c, keys, weights, tag)? {
+                        return Err(halt_on(dir, &evidence));
+                    }
                     continue;
                 }
                 None => {}
@@ -256,6 +263,64 @@ pub fn fetch_epoch(
         if page.done {
             return Ok(fetched);
         }
+    }
+}
+
+/// Refuses any fetch on a halted node: it takes no new finality (ADR-184).
+fn refuse_if_halted(dir: &Path) -> Result<()> {
+    match halt::read(dir)? {
+        Some(record) => Err(refuse(&format!(
+            "this node is halted ({}: {}); an operator must clear the flag first",
+            record.reason, record.detail
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The logged certificate for `c`'s slot and `c`, as evidence, if they
+/// certify different vertices and both verify. Reads the log again: this
+/// runs only when a peer serves a valid copy that differs from the logged one.
+fn conflict_with_logged(
+    dir: &Path,
+    c: Certificate,
+    keys: &Arc<[VerifyingKey]>,
+    weights: Option<&[u64]>,
+    tag: ChainTag,
+) -> Result<Option<Evidence>> {
+    let slot = (c.vertex.epoch, c.vertex.round, c.vertex.author);
+    let mut logged = None;
+    for_each_certificate(dir, c.vertex.epoch, |held| {
+        if logged.is_none() && (held.vertex.epoch, held.vertex.round, held.vertex.author) == slot {
+            logged = Some(held);
+        }
+        Ok(())
+    })?;
+    let Some(logged) = logged else {
+        return Ok(None);
+    };
+    if logged.digest() == c.digest() {
+        return Ok(None);
+    }
+    let evidence = Evidence::Certificates(Box::new((logged, c)));
+    Ok(evidence
+        .verify(tag, keys, weights)
+        .is_ok()
+        .then_some(evidence))
+}
+
+/// Halts the node on `evidence` and returns the error that ends the fetch. A
+/// flag that cannot be written still ends it: nothing more is fetched.
+fn halt_on(dir: &Path, evidence: &Evidence) -> NodeError {
+    match tripwire::record(dir, evidence) {
+        Ok(_) => refuse(&format!(
+            "{}; this node is now halted (ADR-184), evidence in {}",
+            evidence.describe(),
+            dir.display()
+        )),
+        Err(e) => refuse(&format!(
+            "{}; the halt flag could NOT be saved ({e})",
+            evidence.describe()
+        )),
     }
 }
 
@@ -397,8 +462,6 @@ pub struct Synced {
     pub crossed: u64,
     /// Undecodable records skipped while reading the local logs.
     pub skipped: u64,
-    /// Valid equivocating copies of logged slots seen while fetching.
-    pub equivocations: usize,
     /// The engine, replayed to the end of the fetched logs.
     pub driver: BftDriver,
     /// What opening the engine produced: frames to send, notices.
@@ -425,7 +488,7 @@ pub fn sync(
     now_ms: u64,
     limits: PageLimits,
 ) -> Result<Synced> {
-    let (mut crossed, mut skipped, mut equivocations) = (0, 0, 0);
+    let (mut crossed, mut skipped) = (0, 0);
     loop {
         let (epoch, (keys, weights)) = current(chain, setup)?;
         let head = source.current_epoch()?;
@@ -442,7 +505,6 @@ pub fn sync(
                 ChainTag::from_genesis(chain.genesis()),
             )?;
             skipped += fetched.skipped;
-            equivocations += fetched.equivocations;
         }
         let (driver, step) = BftDriver::open(setup, dir, chain, now_ms)?;
         if behind {
@@ -460,7 +522,6 @@ pub fn sync(
             return Ok(Synced {
                 crossed,
                 skipped,
-                equivocations,
                 driver,
                 step,
             });

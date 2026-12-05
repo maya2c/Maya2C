@@ -27,6 +27,7 @@ use super::auth::MlDsaAuthenticator;
 use super::builder::{build_block, unseal};
 use super::remote::ValidatorKey;
 use super::store::SafetyStore;
+use super::tripwire::TRIPWIRE_FRAME;
 use super::wire::{BROADCAST, Envelope};
 use crate::consensus::{BlockId, Chain, InsertOutcome};
 use crate::core::{ChainTag, Transaction};
@@ -34,6 +35,7 @@ use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
 
 mod check;
+mod halt;
 
 /// Everything a node needs to run one epoch of DAG-BFT.
 #[derive(Clone)]
@@ -231,8 +233,10 @@ pub struct BftDriver {
     /// engine commits again (see `overtaken`).
     overtaken_since: Option<(u64, u64)>,
     /// The chain's next height is governed by a protocol version this binary
-    /// does not implement (ADR-082). Sticky: the chain cannot pass the halt on
-    /// this binary, so the engine is never fed again and signs nothing more.
+    /// does not implement (ADR-082), or the node-local halt flag is set
+    /// (ADR-184: conflicting quorums seen). Sticky: the engine is never fed
+    /// again and signs nothing more. The flag outlives a restart; see
+    /// `driver/halt.rs`.
     halted: bool,
 }
 
@@ -393,6 +397,9 @@ impl BftDriver {
             overtaken_since: None,
             halted: false,
         };
+        // Before any replay: a halted node rebuilds its engine but lets
+        // nothing it produces out (ADR-184).
+        driver.resume_halt(step)?;
         // Own proposals and votes first: they set the round, so replaying
         // certificates cannot make the engine sign a slot it already signed.
         for envelope in recovered.safety {
@@ -495,11 +502,23 @@ impl BftDriver {
             self.on_attestation(chain, bytes, &mut step);
             return Ok(step);
         }
+        if bytes.first() == Some(&TRIPWIRE_FRAME) {
+            self.on_evidence(chain, bytes, &mut step);
+            return Ok(step);
+        }
         let Ok(envelope) = Envelope::decode(bytes) else {
             return Ok(step);
         };
         let addressed = envelope.to == BROADCAST || Some(envelope.to) == self.id;
         if envelope.epoch != self.epoch || !addressed || Some(envelope.from) == self.id {
+            return Ok(step);
+        }
+        // Before the engine, which drops a certificate for a held slot unread:
+        // a second quorum for that slot is the one thing it must not drop.
+        if let Message::Cert(c) = &envelope.message
+            && let Some(evidence) = self.conflicting_certificate(c)
+        {
+            self.trip(&evidence, &mut step);
             return Ok(step);
         }
         // Not logged here: a frame's certificate is unverified until the
@@ -578,6 +597,7 @@ impl BftDriver {
             validator: self.id,
             committee: u16::try_from(self.committee.len()).unwrap_or(u16::MAX),
             follower: self.follower,
+            halted: self.halted,
         }
     }
 
@@ -621,7 +641,7 @@ impl BftDriver {
             signature,
         };
         step.frames.push(attestation.encode());
-        self.collect(attestation, &tag, step);
+        self.collect(chain, attestation, &tag, step);
     }
 
     /// An attestation frame from a peer: counted if it verifies against this
@@ -634,7 +654,7 @@ impl BftDriver {
         let tag = ChainTag::from_genesis(chain.genesis());
         if attestation.epoch == self.epoch {
             if attestation.height <= chain.height().saturating_add(ATTEST_AHEAD) {
-                self.collect(attestation, &tag, step);
+                self.collect(chain, attestation, &tag, step);
             }
         } else if let Some(closing) = self
             .closing
@@ -644,32 +664,46 @@ impl BftDriver {
             // Late attestations of the last epoch's final blocks, checked
             // against that epoch's committee. A forged one is refused before
             // it counts, which is all an error here means; an equivocation is
-            // reported like one in the live epoch.
-            if let Ok(Collected::Equivocation(pair)) = closing.attestations.add(
+            // reported like one in the live epoch, and a checkpoint is judged
+            // against this node's history like one in the live epoch.
+            match closing.attestations.add(
                 attestation,
                 &tag,
                 &closing.keys,
                 closing.weights.as_deref(),
             ) {
-                step.notices.push(format!(
+                Ok(Collected::Equivocation(pair)) => step.notices.push(format!(
                     "validator {} attested two blocks at height {} of epoch {} — evidence held",
                     pair.1.validator, pair.1.height, pair.1.epoch
-                ));
+                )),
+                Ok(Collected::Checkpoint(checkpoint)) => {
+                    self.judge_checkpoint(chain, checkpoint, step);
+                }
+                _ => {}
             }
         }
     }
 
-    fn collect(&mut self, attestation: Attestation, tag: &ChainTag, step: &mut Step) {
-        // Counted, ignored, a new checkpoint, or a forged attestation refused
-        // before it counted: only an equivocation is for the node to act on.
-        if let Ok(Collected::Equivocation(pair)) =
-            self.attestations
-                .add(attestation, tag, &self.committee, self.weights.as_deref())
+    fn collect(
+        &mut self,
+        chain: &Chain,
+        attestation: Attestation,
+        tag: &ChainTag,
+        step: &mut Step,
+    ) {
+        // Counted, ignored, or a forged attestation refused before it counted:
+        // nothing to act on. An equivocation is reported; a new checkpoint is
+        // judged against this node's own history (ADR-184).
+        match self
+            .attestations
+            .add(attestation, tag, &self.committee, self.weights.as_deref())
         {
-            step.notices.push(format!(
+            Ok(Collected::Equivocation(pair)) => step.notices.push(format!(
                 "validator {} attested two blocks at height {} — evidence held",
                 pair.1.validator, pair.1.height
-            ));
+            )),
+            Ok(Collected::Checkpoint(checkpoint)) => self.judge_checkpoint(chain, checkpoint, step),
+            _ => {}
         }
     }
 
@@ -901,7 +935,11 @@ impl BftDriver {
             weights: self.weights.clone(),
             attestations: std::mem::take(&mut self.attestations),
         };
+        // A halt survives the switch even if its flag never reached the disk
+        // (ADR-184): the new engine boots from the flag alone.
+        let halted = self.halted;
         *self = next;
+        self.halted |= halted;
         self.closing = Some(closing);
         Ok(())
     }
