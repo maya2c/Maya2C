@@ -58,10 +58,12 @@ const EVIDENCE: u8 = 5;
 /// Evidence kind 0: two conflicting signatures by one validator for one slot.
 pub const EVIDENCE_KIND_EQUIVOCATION: u8 = 0;
 /// Evidence kind 1, reserved: a certified block whose state transition is
-/// invalid. Refused at decode until a binary that activates it.
+/// invalid. Refused at decode until a binary that defines its body activates
+/// it under feature bit 55 (`EVIDENCE_TRANSITION`, spec/11 R4 and R9).
 pub const EVIDENCE_KIND_INVALID_TRANSITION: u8 = 1;
 /// Evidence kind 2, reserved: a bonded account signing two contradictory
-/// statements. Refused at decode until a binary that activates it.
+/// statements. Refused at decode until a binary that defines its body
+/// activates it under feature bit 56 (`SINGLE_VOICE`, spec/11 R4 and R9).
 pub const EVIDENCE_KIND_SINGLE_VOICE: u8 = 2;
 
 /// One staking action.

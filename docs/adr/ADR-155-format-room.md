@@ -153,7 +153,12 @@ Owner decision 2026-11-30 (#6, hook X15), landed with #696 on top of #693.
   kind, are refused at decode whatever follows, until a binary that activates
   the kind defines its body. One evidence action can then carry more than a
   double sign without a second action format. The old layout without the
-  kind byte is not read as kind 0.
+  kind byte is not read as kind 0. The registry (spec/11, ADR-156) holds the
+  numbers: R9 lists the kinds, and the activations are feature bits 55
+  (`EVIDENCE_TRANSITION`, kind 1) and 56 (`SINGLE_VOICE`, kind 2), both
+  reserved. Decoding a kind does not depend on the feature set today: no
+  binary defines a body for either, so refusing them unconditionally is the
+  only rule two nodes can agree on.
 - **Transition purity (STF-10).** Applying one transaction is a pure function
   of its pre-state witness, the transaction and the block context, stated in
   spec/03 with a vector: a record the transaction does not read does not
