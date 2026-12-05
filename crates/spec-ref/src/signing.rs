@@ -12,8 +12,9 @@ pub const VOTE_DOMAIN: &[u8] = b"maya2c/dag-bft/vote/v1";
 pub const ATTEST_DOMAIN: &[u8] = b"maya2c block attestation v1";
 /// CON-21: the derive-key context binding a vertex digest to a chain.
 const VOTE_CHAIN_CONTEXT: &str = "maya2c dag-bft vote chain v1";
-/// CON-21: the derive-key context of an attestation digest.
-const ATTEST_DIGEST_CONTEXT: &str = "maya2c block attestation digest v1";
+/// CON-23: the derive-key context of an attestation digest. Version 2 added
+/// the rules digest; version 1 is retired.
+const ATTEST_DIGEST_CONTEXT: &str = "maya2c block attestation digest v2";
 
 /// CON-21: `domain ‖ epoch (u64 LE) ‖ round (u64 LE) ‖ author (u32 LE) ‖ digest`.
 #[must_use]
@@ -48,8 +49,9 @@ pub fn vote_signed_bytes(
     slot_message(VOTE_DOMAIN, epoch, round, author, &bound)
 }
 
-/// CON-21: what committee member `validator` signs to attest block `block`
-/// at `height` in `epoch`. The round is the height.
+/// CON-21 and CON-23: what committee member `validator` signs to attest
+/// block `block` at `height` in `epoch`, under the rules `rules_digest`
+/// names. The round is the height.
 #[must_use]
 pub fn attestation_signed_bytes(
     chain_tag: &[u8; 32],
@@ -57,11 +59,13 @@ pub fn attestation_signed_bytes(
     height: u64,
     validator: u32,
     block: &[u8; 32],
+    rules_digest: &[u8; 32],
 ) -> Vec<u8> {
     let mut material = chain_tag.to_vec();
     material.extend_from_slice(&epoch.to_le_bytes());
     material.extend_from_slice(&height.to_le_bytes());
     material.extend_from_slice(block);
+    material.extend_from_slice(rules_digest);
     let digest = blake3::derive_key(ATTEST_DIGEST_CONTEXT, &material);
     slot_message(ATTEST_DOMAIN, epoch, height, validator, &digest)
 }

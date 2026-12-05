@@ -261,6 +261,7 @@ fn an_attestation_with_a_junk_signature_or_an_outside_signer_is_forged() {
         epoch: 0,
         height: 1,
         block: [9; 32],
+        rules_digest: [0; 32],
         validator: 1,
         signature: vec![0x5a; SIGNATURE_LENGTH],
     };

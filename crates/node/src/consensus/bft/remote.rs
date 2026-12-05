@@ -50,7 +50,9 @@ impl ValidatorKey {
     }
 
     /// This validator's attestation signature on block `block` at `height`
-    /// of `chain` in `epoch`, as committee member `validator` (ADR-038).
+    /// of `chain` in `epoch`, as committee member `validator`, under the
+    /// rules `rules_digest` names (ADR-038, hook X12). The remote signer sees
+    /// only the 32-byte attestation digest, which already binds the rules.
     /// `None` when signing failed or the remote signer refused, which the
     /// signer reports; a missing attestation costs a checkpoint, never safety.
     #[must_use]
@@ -61,11 +63,19 @@ impl ValidatorKey {
         epoch: u64,
         height: u64,
         block: &[u8; 32],
+        rules_digest: &[u8; 32],
     ) -> Option<Vec<u8>> {
         use super::attest::{attestation_bytes, attestation_digest};
         match self {
             Self::Local(key) => key
-                .sign(&attestation_bytes(chain, epoch, height, validator, block))
+                .sign(&attestation_bytes(
+                    chain,
+                    epoch,
+                    height,
+                    validator,
+                    block,
+                    rules_digest,
+                ))
                 .map(|s| s.to_vec())
                 .map_err(|e| eprintln!("attestation at height {height} not signed: {e}"))
                 .ok(),
@@ -73,7 +83,7 @@ impl ValidatorKey {
                 epoch,
                 height,
                 validator,
-                &attestation_digest(chain, epoch, height, block),
+                &attestation_digest(chain, epoch, height, block, rules_digest),
             ),
         }
     }

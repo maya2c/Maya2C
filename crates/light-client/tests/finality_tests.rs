@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use custom_l1_node::consensus::bft::attest::{Attestation, Checkpoint};
+use custom_l1_node::consensus::rules::RULES_DIGEST_GENESIS;
 use custom_l1_node::core::{BlockHeader, ChainTag};
 use custom_l1_node::crypto::validator_keys::{SigningKey, VerifyingKey, signing_key_from_seed};
 use custom_l1_node::state::merkle::{account_leaf, merkle_path, merkle_root, verify_path};
@@ -76,8 +77,16 @@ fn checkpoint(
     let signatures = signers
         .iter()
         .map(|&v| {
-            let att = Attestation::sign(&signing[usize::from(v)], v, chain, epoch, height, block)
-                .unwrap();
+            let att = Attestation::sign(
+                &signing[usize::from(v)],
+                v,
+                chain,
+                epoch,
+                height,
+                block,
+                RULES_DIGEST_GENESIS,
+            )
+            .unwrap();
             (v, att.signature)
         })
         .collect();
@@ -85,6 +94,7 @@ fn checkpoint(
         epoch,
         height,
         block,
+        rules_digest: RULES_DIGEST_GENESIS,
         signatures,
     }
 }
@@ -100,8 +110,53 @@ fn a_quorum_of_the_trusted_committee_is_accepted_and_advances_the_height() {
     let h = header([1; 32], 10);
     // Seven members tolerate two faults, so the quorum is five.
     let cp = checkpoint(&signing, &CHAIN, 0, 10, h.id(), &[0, 1, 2, 3, 4]);
+    assert_eq!(client.rules_digest(), None, "nothing accepted yet");
     client.accept_checkpoint(&cp, &h, 10).unwrap();
     assert_eq!(client.height(), 10);
+    assert_eq!(client.rules_digest(), Some(RULES_DIGEST_GENESIS));
+}
+
+/// Hook X12: a checkpoint names the rules its quorum signed under, and the
+/// client reports them; a quorum is one digest, never a mix.
+#[test]
+fn the_client_reports_the_rules_and_refuses_a_checkpoint_with_mixed_digests() {
+    let (signing, verifying) = members(1..=7);
+    let mut client = FinalityClient::new(CHAIN, policy(), anchor(verifying, None)).unwrap();
+    let h = header([1; 32], 10);
+    let mut mixed = checkpoint(&signing, &CHAIN, 0, 10, h.id(), &[0, 1, 2, 3, 4]);
+    let other_rules = [0xEE; 32];
+    let under_other =
+        Attestation::sign(&signing[4], 4, &CHAIN, 0, 10, h.id(), other_rules).unwrap();
+    mixed.signatures.insert(4, under_other.signature);
+    assert!(matches!(
+        client.accept_checkpoint(&mixed, &h, 10),
+        Err(LightClientError::CheckpointRejected(_))
+    ));
+    assert_eq!(
+        client.rules_digest(),
+        None,
+        "a refused checkpoint reports nothing"
+    );
+
+    // A whole quorum under other rules is a valid checkpoint, and the client
+    // says which rules: deciding whether to follow them is the wallet's call.
+    let mut moved = checkpoint(&signing, &CHAIN, 0, 10, h.id(), &[]);
+    moved.rules_digest = other_rules;
+    for v in 0..5u16 {
+        let a = Attestation::sign(
+            &signing[usize::from(v)],
+            v,
+            &CHAIN,
+            0,
+            10,
+            h.id(),
+            other_rules,
+        )
+        .unwrap();
+        moved.signatures.insert(v, a.signature);
+    }
+    client.accept_checkpoint(&moved, &h, 10).unwrap();
+    assert_eq!(client.rules_digest(), Some(other_rules));
 }
 
 #[test]

@@ -213,6 +213,7 @@ fn a_signer_holding_another_key_costs_votes_not_garbage() {
 #[test]
 fn a_remote_attestation_verifies_and_a_second_block_at_its_height_is_refused() {
     use custom_l1_node::consensus::bft::attest::Attestation;
+    use custom_l1_node::consensus::rules::RULES_DIGEST_GENESIS as RULES;
     use custom_l1_node::core::ChainTag;
 
     // ADR-038: the node asks the signer, not a key file, and the signer's own
@@ -227,18 +228,31 @@ fn a_remote_attestation_verifies_and_a_second_block_at_its_height_is_refused() {
     let chain = ChainTag::from_genesis([3; 32]);
 
     let signature = key
-        .sign_attestation(0, &chain, 0, 42, &[9; 32])
+        .sign_attestation(0, &chain, 0, 42, &[9; 32], &RULES)
         .expect("first attestation at height 42");
     Attestation {
         epoch: 0,
         height: 42,
         block: [9; 32],
+        rules_digest: RULES,
         validator: 0,
         signature,
     }
     .verify(&chain, &committee)
     .expect("the signer signed exactly the attestation bytes");
 
-    assert!(key.sign_attestation(0, &chain, 0, 42, &[8; 32]).is_none());
-    assert!(key.sign_attestation(0, &chain, 0, 43, &[8; 32]).is_some());
+    assert!(
+        key.sign_attestation(0, &chain, 0, 42, &[8; 32], &RULES)
+            .is_none()
+    );
+    // The same block under other rules is a second statement at one height:
+    // the signer's record refuses it too (hook X12).
+    assert!(
+        key.sign_attestation(0, &chain, 0, 42, &[9; 32], &[0xEE; 32])
+            .is_none()
+    );
+    assert!(
+        key.sign_attestation(0, &chain, 0, 43, &[8; 32], &RULES)
+            .is_some()
+    );
 }

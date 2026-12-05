@@ -181,6 +181,7 @@ fn own_epoch_final(
         )));
     }
     own.verify(&from.tag, committee, weights)?;
+    own.check_rules()?;
     if own.height <= from.height {
         return Err(NodeError::Network(format!(
             "stuck at the end of epoch {}: the peer's final checkpoint of it is at height {},              not past this node's {}; try another peer",
@@ -239,6 +240,9 @@ fn fetch_capped(
         core::cmp::Ordering::Less => return Ok(Vec::new()),
     };
     checkpoint.verify(&from.tag, committee, weights)?;
+    // A quorum under rules this binary does not run vouches for blocks it
+    // cannot judge: stop here rather than import on its word (hook X12).
+    checkpoint.check_rules()?;
     // A verified checkpoint whose block this source does not hold yet (it is
     // behind the checkpoint it serves) is not a failure: there is nothing it can
     // serve from its own chain, so nothing to import from it yet. Returning the
@@ -691,6 +695,7 @@ mod tests {
 
     use super::*;
     use crate::consensus::bft::attest::Attestation;
+    use crate::consensus::rules::RULES_DIGEST_GENESIS as GENESIS_RULES;
     use crate::crypto::validator_keys::{SigningKey, signing_key_from_seed};
 
     const TAG: ChainTag = ChainTag::from_genesis([7; 32]);
@@ -705,11 +710,31 @@ mod tests {
 
     /// Three of four sign: a quorum.
     fn checkpoint(signing: &[SigningKey], epoch: u64, height: u64) -> Checkpoint {
+        checkpoint_under(signing, epoch, height, GENESIS_RULES)
+    }
+
+    /// Rules this binary does not run at any height.
+    const FOREIGN_RULES: [u8; 32] = [0xEE; 32];
+
+    /// Three of four sign under `rules`: a quorum under those rules.
+    fn checkpoint_under(
+        signing: &[SigningKey],
+        epoch: u64,
+        height: u64,
+        rules: [u8; 32],
+    ) -> Checkpoint {
         let signatures = (0..3u16)
             .map(|v| {
-                let a =
-                    Attestation::sign(&signing[usize::from(v)], v, &TAG, epoch, height, [9; 32])
-                        .unwrap();
+                let a = Attestation::sign(
+                    &signing[usize::from(v)],
+                    v,
+                    &TAG,
+                    epoch,
+                    height,
+                    [9; 32],
+                    rules,
+                )
+                .unwrap();
                 (v, a.signature)
             })
             .collect::<BTreeMap<_, _>>();
@@ -717,6 +742,7 @@ mod tests {
             epoch,
             height,
             block: [9; 32],
+            rules_digest: rules,
             signatures,
         }
     }
@@ -860,6 +886,38 @@ mod tests {
         };
         let err = fetch(at(60, 1), &source, &committee, None).unwrap_err();
         assert!(err.to_string().contains("no block at height 61"), "{err}");
+    }
+
+    #[test]
+    fn a_quorum_under_other_rules_imports_nothing_and_names_the_rules() {
+        // A valid quorum, and a source that holds the block: everything a
+        // fetch needs except rules this binary runs. It must stop before
+        // asking for a single block (hook X12, CON-24).
+        let (signing, committee) = keys();
+        let foreign = checkpoint_under(&signing, 1, 61, FOREIGN_RULES);
+        foreign.verify(&TAG, &committee, None).unwrap();
+        let source = BehindItsCheckpoint {
+            newest: foreign,
+            tip: 61,
+        };
+        let err = fetch(at(60, 1), &source, &committee, None).unwrap_err();
+        assert!(err.to_string().contains("rules eeeeeeee"), "{err}");
+        assert!(!err.to_string().contains("no block"), "{err}");
+    }
+
+    #[test]
+    fn an_epochs_final_checkpoint_under_other_rules_is_refused() {
+        // The same refusal on the boundary path, which fetches up to its own
+        // epoch's final checkpoint rather than the newest.
+        let (signing, committee) = keys();
+        let source = Source {
+            newest: checkpoint(&signing, 2, 90),
+            of_epoch: Some(checkpoint_under(&signing, 1, 60, FOREIGN_RULES)),
+            asked: Mutex::default(),
+        };
+        let err = fetch(at(40, 1), &source, &committee, None).unwrap_err();
+        assert!(err.to_string().contains("rules eeeeeeee"), "{err}");
+        assert!(!err.to_string().contains("requested"), "{err}");
     }
 
     /// A source whose tip cannot be read.
@@ -1009,8 +1067,16 @@ mod tests {
         // A checkpoint signs (epoch, height, block): re-sign over the real id.
         newest.signatures = (0..3u16)
             .map(|v| {
-                let a =
-                    Attestation::sign(&signing[usize::from(v)], v, &TAG, 1, len, parent).unwrap();
+                let a = Attestation::sign(
+                    &signing[usize::from(v)],
+                    v,
+                    &TAG,
+                    1,
+                    len,
+                    parent,
+                    GENESIS_RULES,
+                )
+                .unwrap();
                 (v, a.signature)
             })
             .collect();
@@ -1178,8 +1244,16 @@ mod tests {
             block: id,
             signatures: (0..3u16)
                 .map(|v| {
-                    let a =
-                        Attestation::sign(&signing[usize::from(v)], v, &TAG, 1, 60, id).unwrap();
+                    let a = Attestation::sign(
+                        &signing[usize::from(v)],
+                        v,
+                        &TAG,
+                        1,
+                        60,
+                        id,
+                        GENESIS_RULES,
+                    )
+                    .unwrap();
                     (v, a.signature)
                 })
                 .collect(),

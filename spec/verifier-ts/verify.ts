@@ -361,9 +361,16 @@ function consensus(): number {
       check(toHex(got) === c.expect.bytes, `${c.id}: vote signed bytes`);
       replayed++;
     } else if (c.fn === "attestation_signed_bytes") {
+      // CON-23: digest v2 ends with the 32-byte rules digest (hook X12).
       const digest = deriveKey(
-        "maya2c block attestation digest v1",
-        concat(fromHex(c.chain_tag), le64(bigOf(c.epoch)), le64(bigOf(c.height)), fromHex(c.block)),
+        "maya2c block attestation digest v2",
+        concat(
+          fromHex(c.chain_tag),
+          le64(bigOf(c.epoch)),
+          le64(bigOf(c.height)),
+          fromHex(c.block),
+          fromHex(c.rules_digest),
+        ),
       );
       const got = slotMessage("maya2c block attestation v1", bigOf(c.epoch), bigOf(c.height), bigOf(c.validator), digest);
       check(toHex(got) === c.expect.bytes, `${c.id}: attestation signed bytes`);

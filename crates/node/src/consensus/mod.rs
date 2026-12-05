@@ -4,6 +4,7 @@ pub mod bft;
 pub mod chain;
 pub mod difficulty;
 pub mod miner;
+pub mod rules;
 pub mod uint;
 
 pub use chain::{BlockId, BlockRecord, Chain, ChainConfig, InsertOutcome};

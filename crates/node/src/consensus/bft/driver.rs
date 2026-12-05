@@ -28,12 +28,16 @@ use super::builder::{build_block, unseal};
 use super::remote::ValidatorKey;
 use super::store::SafetyStore;
 use super::wire::{BROADCAST, Envelope};
+use crate::consensus::rules::rules_digest_at;
 use crate::consensus::{BlockId, Chain, InsertOutcome};
 use crate::core::{ChainTag, Transaction};
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
 
 mod check;
+mod notice;
+
+use notice::note_collected;
 
 /// Everything a node needs to run one epoch of DAG-BFT.
 #[derive(Clone)]
@@ -610,13 +614,17 @@ impl BftDriver {
         };
         let tag = ChainTag::from_genesis(chain.genesis());
         let height = chain.height();
-        let Some(signature) = signer.sign_attestation(id, &tag, self.epoch, height, &block) else {
+        let rules_digest = rules_digest_at(height);
+        let Some(signature) =
+            signer.sign_attestation(id, &tag, self.epoch, height, &block, &rules_digest)
+        else {
             return;
         };
         let attestation = Attestation {
             epoch: self.epoch,
             height,
             block,
+            rules_digest,
             validator: id,
             signature,
         };
@@ -643,34 +651,25 @@ impl BftDriver {
         {
             // Late attestations of the last epoch's final blocks, checked
             // against that epoch's committee. A forged one is refused before
-            // it counts, which is all an error here means; an equivocation is
-            // reported like one in the live epoch.
-            if let Ok(Collected::Equivocation(pair)) = closing.attestations.add(
+            // it counts, which is all an error here means; anything else is
+            // reported as it would be in the live epoch.
+            let foreign = attestation.foreign_rules(&rules_digest_at(attestation.height));
+            let outcome = closing.attestations.add(
                 attestation,
                 &tag,
                 &closing.keys,
                 closing.weights.as_deref(),
-            ) {
-                step.notices.push(format!(
-                    "validator {} attested two blocks at height {} of epoch {} — evidence held",
-                    pair.1.validator, pair.1.height, pair.1.epoch
-                ));
-            }
+            );
+            note_collected(outcome, foreign, step);
         }
     }
 
     fn collect(&mut self, attestation: Attestation, tag: &ChainTag, step: &mut Step) {
-        // Counted, ignored, a new checkpoint, or a forged attestation refused
-        // before it counted: only an equivocation is for the node to act on.
-        if let Ok(Collected::Equivocation(pair)) =
+        let foreign = attestation.foreign_rules(&rules_digest_at(attestation.height));
+        let outcome =
             self.attestations
-                .add(attestation, tag, &self.committee, self.weights.as_deref())
-        {
-            step.notices.push(format!(
-                "validator {} attested two blocks at height {} — evidence held",
-                pair.1.validator, pair.1.height
-            ));
-        }
+                .add(attestation, tag, &self.committee, self.weights.as_deref());
+        note_collected(outcome, foreign, step);
     }
 
     /// Periodic work: re-broadcasts and anchor timeouts.

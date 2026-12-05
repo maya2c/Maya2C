@@ -1128,3 +1128,33 @@ on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
 ## 2026-11-30 — curve25519-dalek is built with its serial backend, everywhere (RUSTSEC-2026-0620)
 
 curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for some points (upstream #934, fixed in 5.1.0 only). 4.1.3, which maya-vrf, maya-mev, maya-custody-mpc, the node, snow 0.10 and ed25519-dalek 2 require and which has no fixed release, picks that backend *at run time* when compiled on nightly, which this tree always is, on any CPU with avx512ifma + avx512vl. For maya-vrf that is a consensus divergence between validators on different hardware, not a red check. Decision: `.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` in a `[target.'cfg(all())']` table (joined with the per-target mold and getrandom flags instead of replaced by them, which a `[build] rustflags` would have been); 5.0.0 → 5.1.0 in every lockfile that had it; `RUSTSEC-2026-0620` ignored in `deny.toml` and `deny.tauri.toml` because 4.1.3 stays. Serial rather than AVX2 because the AVX2 path still lives inside the same `simd` backend that does the runtime AVX-512 selection, and serial is the one value both 4.x and 5.x build scripts accept unconditionally. It fails closed: maya-vrf, maya-mev and maya-custody-mpc `compile_error!` without the cfg, and their shared build script (`crates/build-guard/dalek_backend_build.rs`) refuses any `CARGO_CFG_CURVE25519_DALEK_BACKEND` but exactly `serial`, because dalek ignores the override once a second value is present. What anyone overriding flags must know: an environment `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replaces every config rustflag, so it must carry the cfg itself; cargo-fuzz, OSS-Fuzz, the Dockerfiles and `cargo xtask pgo` now do (docs/build.md). The cost of serial against AVX2 for VRF and ed25519 is not measured.
+
+## 2026-12-05 — Checkpoints name the rules they were made under (hook X12, ADR-160)
+
+An attestation now signs and carries a 32-byte rules digest
+(`"maya2c block attestation digest v2"`, CON-23), and a checkpoint is a quorum
+under one digest (CON-24): attestations are collected by block and digest, a
+mixed set does not verify, and a full node refuses to import on a checkpoint
+whose digest it does not run at that height. The state root stays out of the
+attestation: the block id already binds it. The digest in force at a height
+is the chain's, not the binary's, so a later binary signs the genesis digest
+until a scheduled upgrade names another; that keeps rolling upgrades from
+splitting quorums. A quorum under other rules is reported, never kept or
+served as this node's checkpoint: the node stalls rather than follow rules it
+cannot judge. `RULES_DIGEST_GENESIS` is unset (zero) until the
+`xtask rules-digest` tool lands, and `cargo xtask release-check` refuses a
+production build while it is zero; until then the digest tells apart only
+builds that declare other rules, not ones that patch a constant and keep the
+label. Upgrade entries gain a digest field in the upgrade-record change, and
+only then does the schedule choose the digest; `KNOWN_RULES` and the halt at
+an unknown scheduled digest come with it.
+
+Rule numbers: the build map gave this hook CON-22/23, but CON-22 is the
+format-freeze height, so it takes **CON-23 and CON-24**. The map's L5.5
+(emergency sunset and canary) therefore moves from CON-24/25 to **CON-25/26**;
+the next new consensus rule after those is CON-27. (ADR-147's "review CON-23"
+is a review finding id, not this rule.) The domain
+`maya2c block attestation digest v1` is retired in spec/11 R11 and v2 is live.
+## 2026-12-05 — Genesis reservation numbers confirmed (ADR-156, spec/11)
+
+The owner confirms the renumbering in spec/11-registry.md: the genesis hooks take payload tags 69-74, state layers 22-26 (prefixes `pw:` and `pb:`), feature bits 47-62 and wire/txid kind 15, the next free values after ADR-086 and ADR-135. A read-only check of origin/master (60f77a14) and a separate design review both found no collision; ADR-135:119 names the same next-free values on its own. Released values (feature bits 11-17, wire and txid 11) stay unused before genesis, and ADR-108's bit 16 follows ADR-135's release. The registry gains R14, the signature-suite and KEM id tables, with `0x31` reserved for the Fortress suite (ML-DSA-87 + SLH-DSA-SHA2-256s), to be built after genesis; KEM `0x31` is a separate namespace. Recorded in the same review: block-time constants written for 15 s blocks get fixed before genesis in their own PR, and the u64 → u128 feature-set widening (#506, then #700) lands only if green by 2026-12-15, otherwise mainnet launches on u64.

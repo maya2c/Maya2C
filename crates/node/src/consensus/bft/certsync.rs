@@ -343,6 +343,7 @@ fn attested_end(
     }
     let tag = ChainTag::from_genesis(chain.genesis());
     checkpoint.verify(&tag, keys, weights)?;
+    checkpoint.check_rules()?;
     if checkpoint.height > chain.height() {
         // Newer than the replayed history: nothing to check it against yet. A
         // finished epoch must reach its own end, so a short replay is refused.
@@ -511,6 +512,75 @@ mod tests {
         .err()
         .unwrap();
         assert!(err.to_string().contains("byte budget"), "{err}");
+    }
+
+    /// Serves its checkpoint as every epoch's attested end.
+    struct ServesCheckpoint(Checkpoint);
+
+    impl CertSource for ServesCheckpoint {
+        fn current_epoch(&self) -> Result<u64> {
+            Ok(self.0.epoch)
+        }
+        fn page(&self, _: u64, _: u64, _: usize) -> Result<CertPage> {
+            Err(NodeError::Network("no pages here".to_string()))
+        }
+        fn checkpoint_of(&self, _: u64) -> Result<Option<Checkpoint>> {
+            Ok(Some(self.0.clone()))
+        }
+    }
+
+    #[test]
+    fn a_replay_refuses_an_attested_end_under_other_rules() {
+        // A valid quorum on the head epoch, above the replayed history: under
+        // this binary's rules that is "nothing to check yet" and passes. Under
+        // other rules it must be refused, naming them (hook X12, CON-24).
+        use crate::consensus::ChainConfig;
+        use crate::consensus::bft::attest::Attestation;
+        use crate::consensus::rules::rules_digest_at;
+        use crate::core::{Block, BlockHeader};
+        use crate::crypto::validator_keys::{SigningKey, signing_key_from_seed};
+        use crate::state::StateDB;
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(StateDB::open(dir.path()).unwrap());
+        let genesis = Block::new(
+            BlockHeader {
+                version: 0,
+                prev_hash: [0; 32],
+                state_root: [0; 32],
+                timestamp: 1_700_000_000,
+                nonce: 0,
+                difficulty_target: crate::crypto::pow::target_from_leading_zero_bits(0),
+                tx_root: [0; 32],
+            },
+            Vec::new(),
+        );
+        let chain = Chain::open(state, genesis, ChainConfig::dag_bft()).unwrap();
+        let tag = ChainTag::from_genesis(chain.genesis());
+        let signing: Vec<SigningKey> = (1..=4u8)
+            .map(|i| signing_key_from_seed(&[i; 32]).unwrap())
+            .collect();
+        let keys: Arc<[VerifyingKey]> = signing.iter().map(SigningKey::verifying_key).collect();
+        let under = |rules: [u8; 32]| Checkpoint {
+            epoch: 0,
+            height: 5,
+            block: [9; 32],
+            rules_digest: rules,
+            signatures: (0..3u16)
+                .map(|v| {
+                    let a =
+                        Attestation::sign(&signing[usize::from(v)], v, &tag, 0, 5, [9; 32], rules)
+                            .unwrap();
+                    (v, a.signature)
+                })
+                .collect(),
+        };
+        let ours = ServesCheckpoint(under(rules_digest_at(5)));
+        attested_end(&chain, &ours, 0, 0, &keys, None).unwrap();
+        let theirs = ServesCheckpoint(under([0xEE; 32]));
+        theirs.0.verify(&tag, &keys, None).unwrap();
+        let err = attested_end(&chain, &theirs, 0, 0, &keys, None).unwrap_err();
+        assert!(err.to_string().contains("rules eeeeeeee"), "{err}");
     }
 
     #[test]
