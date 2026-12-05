@@ -37,6 +37,9 @@ const PROPOSED_AT: u64 = 3;
 const EXECUTABLE: u64 = PROPOSED_AT + MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS;
 /// The latest height a proposal opened at `PROPOSED_AT` can execute at.
 const EXPIRES_AFTER: u64 = EXECUTABLE + maya_governance::limits::EXECUTION_GRACE_BLOCKS;
+/// `EffectiveSchedule::admit` on a chain that carries no value (the halt
+/// model); the value-bearing cases are in their own section below.
+const DEVNET: bool = false;
 
 struct Fixture {
     db: StateDB,
@@ -275,6 +278,7 @@ fn a_new_entry_must_lie_after_every_entry_already_written() {
             now,
             MIN_UPGRADE_LEAD_BLOCKS,
             SuiteId::MlDsa87,
+            DEVNET,
         )
         .expect("a later height and version is admitted");
 
@@ -284,7 +288,13 @@ fn a_new_entry_must_lie_after_every_entry_already_written() {
     };
     assert!(
         schedule
-            .admit(&not_later, now, MIN_UPGRADE_LEAD_BLOCKS, SuiteId::MlDsa87)
+            .admit(
+                &not_later,
+                now,
+                MIN_UPGRADE_LEAD_BLOCKS,
+                SuiteId::MlDsa87,
+                DEVNET
+            )
             .is_err()
     );
     let same_version = ScheduleRequest {
@@ -297,7 +307,8 @@ fn a_new_entry_must_lie_after_every_entry_already_written() {
                 &same_version,
                 now,
                 MIN_UPGRADE_LEAD_BLOCKS,
-                SuiteId::MlDsa87
+                SuiteId::MlDsa87,
+                DEVNET
             )
             .is_err()
     );
@@ -314,7 +325,13 @@ fn a_schedule_entry_that_schedules_nothing_or_a_feature_on_a_sunset_is_refused()
     };
     assert!(
         schedule
-            .admit(&nothing, 1, MIN_UPGRADE_LEAD_BLOCKS, SuiteId::MlDsa87)
+            .admit(
+                &nothing,
+                1,
+                MIN_UPGRADE_LEAD_BLOCKS,
+                SuiteId::MlDsa87,
+                DEVNET
+            )
             .is_err()
     );
     let feature_without_version = ScheduleRequest {
@@ -332,7 +349,8 @@ fn a_schedule_entry_that_schedules_nothing_or_a_feature_on_a_sunset_is_refused()
                 &feature_without_version,
                 1,
                 MIN_UPGRADE_LEAD_BLOCKS,
-                SuiteId::MlDsa87
+                SuiteId::MlDsa87,
+                DEVNET
             )
             .is_err()
     );
@@ -650,7 +668,13 @@ fn a_sunset_only_entry_with_unknown_bits_is_still_refused() {
         }],
     };
     let refused = schedule
-        .admit(&request, 1, MIN_UPGRADE_LEAD_BLOCKS, SuiteId::MlDsa87)
+        .admit(
+            &request,
+            1,
+            MIN_UPGRADE_LEAD_BLOCKS,
+            SuiteId::MlDsa87,
+            DEVNET,
+        )
         .expect_err("a sunset-only entry cannot switch features on");
     assert!(refused.to_string().contains("sunset-only"), "{refused}");
 }
