@@ -99,7 +99,10 @@ fn config(mining: Option<MiningGenesis>) -> GenesisConfig {
 }
 
 fn chain(dir: &TempDir, mining: Option<MiningGenesis>) -> Chain {
-    let config = config(mining);
+    chain_from(dir, &config(mining))
+}
+
+fn chain_from(dir: &TempDir, config: &GenesisConfig) -> Chain {
     let state = Arc::new(StateDB::open(dir.path()).unwrap());
     config.seed_state(&state).unwrap();
     common::open_chain(
@@ -198,6 +201,47 @@ fn a_share_is_paid_from_the_reserve_and_a_new_miner_pays_no_fee() {
         (record.shares, record.paid),
         (1, maya_ledger_math::Amount::from_u64(per_share()))
     );
+}
+
+/// Register `fee-free-bytes-bloat-and-base-fee`: a fee-free share's bytes
+/// counted toward the base-fee step, so a producer could fill blocks past
+/// target with free shares and raise the price every paying sender owes.
+/// The step counts only bytes the base fee priced (ADR-191, FEE-5).
+#[test]
+fn fee_free_bytes_bloat_and_base_fee_a_free_share_does_not_move_the_base_fee() {
+    let mut config = config(Some(mining()));
+    // A target below one share's size and a base fee above the floor, so
+    // counting the share would raise the fee and not counting it lowers it.
+    config.bft.as_mut().unwrap().fees = Some(FeesGenesis {
+        initial_base_fee: primitive_types::U256::from(1_000),
+        min_base_fee: primitive_types::U256::one(),
+        target_block_bytes: 1_000,
+        change_denominator: 8,
+    });
+    let dir = TempDir::new().unwrap();
+    let mut c = chain_from(&dir, &config);
+    to_epoch_one(&mut c);
+    let nonce = find_shares(&c, 1, 0, 1)[0];
+    let free = share(1, nonce, 0);
+    let size = u64::try_from(free.to_bytes().len()).unwrap();
+    assert!(size > 1_000, "the share must be over target: {size} bytes");
+    let parent = c.state().committed_fees().unwrap().unwrap();
+
+    mine(&mut c, H1, vec![free]).unwrap();
+
+    let after = c.state().committed_fees().unwrap().unwrap();
+    assert_ne!(
+        parent.next(size).base_fee,
+        parent.next(0).base_fee,
+        "the test must tell the two rules apart"
+    );
+    assert_eq!(
+        after.base_fee,
+        parent.next(0).base_fee,
+        "a free share's bytes must not step the base fee"
+    );
+    assert!(after.base_fee < parent.base_fee);
+    assert_eq!(balance(&c, &miner().address()), per_share(), "still paid");
 }
 
 #[test]
