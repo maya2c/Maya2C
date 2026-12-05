@@ -1656,10 +1656,165 @@
       "rules": [
         "CON-14"
       ]
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "suite_family_floor",
+      "id": "family-floor-no-sunsets",
+      "rules": [
+        "CNS-3"
+      ],
+      "sunsets": []
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "suite_family_floor",
+      "id": "family-floor-one-suite-of-each-family",
+      "rules": [
+        "CNS-3"
+      ],
+      "sunsets": [
+        {
+          "emergency": false,
+          "suite": "16"
+        },
+        {
+          "emergency": false,
+          "suite": "33"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "suite_family_floor",
+      "id": "family-floor-emergency-of-one-suite",
+      "rules": [
+        "CNS-3"
+      ],
+      "sunsets": [
+        {
+          "emergency": true,
+          "suite": "32"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "suite_family_floor",
+      "id": "family-floor-hybrid-and-classical-change-nothing",
+      "rules": [
+        "CNS-3"
+      ],
+      "sunsets": [
+        {
+          "emergency": false,
+          "suite": "48"
+        },
+        {
+          "emergency": false,
+          "suite": "1"
+        },
+        {
+          "emergency": false,
+          "suite": "17"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "result": "error"
+      },
+      "fn": "suite_family_floor",
+      "id": "family-floor-every-hash-based-suite",
+      "rules": [
+        "CNS-3"
+      ],
+      "sunsets": [
+        {
+          "emergency": false,
+          "suite": "32"
+        },
+        {
+          "emergency": false,
+          "suite": "33"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "result": "error"
+      },
+      "fn": "suite_family_floor",
+      "id": "family-floor-every-lattice-suite-listed-backwards",
+      "rules": [
+        "CNS-3"
+      ],
+      "sunsets": [
+        {
+          "emergency": false,
+          "suite": "17"
+        },
+        {
+          "emergency": false,
+          "suite": "16"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "result": "error"
+      },
+      "fn": "suite_family_floor",
+      "id": "family-floor-emergency-does-not-lift-it",
+      "rules": [
+        "CNS-3"
+      ],
+      "sunsets": [
+        {
+          "emergency": true,
+          "suite": "16"
+        },
+        {
+          "emergency": true,
+          "suite": "17"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "result": "error"
+      },
+      "fn": "suite_family_floor",
+      "id": "family-floor-hybrid-does-not-keep-a-family",
+      "rules": [
+        "CNS-3"
+      ],
+      "sunsets": [
+        {
+          "emergency": true,
+          "suite": "32"
+        },
+        {
+          "emergency": false,
+          "suite": "33"
+        },
+        {
+          "emergency": false,
+          "suite": "16"
+        }
+      ]
     }
   ],
   "format": 1,
   "generator": "maya-spec-ref spec-vectors",
-  "spec": "spec/05-consensus.md, spec/02-transactions.md",
+  "spec": "spec/05-consensus.md, spec/02-transactions.md, spec/11-registry.md R13",
   "u64": "decimal strings"
 }

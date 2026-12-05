@@ -74,6 +74,8 @@ pub fn suite_for_default(raw: maya_dex::Amount) -> Result<SuiteId> {
 ///
 /// # Errors
 ///
+/// [`NodeError::Governance`] for a change the compiled constitution refuses
+/// (`state::constitution::admit_param_change`), and
 /// [`NodeError::SignatureSuite`] for a `DefaultSignatureSuite` value that
 /// names no permitted suite.
 pub fn check_parameter(
@@ -81,6 +83,9 @@ pub fn check_parameter(
     value: maya_dex::Amount,
     sunsets: &SuiteSunsets,
 ) -> Result<()> {
+    // The compiled promises first (CNS-2, CNS-4). This is the one node-side
+    // check every parameter change passes, at proposal and at execution.
+    crate::state::constitution::admit_param_change(key, value)?;
     match key {
         ParameterKey::DefaultSignatureSuite => {
             let suite = suite_for_default(value)?;

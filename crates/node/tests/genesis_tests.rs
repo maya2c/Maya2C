@@ -601,6 +601,30 @@ fn a_genesis_names_only_valid_suite_deprecations() {
 }
 
 #[test]
+fn a_genesis_that_retires_a_whole_family_is_refused() {
+    // CNS-3 on the genesis path. Every later schedule entry is judged against
+    // the sunsets genesis seeds, so a genesis that already broke the family
+    // floor would leave governance no sunset it could ever add.
+    let mut config = config();
+    let sunset = |suite: u8, emergency: bool| SuiteDeprecationGenesis {
+        suite,
+        announced_at: 100,
+        sunset_height: 1_000_100,
+        emergency,
+    };
+    config.suite_deprecations = vec![sunset(0x20, false), sunset(0x21, false)];
+    let refused = config.validate().expect_err("both SLH-DSA suites retired");
+    assert!(refused.to_string().contains("CNS-3"), "{refused}");
+    assert!(config.suite_sunsets().is_err());
+    // The emergency flag does not lift the floor either.
+    config.suite_deprecations = vec![sunset(0x20, true), sunset(0x21, true)];
+    assert!(config.validate().is_err(), "emergency sunsets of a family");
+    // One suite of the family may go.
+    config.suite_deprecations = vec![sunset(0x20, false)];
+    config.validate().expect("one SLH-DSA suite left");
+}
+
+#[test]
 fn a_genesis_names_only_implemented_feature_bits() {
     // Admission and stored records accept bits this binary cannot execute
     // (ADR-082 amendment), but a genesis is written for this binary: an entry

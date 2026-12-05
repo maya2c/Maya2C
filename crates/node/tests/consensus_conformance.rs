@@ -1,7 +1,7 @@
 //! The production node against `spec/tests/consensus.json`: retargeting
 //! (CON-5), the work check (CON-6), fork choice by cumulative work (CON-7),
 //! the prune horizon (CON-8) and the verification path for v7/v8 frames
-//! (TX-4). The vectors come from `crates/spec-ref`, which shares no code with
+//! (TX-4), and the constitution's family floor (spec/11 R13 CNS-3). The vectors come from `crates/spec-ref`, which shares no code with
 //! the node; any disagreement fails with the case id.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -16,6 +16,8 @@ use custom_l1_node::core::ChainTag;
 use custom_l1_node::core::multisig_tx::MultisigAuth;
 use custom_l1_node::core::transaction::{Transaction, TxOutput};
 use custom_l1_node::crypto::pow::meets_target;
+use custom_l1_node::crypto::suites::SuiteSunset;
+use custom_l1_node::state::constitution::admit_suite_change;
 use custom_l1_node::state::upgrades::{decode_version, encode_version};
 use custom_l1_node::upgrade::{FeatureSet, ProtocolUpgrade, rules_lineage};
 use maya_crypto_pq::agility::{Network, SuitePolicy};
@@ -323,6 +325,21 @@ fn check(case: &Value) {
                 expect["lineage"].as_str().unwrap(),
                 "{id}"
             );
+        }
+        "suite_family_floor" => {
+            // Heights do not enter CNS-3: every sunset counts as in effect.
+            let sunsets: Vec<SuiteSunset> = case["sunsets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| SuiteSunset {
+                    suite: SuiteId::try_from(u8::try_from(num(&s["suite"])).unwrap()).unwrap(),
+                    announced_at: 0,
+                    sunset_height: 0,
+                    emergency: s["emergency"].as_bool().unwrap(),
+                })
+                .collect();
+            assert_eq!(outcome(admit_suite_change(&sunsets).is_ok()), want, "{id}");
         }
         other => panic!("{id}: unknown fn {other}"),
     }

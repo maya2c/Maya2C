@@ -348,8 +348,8 @@ function mining(): number {
 
 // --------------------------------------------------------------- consensus
 // CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
-// digest`, recomputed from the spec text. These and the CON-14 upgrade-record
-// cases below are replayed here;
+// digest`, recomputed from the spec text. These, the CON-14 upgrade-record
+// cases and the CNS-3 family-floor cases below are replayed here;
 // the rest of consensus.json (retargeting, fork choice, block sizes) is
 // checked against the node by crates/node/tests/consensus_conformance.rs.
 const le32 = (v: bigint) => leN(v, 4);
@@ -397,6 +397,16 @@ function rulesLineage(genesis: Uint8Array, entries: any[]): string {
   return toHex(l);
 }
 
+// R13 CNS-3: each post-quantum family (lattice 0x1_, hash-based 0x2_) keeps a
+// suite mainnet permits (R14's live signing rows less Ed25519 0x01) that no
+// sunset names. Hybrids (0x3_) count toward neither; the emergency flag and
+// the order of the sunsets do not count. Read here from the spec text.
+const MAINNET_SUITES = [0x10, 0x11, 0x20, 0x21, 0x30];
+function familyFloorHolds(sunsets: { suite: string }[]): boolean {
+  const named = new Set(sunsets.map((s) => Number(s.suite)));
+  return [0x1, 0x2].every((family) => MAINNET_SUITES.some((suite) => suite >> 4 === family && !named.has(suite)));
+}
+
 function consensus(): number {
   const doc = load("consensus.json");
   let replayed = 0;
@@ -430,9 +440,12 @@ function consensus(): number {
     } else if (c.fn === "rules_lineage") {
       check(rulesLineage(fromHex(c.genesis_id), c.entries) === c.expect.lineage, `${c.id}: rules lineage`);
       replayed++;
+    } else if (c.fn === "suite_family_floor") {
+      check(familyFloorHolds(c.sunsets) === (c.expect.result === "ok"), `${c.id}: CNS-3 family floor`);
+      replayed++;
     }
   }
-  check(replayed > 0, "consensus.json: no CON-14 or CON-21 cases");
+  check(replayed > 0, "consensus.json: no CON-14, CON-21 or CNS-3 cases");
   return replayed;
 }
 

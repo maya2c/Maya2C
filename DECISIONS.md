@@ -1183,3 +1183,37 @@ with feature bit 53 before the format-freeze height) and a shadow-run length
 that must be zero until a binary defines one. The rules lineage is defined in
 spec/05 CON-14 and derived, not stored, so it adds no consistency rule.
 ADR-155 amendment 2026-12-06.
+## 2026-12-05 — Genesis reservation numbers confirmed (ADR-156, spec/11)
+
+The owner confirms the renumbering in spec/11-registry.md: the genesis hooks take payload tags 69-74, state layers 22-26 (prefixes `pw:` and `pb:`), feature bits 47-62 and wire/txid kind 15, the next free values after ADR-086 and ADR-135. A read-only check of origin/master (60f77a14) and a separate design review both found no collision; ADR-135:119 names the same next-free values on its own. Released values (feature bits 11-17, wire and txid 11) stay unused before genesis, and ADR-108's bit 16 follows ADR-135's release. The registry gains R14, the signature-suite and KEM id tables, with `0x31` reserved for the Fortress suite (ML-DSA-87 + SLH-DSA-SHA2-256s), to be built after genesis; KEM `0x31` is a separate namespace. Recorded in the same review: block-time constants written for 15 s blocks get fixed before genesis in their own PR, and the u64 → u128 feature-set widening (#506, then #700) lands only if green by 2026-12-15, otherwise mainnet launches on u64.
+
+## 2026-12-06 — The compiled constitution holds only what admission can see (ADR-170, hook X9)
+
+The mechanical X9 promises are now spec rules CNS-1 to CNS-4 in spec/11 R13,
+each a pure check in `state::constitution` with its own test, and invariant 35
+names them. CNS-5 (council expiry) is written and tested but waits for the
+council record's expiry field (hook X16) before any path calls it. The
+promises an admission check cannot see (Eric's corrected X9 wording on
+balances, records leaving the state and delegated keys, plus account proofs)
+stay in R13 as written promises, stated as such.
+
+CNS-3 is the strict floor of the build map (SP4 (c), L5.5): both post-quantum
+families keep a live suite, and a sunset's `emergency` flag does not lift it.
+The first push let an emergency retire a "broken" family, as #691 does, but
+on the governance path any passed proposal sets that flag with no evidence,
+so one vote could have retired the whole lattice family. A review caught it
+(2026-12-06). Whether a canary-evidenced sunset (L5.5) may ever retire a
+family, and #691 aligning with this rule, are open for Eric in ADR-170, with
+the proposed council-term ceiling (the schedule horizon). The same review
+moved the floor onto the genesis path (a genesis that breaks it is refused)
+and made only an entry that adds a sunset subject to it.
+
+## 2026-12-05 — Wasmtime 48.0.11 and snow 0.10.2 ride the mainnet genesis (RUSTSEC-2026-0626; wasmtime 0633..0643 and 0646..0648)
+
+- **Why now:** the required `cargo-deny` check went red on master and on every queued PR. RUSTSEC-2026-0626 (snow 0.10.0, the P2P Noise handshake: crafted input can stall a connection, and a limited disclosure of a sealed public key in the XX pattern) and a yanked pin-project-lite 0.2.17 stopped the merge queue from 2026-12-01; on 2026-12-04, 14 advisories were published against wasmtime 48.0.10, all fixed in 48.0.11.
+- **Reachable in the consensus VM:** Cranelift spill-slot and jump-offset overflows (0634, 0637, critical), LICM fuel amplification (0638: execution time superlinear in fuel, a way for a contract to stall validators) and missing Spectre guards on `memory.copy`/`memory.fill` (0639). The component-model and GC advisories sit in features `crates/vm` compiles out.
+- **Fork cost:** the wasmtime pin is consensus-critical (a bump is a hard fork). Genesis is a fresh chain, so it costs no extra fork. `WASMTIME_VERSION`/`CRANELIFT_VERSION` move to 48.0.11/0.135.11; `compiler_pin_tests.rs` holds all 25 compiler packages to them; regalloc2 and wasmparser did not move.
+- **snow 0.10.2 moves its own crypto a major line** (from 0.10.0): curve25519-dalek 4.1.3 -> 5.1.0 (the fixed release; the serial cfg still applies), chacha20poly1305, sha2, blake2 and aes-gcm 0.10 -> 0.11, and a new crate `cpubits` 0.1.1 (crates.io, used by aes 0.9 / polyval 0.7). New or moved in the root lock and reached only through snow (libp2p-noise 0.47): aes 0.9.2, aes-gcm 0.11.1, blake2 0.11.0, cpubits 0.1.1, ctr 0.10.1, ghash 0.6.0, polyval 0.7.3. Not snow-only: chacha20poly1305 0.11 is also used by `bins/l1-wallet` and `apps/wallet-gui/core`, and curve25519-dalek 5.1 and sha2 0.11 were already in the tree through libp2p. Wire compatibility with 0.10.0 peers: NOT VERIFIED locally; the P2P tests in CI cover it.
+- **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too. `apps/dashboard`, `apps/hub/src-tauri` and `apps/wallet-gui/ui` take only pin-project-lite 0.2.19 (none of them resolves snow or wasmtime).
+- **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) passed unchanged on 48.0.11 in CI run 47543636236 at fe748fa7: job `nextest (core)` (ubuntu-26.04; `gas_golden_tests` 2/2 and `compiler_pin_tests` 5/5 PASS) and job `vm gas (aarch64)` (ubuntu-24.04-arm). Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
+- **Native code changes, fuel does not:** upstream 48.0.11 turns Cranelift LICM off whenever fuel metering is on (`wasmtime-internal-cranelift` `builder.rs` `set_tunables`: hoisted code in an untaken block was unmetered work, advisory 0638). `crates/vm` sets `consume_fuel(true)`, so fuel counts per instruction are unchanged (the golden vectors above), but the machine code Cranelift emits for loops differs from 48.0.10. The ADR-142 ns-per-fuel calibration was measured on the earlier compiler; on 48.0.11 it is MISSING until re-measured.

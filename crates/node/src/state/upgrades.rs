@@ -156,7 +156,9 @@ impl EffectiveSchedule {
     /// not lie after every existing one, an activation fewer than `min_lead`
     /// blocks after `now`, features (known or not) on a sunset-only entry,
     /// and any sunset the genesis policy would refuse (a duplicate, the default
-    /// suite, or a window shorter than the minimum).
+    /// suite, or a window shorter than the minimum) or, for an entry that adds
+    /// a sunset, the constitution's family floor would refuse (CNS-3,
+    /// [`crate::state::constitution::admit_suite_change`]).
     ///
     /// On a chain that does not carry value, feature bits this binary does not
     /// implement (undefined ones, and zkML) are admitted on a version entry:
@@ -283,6 +285,14 @@ impl EffectiveSchedule {
                 sunset_height: spec.sunset_height,
                 emergency: spec.emergency,
             });
+        }
+        // CNS-3 over the whole schedule as it would stand, written sunsets
+        // included, so no sequence of entries reaches what one could not.
+        // Only an entry that adds a sunset is judged: one that adds none
+        // cannot move the floor, and refusing it for a schedule it did not
+        // write would leave the chain no way forward but a new binary.
+        if !request.sunsets.is_empty() {
+            crate::state::constitution::admit_suite_change(&sunsets)?;
         }
         SuiteSunsets::new(&sunsets).map_err(|e| NodeError::Governance {
             reason: e.to_string(),
