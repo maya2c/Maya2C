@@ -2629,9 +2629,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -3118,7 +3118,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "ed25519 3.0.0",
  "serde",
  "sha2 0.11.0",
@@ -6518,10 +6518,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "maya-neural-fee"
+version = "0.1.0"
+dependencies = [
+ "maya-amount",
+ "maya-fee-market",
+ "proptest",
+]
+
+[[package]]
 name = "maya-neural-gas-trainer"
 version = "0.1.0"
 dependencies = [
  "maya-fee-market",
+ "maya-neural-fee",
 ]
 
 [[package]]
@@ -7018,6 +7028,21 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "maya2c-audit"
+version = "0.1.0"
+dependencies = [
+ "clap 4.6.7",
+ "hex",
+ "maya-amount",
+ "maya-ledger-math",
+ "maya-spec-ref",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -12278,14 +12303,14 @@ version = "0.26.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75c7f0ef91146ebfb530314f5f1d24528d7f0767efbfd31dce919275413e393e"
 dependencies = [
- "webpki-root-certs 1.0.9",
+ "webpki-root-certs 1.0.10",
 ]
 
 [[package]]
 name = "webpki-root-certs"
-version = "1.0.9"
+version = "1.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b96554aa2acc8ccdb7e1c9a58a7a68dd5d13bccc69cd124cb09406db612a1c9b"
+checksum = "58ec80e73fd8baf57bf0d9615554c75348bda990d6d5bbeab964dd068319fecb"
 dependencies = [
  "rustls-pki-types",
 ]
@@ -12904,7 +12929,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "rand_core 0.10.1",
  "zeroize",
 ]

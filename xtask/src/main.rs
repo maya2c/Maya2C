@@ -61,6 +61,7 @@ mod stamp;
 mod starter_stickers;
 mod status;
 mod sweep;
+mod toolchain_check;
 mod trust_facts;
 mod up;
 mod verify_release;
@@ -115,6 +116,7 @@ fn main() -> ExitCode {
         "verify-release" => verify_release::run(rest),
         "site-integrity" => site_integrity::run(rest),
         "md-links" => md_links::run(rest),
+        "toolchain-check" => toolchain_check::run(rest),
         "bench-gate" => return bench_gate::run(rest),
         "bench-report" => return bench_report::run(rest),
         "gap-register" => return gap_register::run(rest),
@@ -199,7 +201,9 @@ cargo xtask <command>
   go-no-go              Compute every mainnet launch gate from evidence:
                         PASS (with its evidence), FAIL, or NEEDS HUMAN.
   genesis-check FILE    Mainnet genesis policy: >=7 validators, no operator above
-                        20% of stake, stake-weighted, real difficulty.
+                        20% of stake, stake-weighted, real difficulty, and a
+                        launch (--launch UNIX_SECS, default now) inside the
+                        unbonding window of the genesis timestamp.
   eco-metrics           Ecosystem metrics computable from this repository
                         (active developers, retention, contracts), with a
                         named gap for each one that needs chain data.
@@ -210,6 +214,10 @@ cargo xtask <command>
                         [--out <dir>].
   md-links              Fail if a relative link in a tracked Markdown file names
                         a file that does not exist (issue #530).
+  toolchain-check       Fail if a workflow, action, Dockerfile, compose or
+                        devcontainer file, script, build.rs, package manager
+                        call or nested toolchain file installs or selects a
+                        Rust toolchain other than rust-toolchain.toml's nightly.
   claims-check          Fail if a public surface calls a feature \"first\",
                         \"only\" or \"unprecedented\" without citing a completed
                         docs/prior-art/ search that permits the claim.

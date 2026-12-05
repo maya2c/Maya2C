@@ -21,7 +21,7 @@ fn main() -> Result<(), String> {
             "--seed" => p.seed = val()?,
             "--txs" => txs = usize::try_from(val()?).map_err(|e| e.to_string())?,
             "--contention-ppm" => {
-                p.contention_ppm = u32::try_from(val()?).map_err(|e| e.to_string())?
+                p.contention_ppm = u32::try_from(val()?).map_err(|e| e.to_string())?;
             }
             "--zipf-x100" => p.zipf_s_x100 = u32::try_from(val()?).map_err(|e| e.to_string())?,
             "--accounts" => p.accounts = val()?,
