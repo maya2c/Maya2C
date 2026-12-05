@@ -77,6 +77,17 @@ pub struct Dice {
     rolls: Zeroizing<Vec<u8>>,
 }
 
+/// Prints the roll count only. A derived `Debug` would print the rolls, and
+/// the rolls are the secret (Standing Order 5): a stray `{:?}` or a test's
+/// `unwrap_err` must not be how a transcript reaches a log.
+impl std::fmt::Debug for Dice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Dice")
+            .field("rolls", &self.rolls.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Dice {
     /// Reads rolls from `text`. Whitespace and commas are ignored so rolls can
     /// be typed in groups; anything else is refused rather than skipped, since
@@ -404,6 +415,14 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ,\n");
         assert_eq!(Dice::parse(&grouped).unwrap().count(), MIN_DICE_ROLLS);
+    }
+
+    #[test]
+    fn weak_keygen_entropy_debug_never_prints_the_rolls() {
+        let dice = Dice::parse(&rolls(0)).unwrap();
+        let shown = format!("{dice:?}");
+        assert_eq!(shown, format!("Dice {{ rolls: {MIN_DICE_ROLLS}, .. }}"));
+        assert!(!shown.contains(&rolls(0)[..8]));
     }
 
     #[test]
