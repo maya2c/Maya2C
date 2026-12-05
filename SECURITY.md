@@ -35,7 +35,7 @@ test, proof and drill published; no independent human audit.
   (BLOCK, then APPROVE after the fixes).
 - **Before 2026-12-06,** most pull requests have no recorded review. Some
   carry review comments, and a few of those name the reviewing model (for
-  example #489 and #493, 2026-11-12, name Claude Opus). A third-party
+  example #489 and #493, 2026-11-12, name Opus). A third-party
   automated review bot (Graphify) also posted reviews on 42 pull requests
   between 2026-09-28 and 2026-11-01; it is an automated tool, not a security
   audit.
@@ -47,7 +47,7 @@ test, proof and drill published; no independent human audit.
   person. The project's pull-request comments and reviews are posted under the
   founder's GitHub account, which the AI agents also post through, so an entry
   under that account does not show that a person reviewed the code (for
-  example, the 2026-11-12 review on #500 is marked "Generated with Claude
+  example, the 2026-11-12 (UTC) review on #500 is marked "Generated with Claude
   Code", and eleven replies to CodeQL alerts on #446, #481, #482 and #515 carry
   no author mark). The founder approves decisions; the record does not say
   whether he reviews code line by line.

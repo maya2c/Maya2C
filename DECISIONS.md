@@ -1162,7 +1162,7 @@ Fable, a different model tier), with the verdicts recorded as a "Security
 review record" comment on the pull request (first records: #736 and #751 had
 both; #714 had the Fable review only, BLOCK then APPROVE). Before that, most
 pull requests have no recorded review; a few review comments name the model
-(#489 and #493 name Claude Opus). The reviewers are not an outside party and
+(#489 and #493 name Opus). The reviewers are not an outside party and
 come from the same vendor (Anthropic) as the coding models; there is no
 outside security
 review by people or firms (CodeQL runs on pull requests, and a third-party
