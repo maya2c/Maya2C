@@ -154,13 +154,16 @@ fn check(suite_byte: u8, public_key: &[u8], claim: &[u8], signature: &[u8]) -> R
     suite::verify(suite, public_key, claim, signature).map_err(|_| Refusal::Signature)
 }
 
+/// A key's signing function, holding its secret half.
+type Signer = Box<dyn Fn(&[u8]) -> Vec<u8>>;
+
 /// One test key, its public half and what it signs.
 struct Key {
     name: &'static str,
     suite: SuiteId,
     seed: [u8; 32],
     public_key: Vec<u8>,
-    sign: Box<dyn Fn(&[u8]) -> Vec<u8>>,
+    sign: Signer,
 }
 
 impl Key {
