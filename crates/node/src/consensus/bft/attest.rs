@@ -42,7 +42,9 @@ const FRAME_LEN: usize = VALIDATOR_AT + 4 + SIGNATURE_LENGTH;
 
 /// How many recent heights the collector keeps partial attestation sets
 /// for. A block's attestations arrive within a few rounds of it; older
-/// partial sets will not complete and only cost memory.
+/// partial sets will not complete and only cost memory. Also how far below
+/// the newest checkpoint a late attestation is still checked for a double
+/// sign: at most one signature per validator per height is held for it.
 const PENDING_HEIGHTS: u64 = 64;
 
 /// What an attestation commits to: `blake3(chain ‖ epoch ‖ height ‖ block)`,
@@ -355,7 +357,8 @@ impl CheckpointBook {
 pub enum Collected {
     /// Counted; no new checkpoint yet.
     Counted,
-    /// Already held, or for a height at or below the newest checkpoint.
+    /// Already held, or for a height at or below the newest checkpoint:
+    /// never counted, though a recent one is remembered as evidence.
     Ignored,
     /// It completed a quorum: the newest checkpoint.
     Checkpoint(Checkpoint),
@@ -372,8 +375,12 @@ type Signatures = BTreeMap<u16, Vec<u8>>;
 pub struct Collector {
     /// Partial sets by `(epoch, height, block)`.
     pending: BTreeMap<(u64, u64, [u8; 32]), Signatures>,
-    /// The first block each validator attested at each pending height.
-    seen: BTreeMap<(u64, u64, u16), [u8; 32]>,
+    /// The first block each validator attested at each recent height, with
+    /// its signature: the half of a double sign a later attestation pairs
+    /// with. Kept through a checkpoint, unlike `pending`, so a conflicting
+    /// attestation at or below it is still caught; bounded by
+    /// `forget_stale`.
+    seen: BTreeMap<(u64, u64, u16), ([u8; 32], Vec<u8>)>,
     newest: Option<Checkpoint>,
     /// The epoch whose committee this collector is given, when bound. The
     /// driver routes by epoch; binding it here keeps an attestation of
@@ -421,30 +428,52 @@ impl Collector {
                 attestation.epoch
             )));
         }
+        let slot = (attestation.epoch, attestation.height, attestation.validator);
+        // A repeat of the block already held is dropped before the ML-DSA
+        // check, so replayed frames cost no signature verification.
         if self
-            .newest
-            .as_ref()
-            .is_some_and(|c| (attestation.epoch, attestation.height) <= (c.epoch, c.height))
+            .seen
+            .get(&slot)
+            .is_some_and(|(block, _)| *block == attestation.block)
         {
             return Ok(Collected::Ignored);
         }
-        let slot = (attestation.epoch, attestation.height, attestation.validator);
-        // A repeat of the block already counted is dropped before the ML-DSA
-        // check, so replayed frames cost no signature verification.
-        if self.seen.get(&slot) == Some(&attestation.block) {
+        // At or below the newest checkpoint an attestation can no longer
+        // count, but it can still be half of a double sign: the one that
+        // fools a catching-up node is a second block at a checkpointed height.
+        // So the equivocation check runs before it is dropped, as far back as
+        // the signatures it would pair with are kept. Older than that, nothing
+        // held could pair with it, and it is dropped unverified.
+        let late = self
+            .newest
+            .as_ref()
+            .filter(|c| (attestation.epoch, attestation.height) <= (c.epoch, c.height));
+        if late.is_some_and(|c| {
+            attestation.epoch != c.epoch
+                || attestation.height.saturating_add(PENDING_HEIGHTS) < c.height
+        }) {
             return Ok(Collected::Ignored);
         }
+        let late = late.is_some();
         attestation.verify(chain, committee)?;
-        if let Some(first) = self.seen.get(&slot) {
+        if let Some((first, signature)) = self.seen.get(&slot) {
             let earlier = Attestation {
                 block: *first,
-                signature: self.pending[&(slot.0, slot.1, *first)][&slot.2].clone(),
+                signature: signature.clone(),
                 ..attestation.clone()
             };
             return Ok(Collected::Equivocation(Box::new((earlier, attestation))));
         }
+        if late {
+            // Remembered, never counted: a second block for this slot is
+            // then evidence however late both arrive.
+            self.seen
+                .insert(slot, (attestation.block, attestation.signature));
+            return Ok(Collected::Ignored);
+        }
         self.forget_stale(attestation.epoch, attestation.height);
-        self.seen.insert(slot, attestation.block);
+        self.seen
+            .insert(slot, (attestation.block, attestation.signature.clone()));
         let key = (attestation.epoch, attestation.height, attestation.block);
         let set = self.pending.entry(key).or_default();
         set.insert(attestation.validator, attestation.signature);
@@ -463,11 +492,11 @@ impl Collector {
     }
 
     /// Drops partial sets at or below the new checkpoint: they can no
-    /// longer make a newer one.
+    /// longer make a newer one. `seen` stays: it is what a late conflicting
+    /// attestation is checked against.
     fn forget_through(&mut self, epoch: u64, height: u64) {
         self.pending
             .retain(|&(e, h, _), _| (e, h) > (epoch, height));
-        self.seen.retain(|&(e, h, _), _| (e, h) > (epoch, height));
     }
 
     /// Bounds memory when no quorum forms: partial sets more than
@@ -624,6 +653,112 @@ mod tests {
         assert_eq!((pair.0.block, pair.1.block), ([1; 32], [2; 32]));
         pair.0.verify(&CHAIN, &committee).unwrap();
         pair.1.verify(&CHAIN, &committee).unwrap();
+    }
+
+    /// Three of four attest block 1 at height 10: the checkpoint.
+    fn checkpointed_at_ten(signing: &[SigningKey], committee: &[VerifyingKey]) -> Collector {
+        let mut collector = Collector::default();
+        for v in 0..3 {
+            collector
+                .add(attest(signing, v, 10, 1), &CHAIN, committee, None)
+                .unwrap();
+        }
+        assert_eq!(collector.newest().map(|c| c.height), Some(10));
+        collector
+    }
+
+    #[test]
+    fn nothing_at_stake_a_conflicting_attestation_at_the_checkpoint_is_evidence() {
+        // A checkpoint signer later signs another block at the checkpoint's
+        // height. Dropping it as "at or below the newest checkpoint" before
+        // the equivocation check threw away the one double-sign that fools a
+        // catching-up node.
+        let (signing, committee) = keys(4);
+        let mut collector = checkpointed_at_ten(&signing, &committee);
+        let Collected::Equivocation(pair) = collector
+            .add(attest(&signing, 0, 10, 2), &CHAIN, &committee, None)
+            .unwrap()
+        else {
+            panic!("a second block at a checkpointed height must be evidence");
+        };
+        assert_eq!((pair.0.block, pair.1.block), ([1; 32], [2; 32]));
+        pair.0.verify(&CHAIN, &committee).unwrap();
+        pair.1.verify(&CHAIN, &committee).unwrap();
+    }
+
+    #[test]
+    fn nothing_at_stake_a_conflicting_attestation_below_the_checkpoint_is_evidence() {
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        collector
+            .add(attest(&signing, 1, 9, 5), &CHAIN, &committee, None)
+            .unwrap();
+        for v in 0..3 {
+            collector
+                .add(attest(&signing, v, 10, 1), &CHAIN, &committee, None)
+                .unwrap();
+        }
+        assert!(matches!(
+            collector
+                .add(attest(&signing, 1, 9, 6), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Equivocation(_)
+        ));
+    }
+
+    #[test]
+    fn nothing_at_stake_two_late_attestations_from_a_straggler_are_evidence() {
+        // Validator 3 was not part of the checkpoint; both its attestations
+        // arrive after it. The first is remembered, never counted.
+        let (signing, committee) = keys(4);
+        let mut collector = checkpointed_at_ten(&signing, &committee);
+        let before = collector.newest().cloned();
+        assert_eq!(
+            collector
+                .add(attest(&signing, 3, 10, 7), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Ignored
+        );
+        assert_eq!(
+            collector.newest().cloned(),
+            before,
+            "a late one never counts"
+        );
+        assert!(matches!(
+            collector
+                .add(attest(&signing, 3, 10, 8), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Equivocation(_)
+        ));
+    }
+
+    #[test]
+    fn nothing_at_stake_a_late_forgery_is_refused_and_one_past_the_window_is_not_verified() {
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        for v in 0..3 {
+            collector
+                .add(
+                    attest(&signing, v, 10 + PENDING_HEIGHTS, 1),
+                    &CHAIN,
+                    &committee,
+                    None,
+                )
+                .unwrap();
+        }
+        // Inside the evidence window a late attestation is verified, so a
+        // forged one is refused rather than remembered as a first signature.
+        let mut forged = attest(&signing, 3, 10, 1);
+        forged.signature[0] ^= 1;
+        assert!(collector.add(forged, &CHAIN, &committee, None).is_err());
+        // Below it nothing held could pair with it: dropped unverified, so a
+        // flood of ancient frames costs no ML-DSA check.
+        let mut ancient = attest(&signing, 3, 9, 1);
+        ancient.signature[0] ^= 1;
+        assert_eq!(
+            collector.add(ancient, &CHAIN, &committee, None).unwrap(),
+            Collected::Ignored
+        );
     }
 
     #[test]

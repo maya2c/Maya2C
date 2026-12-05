@@ -182,6 +182,19 @@ fn tip_seal(chain: &Chain) -> Option<(u64, u64)> {
     chain.get(&chain.tip()).map(|tip| unseal(tip.header.nonce))
 }
 
+/// Whether this validator may attest `block` at `height`, given the highest
+/// attestation it already made this epoch. Above it, yes; at it, only the
+/// same block again; below it, never: the log keeps only the highest, and a
+/// height it has passed may hold a block it no longer remembers. A refusal
+/// costs one checkpoint; a second block at an attested height is a double
+/// sign.
+fn may_attest(attested: Option<(u64, BlockId)>, height: u64, block: &BlockId) -> bool {
+    match attested {
+        None => true,
+        Some((h, b)) => height > h || (height == h && b == *block),
+    }
+}
+
 /// One epoch's engine, its safety log, and the bookkeeping between them.
 pub struct BftDriver {
     engine: Validator<MlDsaAuthenticator>,
@@ -211,6 +224,9 @@ pub struct BftDriver {
     weights: Option<Arc<[u64]>>,
     /// Attestations gathered into the newest checkpoint (ADR-038).
     attestations: Collector,
+    /// The highest height this validator attested this epoch and the block,
+    /// as `attest.log` holds it: what [`may_attest`] checks a new one against.
+    attested: Option<(u64, BlockId)>,
     /// Set after catching up through a checkpoint: this node lacks the DAG
     /// history that says which vertices were already ordered, so a block it
     /// derived could differ from the network's. It votes and proposes, which
@@ -381,6 +397,9 @@ impl BftDriver {
             committee: Arc::clone(committee),
             weights,
             attestations: Collector::for_epoch(epoch),
+            // Before the certificate replay below: a block it rebuilds is
+            // attested only if that does not contradict the log.
+            attested: recovered.attested,
             follower: false,
             resumed_at: 0,
             // The anchor the tip was built for, so a block that later
@@ -610,6 +629,24 @@ impl BftDriver {
         };
         let tag = ChainTag::from_genesis(chain.genesis());
         let height = chain.height();
+        if !may_attest(self.attested, height, &block) {
+            step.notices.push(format!(
+                "not attesting block at height {height}: this validator already attested \
+                 up to height {} this epoch and will not sign a second block there",
+                self.attested.map_or(0, |(h, _)| h)
+            ));
+            return;
+        }
+        // On disk before a signature exists, so no restart can lose it.
+        if self.attested != Some((height, block)) {
+            if let Err(e) = self.store.record_attestation(height, &block) {
+                step.notices.push(format!(
+                    "attestation at height {height} not recorded, not signed: {e}"
+                ));
+                return;
+            }
+            self.attested = Some((height, block));
+        }
         let Some(signature) = signer.sign_attestation(id, &tag, self.epoch, height, &block) else {
             return;
         };
@@ -980,5 +1017,25 @@ mod release_tests {
         let released = release_unincluded(&mut queued, &own, &BTreeSet::new());
         assert_eq!(released, vec![past_cut]);
         assert!(queued.is_empty());
+    }
+
+    #[test]
+    fn nothing_at_stake_a_restart_never_attests_a_second_block_at_an_attested_height() {
+        // What `attest.log` recovered: block [1; 32] at height 10.
+        let logged = Some((10, [1; 32]));
+        assert!(may_attest(None, 10, &[2; 32]), "nothing attested yet");
+        assert!(
+            may_attest(logged, 10, &[1; 32]),
+            "the same block again is no double sign"
+        );
+        assert!(
+            !may_attest(logged, 10, &[2; 32]),
+            "a rebuilt block that differs at the attested height"
+        );
+        assert!(
+            !may_attest(logged, 9, &[1; 32]),
+            "a height below the log's highest may hold a forgotten block"
+        );
+        assert!(may_attest(logged, 11, &[2; 32]));
     }
 }

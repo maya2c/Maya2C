@@ -57,8 +57,15 @@ Attestation collection is node-local, not a validity rule: a node counts one
 attestation per `(epoch, height, validator)`, refuses one of another epoch than
 its collector's and one that does not verify against the epoch's committee, and
 ignores a repeat naming the block already
-counted without verifying it again (ADR-147). No rule IDs, no vectors. Node:
-`crates/node/src/consensus/bft/attest.rs`.
+counted without verifying it again (ADR-147). An attestation at or below the
+newest checkpoint is never counted, but within 64 heights of it it is still
+verified and checked against the first attestation held for its slot, so a
+second block at a checkpointed height is reported as equivocation; older
+than that it is dropped unverified. A validator writes each height and block
+it attests to `attest.log` and fsyncs it before signing, and after a restart
+attests nothing at or below the highest height logged except that same block
+again. No rule IDs, no vectors. Node:
+`crates/node/src/consensus/bft/attest.rs`, `store.rs`, `driver.rs`.
 
 Catch-up by certificate replay (ADR-052) is specified by its ADR and the node,
 with no rule IDs and no conformance vectors yet. Its wire rule: `get_certificates`

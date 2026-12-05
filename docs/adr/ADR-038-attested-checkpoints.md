@@ -228,3 +228,32 @@ mechanism is not implemented yet; until it is, gate 10 stays open.
 **Also open, in KNOWN_ISSUES.** Observers follow by polling a peer's RPC,
 never over p2p. Twelve followers on one IP exhaust the public bootstrap
 endpoint's 10-per-second limit.
+
+## Late double signs and own-attestation persistence (2026-12-06)
+
+**Context.** Two holes made attestation equivocation unaccountable. The
+collector dropped every attestation at or below its newest checkpoint before
+the equivocation check, and forgot the first attestation of each slot once a
+checkpoint passed it; so the double sign that matters most, a second block at
+a checkpointed height (what fools a catching-up node), was never reported. And
+a validator with a local key kept no record of what it attested: a crash that
+lost the newest block from the chain store let it rebuild a different block at
+an attested height and sign that too. The remote signer's protection database
+covered only remote keys.
+
+**Decision.** The collector keeps the first attestation (block and signature)
+of each slot for 64 heights, through checkpoints, and runs the equivocation
+check before it drops a late attestation; a late one is verified and
+remembered, never counted, and one older than the window is dropped unverified
+as before. Each epoch's log directory gains `attest.log`: the height and block
+of every own attestation, fsync'd before the signature is made. After a
+restart the driver attests nothing at or below the highest logged height but
+that same block. Node-local, like the rest of collection: no validity rule, no
+encoding, no state root changes.
+
+**Consequences.** A late honest attestation now costs one ML-DSA verification
+where it cost none, and the collector holds up to `64 x committee` signatures
+(at most 64 x 100 x 4,627 bytes, about 30 MB, at the 100-seat maximum; computed, not measured). A refusal after a crash costs a
+checkpoint, never safety. The pair is reported in the driver's notices; turning
+it into a slashing transaction is the attestation-evidence kind still to be
+activated.
