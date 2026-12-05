@@ -2349,7 +2349,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "planned"
 tests = []
-note = "ADR-079, Proposed 2026-11-03; build after mainnet. Planned means no code: WorkClaim kind 1 is unassigned, no escrow state exists, and no multi-GPU scheduler is recorded. Verification rung (d), TEE attestation, is blocked until invariant 11 is reconciled; the repository's invariant 11 is the oracle rule. No throughput or speed-up figure has been measured."
+note = "ADR-079, Proposed 2026-11-03; build after mainnet. Planned means no code: WorkClaim carries a WorkKind byte since 2026-11-15 but kind 1 is undefined (refused at decode), no escrow state exists, and no multi-GPU scheduler is recorded. Verification rung (d), TEE attestation, is blocked until invariant 11 is reconciled; the repository's invariant 11 is the oracle rule. No throughput or speed-up figure has been measured."
 
 [[subsystem]]
 id = "hub-gpu-auto-tuner"
@@ -3045,7 +3045,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crate:custom-l1-node", "crates/node/tests/mining_rewards_tests.rs", "crates/node/tests/mempool_resubmission_tests.rs"]
-note = "ADR-044. Miners never order blocks; shares are MiningShare transactions checked by hashimoto_light against a per-epoch target and paid from MINING_RESERVE, never minted. get_mining_work RPC hands each miner its header. The CLI miner (--mine) hashes on CPU in light mode; the GPU dataset path is not wired. Off on a chain whose genesis has no bft.mining; not yet on the testnet."
+note = "ADR-044. Miners never order blocks; shares are MiningShare transactions checked by hashimoto_light against a per-epoch target and paid from MINING_RESERVE, never minted. Every share and work claim starts with a closed WorkKind byte (0 = DAG PoW; any other byte refused at decode, MINE-11, ADR-044 amendment 2026-11-15). Work claims never switch on while the compiled WORK_CLAIM_ADR_ACCEPTED = false: bit 4 is outside FeatureSet::IMPLEMENTED (a genesis naming it is refused at boot, on a chain that carries no value a governance entry halts the node at its activation; on a value-bearing chain it is refused at scheduling, CON-14), and the mempool refuses the transaction. get_mining_work RPC hands each miner its header. The CLI miner (--mine) hashes on CPU in light mode; the GPU dataset path is not wired. Off on a chain whose genesis has no bft.mining; not yet on the testnet."
 
 [[subsystem]]
 id = "maya2c-hub"
@@ -3371,7 +3371,7 @@ tier = "core"
 class = "REAL"
 status = "working"
 tests = ["crates/node/tests/upgrade_rehearsal.rs", "crates/node/tests/upgrade_schedule_tests.rs"]
-note = "Master Prompt 15 §4, ADR-082. The schedule is committed state (`up:`): genesis seeds it, governance ScheduleUpgrade and the security council's sunset write it, with a compiled lead (invariant 34). A block at an unsupported version's height is refused with 'upgrade required before height H'. Dark features join any version. Headers carry no version field; the header byte is a flag-day tag (ADR-082). The two-binary late-node rehearsal is not run in one process: the halt is checked against the compiled SUPPORTED_PROTOCOL_VERSION."
+note = "Master Prompt 15 §4, ADR-082. The schedule is committed state (`up:`): genesis seeds it, governance ScheduleUpgrade and the security council's sunset write it, with a compiled lead (invariant 34). A block at an unsupported version's height is refused with 'upgrade required before height H'. Dark features join any version. On a value-bearing chain (chain id contains 'mainnet') an entry with a bit outside the compiled allow-list state/constitution.rs MAINNET_ALLOWED is refused at scheduling, never halted on (owner decision 2026-11-30 #14, ADR-082 amendment 2026-12-05, CON-14; upgrade_schedule_tests.rs work_claim_is_refused_at_scheduling_on_a_value_bearing_chain_not_at_activation). Headers carry no version field; the header byte is a flag-day tag (ADR-082). The two-binary late-node rehearsal is not run in one process: the halt is checked against the compiled SUPPORTED_PROTOCOL_VERSION."
 
 [[subsystem]]
 id = "hash-migration-rehearsal"

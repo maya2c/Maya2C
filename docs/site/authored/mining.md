@@ -46,8 +46,11 @@ What it does not do, and why:
   from the mempool (`bins/maya2c-node/src/main.rs`, `mining_loop`). Send a
   transaction to a proof-of-work devnet and it waits in the mempool.
 - **No reward.** There is no coinbase transaction and the header names no
-  miner. Hash power is recorded only through an optional claim transaction
-  that feeds governance weight, not balances.
+  miner. A work-claim transaction exists in the format, but every node
+  refuses it at every height until an Accepted ADR binds a claim to a
+  verified share (ADR-044 amendment 2026-11-15), so hash power feeds neither
+  balances nor governance weight. Governance weight at launch is locked stake
+  only.
 - **`--mine` is refused by a production build**, and a production node refuses a
   proof-of-work genesis. That is deliberate: proof of work is a devnet mode.
 

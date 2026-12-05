@@ -64,6 +64,9 @@ impl Chain {
 
         // Bind the chain to its genesis block id for signature verification (ADR-036).
         state.bind_chain(crate::core::ChainTag::from_genesis(genesis_id))?;
+        // Bound with the tag, before any block is applied, so the mempool, the
+        // builder and import all admit schedule entries under one rule.
+        state.bind_value_bearing(config.value_bearing)?;
 
         let records = Self::load_records(&state)?;
         if !records.contains_key(&meta.tip) {

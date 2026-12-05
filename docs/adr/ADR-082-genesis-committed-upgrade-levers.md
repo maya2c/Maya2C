@@ -62,9 +62,18 @@ the suite policy, the mempool, and the RPC.
   governance sets may not name a suite a schedule entry already retires, and a
   proposal whose own changes would break these rules expires instead of
   stalling the chain (H2).
-- **zkML** cannot be scheduled until `zkml::verdict` is a real verifier (M3).
-  The refusal is in `UpgradeSchedule::new`, so admission and genesis both apply it.
-- **Feature bits** must be defined (`FeatureSet::is_known`).
+- **zkML** never switches on until `zkml::verdict` is a real verifier (M3).
+  Since the 2026-11-12 amendment it is not refused: the bit is outside
+  `FeatureSet::IMPLEMENTED`, so an entry carrying it is unsupported and halts
+  this binary at its height. A genesis that names it is still refused at boot.
+- **Work claims** (`FeatureSet::WORK_CLAIM`) follow the zkML model while
+  `WORK_CLAIM_ADR_ACCEPTED` is false: outside `FeatureSet::IMPLEMENTED`, so an
+  entry is admitted and halts this binary at its height, and a genesis that
+  names the bit is refused at boot (ADR-044 amendment 2026-11-15).
+- **Feature bits** a binary does not define make the entry unsupported, not
+  invalid (amendment, 2026-11-12), on a chain that carries no value. On a
+  value-bearing chain a bit outside the compiled allow-list is refused at
+  scheduling (amendment 2026-12-05).
 - **Nothing is cancelled or moved.** A record is written once. There is no
   removal path.
 - **No funds, no minting.** An entry switches a dark feature on or retires a
@@ -108,6 +117,108 @@ enable anything here, and its height is the halt: a block at or past it is refus
 with `UpgradeRequired`, so an old binary stops rather than validating under rules it
 lacks. `SUPPORTED_PROTOCOL_VERSION` is 2, the first epoch with the gates.
 
+### Amendment (2026-11-12): unknown feature bits halt, they do not refuse
+
+The first version refused any entry with a bit outside `FeatureSet::KNOWN`, at
+admission and when decoding a stored record. Every later upgrade adds bits, so
+the genesis binary would refuse the governance block that schedules them: old
+nodes reject that block at proposal or let the proposal expire at execution
+while new nodes write the entry. That is a stall or a fork at the vote, months
+before the activation.
+
+Now validity does not depend on the binary, and support does. An entry is
+**supported** by a binary only if its version is at most
+`SUPPORTED_PROTOCOL_VERSION` *and* every bit is in `FeatureSet::IMPLEMENTED`
+(`ProtocolUpgrade::is_supported_by`). `IMPLEMENTED` is `KNOWN` less zkML (no
+verifier, M3) and less `WORK_CLAIM` while `WORK_CLAIM_ADR_ACCEPTED` is false
+(ADR-044). An entry with any other bit is admitted under every other
+rule (lead, horizon, ordering, sunsets), written, and decoded.
+`first_unsupported` returns it, so `check_halt` refuses its activation height
+with `UpgradeRequired` (the message names the bits) and the node stops there, as
+for an unsupported version. Before that height nothing changes for the old
+node, and the entry switches none of its features on in that binary.
+`FeatureSet::is_known` stays the rule for which features a binary defines;
+`IMPLEMENTED` for which it executes.
+
+zkML moved from a refusal in `UpgradeSchedule::new` to "not implemented" for the
+same reason. A refusal there made validity depend on the binary: a later binary
+with a verifier would admit a zkML entry that this one refuses, a fork at the
+vote. Now every binary admits it, and each one without a verifier halts at its
+height, so unverified proofs still never run. A genesis is written for one
+binary, so `GenesisConfig::upgrade_schedule` still refuses a bit outside
+`IMPLEMENTED` at boot.
+
+Governance gains no power: it could already schedule a version this binary does
+not implement, which halts it at the same height. A sunset-only entry still
+cannot switch any feature on, known or unknown, so the council's lever is
+unchanged. Parameter tags (`ParameterKey::from_tag`) and suite bytes in a sunset
+stay strict: a later binary may accept a new tag or suite only once its own
+version has activated, by which height an older binary has already halted at
+that version's entry. Accepting either earlier would stop older nodes at the
+block carrying the proposal; that rule binds every future binary.
+
+### Amendment (2026-12-05): a value-bearing chain refuses at scheduling
+
+Owner decision 2026-11-30 #14 (with #13 for the list itself). Under the
+2026-11-12 amendment a passed vote on a bit this binary does not implement is
+written and halts every node of this binary at its height. On a chain that
+carries value, that is a vote that can stop the network on a date it chooses.
+Decision 14 replaces the halt with a refusal at scheduling, for value-bearing
+chains only.
+
+- **The list.** `crates/node/src/state/constitution.rs` holds
+  `MAINNET_ALLOWED`, named bit by bit: `RWA_STRICT` today. DVP, STATELESS,
+  HTLC_LATTICE, IOT, THREAT_INTEL, WORK_CLAIM and ZKML are excluded. It is
+  not derived from `FeatureSet::IMPLEMENTED` or `KNOWN`, so a later binary
+  that defines or implements a bit does not widen the list by accident (a
+  derived list would fail open); a compile-time assertion keeps it inside
+  `IMPLEMENTED`. Turning any other bit on needs a new binary.
+- **The rule.** `EffectiveSchedule::admit` calls `constitution::admit_entry`
+  before every other check. On a value-bearing chain an entry with any bit
+  outside the list is refused, at the proposal (the block carrying it is
+  refused) and again at execution (the proposal expires). It is never
+  written, so it never reaches the halt. A version entry with no new bit is
+  admitted as before and still halts an older binary at its height.
+- **Which chains carry value.** A genesis chain id that contains `mainnet`,
+  case and surrounding spaces ignored: the rule `genesis-ceremony` already
+  applies. The chain id is committed in the genesis, so every node computes
+  the same answer. `GenesisConfig::chain_config` sets
+  `ChainConfig::value_bearing`, and `Chain::open` binds it to the state
+  database (`StateDB::bind_value_bearing`, refused if a second, different
+  answer is bound). A hand-built `ChainConfig` and an unbound database read
+  as value-bearing, so a path that forgets the binding refuses more, never
+  less.
+- **Why this does not reopen the fork at the vote.** The 2026-11-12
+  amendment removed binary-dependent refusals because a later binary would
+  admit what an older one refuses. That stays true here only if the list
+  never differs between binaries running at the same height. So, binding on
+  every later binary: **a binary that widens `MAINNET_ALLOWED` applies the
+  wider list only from the activation height of the version entry that
+  introduced it.** The place for that gate is
+  `constitution::mainnet_allowed_at(height)`, which returns the genesis list
+  at every height today; every check passes the height of the block running
+  it (`ChainRule`), never the entry's activation or a proposal's last
+  execution height. Before that height every binary refuses the same entries.
+  At it, every older binary halts (CON-15). After it, only binaries with the
+  wider list are running. Replaying history, the new binary uses the list in
+  force at each height, so it refuses exactly what was refused.
+- **Chains that carry no value** (devnets, testnets) keep the 2026-11-12
+  halt model for every bit. That is how a later binary's feature is tried
+  before mainnet.
+- **Not changed.** Parameter tags and sunset suite bytes stay strict. The
+  council's `SunsetSuites` carries no feature bits, so its lever is unchanged.
+  A genesis naming a bit outside `IMPLEMENTED` is still refused at boot.
+  Refusing an allow-list bit (such as DVP) in a value-bearing genesis belongs
+  to the upgrade-record and constitution changes that follow.
+
+Spec: CON-14 (`spec/05-consensus.md`). Pinned by
+`crates/node/tests/upgrade_schedule_tests.rs`
+(`work_claim_is_refused_at_scheduling_on_a_value_bearing_chain_not_at_activation`,
+`a_value_bearing_chain_refuses_every_bit_outside_the_allow_list_at_the_proposal`,
+`a_value_bearing_chain_still_schedules_the_allow_list_and_a_later_version`,
+`a_mainnet_named_genesis_binds_its_state_as_value_bearing`) and the unit tests
+in `state/constitution.rs` and `state/upgrades.rs`.
+
 ### What an old validator does at the halt (DAG-BFT)
 
 The launch binary is the one that will be old at the first upgrade, so this
@@ -115,9 +226,19 @@ behaviour is fixed for good. Once its chain's next height is the halt height H,
 the BFT driver (`consensus/bft/driver.rs`, `halt_reached`) stops feeding its
 engine. It proposes no vertex, casts no vote and signs no attestation for any
 height at or above H. It logs one line, `upgrade required before height H:
-protocol version V activates there and this binary supports up to version S;
-stopped proposing, voting and attesting`. After that, each tick and frame
-returns at once with nothing to send.
+<reason>; stopped proposing, voting and attesting`, where `<reason>` is one of
+(`crates/node/src/error.rs`, `upgrade_reason`):
+
+- `protocol version V activates there and this binary supports up to version S`
+  (the version alone is newer than this binary);
+- `protocol version V activates there with feature bits 0xB this binary does
+  not implement` (a supported version carrying a bit outside
+  `FeatureSet::IMPLEMENTED`: an undefined bit, or zkML);
+- `protocol version V activates there with feature bits 0xB; this binary
+  supports up to version S and does not implement those bits` (both).
+
+Alert on the prefix `upgrade required before height`, which every form shares.
+After that, each tick and frame returns at once with nothing to send.
 
 The check runs before an engine output is persisted or sent. Whatever the
 engine signed in memory in that step never leaves the process. DAG frames

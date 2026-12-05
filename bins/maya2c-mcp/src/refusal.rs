@@ -320,8 +320,31 @@ mod tests {
             version: 3,
             height: 900,
             supported: 2,
+            unimplemented_features: 0,
         };
         assert_eq!(explained(&e)["kind"], "UpgradeRequired");
+    }
+
+    #[test]
+    fn unimplemented_feature_upgrade_refusal() {
+        // A supported version that carries a bit this binary does not
+        // implement renders through the other arm of `upgrade_reason`; the
+        // template `upgrade required before height {height}: {}` must still
+        // classify it.
+        let e = NodeError::UpgradeRequired {
+            version: 2,
+            height: 900,
+            supported: 2,
+            unimplemented_features: 1 << 63,
+        };
+        assert_eq!(explained(&e)["kind"], "UpgradeRequired");
+        let both = NodeError::UpgradeRequired {
+            version: 3,
+            height: 900,
+            supported: 2,
+            unimplemented_features: 1 << 63,
+        };
+        assert_eq!(explained(&both)["kind"], "UpgradeRequired");
     }
 
     #[test]
