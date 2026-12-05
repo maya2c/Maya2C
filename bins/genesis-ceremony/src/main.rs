@@ -485,9 +485,9 @@ fn vm_activation_for(chain_id: &str) -> Option<u64> {
 /// How the commitment sheet states the VM's setting.
 fn vm_line(config: &GenesisConfig) -> &'static str {
     match config.vm_activation_height {
-        Some(u64::MAX) => "Contract VM: off (ADR-181: a later upgrade may turn it on)\n",
-        Some(0) | None => "Contract VM: on from block zero\n",
-        Some(_) => "Contract VM: on from a scheduled height\n",
+        Some(u64::MAX) => "off (ADR-181: a later upgrade may turn it on)",
+        Some(0) | None => "on from block zero",
+        Some(_) => "on from a scheduled height",
     }
 }
 
@@ -760,6 +760,7 @@ fn run() -> Result<(), Box<dyn Error>> {
          total supply   {total}\n\
          treasury       {} units ({} bps)\n\
          shielded pool  {}\n\
+         contract VM    {}\n\
          \n\
          state root     {}\n\
          genesis block  {}\n\
@@ -779,13 +780,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         treasury_balance,
         args.treasury_share_bps,
         shielded_line(&config),
+        vm_line(&config),
         hex::encode(state_root),
         hex::encode(block.header.id()),
         public_lines.join("\n"),
     );
 
     let sheet = sheet
-        + vm_line(&config)
         + &consensus_section(committee.as_deref())
         + &council
             .as_ref()
@@ -1155,6 +1156,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
          total supply   {total}\n\
          treasury       {} units ({} bps)\n\
          shielded pool  {}\n\
+         contract VM    {}\n\
          \n\
          state root     {}\n\
          genesis block  {}\n\
@@ -1177,13 +1179,13 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
         treasury_balance,
         args.treasury_share_bps,
         shielded_line(&config),
+        vm_line(&config),
         hex::encode(state_root),
         hex::encode(block.header.id()),
         public_lines.join("\n"),
     );
 
     let sheet = sheet
-        + vm_line(&config)
         + &consensus_section(committee.as_deref())
         + &council
             .as_ref()
