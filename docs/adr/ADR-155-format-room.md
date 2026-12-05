@@ -123,7 +123,14 @@ these bytes after genesis is itself an upgrade, so every field the record
 will need in sight is cut now, once, with one set of vectors:
 
 - `rules_digest[32]`: the digest of the rules the version runs,
-  `blake3(constants digest ‖ spec bundle hash)`. Required non-zero: a
+  `blake3("maya2c rules digest v1" ‖ constants digest ‖ spec bundle digest)`
+  (spec/05 CON-14). The domain string keeps it apart from every other
+  BLAKE3 value the chain commits. The two inputs are defined by the
+  `cargo xtask rules-digest` tooling (build map L1.8), which has not landed,
+  so this binary carries, commits and requires the value but neither
+  derives it nor checks it against its own rules; binding it to the
+  executed constants is L1.8, and signing it into attestations is L3.2.
+  Required non-zero: a
   version that cannot say which rules it runs is refused at genesis, at the
   proposal, at execution and in a stored record, so the check sits in
   `UpgradeSchedule::new`, which all four paths pass through. The lineage

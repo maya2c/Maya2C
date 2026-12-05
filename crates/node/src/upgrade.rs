@@ -172,14 +172,18 @@ pub struct ProtocolUpgrade {
     /// or checks it yet (its preimage is not yet defined).
     #[serde(default, with = "hex32")]
     pub binary_hash: [u8; 32],
-    /// The digest of the rules this version runs (hook X12):
-    /// `rules_digest = blake3(constants digest ‖ spec bundle hash)`, the two
-    /// values the genesis commitments compute, so an independent client can
-    /// recompute it from `spec/` and the constants table without the code.
-    /// Required non-zero: a version that cannot say which rules it runs is
-    /// refused ([`UpgradeSchedule::new`]). Its succession is the lineage
-    /// `L_n` of spec/05 CON-14, derived from the records in order
-    /// ([`rules_lineage`]) and never stored, so it adds no consistency rule.
+    /// The digest of the rules this version runs (hook X12), defined in
+    /// spec/05 CON-14 as `blake3("maya2c rules digest v1" ‖ constants digest
+    /// ‖ spec bundle digest)`. The two inputs, a digest of the consensus
+    /// constants table and a digest of the `spec/` bundle, are defined by the
+    /// `cargo xtask rules-digest` tooling (build map L1.8), which has not
+    /// landed: this binary carries the value, commits it (record, proposal,
+    /// genesis id) and requires it non-zero, but neither derives it nor
+    /// checks it against its own rules. A version that cannot say which
+    /// rules it runs is refused ([`UpgradeSchedule::new`]). Its succession
+    /// is the lineage `L_n` of spec/05 CON-14, derived from the records in
+    /// order ([`rules_lineage`]) and never stored, so it adds no consistency
+    /// rule.
     #[serde(default, with = "hex32")]
     pub rules_digest: [u8; 32],
     /// Root of the append-only conformance-vector log this version is held
@@ -398,8 +402,8 @@ impl UpgradeSchedule {
     }
 
     /// Refuses `height` if the first entry this binary does not support
-    /// ([`Self::first_unsupported`]: a newer version, or a bit outside
-    /// [`FeatureSet::IMPLEMENTED`]) is in force there.
+    /// ([`Self::first_unsupported`]: a newer version, a bit outside
+    /// [`FeatureSet::IMPLEMENTED`], or a shadow run) is in force there.
     ///
     /// # Errors
     ///
@@ -423,6 +427,7 @@ pub fn refuse_unsupported(unsupported: Option<ProtocolUpgrade>, height: u64) -> 
             height: u.activation_height,
             supported: SUPPORTED_PROTOCOL_VERSION,
             unimplemented_features: u.features.unimplemented(),
+            shadow_blocks: u.shadow_blocks,
         }),
         _ => Ok(()),
     }
@@ -478,13 +483,30 @@ mod tests {
     #[test]
     fn a_shadow_run_is_valid_but_unsupported_by_this_binary() {
         let shadow = ProtocolUpgrade {
-            shadow_blocks: 1,
+            shadow_blocks: 64,
             ..up(2, 10)
         };
         let s = UpgradeSchedule::new(vec![shadow]).unwrap();
         assert_eq!(s.first_unsupported(), Some(shadow));
         assert!(s.check(9).is_ok());
-        assert!(s.check(10).is_err());
+        let halt = s.check(10).unwrap_err();
+        assert!(
+            matches!(
+                halt,
+                NodeError::UpgradeRequired {
+                    shadow_blocks: 64,
+                    ..
+                }
+            ),
+            "{halt:?}"
+        );
+        // The version is supported and every bit implemented: the message
+        // must blame the shadow run, never the version.
+        assert_eq!(
+            halt.to_string(),
+            "upgrade required before height 10: protocol version 2 activates there and asks for \
+             a shadow run of 64 blocks, which this binary does not define"
+        );
     }
 
     #[test]

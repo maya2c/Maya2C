@@ -501,6 +501,17 @@ fn every_field_of_a_genesis_upgrade_changes_the_id() {
                     ..u
                 },
             ),
+            // Refused at boot, but `genesis_id` hashes without validating,
+            // so the commitment to it is pinned here all the same: a
+            // genesis whose id ignored it would let two nodes disagree on
+            // a field the id claims to cover.
+            (
+                "shadow_blocks",
+                ProtocolUpgrade {
+                    shadow_blocks: 1,
+                    ..u
+                },
+            ),
         ]
     };
     let mut ids = vec![("base", genesis_id(&base))];

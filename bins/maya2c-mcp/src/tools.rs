@@ -440,7 +440,7 @@ pub(crate) fn explain(kind: &str) -> Result<Value, String> {
             "TX-1",
         ),
         "UpgradeRequired" => (
-            "The node reached a protocol version or feature bits it does not implement. Install a newer binary; it resumes where it stopped.",
+            "The node reached a protocol version, feature bits or a shadow run it does not implement. Install a binary that implements what the message names; it resumes where it stopped.",
             "spec §4, ADR-020",
         ),
         "Decode" => (

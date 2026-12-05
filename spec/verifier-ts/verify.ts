@@ -384,7 +384,14 @@ function decodeUpRecord(b: Uint8Array): UpEntry | null {
 // CON-14: L_0 = genesis id; L_n = derive-key("maya2c rules lineage v1",
 // L_{n-1} ‖ rules_digest_n ‖ activation_n:u64), version entries in height order.
 function rulesLineage(genesis: Uint8Array, entries: any[]): string {
-  const ordered = [...entries].sort((a, b) => (bigOf(a.activation_height) < bigOf(b.activation_height) ? -1 : 1));
+  // Array.prototype.sort is stable, and a comparator that returns 0 on a tie
+  // keeps it consistent, matching Rust's stable `sort_by_key`. Ties cannot
+  // occur in a valid schedule (CON-14: heights strictly increase).
+  const ordered = [...entries].sort((a, b) => {
+    const ha = bigOf(a.activation_height);
+    const hb = bigOf(b.activation_height);
+    return ha < hb ? -1 : ha > hb ? 1 : 0;
+  });
   let l = genesis;
   for (const e of ordered) l = deriveKey("maya2c rules lineage v1", concat(l, fromHex(e.rules_digest), le64(bigOf(e.activation_height))));
   return toHex(l);
@@ -429,6 +436,6 @@ function consensus(): number {
   return replayed;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus: consensus(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);
