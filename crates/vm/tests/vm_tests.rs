@@ -59,6 +59,8 @@ fn the_wasmtime_version_pin_has_not_drifted() {
         manifest.lines().any(|l| l.trim_start().starts_with(&pin)),
         "WASMTIME_VERSION {WASMTIME_VERSION} is not the wasmtime pin in crates/vm/Cargo.toml"
     );
+    // The lock, and the Cranelift crates the `=` pin does not hold, are
+    // checked package by package in tests/compiler_pin_tests.rs.
 }
 
 #[test]
