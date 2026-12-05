@@ -1,8 +1,8 @@
 //! The whole contract compiler is pinned in `Cargo.lock`, not only wasmtime.
 //!
-//! `wasmtime = "=48.0.10"` pins wasmtime's own `wasmtime-*` and `pulley-*`
+//! `wasmtime = "=48.0.11"` pins wasmtime's own `wasmtime-*` and `pulley-*`
 //! crates, but every edge into Cranelift is a caret requirement
-//! (`cranelift-codegen = "0.135.10"` admits anything below 0.136), and so are
+//! (`cranelift-codegen = "0.135.11"` admits anything below 0.136), and so are
 //! `regalloc2` and `wasmparser`. A `cargo update` or a Dependabot security
 //! update can therefore move the code generator while wasmtime, the manifest
 //! pin and `cargo --locked` all stay green. Frame layout, lowering and NaN
@@ -198,12 +198,12 @@ fn a_cranelift_crate_moved_alone_is_refused() {
     // What a `cargo update` inside the caret range does: wasmtime stays at
     // its `=` pin while the code generator moves under it.
     let entry = "name = \"cranelift-codegen\"\nversion = ";
-    let lock = mutated(entry, CRANELIFT_VERSION, "0.135.11");
+    let lock = mutated(entry, CRANELIFT_VERSION, "0.135.99");
     let violations = compiler_pin_violations(&lock);
     assert!(
         violations
             .iter()
-            .any(|v| v.starts_with("cranelift-codegen resolves to 0.135.11")),
+            .any(|v| v.starts_with("cranelift-codegen resolves to 0.135.99")),
         "{violations:#?}"
     );
 }
