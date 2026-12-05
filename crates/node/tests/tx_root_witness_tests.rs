@@ -334,12 +334,17 @@ fn the_two_ids_split_what_was_done_from_who_authorized_it() {
     // A v8 id hashes no signature, so its body id is its txid.
     assert_eq!(a.body_id(), a.txid());
     // A signed hybrid id does hash its signature; the body id does not.
+    // (Signing also writes the signer's keys, which are body, so the
+    // unsigned twin is the signed frame with its signature taken off.)
     let mut v5 = transfer();
-    let unsigned_body = v5.body_id();
     v5.sign(&signing_key_from_seed(&[5; 32]).expect("key"), &CHAIN)
         .expect("sign");
-    assert_eq!(v5.body_id(), unsigned_body);
+    let mut unsigned = v5.clone();
+    unsigned.signature = None;
+    assert_eq!(v5.body_id(), unsigned.body_id());
+    assert_ne!(v5.witness_id(), unsigned.witness_id());
     assert_ne!(v5.txid(), v5.body_id());
+    assert_eq!(unsigned.txid(), unsigned.body_id());
 }
 
 #[test]
