@@ -61,8 +61,13 @@ are in `~/.claude/backups/mcp-trim-20260911/`.
 
 **Every server `.mcp.json` fetches is pinned to one exact version**, and
 `cargo xtask agent-pins` (CI job `reality ledger`) fails on `@latest` or an unversioned
-`npx` / `uvx` / `pipx run` / `dlx` package in any tracked agent config, hook,
-script or workflow. An MCP server or hook runs with the account's full rights:
+`npx` / `uvx` / `pipx run` / `dlx` package in a tracked file it reads: config
+and script files under the agent-config directories (`.claude/`, `.cursor/`,
+`.vscode/`, `.codex/`, `.gemini/`, `.continue/`), every `.mcp.json`, scripts
+and workflows under `scripts/`, `.github/`, `infra/` and `deploy/`, and the
+fenced code blocks of the Markdown prompts an agent carries out
+(`.claude/commands/`, `.claude/agents/`, `.claude/skills/`). Other Markdown is
+not read; a command written only in prose there is not checked. An MCP server or hook runs with the account's full rights:
 the repository, the `gh` token, every file the user can read. A floating
 `npx -y pkg` or `uvx pkg` runs whatever the registry serves at start-up, so one
 hijacked maintainer account is code execution here (nx "s1ngularity",

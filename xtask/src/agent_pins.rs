@@ -14,8 +14,12 @@
 //! Read: every tracked `.mcp.json` / `mcp.json`; config and script files under
 //! the agent-config directories (`.claude/`, `.cursor/`, `.vscode/`, `.codex/`,
 //! `.gemini/`, `.continue/`); and scripts and workflows under `scripts/`,
-//! `.github/`, `infra/` and `deploy/`. Comment lines are skipped. Prose
-//! (Markdown) is not read: a guide is not a command anything runs.
+//! `.github/`, `infra/` and `deploy/`. Comment lines are skipped. Markdown is
+//! read only where it is a prompt an agent carries out: slash commands, agent
+//! definitions and skills (`.claude/commands/`, `.claude/agents/`,
+//! `.claude/skills/`), and there only inside fenced code blocks, which is where
+//! such a prompt puts the commands it tells the agent to run. Other Markdown is
+//! not read: a guide a person reads is not a command anything runs.
 //!
 //! Refused:
 //! - `@latest` anywhere in a read line.
@@ -55,6 +59,9 @@ const READ_EXTENSIONS: &[&str] = &[
     "json", "jsonc", "toml", "yml", "yaml", "sh", "bash", "ps1", "psm1", "py", "js", "mjs", "cjs",
     "cmd", "bat",
 ];
+/// Directories whose Markdown is an agent prompt, not prose: an agent executes
+/// the commands in it with the developer's rights, as it would a hook.
+const PROMPT_DIRS: &[&str] = &[".claude/commands/", ".claude/agents/", ".claude/skills/"];
 
 /// `X.Y.Z` with an optional pre-release and build tag: one release, not a range.
 static NPM_EXACT: LazyLock<Regex> = LazyLock::new(|| {
@@ -85,14 +92,45 @@ pub fn scanned(rel: &str) -> bool {
         return true;
     }
     let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
-    if !READ_EXTENSIONS.contains(&ext) {
-        return false;
-    }
     let in_dir = |dirs: &[&str]| {
         dirs.iter()
             .any(|d| rel.starts_with(d) || rel.contains(&format!("/{d}")))
     };
-    in_dir(AGENT_DIRS) || in_dir(SCRIPT_DIRS)
+    if is_markdown(rel) {
+        return in_dir(PROMPT_DIRS);
+    }
+    READ_EXTENSIONS.contains(&ext) && (in_dir(AGENT_DIRS) || in_dir(SCRIPT_DIRS))
+}
+
+fn is_markdown(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".markdown")
+}
+
+/// The fenced code blocks of a Markdown file, every other line blanked so line
+/// numbers still match the file. A fence is a line starting with three
+/// backticks or tildes; the block runs to the next line starting with the same.
+fn fenced_code(text: &str) -> String {
+    let mut fence: Option<&str> = None;
+    text.lines()
+        .map(|line| {
+            let t = line.trim_start();
+            let marker = ["```", "~~~"].into_iter().find(|m| t.starts_with(m));
+            match (fence, marker) {
+                (None, Some(m)) => {
+                    fence = Some(m);
+                    ""
+                }
+                (Some(open), Some(m)) if open == m => {
+                    fence = None;
+                    ""
+                }
+                (Some(_), _) => line,
+                (None, None) => "",
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn is_comment(line: &str) -> bool {
@@ -241,6 +279,13 @@ fn py_problem(rest: &[(usize, String)]) -> Option<String> {
 
 /// Every unpinned fetch in one file's text.
 pub fn scan(rel: &str, text: &str) -> Vec<Finding> {
+    let code;
+    let text = if is_markdown(rel) {
+        code = fenced_code(text);
+        code.as_str()
+    } else {
+        text
+    };
     let mut found = Vec::new();
     for (i, line) in text.lines().enumerate() {
         if !is_comment(line) && line.contains("@latest") {
@@ -364,12 +409,18 @@ mod tests {
             "apps/x/.mcp.json",
             "scripts/setup.ps1",
             ".github/workflows/ci.yml",
+            // Prompts an agent carries out: their commands run like a hook's.
+            ".claude/commands/x.md",
+            ".claude/agents/e2e-runner.md",
+            ".claude/skills/verify/SKILL.md",
         ] {
             assert!(scanned(rel), "{rel} must be read");
         }
         for rel in [
             "docs/environment.md",
             "README.md",
+            ".claude/plans/roadmap.md",
+            "scripts/README.md",
             "xtask/src/sdk_e2e.rs",
             "crates/node/src/lib.rs",
         ] {
@@ -477,6 +528,21 @@ mod tests {
         assert_eq!(problems("scripts/a.sh", "pipx run black"), 1);
         assert_eq!(problems("scripts/a.sh", "uv tool run ruff"), 1);
         assert_eq!(problems("scripts/a.sh", "uv tool install ruff"), 0);
+    }
+
+    /// An agent slash command that tells the agent to run `npx playwright test`
+    /// fetches and runs whatever the registry serves, exactly like a hook would.
+    #[test]
+    fn agent_prompt_markdown_is_read_inside_code_fences() {
+        let prompt = "# E2E\n\nRun npx playwright test in prose.\n\n```bash\n# a comment\nnpx playwright test\nnpx --no playwright show-report\n```\n\n~~~\nuvx ruff\n~~~\n";
+        let found = scan(".claude/commands/x.md", prompt);
+        let lines: Vec<usize> = found.iter().map(|f| f.line).collect();
+        assert_eq!(lines, [7, 12], "fenced launchers only, at their own lines");
+        assert_eq!(
+            problems(".claude/commands/x.md", "Use `npx foo` sparingly."),
+            0,
+            "prose outside a fence is not a command"
+        );
     }
 
     #[test]
