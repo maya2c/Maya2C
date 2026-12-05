@@ -1143,3 +1143,6 @@ splitting quorums. `RULES_DIGEST_GENESIS` is unset (zero) until the
 `xtask rules-digest` tool and its release check land; upgrade entries gain a
 digest field in the upgrade-record change, and only then does the schedule
 choose the digest. CON-22 stays with the format-freeze height.
+## 2026-12-05 — Genesis reservation numbers confirmed (ADR-156, spec/11)
+
+The owner confirms the renumbering in spec/11-registry.md: the genesis hooks take payload tags 69-74, state layers 22-26 (prefixes `pw:` and `pb:`), feature bits 47-62 and wire/txid kind 15, the next free values after ADR-086 and ADR-135. A read-only check of origin/master (60f77a14) and a separate design review both found no collision; ADR-135:119 names the same next-free values on its own. Released values (feature bits 11-17, wire and txid 11) stay unused before genesis, and ADR-108's bit 16 follows ADR-135's release. The registry gains R14, the signature-suite and KEM id tables, with `0x31` reserved for the Fortress suite (ML-DSA-87 + SLH-DSA-SHA2-256s), to be built after genesis; KEM `0x31` is a separate namespace. Recorded in the same review: block-time constants written for 15 s blocks get fixed before genesis in their own PR, and the u64 → u128 feature-set widening (#506, then #700) lands only if green by 2026-12-15, otherwise mainnet launches on u64.
