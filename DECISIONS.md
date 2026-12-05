@@ -1195,12 +1195,19 @@ names them. CNS-5 (council expiry) is written and tested but waits for the
 council record's expiry field (hook X16) before any path calls it. The
 promises an admission check cannot see (Eric's corrected X9 wording on
 balances, records leaving the state and delegated keys, plus account proofs)
-stay in R13 as written promises, stated as such. CNS-3 follows #691's family
-floor, under which an emergency may retire a broken family while the other
-lives, not the stricter "two families at every height" of the first draft:
-keeping a broken suite signing leaves its accounts forgeable. That choice and
-a proposed council-term ceiling (the schedule horizon) are open for Eric in
-ADR-170.
+stay in R13 as written promises, stated as such.
+
+CNS-3 is the strict floor of the build map (SP4 (c), L5.5): both post-quantum
+families keep a live suite, and a sunset's `emergency` flag does not lift it.
+The first push let an emergency retire a "broken" family, as #691 does, but
+on the governance path any passed proposal sets that flag with no evidence,
+so one vote could have retired the whole lattice family. A review caught it
+(2026-12-06). Whether a canary-evidenced sunset (L5.5) may ever retire a
+family, and #691 aligning with this rule, are open for Eric in ADR-170, with
+the proposed council-term ceiling (the schedule horizon). The same review
+moved the floor onto the genesis path (a genesis that breaks it is refused)
+and made only an entry that adds a sunset subject to it.
+
 ## 2026-12-05 — Wasmtime 48.0.11 and snow 0.10.2 ride the mainnet genesis (RUSTSEC-2026-0626; wasmtime 0633..0643 and 0646..0648)
 
 - **Why now:** the required `cargo-deny` check went red on master and on every queued PR. RUSTSEC-2026-0626 (snow 0.10.0, the P2P Noise handshake: crafted input can stall a connection, and a limited disclosure of a sealed public key in the XX pattern) and a yanked pin-project-lite 0.2.17 stopped the merge queue from 2026-12-01; on 2026-12-04, 14 advisories were published against wasmtime 48.0.10, all fixed in 48.0.11.

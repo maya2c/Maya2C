@@ -654,7 +654,10 @@ impl GenesisConfig {
     /// # Errors
     ///
     /// [`NodeError::SignatureSuite`] for an unknown suite byte or an invalid
-    /// deprecation; see [`SuiteSunsets::new`].
+    /// deprecation; see [`SuiteSunsets::new`]. [`NodeError::Governance`] for
+    /// a list that leaves a post-quantum family without a live suite (CNS-3,
+    /// [`crate::state::constitution::admit_suite_change`]): every later entry
+    /// is judged against these, so a genesis must meet the floor itself.
     pub fn suite_sunsets(&self) -> Result<SuiteSunsets> {
         let entries = self
             .suite_deprecations
@@ -671,6 +674,7 @@ impl GenesisConfig {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        crate::state::constitution::admit_suite_change(&entries)?;
         SuiteSunsets::new(&entries)
     }
 

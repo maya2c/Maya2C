@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | CNS-1 | no bit outside the mainnet allow-list on a value-bearing chain | [`admit_entry`] |
 //! | CNS-2 | no classical-only suite is ever allowed for accounts or consensus keys | compile time, and [`admit_param_change`] |
-//! | CNS-3 | no sunset leaves a post-quantum family without a live suite, except an emergency that retires the broken one while the other lives | [`admit_suite_change`] |
+//! | CNS-3 | no sunset, emergency or not, leaves a post-quantum family without a live suite | [`admit_suite_change`] |
 //! | CNS-4 | no governable parameter change raises issuance above the compiled schedule | [`admit_param_change`] |
 //! | CNS-5 | every council power carries an expiry height, and an act at or after it is refused | [`admit_council_term`], [`admit_council_action`] |
 //!
@@ -207,17 +207,23 @@ impl Family {
 }
 
 /// Refuses a suite schedule, the sunsets already written plus those an entry
-/// adds, that would break the family floor.
+/// adds, that would break the family floor: both post-quantum families stay
+/// live.
 ///
 /// Counted against the schedule as it stands after every sunset has taken
 /// effect, not at one height: a floor that held only until the next window
 /// closed would not be a floor. For each post-quantum family, some suite of it
-/// that mainnet permits must carry no sunset at all, unless the family has an
-/// emergency sunset among its entries (it is the broken one) and the other
-/// family keeps such a suite. So ordinary sunsets never retire a family, an
-/// emergency may retire the broken family, and nothing retires both. The test
-/// reads the set of entries, never their order, so a node replaying the
-/// schedule in key order reaches the verdict admission did.
+/// that mainnet permits must carry no sunset at all. The test reads the set of
+/// entries, never their order, so a node replaying the schedule in key order
+/// reaches the verdict admission did.
+///
+/// The `emergency` flag does not count. On the governance path any passed
+/// proposal can set it, with no evidence that the family is broken, so an
+/// exception for it would let one vote retire a whole family, which is the
+/// thing the floor exists to stop. Whether a canary-evidenced sunset (build
+/// item L5.5, hook X1) may ever retire a family is an owner decision
+/// (ADR-170 §Open 1); until a binary records that evidence, the floor wins,
+/// as the build map's L5.5 item already states.
 ///
 /// # Errors
 ///
@@ -231,24 +237,13 @@ pub fn admit_suite_change(sunsets: &[SuiteSunset]) -> Result<()> {
                 && !sunsets.iter().any(|s| s.suite == suite)
         })
     };
-    let emergency_in = |family: Family| {
-        sunsets
-            .iter()
-            .any(|s| s.emergency && Family::of(s.suite) == Some(family))
-    };
-    if !Family::BOTH.into_iter().any(survives) {
-        return refuse(
-            "CNS-3",
-            "the schedule would retire every lattice and every hash-based suite".into(),
-        );
-    }
     for family in Family::BOTH {
-        if !survives(family) && !emergency_in(family) {
+        if !survives(family) {
             return refuse(
                 "CNS-3",
                 format!(
-                    "the schedule would leave no {} suite without a sunset, and only an \
-                     emergency sunset may retire a whole family",
+                    "the schedule would leave no {} suite without a sunset; both \
+                     post-quantum families stay live, emergency or not",
                     family.name()
                 ),
             );

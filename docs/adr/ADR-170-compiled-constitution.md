@@ -37,7 +37,7 @@ them.**
 |---|---|---|
 | CNS-1 | no feature bit outside `MAINNET_ALLOWED` on a value-bearing chain | `admit_entry`, from `EffectiveSchedule::admit` (proposal and execution), as before |
 | CNS-2 | no classical-only suite is ever allowed for accounts or consensus keys | a compile-time assertion over the suite registry; `admit_param_change` for `DefaultSignatureSuite`, from `crypto::suites::check_parameter` |
-| CNS-3 | no sunset leaves a post-quantum family without a live suite, except an emergency that retires the broken one while the other lives | `admit_suite_change`, from `EffectiveSchedule::admit` (governance and council) |
+| CNS-3 | no sunset, emergency or not, leaves a post-quantum family without a live suite | `admit_suite_change`, from `EffectiveSchedule::admit` for an entry that adds a sunset (governance and council), and from `GenesisConfig::suite_sunsets` (genesis) |
 | CNS-4 | no governable parameter change raises issuance above the compiled schedule | `admit_param_change`, from `check_parameter` |
 | CNS-5 (planned) | every council power expires | `admit_council_term`, `admit_council_action`; called by nothing until the council record carries an expiry (hook X16, #627) |
 
@@ -53,13 +53,34 @@ on mainnet is classical-only. The consensus verification policy is the
 mainnet one on every network, so that covers accounts and, through CRY-4,
 consensus keys.
 
-**CNS-3.** The rule is the one #691 puts into the agility layer (CRY-5),
-restated here so it binds whatever the policy code does later: counting every
-written and proposed sunset as in effect, each of the lattice (`0x1_`) and
-hash-based (`0x2_`) families keeps a permitted suite with no sunset, unless
-the family has an emergency sunset (it is the broken one) and the other family
-keeps such a suite. Hybrids count toward neither, because they stand on both
-assumptions. The check reads the set of entries, not their order.
+**CNS-3.** Counting every written and proposed sunset as in effect, each of
+the lattice (`0x1_`) and hash-based (`0x2_`) families keeps a permitted suite
+with no sunset. Hybrids count toward neither, because they stand on both
+assumptions. The check reads the set of entries, not their order. It is the
+build map's form (SP4 (c): two families always live; L5.5: the floor wins over
+the canary).
+
+The `emergency` flag does not lift the floor. On the governance path any
+passed proposal can set it (only the council path refuses it), and nothing in
+this binary can tell a broken family from an unbroken one: decision 16(c)'s
+emergency path is canary-evidenced, and that evidence does not exist until
+L5.5. An exception for the flag would let one vote move the default to SLH-DSA
+and emergency-sunset ML-DSA-65 and ML-DSA-87 together. An emergency sunset of
+one suite, while its family keeps another, stays possible.
+
+Two placements follow from the floor being a property of the whole schedule.
+Genesis sunsets are checked too (`GenesisConfig::suite_sunsets`, run by
+`validate` and by state seeding): every later entry is judged against them, so
+a genesis that broke the floor would leave no sunset governance could ever
+add. And only an entry that adds a sunset is judged: a plain version upgrade
+cannot move the floor, so a written schedule that somehow broke it never
+blocks one.
+
+#691 puts a floor into the agility layer (CRY-5, `PolicyError::LastOfFamily`)
+that still lets an emergency retire a family. Both run on the admission path
+once #691 merges, so the stricter rule decides; they should still be made one
+rule, with one calling the other or a test running both over the same
+schedules (§Open 1).
 
 **CNS-4.** No `ParameterKey` this binary defines touches issuance. Rather than
 compute a ceiling nobody can exceed, the constitution lists every key as
@@ -78,35 +99,40 @@ after the expiry, or under a power with no expiry, is refused.
 
 **What this does not do.** It does not check transfer semantics, deletion,
 delegation or proof verifiability: no admission check can see them. It does
-not check a genesis document's own sunsets (the genesis path validates them
-through `SuiteSunsets::new`, where #691's floor sits). It does not wire the
-council or the agility layer; those calls belong to the PRs that own them
-(#627 with the X16 field, #691, and L5.5's canary path, which must call
-`admit_suite_change` before it stages a sunset).
+not wire the council term or the agility layer; those calls belong to the PRs
+that own them (#627 with the X16 field, #691, and L5.5's canary path, which
+must call `admit_suite_change` before it stages a sunset).
 
 ## Consequences
 
-- Behaviour changes in one place: a schedule entry that would retire the last
-  ordinary-sunset suite of a family is now refused at the proposal and at
-  execution. No chain has scheduled one; the mainnet genesis schedules no
-  sunset. CNS-2 and CNS-4 refuse nothing a valid change could carry today,
+- Behaviour changes in two places: a schedule entry that would retire the
+  last suite of a family, with or without the emergency flag, is now refused
+  at the proposal and at execution, and so is a genesis document that does.
+  No chain has scheduled one; the mainnet genesis schedules no sunset. CNS-2 and CNS-4 refuse nothing a valid change could carry today,
   because the governance bounds already exclude the classical range and no
   key mints.
 - **Invariant 35**, "no scheduled entry, governable parameter change or council
   act breaks a compiled promise", is pinned by `constitution_tests.rs` for
-  CNS-1 to CNS-4. CNS-5 joins it in the change that wires the council.
+  CNS-1 to CNS-4, and CNS-3 also by `genesis_tests.rs`, `council_pause_tests.rs`
+  and spec-ref vectors in `spec/tests/consensus.json` that the node and the
+  TypeScript verifier both replay. CNS-5 joins it in the change that wires the
+  council.
 - Loosening a promise takes a new binary that removes the check. That cannot
   be hidden: the module is small, named, and every rule is in spec/11.
 
 ## Open (for the owner)
 
-1. **CNS-3 against a lattice or hash-function break.** The planned CNS-3 text
-   and build-map item L5.5 said "at least two families at every height", with
-   the floor winning over the canary. #691's CRY-5, and this change, let an
-   emergency retire the broken family while the other lives, because keeping
-   a broken suite signing leaves every account under it forgeable. Recommended:
-   this change's form. The strict form would make the automatic canary sunset
-   (X1) only able to flag a break of a whole family.
+1. **CNS-3 against a break of a whole family.** This change takes the strict
+   form: no sunset, emergency or not, retires a family, so after a real break
+   of one assumption the last suite of that family keeps signing until a new
+   binary changes the rule. The cost is real: accounts under that suite stay
+   forgeable in the meantime. The alternative, which #691's CRY-5 still has,
+   lets an emergency retire the broken family while the other lives; as
+   written it trusts a flag any passed vote can set. Recommended: keep the
+   strict form at genesis, and decide with L5.5 whether a sunset backed by
+   canary evidence (a spent canary of the family, recorded as such in state,
+   which a vote cannot produce) may retire a family, then align #691 with
+   whichever rule is chosen.
 2. **A council term ceiling.** X16 fixed a floor (twice the lead) but no
    ceiling; without one, "every power expires" is met by an expiry no one will
    see. Proposed: the schedule horizon, 31,536,000 blocks. Not enforced
