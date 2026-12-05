@@ -106,9 +106,28 @@ impl ExpiryError {
 /// `valid_until` is below `height`; [`ExpiryError::TooFar`] when a bounded
 /// expiry lies more than `max_ahead` blocks past `height`.
 pub const fn check(valid_until: u64, height: u64, require: Require) -> Result<(), ExpiryError> {
-    // Red half of a test-first pair: the tests and vectors land against a
-    // check that admits everything, so CI shows them failing first.
-    let _ = (valid_until, height, require);
+    if valid_until == NO_EXPIRY {
+        return match require {
+            Require::Optional => Ok(()),
+            Require::NonZero { .. } => Err(ExpiryError::Missing),
+        };
+    }
+    if height > valid_until {
+        return Err(ExpiryError::Expired {
+            valid_until,
+            height,
+        });
+    }
+    if let Require::NonZero { max_ahead } = require {
+        // `height <= valid_until` here, so the difference cannot underflow.
+        if valid_until - height > max_ahead {
+            return Err(ExpiryError::TooFar {
+                valid_until,
+                height,
+                max_ahead,
+            });
+        }
+    }
     Ok(())
 }
 
