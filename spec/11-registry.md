@@ -409,7 +409,7 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c.p2p.mlkem1024.transcript.v1` | P2P handshake transcript | live | `node/network/pq/handshake.rs` |
 | `maya2c.p2p.dualkem.mlkem768.hqc192.transcript.v1` | P2P handshake transcript | live | `node/network/pq/dual.rs` |
 | `maya2c.dualkem.v1` | dual KEM combiner | live | `crypto-pq/kem_suite/dual.rs` |
-| `maya2c.successor-claim.v1` | ownership claim on a successor chain | reserved | hook X17 |
+| `maya2c.successor-claim.v1` | ownership claim on a successor chain | reserved | hook X17; format R15 (ADR-161) |
 | `maya2c.kill-ticket.v1` | pre-signed revocation of an agent's authority | reserved | hook X4 |
 | `maya2c.island-batch.v1` | offline payment batch | reserved | hook X10 |
 | `maya2c.beacon-checkpoint.v1` | compact signed checkpoint | reserved | hooks X8, X21 |
@@ -501,3 +501,75 @@ take the same byte.
 | 0x31 | dual ML-KEM-768 + HQC-128 | live | ADR-009 |
 | 0x32 | dual ML-KEM-1024 + HQC-256 | live | ADR-009 |
 | 0x33-0xff | — | unassigned | — |
+
+## R15. Successor claim (hook X17)
+
+A successor claim is a holder's signed statement, made with the key that
+controls an account, that names one finalized state of this chain and the
+chain that may honour the claim next. With an account proof against the named
+root, it shows a successor chain, or anyone else, who controlled what, from
+paper, after this network has stopped. This chain never reads one: the domain
+stays `reserved` in R11, no node code signs or verifies under it, and a claim
+is never a transaction (SCL-3). The format is fixed before genesis so that the
+wallets released at launch write claims that every later reader parses the
+same way ([ADR-161](../docs/adr/ADR-161-successor-claim.md)).
+
+The signed bytes, 193 of them, integers little-endian as in spec/01:
+
+```
+offset  len  field
+     0   25  domain              "maya2c.successor-claim.v1" (ASCII, no length, no terminator)
+    25   32  chain_tag           TX-5: the genesis id of the chain whose state is claimed
+    57    8  finalized_height    u64 LE
+    65   32  state_root          the state root of the finalized block at finalized_height
+    97   32  address             the account claimed
+   129   32  successor_id        the successor chain's 32-byte name, or 32 zero bytes
+   161   32  new_key_commitment  32 bytes whose meaning the successor defines
+```
+
+- **SCL-1** The signed bytes of a version-1 successor claim are exactly the 193 bytes laid out above, beginning with the 25 ASCII bytes `maya2c.successor-claim.v1`. Bytes of any other length, or with any other leading domain, are not a version-1 claim and are refused.
+- **SCL-2** A claim is `(suite, public_key, claim bytes, signature)`. It is valid when, checked in this order and refused by the name of the first that fails: `suite`, the suite byte names a suite that is `live` in R14 and allowed on mainnet (Ed25519, `0x01`, never is); `length` and `domain`, the bytes satisfy SCL-1; `address`, the claimed address is an account the key controls, which is the suite-tagged address `BLAKE3-derive-key("maya2c 2026-09-21 suite-tagged account address v1", suite ‖ public_key)` for any suite and, for suite `0x30` alone, also TX-2's untagged address `BLAKE3("custom-l1-node.address.v3" ‖ public_key)`; `signature`, the signature verifies over the claim bytes under that suite exactly as the suite signs a transaction (ML-DSA with the empty context and deterministic signing, the hybrid lattice half first, CRY-2).
+- **SCL-3** No decoder of this chain accepts a claim's bytes, and no signature over them is a signature over anything this chain verifies. The first byte, `0x6d`, is no wire version (R5) and no payload tag (R1), and the domain is distinct from, and prefix-free with, every domain in R2 and R11 (REG-3), the domains under which this chain signs and verifies. *(external vectors: crates/node/tests/signing_domain_tests.rs)*
+
+What the fields mean, and what a claim does not do:
+
+- **One state.** `chain_tag`, `finalized_height` and `state_root` name one
+  state of one chain. Whoever honours a claim checks that the root is the
+  state root of a block this chain's validators certified final at that
+  height, and reads the account from that root with an account proof (R13:
+  an account proof against any finalized root stays verifiable). The claim
+  proves control of the key; the proof shows what the account held.
+- **One successor.** `successor_id` is the name a successor chain publishes
+  for itself before it accepts claims: the BLAKE3 hash of its genesis
+  document. A claim made for one successor is no claim on another. Thirty-two
+  zero bytes make a proof of control that names no successor.
+- **The new key.** `new_key_commitment` is 32 bytes whose meaning the
+  successor's genesis defines, for example the address that receives the
+  account's value there. In a proof of control (zero `successor_id`) it
+  carries a challenge chosen by whoever asked for the proof, so the proof
+  does not convince a second verifier who chose a different challenge.
+- **No expiry.** A claim is meant to outlive this network, so it carries no
+  height of this chain after which it fails; the signed-action expiry that
+  transactions and council actions carry does not apply to it. A signed
+  claim cannot be withdrawn: a successor that honours claims decides which
+  of several claims for one address it accepts, and that rule is the
+  successor's.
+- **Single-key accounts.** Multisig (wire 8) and vault accounts have no
+  single key and are not covered by version 1. A later domain version takes
+  them; adding one is a registry row, not a fork, because this chain never
+  reads a claim.
+- **Wallets.** Signing a claim is shown as its own act, naming the chain,
+  the height, the account and the successor, and never through a generic
+  "sign message" path: a claim with a non-zero `successor_id` is what a
+  successor may honour as the owner's choice of key there.
+
+Vectors: `spec/tests/successor_claims.json`, three accepted claims (suite
+`0x11`; suite `0x30` under its untagged and its suite-tagged address) and
+twelve refusals. They are produced by
+`crates/crypto-pq/tests/successor_claim_tests.rs` (`MAYA_SPEC_BLESS=1`)
+through the suite registry's own signing and verification. `crates/spec-ref`
+recomputes the layout, the addresses and the refusal order; `spec/verifier-ts`
+does the same and checks the signatures through `node:crypto` where the
+runtime has ML-DSA and SLH-DSA; `crates/node/tests/signing_domain_tests.rs`
+checks that the node's own hybrid agrees and that no node decoder accepts a
+claim.

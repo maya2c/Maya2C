@@ -3897,3 +3897,14 @@ class = "RESEARCH"
 status = "working"
 tests = ["crate:maya-crypto-pq"]
 note = "ADR-152. Static ML-KEM-1024 identity per node, mutual implicit authentication by encapsulation plus key confirmation, pinned or trust-on-first-use. Sans-IO core tested in memory (round trip, impersonator without the decapsulation key, pin mismatch, tampered ciphertext, relayed binding). Not wired into the libp2p upgrade stack: the swarm does not use it yet."
+
+[[subsystem]]
+id = "successor-claim"
+name = "Successor claim, a signed ownership statement for a successor chain"
+domain = "Cryptography and key management"
+paths = "`spec/11-registry.md` (R15, SCL-1 to SCL-3), `spec/tests/successor_claims.json`, `crates/spec-ref/src/successor_claim.rs`"
+tier = "core"
+class = "RESEARCH"
+status = "working"
+tests = ["crates/crypto-pq/tests/successor_claim_tests.rs", "crates/node/tests/signing_domain_tests.rs", "crate:maya-spec-ref"]
+note = "ADR-161, hook X17(a). A format, not a feature of the node: the 193 signed bytes, the validity check and its refusal order are fixed before genesis and pinned by vectors (3 accepted, 12 refused) that crypto-pq writes and spec-ref, the TS verifier and the node check. No node code signs or verifies a claim (the R11 domain row stays reserved), and no wallet offers claim signing yet."
