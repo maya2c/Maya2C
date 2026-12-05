@@ -131,6 +131,10 @@ mod tests {
             version: Some(crate::upgrade::SUPPORTED_PROTOCOL_VERSION),
             features: FeatureSet(features),
             binary_hash: [0; 32],
+            rules_digest: [0x72; 32],
+            vectors_root: [0; 32],
+            vectors_len: 0,
+            shadow_blocks: 0,
             sunsets: Vec::new(),
         }
     }

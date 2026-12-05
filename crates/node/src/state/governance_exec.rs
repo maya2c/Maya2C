@@ -86,6 +86,10 @@ fn schedule_request(upgrade: &ScheduleUpgrade) -> ScheduleRequest {
         version: Some(upgrade.version),
         features: upgrade.features,
         binary_hash: upgrade.binary_hash,
+        rules_digest: upgrade.rules_digest,
+        vectors_root: upgrade.vectors_root,
+        vectors_len: upgrade.vectors_len,
+        shadow_blocks: upgrade.shadow_blocks,
         sunsets: upgrade.sunsets.clone(),
     }
 }

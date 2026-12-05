@@ -76,6 +76,10 @@ fn a_version_this_binary_does_not_implement_halts_the_chain_at_its_height() {
         activation_height: H,
         features: FeatureSet::default(),
         binary_hash: [0; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
     };
     let dir = TempDir::new().unwrap();
     let mut chain = open(&dir, &config(vec![scheduled]));
@@ -113,6 +117,10 @@ fn a_version_this_binary_implements_switches_its_feature_on_at_its_height() {
         activation_height: H,
         features: FeatureSet(FeatureSet::DVP),
         binary_hash: [0; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
     };
     let dir = TempDir::new().unwrap();
     let mut chain = open(&dir, &config(vec![scheduled]));
@@ -141,6 +149,10 @@ fn a_regtest_genesis_scheduled_at_height_3_accepts_block_2_and_halts_at_3_across
         activation_height: 3,
         features: FeatureSet::default(),
         binary_hash: [0; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
     };
     let cfg = config(vec![scheduled]);
     let dir = TempDir::new().unwrap();

@@ -22,6 +22,7 @@ pub mod mining;
 pub mod root;
 pub mod signing;
 pub mod stf;
+pub mod upgrade;
 pub mod wire;
 
 /// A 32-byte address.

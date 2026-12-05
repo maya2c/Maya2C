@@ -10,7 +10,8 @@
 //! Records, all under [`UPGRADE_PREFIX`]:
 //!
 //! - `up:v` + version (big-endian `u32`) → a [`ProtocolUpgrade`]: the rules
-//!   epoch, its activation height, and the features it switches on;
+//!   epoch, its activation height, the features it switches on, the release
+//!   and the rules it names, its vector log and its shadow run (spec/05 CON-14);
 //! - `up:s` + suite byte → a [`SuiteSunset`]: the suite's announcement and
 //!   sunset heights.
 //!
@@ -51,8 +52,13 @@ const SUNSET_KIND: u8 = b's';
 /// record of another layout version is refused, never read as this one.
 const VERSION_RECORD_LAYOUT: u8 = 1;
 
-/// `layout ‖ version ‖ activation height ‖ features (16) ‖ binary hash (32)`.
-const VERSION_RECORD_LEN: usize = 1 + 4 + 8 + 16 + 32;
+/// `layout ‖ version ‖ activation height ‖ features (16) ‖ binary hash (32)
+/// ‖ rules digest (32) ‖ vectors root (32) ‖ vectors length ‖ shadow blocks`.
+///
+/// Still layout 1: the record was re-cut once before any chain stored one
+/// (hooks X12 and X13 and the shadow-run rider joined ADR-155's cut), so no
+/// stored record has another shape.
+pub const VERSION_RECORD_LEN: usize = 1 + 4 + 8 + 16 + 32 + 32 + 32 + 8 + 8;
 const SUNSET_RECORD_LEN: usize = 8 + 8 + 1;
 
 /// Key of the version entry for `version`.
@@ -97,6 +103,15 @@ pub struct ScheduleRequest {
     /// Hash of the release that implements the epoch, zeros for none
     /// (ADR-155). Must be zeros when `version` is `None`.
     pub binary_hash: [u8; 32],
+    /// The digest of the rules the epoch runs (hook X12). Required non-zero
+    /// with a version; zeros when `version` is `None`.
+    pub rules_digest: [u8; 32],
+    /// Root of the epoch's conformance-vector log (hook X13), zeros for none.
+    pub vectors_root: [u8; 32],
+    /// Leaf count of `vectors_root`; zero exactly when the root is.
+    pub vectors_len: u64,
+    /// Shadow-run length; must be zero (no binary defines a shadow run).
+    pub shadow_blocks: u64,
     /// Suites the entry retires.
     pub sunsets: Vec<SunsetSpec>,
 }
@@ -180,6 +195,22 @@ impl EffectiveSchedule {
         if request.version.is_none() && request.binary_hash != [0; 32] {
             return refuse("a sunset-only entry names no release".into());
         }
+        if request.version.is_none()
+            && (request.rules_digest != [0; 32]
+                || request.vectors_root != [0; 32]
+                || request.vectors_len != 0)
+        {
+            return refuse("a sunset-only entry names no rules and no vector log".into());
+        }
+        // No binary defines a shadow run. One that does admits a non-zero
+        // value only from the activation of the version introducing it, when
+        // every node still running has that version.
+        if request.shadow_blocks != 0 {
+            return refuse(format!(
+                "shadow_blocks {} is reserved: no shadow run is defined",
+                request.shadow_blocks
+            ));
+        }
         crate::state::constitution::admit_entry(rule, request)?;
         // Heights are bounded above as well as below. Without a horizon one far
         // entry would fix the floor for every later entry of its kind.
@@ -207,12 +238,11 @@ impl EffectiveSchedule {
                 ));
             }
             let mut versions: Vec<ProtocolUpgrade> = self.upgrades.entries().to_vec();
-            versions.push(ProtocolUpgrade {
-                version,
-                activation_height: request.activation,
-                features: request.features,
-                binary_hash: request.binary_hash,
-            });
+            let entry = Self::version_entry(request, version);
+            entry.check_format().map_err(|e| NodeError::Governance {
+                reason: e.to_string(),
+            })?;
+            versions.push(entry);
             UpgradeSchedule::new(versions)?;
         }
 
@@ -260,16 +290,27 @@ impl EffectiveSchedule {
         Ok(())
     }
 
-    /// The entry a request writes, as records: the version (if any) and the
-    /// sunsets, each announced at the request's activation height.
-    #[must_use]
-    pub fn entry_for(request: &ScheduleRequest) -> (Option<ProtocolUpgrade>, Vec<SuiteSunset>) {
-        let upgrade = request.version.map(|version| ProtocolUpgrade {
+    /// The `up:v` record `request` writes for `version`.
+    fn version_entry(request: &ScheduleRequest, version: u32) -> ProtocolUpgrade {
+        ProtocolUpgrade {
             version,
             activation_height: request.activation,
             features: request.features,
             binary_hash: request.binary_hash,
-        });
+            rules_digest: request.rules_digest,
+            vectors_root: request.vectors_root,
+            vectors_len: request.vectors_len,
+            shadow_blocks: request.shadow_blocks,
+        }
+    }
+
+    /// The entry a request writes, as records: the version (if any) and the
+    /// sunsets, each announced at the request's activation height.
+    #[must_use]
+    pub fn entry_for(request: &ScheduleRequest) -> (Option<ProtocolUpgrade>, Vec<SuiteSunset>) {
+        let upgrade = request
+            .version
+            .map(|version| Self::version_entry(request, version));
         // Only suites the spec names are validated by `admit`, so a byte that is
         // not a suite is dropped here rather than written.
         let sunsets = request
@@ -361,17 +402,29 @@ impl StateDB {
     }
 }
 
-pub(crate) fn encode_version(u: &ProtocolUpgrade) -> Vec<u8> {
+/// The stored `up:v` record of `u` ([`VERSION_RECORD_LEN`] bytes, layout 1).
+#[must_use]
+pub fn encode_version(u: &ProtocolUpgrade) -> Vec<u8> {
     let mut out = Vec::with_capacity(VERSION_RECORD_LEN);
     out.push(VERSION_RECORD_LAYOUT);
     out.extend_from_slice(&u.version.to_le_bytes());
     out.extend_from_slice(&u.activation_height.to_le_bytes());
     out.extend_from_slice(&u.features.0.to_le_bytes());
     out.extend_from_slice(&u.binary_hash);
+    out.extend_from_slice(&u.rules_digest);
+    out.extend_from_slice(&u.vectors_root);
+    out.extend_from_slice(&u.vectors_len.to_le_bytes());
+    out.extend_from_slice(&u.shadow_blocks.to_le_bytes());
     out
 }
 
-fn decode_version(bytes: &[u8]) -> Result<ProtocolUpgrade> {
+/// Decodes a stored `up:v` record. Only the shape is checked here; the
+/// schedule rules ([`UpgradeSchedule::new`]) judge the entry.
+///
+/// # Errors
+///
+/// [`NodeError::Decode`] for a record of another length or layout.
+pub fn decode_version(bytes: &[u8]) -> Result<ProtocolUpgrade> {
     let record: &[u8; VERSION_RECORD_LEN] = bytes
         .try_into()
         .map_err(|_| NodeError::Decode("upgrade version record length".to_string()))?;
@@ -388,6 +441,10 @@ fn decode_version(bytes: &[u8]) -> Result<ProtocolUpgrade> {
             record[13..29].try_into().unwrap_or_default(),
         )),
         binary_hash: record[29..61].try_into().unwrap_or_default(),
+        rules_digest: record[61..93].try_into().unwrap_or_default(),
+        vectors_root: record[93..125].try_into().unwrap_or_default(),
+        vectors_len: u64::from_le_bytes(record[125..133].try_into().unwrap_or_default()),
+        shadow_blocks: u64::from_le_bytes(record[133..141].try_into().unwrap_or_default()),
     })
 }
 
@@ -456,12 +513,18 @@ mod tests {
         }
     }
 
+    const RULES: [u8; 32] = [0x72; 32];
+
     fn version_at(activation: u64) -> ScheduleRequest {
         ScheduleRequest {
             activation,
             version: Some(SUPPORTED_VERSION_FOR_TESTS),
             features: FeatureSet(FeatureSet::DVP),
             binary_hash: [0; 32],
+            rules_digest: RULES,
+            vectors_root: [0; 32],
+            vectors_len: 0,
+            shadow_blocks: 0,
             sunsets: Vec::new(),
         }
     }
@@ -474,6 +537,10 @@ mod tests {
             version: None,
             features: FeatureSet::default(),
             binary_hash: [0; 32],
+            rules_digest: [0; 32],
+            vectors_root: [0; 32],
+            vectors_len: 0,
+            shadow_blocks: 0,
             sunsets: vec![SunsetSpec {
                 suite: suite.to_byte(),
                 sunset_height: announced + WINDOW,
@@ -509,10 +576,8 @@ mod tests {
         let sunset_at = pending + 500_000;
         let mut schedule = with_sunset(SuiteId::MlDsa65, sunset_at);
         schedule.upgrades = UpgradeSchedule::new(vec![ProtocolUpgrade {
-            version: SUPPORTED_VERSION_FOR_TESTS,
-            activation_height: pending,
             features: FeatureSet(FeatureSet::DVP),
-            binary_hash: [0; 32],
+            ..ProtocolUpgrade::new(SUPPORTED_VERSION_FOR_TESTS, pending, RULES)
         }])
         .unwrap();
         schedule.last_version_height = pending;
@@ -658,6 +723,50 @@ mod tests {
                 DEVNET,
             )
             .expect("the same entry with no release hash is admitted");
+    }
+
+    #[test]
+    fn a_version_entry_names_its_rules_and_carries_no_shadow_run() {
+        // Hook X12: a version that cannot say which rules it runs is refused
+        // when it is written, on every chain.
+        let activation = NOW + MIN_UPGRADE_LEAD_BLOCKS;
+        let admit = |request: &ScheduleRequest| {
+            empty().admit(request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
+        };
+        let unnamed = ScheduleRequest {
+            rules_digest: [0; 32],
+            ..version_at(activation)
+        };
+        let err = admit(&unnamed).expect_err("a zero rules digest is refused");
+        assert!(err.to_string().contains("no rules digest"), "{err}");
+        admit(&version_at(activation)).expect("a named digest is admitted");
+
+        let shadow = ScheduleRequest {
+            shadow_blocks: 1,
+            ..version_at(activation)
+        };
+        let err = admit(&shadow).expect_err("a shadow run is refused");
+        assert!(err.to_string().contains("shadow_blocks"), "{err}");
+
+        let half_log = ScheduleRequest {
+            vectors_len: 3,
+            ..version_at(activation)
+        };
+        assert!(admit(&half_log).is_err(), "a length without a root");
+        let log = ScheduleRequest {
+            vectors_root: [7; 32],
+            vectors_len: 3,
+            ..version_at(activation)
+        };
+        admit(&log).expect("a root and its length are admitted");
+
+        // A sunset-only entry writes no `up:v` record, so a digest or a log
+        // on one would be committed in the proposal and then dropped.
+        let sunset_with_rules = ScheduleRequest {
+            rules_digest: RULES,
+            ..council_sunset(activation, SuiteId::MlDsa65)
+        };
+        assert!(admit(&sunset_with_rules).is_err());
     }
 
     #[test]

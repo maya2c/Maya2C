@@ -142,6 +142,10 @@ fn seed_newer_version(state_dir: &PathBuf) {
             activation_height: HALT_AT,
             features: FeatureSet::default(),
             binary_hash: [0; 32],
+            rules_digest: [0x72; 32],
+            vectors_root: [0; 32],
+            vectors_len: 0,
+            shadow_blocks: 0,
         }],
         suite_deprecations: Vec::new(),
         security_council: None,
@@ -168,6 +172,10 @@ fn seed_unknown_bit(state_dir: &PathBuf) {
         activation_height: HALT_AT,
         features: FeatureSet(UNKNOWN_BIT),
         binary_hash: [0; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
     };
     let state = StateDB::open(state_dir).unwrap();
     state

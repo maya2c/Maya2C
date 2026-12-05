@@ -15,7 +15,7 @@ use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
 use maya_spec_ref::stf::{Account, Transfer, apply_block};
 use maya_spec_ref::wire::{self, Frame};
-use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
+use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing, upgrade};
 use serde_json::{Value, json};
 
 fn hex(bytes: &[u8]) -> String {
@@ -692,6 +692,7 @@ fn consensus_vectors() -> Value {
         block_size_cases(),
         decode_fair_cases(),
         signed_bytes_cases(),
+        upgrade_record_cases(),
     ]
     .into_iter()
     .flatten()
@@ -1185,6 +1186,89 @@ fn signed_bytes_cases() -> Vec<Value> {
         json!({"id": id, "rules": ["CON-21"], "fn": "attestation_signed_bytes", "chain_tag": hex(&chain), "epoch": epoch.to_string(), "height": height.to_string(), "validator": validator.to_string(), "block": hex(block), "expect": {"result": "ok", "bytes": hex(&bytes)}})
     }));
     cases
+}
+
+fn upgrade_entry_json(e: &upgrade::VersionEntry) -> Value {
+    json!({"version": e.version.to_string(), "activation_height": e.activation_height.to_string(), "features": e.features.to_string(),
+           "binary_hash": hex(&e.binary_hash), "rules_digest": hex(&e.rules_digest), "vectors_root": hex(&e.vectors_root),
+           "vectors_len": e.vectors_len.to_string(), "shadow_blocks": e.shadow_blocks.to_string()})
+}
+
+/// CON-14: the stored `up:v` record, every field distinct so a swapped or
+/// dropped field shows, the records the rules refuse, and the rules lineage.
+fn upgrade_record_cases() -> Vec<Value> {
+    let full = upgrade::VersionEntry {
+        version: 0x0102_0304,
+        activation_height: 0x1112_1314_1516_1718,
+        features: (1 << 127) | (1 << 53) | 1,
+        binary_hash: [0x5a; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0x11; 32],
+        vectors_len: 221,
+        shadow_blocks: 0x2122_2324_2526_2728,
+    };
+    let bare = upgrade::VersionEntry {
+        version: 2,
+        activation_height: 2_592_000,
+        features: 0,
+        binary_hash: [0; 32],
+        rules_digest: [0x73; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
+    };
+    let ok = |id: &str, e: &upgrade::VersionEntry| {
+        let bytes = upgrade::encode(e);
+        assert_eq!(bytes.len(), upgrade::RECORD_LEN);
+        assert_eq!(upgrade::decode(&bytes), Some(*e));
+        json!({"id": id, "rules": ["CON-14"], "fn": "upgrade_version_record", "bytes": hex(&bytes), "expect": {"result": "ok", "entry": upgrade_entry_json(e)}})
+    };
+    let refused = |id: &str, bytes: Vec<u8>| {
+        assert_eq!(upgrade::decode(&bytes), None, "{id}");
+        json!({"id": id, "rules": ["CON-14"], "fn": "upgrade_version_record", "bytes": hex(&bytes), "expect": {"result": "error"}})
+    };
+    let zero_digest = upgrade::VersionEntry {
+        rules_digest: [0; 32],
+        ..bare
+    };
+    let root_only = upgrade::VersionEntry {
+        vectors_root: [0x11; 32],
+        ..bare
+    };
+    let len_only = upgrade::VersionEntry {
+        vectors_len: 1,
+        ..bare
+    };
+    let mut other_layout = upgrade::encode(&bare);
+    other_layout[0] = 2;
+    let first_cut = upgrade::encode(&bare)[..61].to_vec();
+    let mut trailing = upgrade::encode(&bare);
+    trailing.push(0);
+    let genesis_id = [0x5A; 32];
+    let later = upgrade::VersionEntry {
+        version: 3,
+        activation_height: 5_184_000,
+        rules_digest: [0x74; 32],
+        ..bare
+    };
+    let lineage = |id: &str, entries: &[upgrade::VersionEntry]| {
+        let listed: Vec<Value> = entries.iter().map(upgrade_entry_json).collect();
+        json!({"id": id, "rules": ["CON-14"], "fn": "rules_lineage", "genesis_id": hex(&genesis_id), "entries": listed,
+               "expect": {"result": "ok", "lineage": hex(&upgrade::lineage(&genesis_id, entries))}})
+    };
+    vec![
+        ok("upgrade-record-every-field", &full),
+        ok("upgrade-record-rules-only", &bare),
+        refused("upgrade-record-zero-rules-digest", upgrade::encode(&zero_digest)),
+        refused("upgrade-record-vector-root-without-length", upgrade::encode(&root_only)),
+        refused("upgrade-record-vector-length-without-root", upgrade::encode(&len_only)),
+        refused("upgrade-record-other-layout", other_layout),
+        refused("upgrade-record-first-cut-61-bytes", first_cut),
+        refused("upgrade-record-trailing-byte", trailing),
+        lineage("rules-lineage-empty", &[]),
+        lineage("rules-lineage-two-versions", &[bare, later]),
+        lineage("rules-lineage-listed-out-of-order", &[later, bare]),
+    ]
 }
 
 fn decode_fair_cases() -> Vec<Value> {

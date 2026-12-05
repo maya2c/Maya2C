@@ -74,6 +74,14 @@ pub struct ScheduleUpgrade {
     /// proposal names none (ADR-155, G21). Committed; no tool displays or
     /// checks it yet, and its preimage is not yet defined.
     pub binary_hash: [u8; 32],
+    /// The digest of the rules the epoch runs (hook X12); required non-zero.
+    pub rules_digest: [u8; 32],
+    /// Root of the epoch's conformance-vector log (hook X13), zeros for none.
+    pub vectors_root: [u8; 32],
+    /// Leaf count of `vectors_root`; zero exactly when the root is.
+    pub vectors_len: u64,
+    /// Shadow-run length; zero (no binary defines a shadow run).
+    pub shadow_blocks: u64,
     /// Suites retired at `activation_height`.
     pub sunsets: Vec<SunsetSpec>,
 }
@@ -85,6 +93,10 @@ impl ScheduleUpgrade {
         buf.extend_from_slice(&self.activation_height.to_le_bytes());
         buf.extend_from_slice(&self.features.0.to_le_bytes());
         buf.extend_from_slice(&self.binary_hash);
+        buf.extend_from_slice(&self.rules_digest);
+        buf.extend_from_slice(&self.vectors_root);
+        buf.extend_from_slice(&self.vectors_len.to_le_bytes());
+        buf.extend_from_slice(&self.shadow_blocks.to_le_bytes());
         buf.extend_from_slice(&(self.sunsets.len() as u64).to_le_bytes());
         for sunset in &self.sunsets {
             buf.push(sunset.suite);
@@ -104,6 +116,10 @@ impl ScheduleUpgrade {
         let activation_height = reader.read_u64()?;
         let features = FeatureSet(u128::from_le_bytes(reader.read_array::<16>()?));
         let binary_hash = reader.read_array::<32>()?;
+        let rules_digest = reader.read_array::<32>()?;
+        let vectors_root = reader.read_array::<32>()?;
+        let vectors_len = reader.read_u64()?;
+        let shadow_blocks = reader.read_u64()?;
         let count = reader.read_collection_len(SUNSET_SIZE)?;
         if count > MAX_SUNSETS {
             return Err(NodeError::Decode(format!(
@@ -123,6 +139,10 @@ impl ScheduleUpgrade {
             activation_height,
             features,
             binary_hash,
+            rules_digest,
+            vectors_root,
+            vectors_len,
+            shadow_blocks,
             sunsets,
         })
     }

@@ -226,6 +226,10 @@ impl StateDB {
             version: None,
             features: FeatureSet::default(),
             binary_hash: [0; 32],
+            rules_digest: [0; 32],
+            vectors_root: [0; 32],
+            vectors_len: 0,
+            shadow_blocks: 0,
             sunsets: sunsets.to_vec(),
         };
         // No emergency window on this path (H3): the migration window is the

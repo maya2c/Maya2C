@@ -1171,3 +1171,15 @@ scheduling or halt at activation): decision 14 chose refusal at scheduling
 for value-bearing chains and kept the halt for the rest. `is_value_bearing`
 has one definition (`constitution`), which the genesis ceremony and the
 node's shielded startup guard now call too.
+
+## 2026-12-06 — The `up:v` record is re-cut once, before genesis, for the rules digest, the vector log and the shadow-run length
+
+Owner decision 2026-11-30 #13 and hooks X12 and X13. The upgrade record had
+not merged (#700), so every field it will need in sight is added in one cut
+with one set of vectors rather than a new layout after genesis: a rules
+digest a version must name (refused when zero, on every path), a
+conformance-vector root and length (shape only; the "only grows" rule lands
+with feature bit 53 before the format-freeze height) and a shadow-run length
+that must be zero until a binary defines one. The rules lineage is defined in
+spec/05 CON-14 and derived, not stored, so it adds no consistency rule.
+ADR-155 amendment 2026-12-06.

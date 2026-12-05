@@ -82,7 +82,8 @@ pub fn tag_from_block(block: &Block) -> ChainTag {
 
 /// The stored bytes of a schedule version entry, as `state::upgrades` writes
 /// them: layout byte 1, then version, activation height, 128-bit feature
-/// bits and the release hash, little-endian (ADR-155). For a fixture that must
+/// bits, the release hash, the rules digest, the vector root and length, and
+/// the shadow-run length, little-endian (ADR-155, spec/05 CON-14). For a fixture that must
 /// place an entry no genesis may carry (an unknown feature bit) or at a height
 /// a governance lead cannot reach inside a test.
 #[must_use]
@@ -92,5 +93,9 @@ pub fn version_record(upgrade: &custom_l1_node::upgrade::ProtocolUpgrade) -> Vec
     out.extend_from_slice(&upgrade.activation_height.to_le_bytes());
     out.extend_from_slice(&upgrade.features.0.to_le_bytes());
     out.extend_from_slice(&upgrade.binary_hash);
+    out.extend_from_slice(&upgrade.rules_digest);
+    out.extend_from_slice(&upgrade.vectors_root);
+    out.extend_from_slice(&upgrade.vectors_len.to_le_bytes());
+    out.extend_from_slice(&upgrade.shadow_blocks.to_le_bytes());
     out
 }
