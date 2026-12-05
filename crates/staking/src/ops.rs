@@ -152,11 +152,12 @@ impl Staking {
         Ok(Vec::new())
     }
 
-    /// Whether `id` is eligible and the eligible set would fall below
-    /// [`MIN_COMMITTEE`] without it.
+    /// Whether `id` is ranked and the ranked set would fall below
+    /// [`MIN_COMMITTEE`] without it. A validator none of whose stake has
+    /// entered yet (ADR-185) holds no seat, so its exit never waits.
     pub(crate) fn holds_the_floor(&self, id: &ValidatorId) -> bool {
-        self.validators.get(id).is_some_and(|v| self.is_eligible(v))
-            && self.ranked().len() <= MIN_COMMITTEE
+        let ranked = self.ranked();
+        ranked.len() <= MIN_COMMITTEE && ranked.iter().any(|s| s.id == *id)
     }
 
     /// Moves `amount` of `id`'s self bond into the unbonding queue. The caller

@@ -105,7 +105,8 @@ impl Staking {
         if self.exits.is_empty() {
             return Ok(());
         }
-        let mut eligible = self.ranked().len();
+        let ranked: BTreeSet<ValidatorId> = self.ranked().iter().map(|s| s.id).collect();
+        let mut eligible = ranked.len();
         for id in core::mem::take(&mut self.exits) {
             let Some(v) = self.validators.get(&id) else {
                 continue;
@@ -115,7 +116,9 @@ impl Staking {
                 continue;
             }
             let (operator, bond) = (v.operator, v.self_bond);
-            if self.is_eligible(v) {
+            // Counted as the floor counts: only validators whose stake has
+            // entered hold a seat (ADR-185).
+            if ranked.contains(&id) {
                 if eligible <= MIN_COMMITTEE {
                     self.exits.insert(id);
                     continue;
