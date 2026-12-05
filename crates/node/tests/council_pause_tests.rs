@@ -327,6 +327,49 @@ fn a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version
 }
 
 #[test]
+fn a_council_sunset_cannot_retire_a_whole_signature_family() {
+    // CNS-3 on the council's own path: at the full lead and with a quorum, a
+    // council sunset of both SLH-DSA suites is refused by the constitution,
+    // and nothing is written.
+    use custom_l1_node::state::upgrades::{COUNCIL_SUNSET_LEAD_BLOCKS, SunsetSpec};
+    use maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
+    use maya_crypto_pq::suite::SuiteId;
+
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir);
+    let announced = c.height() + 1 + COUNCIL_SUNSET_LEAD_BLOCKS;
+    let spec = |suite: SuiteId| SunsetSpec {
+        suite: suite.to_byte(),
+        sunset_height: announced + MIN_MIGRATION_WINDOW,
+        emergency: false,
+    };
+    let both = CouncilKind::SunsetSuites {
+        announced_at: announced,
+        sunsets: vec![
+            spec(SuiteId::SlhDsaSha2_128s),
+            spec(SuiteId::SlhDsaShake256f),
+        ],
+    };
+    let refused = mine(&mut c, vec![council(both, 0, &[0, 1], 0)]).expect_err("CNS-3");
+    assert!(refused.contains("CNS-3"), "{refused}");
+    assert!(
+        c.state()
+            .effective_schedule()
+            .unwrap()
+            .sunsets
+            .entries()
+            .next()
+            .is_none()
+    );
+    // One of them is a sunset the council may schedule.
+    let one = CouncilKind::SunsetSuites {
+        announced_at: announced,
+        sunsets: vec![spec(SuiteId::SlhDsaSha2_128s)],
+    };
+    mine(&mut c, vec![council(one, 0, &[0, 1], 0)]).unwrap();
+}
+
+#[test]
 fn a_council_sunset_has_no_emergency_window_so_no_path_exits_a_frozen_vault_early() {
     // H3: the emergency window is a governance-only path. A council sunset with
     // one is refused even at the full lead.

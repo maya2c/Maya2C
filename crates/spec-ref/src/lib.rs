@@ -16,6 +16,7 @@
 
 pub mod balance;
 pub mod consensus;
+pub mod constitution;
 pub mod fees;
 pub mod header;
 pub mod mining;

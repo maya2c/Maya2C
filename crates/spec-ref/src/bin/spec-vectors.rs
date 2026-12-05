@@ -15,7 +15,9 @@ use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
 use maya_spec_ref::stf::{Account, Transfer, apply_block};
 use maya_spec_ref::wire::{self, Frame};
-use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing, upgrade};
+use maya_spec_ref::{
+    Address, consensus, constitution, fees, header, mining, root, signing, upgrade,
+};
 use serde_json::{Value, json};
 
 fn hex(bytes: &[u8]) -> String {
@@ -693,11 +695,12 @@ fn consensus_vectors() -> Value {
         decode_fair_cases(),
         signed_bytes_cases(),
         upgrade_record_cases(),
+        family_floor_cases(),
     ]
     .into_iter()
     .flatten()
     .collect();
-    json!({"format": 1, "u64": "decimal strings", "spec": "spec/05-consensus.md, spec/02-transactions.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+    json!({"format": 1, "u64": "decimal strings", "spec": "spec/05-consensus.md, spec/02-transactions.md, spec/11-registry.md R13", "generator": "maya-spec-ref spec-vectors", "cases": cases})
 }
 
 fn header_vectors(k: &BTreeMap<String, Address>) -> Value {
@@ -1277,6 +1280,56 @@ fn upgrade_record_cases() -> Vec<Value> {
         lineage("rules-lineage-empty", &[]),
         lineage("rules-lineage-two-versions", &[bare, later]),
         lineage("rules-lineage-listed-out-of-order", &[later, bare]),
+    ]
+}
+
+/// R13 CNS-3: the family floor over a schedule's sunsets. Each sunset carries
+/// its emergency flag, so an implementation that let the flag lift the floor
+/// disagrees with these cases.
+fn family_floor_cases() -> Vec<Value> {
+    let case = |id: &str, sunsets: &[(u8, bool)], holds: bool| {
+        let suites: Vec<u8> = sunsets.iter().map(|(s, _)| *s).collect();
+        assert_eq!(constitution::family_floor_holds(&suites), holds, "{id}");
+        let listed: Vec<Value> = sunsets
+            .iter()
+            .map(|(s, e)| json!({"suite": s.to_string(), "emergency": e}))
+            .collect();
+        json!({"id": id, "rules": ["CNS-3"], "fn": "suite_family_floor", "sunsets": listed,
+               "expect": {"result": if holds { "ok" } else { "error" }}})
+    };
+    vec![
+        case("family-floor-no-sunsets", &[], true),
+        case(
+            "family-floor-one-suite-of-each-family",
+            &[(0x10, false), (0x21, false)],
+            true,
+        ),
+        case("family-floor-emergency-of-one-suite", &[(0x20, true)], true),
+        case(
+            "family-floor-hybrid-and-classical-change-nothing",
+            &[(0x30, false), (0x01, false), (0x11, false)],
+            true,
+        ),
+        case(
+            "family-floor-every-hash-based-suite",
+            &[(0x20, false), (0x21, false)],
+            false,
+        ),
+        case(
+            "family-floor-every-lattice-suite-listed-backwards",
+            &[(0x11, false), (0x10, false)],
+            false,
+        ),
+        case(
+            "family-floor-emergency-does-not-lift-it",
+            &[(0x10, true), (0x11, true)],
+            false,
+        ),
+        case(
+            "family-floor-hybrid-does-not-keep-a-family",
+            &[(0x20, true), (0x21, false), (0x10, false)],
+            false,
+        ),
     ]
 }
 

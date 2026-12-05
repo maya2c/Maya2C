@@ -89,8 +89,8 @@ fn refused_by(result: Result<(), NodeError>, rule: &str) {
     }
 }
 
-// --- CNS-3: a sunset never leaves a post-quantum family without a live suite,
-// except an emergency that retires the broken one while the other lives. ---
+// --- CNS-3: no sunset, emergency or not, leaves a post-quantum family
+// without a live suite. ---
 
 #[test]
 fn cns3_an_ordinary_entry_cannot_retire_every_hash_based_suite() {
@@ -162,13 +162,60 @@ fn cns3_one_suite_of_a_family_may_go_on_an_ordinary_window() {
 }
 
 #[test]
-fn cns3_an_emergency_may_retire_the_broken_family_while_the_other_lives() {
-    // A break of the hash-based assumption is answered at once; ML-DSA stays.
-    let request = sunsets(vec![
+fn cns3_a_vote_marking_its_sunsets_emergency_still_cannot_retire_a_family() {
+    // Any passed governance proposal can set the emergency flag; nothing
+    // proves the family is broken. So the flag does not lift the floor, in
+    // either family, and an emergency of one suite while the family keeps
+    // another stays possible.
+    let hash_based = sunsets(vec![
         spec(SuiteId::SlhDsaSha2_128s, true),
         spec(SuiteId::SlhDsaShake256f, true),
     ]);
-    admit(&empty_schedule(), &request, SuiteId::MlDsa87).unwrap();
+    refused_by(
+        admit(&empty_schedule(), &hash_based, SuiteId::MlDsa87),
+        "CNS-3",
+    );
+    // The attack the review named: move the default off ML-DSA, then
+    // emergency-sunset both ML-DSA suites in one entry.
+    let lattice = sunsets(vec![
+        spec(SuiteId::MlDsa65, true),
+        spec(SuiteId::MlDsa87, true),
+    ]);
+    refused_by(
+        admit(&empty_schedule(), &lattice, SuiteId::SlhDsaShake256f),
+        "CNS-3",
+    );
+    let one = sunsets(vec![spec(SuiteId::SlhDsaSha2_128s, true)]);
+    admit(&empty_schedule(), &one, SuiteId::MlDsa87).unwrap();
+}
+
+#[test]
+fn cns3_an_entry_that_adds_no_sunset_is_not_judged_by_the_floor() {
+    // A written schedule that already breaks the floor (no path writes one
+    // now, since genesis and every sunset entry are checked, but a node must
+    // not depend on that) never blocks a plain version upgrade: that entry
+    // cannot move the floor, and refusing it would leave a new binary as the
+    // chain's only way forward.
+    let written = |suite| SuiteSunset {
+        suite,
+        announced_at: 500,
+        sunset_height: 500 + MIN_MIGRATION_WINDOW,
+        emergency: false,
+    };
+    let broken = [
+        written(SuiteId::SlhDsaSha2_128s),
+        written(SuiteId::SlhDsaShake256f),
+    ];
+    assert!(admit_suite_change(&broken).is_err());
+    let schedule = EffectiveSchedule {
+        sunsets: SuiteSunsets::new(&broken).unwrap(),
+        last_sunset_height: 500,
+        ..empty_schedule()
+    };
+    admit(&schedule, &version_entry(0), SuiteId::MlDsa87).unwrap();
+    // An entry that adds a sunset is still judged against all of it.
+    let more = sunsets(vec![spec(SuiteId::MlDsa65, false)]);
+    refused_by(admit(&schedule, &more, SuiteId::MlDsa87), "CNS-3");
 }
 
 #[test]
