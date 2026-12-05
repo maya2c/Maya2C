@@ -76,7 +76,11 @@ flag that persists across restarts and that only an operator clears, when it
 holds two certificates for one `(epoch, round, author)` slot with different
 vertex digests, each with a quorum of valid signatures from the epoch's
 committee; or a quorum checkpoint naming another block than the node's own at
-its height (within 65,536 blocks of its tip). A halted node proposes, votes,
+its height (within 65,536 blocks of its tip). A checkpoint for a height above
+the node's tip, within 64 heights of it, is held and judged when the node
+reaches that height, before it attests a block there. A halt found by a
+certificate replay that runs beside a live engine stops that engine at once,
+not at the next restart. A halted node proposes, votes,
 attests, builds and imports nothing, and serves reads. The evidence is gossiped
 as a frame whose first byte is `0xA9`: kind 1 is two length-prefixed (u32 LE)
 certificates in the certificate-log encoding, kind 2 is a checkpoint (epoch,

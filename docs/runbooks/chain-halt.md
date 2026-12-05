@@ -113,7 +113,11 @@ imports nothing, and keeps serving reads. Restarting does not change that.
    before anything else.
 3. Other nodes that verify the evidence halt too. A node whose block is the
    one a quorum checkpoint named does not halt on that checkpoint; that is
-   expected.
+   expected. A node behind the checkpoint (a follower, a slow builder) halts
+   when it builds or imports that height, so halts can arrive minutes apart.
+   A follower whose certificate-replay rescue found the conflict halts at
+   once, with `catch-up: certificate replay ... failed` just before the
+   `HALTED` line.
 4. Only after the cause is understood, and the committee keys are safe or
    replaced, the operator runs `maya2c-node --data-dir <dir> --clear-halt`
    and restarts. Evidence files are kept. If the conflicting certificate is

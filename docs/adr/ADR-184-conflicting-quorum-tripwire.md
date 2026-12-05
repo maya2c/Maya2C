@@ -57,10 +57,21 @@ rather than forking. Nothing made that true for BFT safety faults.
      votes and signatures before any hashing, and the same vertex under other
      signatures is not a conflict;
    - a peer's certificate during certificate replay that conflicts with the
-     logged copy, both verified (`certsync`): the fetch fails and the node halts;
+     logged copy, both verified (`certsync`): the fetch fails and the node
+     halts. At startup the engine opens from the flag. On a running node (a
+     follower's live rescue) the replay runs beside an engine that is still
+     signing, so the binary's rescue branch calls `BftDriver::adopt_halt`
+     after any failed replay: the running engine reads the flag, stops at
+     once, gossips the evidence and reports `halted`;
    - a quorum checkpoint, formed by the node's own collectors or received as
      evidence, that names a different block than the node's own at that
-     height, within 65,536 blocks of the tip.
+     height, within 65,536 blocks of the tip. A checkpoint for a height the
+     node has not reached is held (within the 64-height attestation window,
+     at most 128) and judged when the node gets there: before a builder
+     attests the block it built at that height, and at the start of the next
+     tick or frame after a follower's follow loop or a catch-up imported it.
+     Followers trail the newest checkpoint by design, so judging only when a
+     checkpoint forms would miss exactly the node that is behind.
 
 4. **Evidence is kept and gossiped, and every receiver verifies it itself.**
    The evidence (the two certificates, or the checkpoint) is written beside
@@ -92,6 +103,14 @@ rather than forking. Nothing made that true for BFT safety faults.
   old checkpoint cannot make a node walk its whole history.
 - `Fetched::equivocations` and `Synced::equivocations` are removed: a
   conflicting copy is no longer counted, it halts.
+- Held checkpoints live in memory. A node restarted between a checkpoint and
+  its own block at that height has lost the held one, and halts only if the
+  checkpoint (or the evidence a peer gossips once it halts) reaches it again.
+  A follower imports at most one block before the next tick judges it; it
+  signs nothing in between.
+- If the replay's halt flag cannot be written, the fetch still fails and says
+  so, but a running engine has no flag to adopt and keeps following; the
+  certificate that conflicts still trips it when it arrives by gossip.
 - Not covered here, and still open: conflicting attestations at or below the
   newest checkpoint are dropped before they are counted (`attest.rs`), so a
   second checkpoint at an already checkpointed height is not formed locally;
@@ -106,5 +125,8 @@ rather than forking. Nothing made that true for BFT safety faults.
 `conflicting_quorum_tripwire_a_valid_conflicting_copy_halts_the_sync_and_the_restart`,
 `conflicting_quorum_tripwire_a_live_second_certificate_halts_and_the_evidence_spreads`,
 `conflicting_quorum_tripwire_forged_evidence_halts_nobody`,
-`conflicting_quorum_tripwire_a_checkpoint_of_another_block_halts_only_the_node_it_contradicts`;
+`conflicting_quorum_tripwire_a_checkpoint_of_another_block_halts_only_the_node_it_contradicts`,
+`conflicting_quorum_tripwire_a_live_rescue_that_finds_a_conflict_halts_the_running_follower`,
+`conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_builder_when_it_builds`,
+`conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_follower_when_it_imports`;
 unit tests in `consensus/halt.rs` and `consensus/bft/tripwire.rs`.

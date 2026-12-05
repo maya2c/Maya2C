@@ -1192,10 +1192,20 @@ pub(super) async fn bft_loop(
                         );
                         Ok(opening)
                     }
-                    Err(e) => {
-                        eprintln!("catch-up: certificate replay from {url} failed: {e}; still following");
-                        continue;
-                    }
+                    // A conflicting copy found by the replay halts the node
+                    // on disk (ADR-184). This engine keeps running beside it,
+                    // so it must adopt the flag now: otherwise it signs on
+                    // until the next restart.
+                    Err(e) => match driver.adopt_halt() {
+                        Some(halted) => {
+                            eprintln!("catch-up: certificate replay from {url} failed: {e}");
+                            Ok(halted)
+                        }
+                        None => {
+                            eprintln!("catch-up: certificate replay from {url} failed: {e}; still following");
+                            continue;
+                        }
+                    },
                 }
             },
             _ = ticker.tick() => {

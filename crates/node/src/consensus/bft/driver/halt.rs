@@ -10,10 +10,16 @@ use std::sync::Arc;
 
 use maya_dag_bft::Certificate;
 
-use super::{BftDriver, Step};
+use super::{ATTEST_AHEAD, BftDriver, Step};
 use crate::consensus::Chain;
+use crate::consensus::bft::attest::Checkpoint;
 use crate::consensus::bft::tripwire::{self, Evidence, MAX_GOSSIPED_EVIDENCE};
 use crate::crypto::validator_keys::VerifyingKey;
+
+/// At most this many checkpoints above the tip are held for judging: one per
+/// height of the 64-height `ATTEST_AHEAD` window, and as many again for a
+/// second block at a height, which only a captured quorum can produce.
+const MAX_HELD_CHECKPOINTS: usize = 128;
 
 impl BftDriver {
     /// Whether this node has stopped taking part in finality: a flag on disk
@@ -100,24 +106,96 @@ impl BftDriver {
         let Some((keys, weights)) = self.committee_at(evidence.epoch()) else {
             return;
         };
-        if evidence.verify(self.tag, keys, weights).is_ok() && evidence.conflicts(chain) {
-            self.trip(&evidence, step);
+        if evidence.verify(self.tag, keys, weights).is_err() {
+            return;
+        }
+        match evidence {
+            // Judged like one this node's collectors formed: now, or when the
+            // node reaches its height.
+            Evidence::Checkpoint(checkpoint) => self.judge_checkpoint(chain, checkpoint, step),
+            pair @ Evidence::Certificates(_) => self.trip(&pair, step),
         }
     }
 
-    /// A checkpoint the collectors just formed: if this node's own block at
-    /// its height is another block, a quorum finalized a history this node
-    /// does not have, and it halts rather than carry on beside it.
+    /// A verified quorum checkpoint, formed here or received as evidence: if
+    /// this node's own block at its height is another block, a quorum
+    /// finalized a history this node does not have, and it halts rather than
+    /// carry on beside it. A height this node has not reached is held and
+    /// judged when it gets there ([`BftDriver::judge_held`]).
     pub(super) fn judge_checkpoint(
         &mut self,
         chain: &Chain,
-        checkpoint: crate::consensus::bft::attest::Checkpoint,
+        checkpoint: Checkpoint,
         step: &mut Step,
     ) {
+        if checkpoint.height > chain.height() {
+            self.hold(chain, checkpoint);
+            return;
+        }
         let evidence = Evidence::Checkpoint(checkpoint);
         if evidence.conflicts(chain) {
             self.trip(&evidence, step);
         }
+    }
+
+    /// Keeps a checkpoint above the tip for later. Only within `ATTEST_AHEAD`
+    /// of the tip, the window the collectors count in, and at most
+    /// [`MAX_HELD_CHECKPOINTS`] of them: forming one takes a quorum's
+    /// signatures, so the bound is against a captured committee filling
+    /// memory, not against ordinary peers. A checkpoint past the bound is
+    /// dropped, not judged; the one at the nearest height is what a node
+    /// reaches first.
+    fn hold(&mut self, chain: &Chain, checkpoint: Checkpoint) {
+        if checkpoint.height > chain.height().saturating_add(ATTEST_AHEAD) {
+            return;
+        }
+        let key = (checkpoint.height, checkpoint.block);
+        if self.held.len() >= MAX_HELD_CHECKPOINTS && !self.held.contains_key(&key) {
+            return;
+        }
+        self.held.entry(key).or_insert(checkpoint);
+    }
+
+    /// Judges every held checkpoint this node has now reached, lowest first,
+    /// and returns whether it halted. Runs before the node signs anything at
+    /// a new height (`attest`) and at the start of every tick and frame, so a
+    /// block imported outside the driver (a follower's follow loop, a
+    /// catch-up) is judged before the node does anything else.
+    pub(super) fn judge_held(&mut self, chain: &Chain, step: &mut Step) -> bool {
+        let tip = chain.height();
+        while let Some(entry) = self.held.first_entry() {
+            if entry.key().0 > tip {
+                break;
+            }
+            let evidence = Evidence::Checkpoint(entry.remove());
+            if evidence.conflicts(chain) {
+                self.trip(&evidence, step);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A running engine adopts a halt flag that something outside it wrote:
+    /// the certificate replay a follower's rescue runs (`certsync`) halts the
+    /// node on disk, and the engine that keeps running beside it must stop at
+    /// once, not at the next restart (ADR-184). Returns what to publish (the
+    /// evidence and the HALTED notice) if this call halted the engine; `None`
+    /// if it already was halted or no flag is set. An unreadable flag halts:
+    /// something wrote it, and a halt that cannot be read is still a halt.
+    pub fn adopt_halt(&mut self) -> Option<Step> {
+        if self.halted {
+            return None;
+        }
+        let mut step = Step::default();
+        if let Err(e) = self.resume_halt(&mut step) {
+            self.halted = true;
+            step.notices.push(format!(
+                "HALTED: the halt flag in {} could not be read ({e}); proposing, voting, attesting and building stay off",
+                self.dir.display()
+            ));
+        }
+        self.halted.then_some(step)
     }
 
     /// At boot: the flag on disk, if any. The node starts halted, says so,

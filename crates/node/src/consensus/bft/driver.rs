@@ -238,6 +238,12 @@ pub struct BftDriver {
     /// again and signs nothing more. The flag outlives a restart; see
     /// `driver/halt.rs`.
     halted: bool,
+    /// Quorum checkpoints above this node's tip, by height and block: judged
+    /// when the node builds or imports that height (ADR-184). A follower
+    /// trails the newest checkpoint by design, so judging only when one forms
+    /// would miss exactly the node that is behind. Bounded by `ATTEST_AHEAD`;
+    /// see `driver/halt.rs`.
+    held: BTreeMap<(u64, BlockId), Checkpoint>,
 }
 
 impl core::fmt::Debug for BftDriver {
@@ -396,6 +402,7 @@ impl BftDriver {
             closing: None,
             overtaken_since: None,
             halted: false,
+            held: BTreeMap::new(),
         };
         // Before any replay: a halted node rebuilds its engine but lets
         // nothing it produces out (ADR-184).
@@ -496,6 +503,11 @@ impl BftDriver {
     pub fn on_frame(&mut self, chain: &mut Chain, now_ms: u64, bytes: &[u8]) -> Result<Step> {
         let mut step = Step::default();
         if self.halted {
+            return Ok(step);
+        }
+        // A block imported since the last step (follow loop, catch-up) may
+        // have reached a held checkpoint's height (ADR-184).
+        if self.judge_held(chain, &mut step) {
             return Ok(step);
         }
         if bytes.first() == Some(&ATTEST_FRAME) {
@@ -625,6 +637,11 @@ impl BftDriver {
     /// built at the tip, and counts it. An observer attests nothing; a
     /// signature that failed costs a checkpoint, never safety.
     fn attest(&mut self, chain: &Chain, block: BlockId, step: &mut Step) {
+        // Before signing: a quorum may already have finalized another block
+        // at this height (ADR-184). Judged for observers too, so they halt.
+        if self.judge_held(chain, step) {
+            return;
+        }
         let (Some(id), Some(signer)) = (self.id, &self.signer) else {
             return;
         };
@@ -715,6 +732,12 @@ impl BftDriver {
     pub fn on_tick(&mut self, chain: &mut Chain, now_ms: u64) -> Result<Step> {
         let mut step = Step::default();
         if self.halted {
+            return Ok(step);
+        }
+        // A follower's blocks arrive outside the driver (follow loop,
+        // catch-up); the tick is where an imported height first meets a held
+        // checkpoint (ADR-184).
+        if self.judge_held(chain, &mut step) {
             return Ok(step);
         }
         // A builder switches epochs on the boundary block it builds. A block
@@ -849,6 +872,11 @@ impl BftDriver {
                         self.queued.remove(txid);
                     }
                     step.included.extend(included);
+                    // `attest` tripped on a held checkpoint (ADR-184): build
+                    // nothing more, and switch to no new engine.
+                    if self.halted {
+                        break;
+                    }
                     if self.next_epoch(chain)?.is_some() {
                         // Everything the old engine committed after the
                         // boundary block belongs to a committee that no
@@ -938,8 +966,12 @@ impl BftDriver {
         // A halt survives the switch even if its flag never reached the disk
         // (ADR-184): the new engine boots from the flag alone.
         let halted = self.halted;
+        // Held checkpoints of the old epoch are still a quorum's word on
+        // heights this node has not reached.
+        let held = std::mem::take(&mut self.held);
         *self = next;
         self.halted |= halted;
+        self.held = held;
         self.closing = Some(closing);
         Ok(())
     }
