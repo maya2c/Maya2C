@@ -68,6 +68,9 @@ fn keys() -> BTreeMap<String, Address> {
         );
         out.insert(k["name"].as_str().unwrap().to_string(), claimed);
     }
+    // CRY-10..12: every hash step of the derivation section, recomputed.
+    maya_spec_ref::derivation::check(&doc["derivation"])
+        .unwrap_or_else(|e| panic!("keys.json derivation: {e}"));
     out
 }
 

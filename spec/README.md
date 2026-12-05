@@ -32,7 +32,8 @@ vector in `tests/` exercises it for acceptance and for rejection.
 ## How the vectors are made and checked
 
 ```
-spec/tests/keys.json          node-produced: 4 hybrid keys from fixed seeds
+spec/tests/keys.json          node-produced: 4 hybrid keys from fixed seeds, and the
+                              CRY-10..12 derivation (words → chain key → every suite)
         │
         ▼
 crates/spec-ref  ──►  spec/tests/{state_transitions,encoding,fees}.json

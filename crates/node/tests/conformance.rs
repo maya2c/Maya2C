@@ -8,7 +8,9 @@
 //! `spec/tests/keys.json` is the one file this side produces: the hybrid public
 //! keys the node derives from four fixed seeds. The reference recomputes each
 //! address from its key, so a divergence in address derivation shows up on
-//! both sides. Regenerate with `MAYA_SPEC_BLESS=1`; otherwise it is checked.
+//! both sides. Its `derivation` section (spec/08 CRY-10..12) comes from
+//! `key_derivation`, through the wallet's and the node's own key code.
+//! Regenerate with `MAYA_SPEC_BLESS=1`; otherwise it is checked.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -24,6 +26,7 @@ use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
 use serde_json::{Value, json};
 
 mod common;
+mod key_derivation;
 
 const KEYS: u8 = 4;
 
@@ -77,7 +80,12 @@ fn key_table_matches_the_node() {
             json!({"name": name, "seed": hex::encode([u8::try_from(i).unwrap() + 1; 32]), "public_key": hex::encode(pk), "address": hex::encode(key.address())})
         })
         .collect();
-    let doc = json!({"format": 1, "note": "hybrid ML-DSA-65 + SLH-DSA-SHA2-128s keys from custom_l1_node::crypto::hybrid::signing_key_from_seed; produced by crates/node/tests/conformance.rs", "keys": keys});
+    let doc = json!({
+        "format": 1,
+        "note": "keys: hybrid ML-DSA-65 + SLH-DSA-SHA2-128s keys from custom_l1_node::crypto::hybrid::signing_key_from_seed; derivation: spec/08 CRY-10..12, mnemonic to chain key to every post-quantum suite, and validator seeds; produced by crates/node/tests/conformance.rs",
+        "keys": keys,
+        "derivation": key_derivation::table(),
+    });
     let text = serde_json::to_string_pretty(&doc).unwrap() + "\n";
     if std::env::var("MAYA_SPEC_BLESS").is_ok() {
         std::fs::write(spec("keys.json"), &text).unwrap();
