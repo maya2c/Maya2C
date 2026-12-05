@@ -7,6 +7,11 @@ const PUBLISH_SDK: &str = include_str!("../../.github/workflows/publish_sdk.yml"
 const RELEASE_BINARIES: &str = include_str!("../../.github/workflows/release-binaries.yml");
 const SITE_LINKS: &str = include_str!("../../.github/workflows/site-links.yml");
 const DEPENDABOT: &str = include_str!("../../.github/dependabot.yml");
+const SECURITY_AUDIT: &str = include_str!("../../.github/workflows/security-audit.yml");
+
+/// The command both nested-lockfile jobs derive their set from. A hand-written
+/// list here once covered 5 of 12 nested lockfiles and hid RUSTSEC-2026-0592.
+const TRACKED_NESTED_LOCKS: &str = "git ls-files '*Cargo.lock' | grep -v '^Cargo.lock$'";
 
 /// Directories holding a Cargo.lock or package-lock.json outside the root
 /// workspace and docs/site, each of which needs its own Dependabot entry.
@@ -101,10 +106,106 @@ mod tests {
         }
     }
 
+    /// The job's lines without comments, so prose that names a tool does not count.
+    fn code(yaml: &str, header: &str) -> String {
+        block(yaml, header)
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    // APP-07: the job that can mint Sigstore and attestation identities must not
+    // compile repository or dependency code (build scripts, proc macros).
+    #[test]
+    fn sign_job_runs_no_repository_or_dependency_code() {
+        let sign = code(RELEASE_BINARIES, "  sign:");
+        assert!(sign.contains("id-token: write"), "sign job no longer signs");
+        for banned in [
+            "actions/checkout",
+            "rust-toolchain",
+            "cargo ",
+            "install-action",
+        ] {
+            assert!(!sign.contains(banned), "sign job runs {banned:?}");
+        }
+    }
+
+    #[test]
+    fn sbom_is_built_without_signing_rights() {
+        let sbom = code(RELEASE_BINARIES, "  sbom:");
+        assert!(sbom.contains("cargo cyclonedx"));
+        assert!(!sbom.contains("id-token") && !sbom.contains("environment:"));
+        // The `needs:` line itself: the sign job's comments also name `sbom`.
+        assert!(
+            code(RELEASE_BINARIES, "  sign:")
+                .lines()
+                .any(|l| l.trim_start().starts_with("needs:") && l.contains("sbom")),
+            "sign does not wait for the SBOM"
+        );
+    }
+
+    #[test]
+    fn release_self_check_runs_outside_the_signing_job() {
+        let verify = code(RELEASE_BINARIES, "  verify:");
+        assert!(verify.contains("cargo run --locked -p xtask -- verify-release"));
+        assert!(!verify.contains("id-token") && !verify.contains("attestations: write"));
+        assert!(!verify.contains("contents: write"));
+        // `gh attestation verify` reads the attestations API with this token.
+        assert!(verify.contains("attestations: read"));
+        assert!(block(RELEASE_BINARIES, "  release:").contains("needs: [verify]"));
+    }
+
+    // APP-08: the in-tree half of the gate. The environment's reviewers and tag
+    // rule live in repository settings (recorded in docs/verify-release.md); these pin
+    // that every key- or write-holding job asks for that environment at all.
+    #[test]
+    fn privileged_release_jobs_bind_to_the_release_environment() {
+        assert!(block(RELEASE_BINARIES, "  push:").contains("tags: [\"node-v*\"]"));
+        for job in ["  updater-sign:", "  sign:", "  release:"] {
+            let body = code(RELEASE_BINARIES, job);
+            assert!(
+                body.contains("environment: release"),
+                "{job} skips the release environment"
+            );
+            assert!(
+                body.contains("if: startsWith(github.ref, 'refs/tags/node-v')"),
+                "{job} runs outside node-v* tags"
+            );
+        }
+    }
+
     #[test]
     fn site_links_install_without_lifecycle_scripts() {
         assert!(SITE_LINKS.contains("npm ci --ignore-scripts"));
         assert!(SITE_LINKS.contains("persist-credentials: false"));
+    }
+
+    #[test]
+    fn every_nested_lockfile_gets_an_advisory_scan() {
+        let discover = code(SECURITY_AUDIT, "  tauri-manifests:");
+        assert!(
+            discover.contains(TRACKED_NESTED_LOCKS),
+            "advisory matrix is not built from every tracked nested Cargo.lock"
+        );
+        assert!(
+            !discover.contains("ls apps/"),
+            "advisory matrix is back to a hand-written directory list"
+        );
+        assert!(
+            discover.contains("exit 1"),
+            "an empty advisory matrix would pass silently"
+        );
+        let scan = code(SECURITY_AUDIT, "  tauri-advisories:");
+        assert!(
+            scan.contains("manifest: ${{ fromJSON(needs.tauri-manifests.outputs.manifests) }}")
+        );
+        // cargo-deny is the pinned, checksummed binary (#715), run once per manifest.
+        assert!(scan.contains("bash scripts/install_cargo_deny.sh"));
+        assert!(scan.contains("--manifest-path \"$MANIFEST\""));
+        assert!(scan.contains("check advisories"));
+        // The staleness check and the advisory scan must walk the same set.
+        assert!(code(SECURITY_AUDIT, "  nested-lockfiles:").contains(TRACKED_NESTED_LOCKS));
     }
 
     #[test]
