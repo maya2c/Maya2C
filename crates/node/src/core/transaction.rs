@@ -44,6 +44,7 @@
 //! so the account is the policy. Behind the same gate as version 7.
 
 use crate::core::codec::ByteReader;
+use crate::core::expiry;
 use crate::core::multisig_tx::{self, MultisigAuth};
 use crate::core::payload::TxKind;
 use crate::core::suite_tx::{self, SuiteAuth};
@@ -616,13 +617,14 @@ impl Transaction {
     /// [`NodeError::ReservedTxFlags`] or [`NodeError::SignedActionExpired`].
     pub fn check_signed_terms(&self, height: u64) -> Result<()> {
         self.check_flags()?;
-        if self.valid_until != 0 && height > self.valid_until {
-            return Err(NodeError::SignedActionExpired {
+        // STF-9 is the one expiry rule for every signed action; a transaction's
+        // expiry is optional, so `Optional` can only ever report `Expired`.
+        expiry::check(self.valid_until, height, expiry::Require::Optional).map_err(|_| {
+            NodeError::SignedActionExpired {
                 valid_until: self.valid_until,
                 height,
-            });
-        }
-        Ok(())
+            }
+        })
     }
 
     /// The height-free half of [`Self::check_signed_terms`].

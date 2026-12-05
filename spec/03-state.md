@@ -42,7 +42,7 @@ Clause (3) bounds the window that *remains* at `h`, not the time since the actio
 
 ## Gaps
 
-- STF-9 is pinned by `"fn": "expiry"` vectors on the comparison alone, against `core::expiry::check`. No frame carries `valid_until` yet, so no vector applies an expired transaction or council action through `StateDB::apply_block`; those come with the frames.
+- STF-9 is pinned by `"fn": "expiry"` vectors on the comparison alone, against `core::expiry::check`. Transaction frames v5 to v8 carry `valid_until` (TX-7) and the node's transaction check calls this function; no vector yet applies an expired transaction or council action through `StateDB::apply_block`, so the apply-path cases are pinned by `crates/node/tests/signed_header_tests.rs` for transactions and come with the council frame for council actions.
 - STF-9 does not bound how long a required-expiry action may be held between signing and landing, only the window left when it lands (see the note under STF-9). The council action's signed format decides whether an anchor closes that.
 - ROOT-5 is pinned by the accounts-only vectors: the node folds every layer it has and must still reproduce the reference's accounts-only root. No vector yet populates a layer.
 - The end-of-block passes (sealed swaps, trading, oracle, governance,
