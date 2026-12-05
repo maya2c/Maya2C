@@ -41,10 +41,16 @@ test, proof and drill published; no independent human audit.
   audit.
 - **They are not an outside party.** They come from the same vendor
   (Anthropic) as the models that write the code. There is no outside security
-  review by people or firms (automated tools do run on pull requests: CodeQL,
-  and a third-party review bot, Graphify, on 42 pull requests from 2026-09-28
-  to 2026-11-01) and no human code review on record: the founder approves
-  decisions, and the record does not say whether he reviews code line by line.
+  review by people or firms (CodeQL runs on pull requests, and a third-party
+  review bot, Graphify, reviewed 42 pull requests from 2026-09-28 to
+  2026-11-01) and no code review on record that is identified as written by a
+  person. The project's pull-request comments and reviews are posted under the
+  founder's GitHub account, which the AI agents also post through, so an entry
+  under that account does not show that a person reviewed the code (for
+  example, the 2026-11-12 review on #500 is marked "Generated with Claude
+  Code", and eleven replies to CodeQL alerts on #446, #481, #482 and #515 carry
+  no author mark). The founder approves decisions; the record does not say
+  whether he reviews code line by line.
 - **Where findings go.** Fixed findings are recorded in
   [docs/audit/FINDINGS.md](docs/audit/FINDINGS.md), whose rows are labelled
   "self" or "self (not independent)" because the project found them itself,

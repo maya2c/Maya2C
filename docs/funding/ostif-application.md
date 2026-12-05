@@ -31,10 +31,10 @@ account, as the author agent. Verdicts are recorded on pull requests from
 2026-12-06 KST (2026-12-05 UTC); before that, most pull requests have no
 recorded review, and only a few review comments name the reviewing model. They
 are not an outside party; there is no outside security review by people or
-firms (automated tools do run on pull requests: CodeQL, and a third-party
-review bot, Graphify, on 42 pull requests from 2026-09-28 to 2026-11-01) and
-no human code review on record (`SECURITY.md`, Audit status).
-The project has not yet commissioned one. Post-quantum signing in consensus is recent
+firms (CodeQL runs on pull requests, and a third-party review bot, Graphify,
+reviewed 42 pull requests from 2026-09-28 to 2026-11-01) and no code review on
+record identified as written by a person (`SECURITY.md`, Audit status).
+The project has not yet commissioned an external audit. Post-quantum signing in consensus is recent
 territory, and a flaw in this code would be paid for by users, not by
 the project.
 

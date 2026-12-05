@@ -1143,13 +1143,14 @@ curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for
 
 Eric retired the label "external audit pending" (ADR-042 gate 7, entry of
 2026-10-05 above). Every current-state document that carried that label
-(SECURITY.md, README.md, the diagrams and their README, the site FAQ,
-EXCHANGES.md, the OSTIF application) now says exactly, and llms.txt and the
-announcement draft add it where they state audit status:
+(SECURITY.md, README.md, `trust-boundaries.svg` and the diagrams README, the
+site FAQ, EXCHANGES.md, the OSTIF application) now says exactly, and llms.txt
+and the announcement draft add it where they state audit status:
 "Reviewed by the founder and independent AI security reviewers, with every
 test, proof and drill published; no independent human audit."
 The trust-boundaries diagram box uses the short form "Founder + independent
-AI reviewers; every test, proof, drill published."
+AI reviewers; every test, proof, drill published." The roadmap diagram
+(`roadmap.svg`) carries only the short form "no independent human audit".
 
 "Independent AI security reviewers" means only this (SECURITY.md § Audit
 status states it in full): from 2026-12-06 KST (2026-12-05 UTC), security
@@ -1164,9 +1165,10 @@ pull requests have no recorded review; a few review comments name the model
 (#489 and #493 name Claude Opus). The reviewers are not an outside party and
 come from the same vendor (Anthropic) as the coding models; there is no
 outside security
-review by people or firms (automated tools do run on pull requests: CodeQL,
-and a third-party review bot, Graphify, on 42 pull requests from 2026-09-28 to
-2026-11-01) and no human code review on record. Fixed findings are recorded in
+review by people or firms (CodeQL runs on pull requests, and a third-party
+review bot, Graphify, reviewed 42 pull requests from 2026-09-28 to
+2026-11-01) and no code review on record identified as written by a person
+(SECURITY.md explains why entries under the founder's account do not show it). Fixed findings are recorded in
 `docs/audit/FINDINGS.md` (rows labelled "self" or "self (not independent)")
 and in dated entries here. Some open and deferred findings are public
 (`docs/audit/FINDINGS.md`, `docs/audit/KNOWN_ISSUES.md`,
