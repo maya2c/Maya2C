@@ -256,6 +256,9 @@ fn read_params(r: &mut ByteReader<'_>) -> Result<Params> {
         downtime_threshold_bps: read_u16(r)?,
         jail_epochs: r.read_u64()?,
         max_commission_bps: read_u16(r)?,
+        // Not in the parameter block, so records without churn state keep
+        // their bytes: a version-5 record's churn section sets it (ADR-185).
+        activation_delay_epochs: 0,
     })
 }
 
