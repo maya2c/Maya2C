@@ -34,6 +34,7 @@ use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
 
 mod check;
+mod listen;
 
 /// Everything a node needs to run one epoch of DAG-BFT.
 #[derive(Clone)]
@@ -234,6 +235,9 @@ pub struct BftDriver {
     /// does not implement (ADR-082). Sticky: the chain cannot pass the halt on
     /// this binary, so the engine is never fed again and signs nothing more.
     halted: bool,
+    /// Listening for another instance of this validator before signing
+    /// (ADR-182, `listen`). The engine is an observer until it ends.
+    listening: Option<listen::Listening>,
 }
 
 impl core::fmt::Debug for BftDriver {
@@ -392,6 +396,7 @@ impl BftDriver {
             closing: None,
             overtaken_since: None,
             halted: false,
+            listening: None,
         };
         // Own proposals and votes first: they set the round, so replaying
         // certificates cannot make the engine sign a slot it already signed.
@@ -486,11 +491,15 @@ impl BftDriver {
     ///
     /// A storage or chain fault. A frame that does not decode, names another
     /// epoch, or is addressed to someone else is not an error; it is ignored.
+    /// While listening ([`BftDriver::open_listening`]),
+    /// [`NodeError::DuplicateInstance`] once, for an authentic frame this
+    /// validator's key signed that its safety log does not hold.
     pub fn on_frame(&mut self, chain: &mut Chain, now_ms: u64, bytes: &[u8]) -> Result<Step> {
         let mut step = Step::default();
         if self.halted {
             return Ok(step);
         }
+        self.listen_frame(bytes)?;
         if bytes.first() == Some(&ATTEST_FRAME) {
             self.on_attestation(chain, bytes, &mut step);
             return Ok(step);
@@ -682,6 +691,9 @@ impl BftDriver {
         let mut step = Step::default();
         if self.halted {
             return Ok(step);
+        }
+        if let Some(booted) = self.listen_tick(chain, now_ms)? {
+            return Ok(booted);
         }
         // A builder switches epochs on the boundary block it builds. A block
         // imported instead (a follower's, or one a former follower's
@@ -901,8 +913,12 @@ impl BftDriver {
             weights: self.weights.clone(),
             attestations: std::mem::take(&mut self.attestations),
         };
+        // A listen in progress carries over: the new engine is booted
+        // without the key too, and the listen moves to the new epoch's log.
+        let listening = self.listening.take();
         *self = next;
         self.closing = Some(closing);
+        self.listening = listening;
         Ok(())
     }
 

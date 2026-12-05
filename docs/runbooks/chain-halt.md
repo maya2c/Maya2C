@@ -83,6 +83,14 @@ one validator that is building, not following: a follower can only serve
 checkpoints at or below its own tip, and a list of followers alone recovers
 slowly or not at all.
 
+A restarted validator first listens as an observer (ADR-182: eight rounds or
+fifteen seconds, `--doppelganger-rounds`, `--doppelganger-window-ms`). If it
+prints `another instance of this validator`, a second process is signing with
+the same key: a restored backup, a second start, or a standby host. Find and
+stop that process before anything else; do not restart this one with the listen
+off. `instance.lock` in `bft/` is held by the running process and released when
+it exits; never delete it to get past the refusal.
+
 The validator was jailed for its downtime. It rejoins the committee by
 itself after `jail_epochs` (2). Until then the committee is one seat
 smaller, so do not restart another validator in that window.
