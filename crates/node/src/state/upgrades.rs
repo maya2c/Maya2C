@@ -523,8 +523,11 @@ mod tests {
     #[test]
     fn a_default_suite_with_a_schedule_entry_cannot_be_chosen_by_governance() {
         // H2: the governance default may not name a suite already scheduled.
-        let value = maya_dex::Amount::from_u64(u64::from(SuiteId::MlDsa65.to_byte()));
-        let scheduled = with_sunset(SuiteId::MlDsa65, NOW + COUNCIL_SUNSET_LEAD_BLOCKS);
+        // The hybrid, because since ADR-180 it is the only suite a vote may
+        // make the default at all; with no schedule entry it is admitted.
+        let suite = SuiteId::HybridMlDsa65SlhDsa128s;
+        let value = maya_dex::Amount::from_u64(u64::from(suite.to_byte()));
+        let scheduled = with_sunset(suite, NOW + COUNCIL_SUNSET_LEAD_BLOCKS);
         assert!(
             check_parameter(
                 ParameterKey::DefaultSignatureSuite,

@@ -207,6 +207,27 @@ Turnout can still exceed 100% in one case: weights are fixed when a vote is cast
 the denominator is read at close, so work that decays in between lowers it. That only
 makes quorum easier, and approval is unaffected.
 
+### And turnout must reach 100,000 coins, whatever the denominator
+
+A relative quorum alone has a hole at the start of a chain: nothing is locked at
+genesis, so the first address to lock anything is the whole electorate and meets
+10% of it by itself. `MIN_QUORUM_WEIGHT` closes it (ADR-180). A closed vote whose
+turnout is below 100,000 coins is rejected, however unanimous. The figure is the
+minimum self-bond of every seat in a 100-seat committee (100 × 1,000 coins). It
+is compiled, like the other floors, and no proposal names it.
+
+Two things follow. No proposal can pass until about 100,000 coins exist, which at
+the first era's emission is about two weeks after genesis. And once locked weight
+passes 1,000,000 coins, the 10% relative quorum is the higher bar, and the floor
+stops binding.
+
+### The default suite can only move to two signature families
+
+`crypto.default_signature_suite` may be voted only to a suite whose signatures need
+two independent families to forge, which today is `0x30` alone. The compiled
+default (`0x11`) stays in force until such a vote passes. A captured majority
+therefore cannot move new accounts onto a single hardness assumption (ADR-180).
+
 ---
 
 ## Lifecycle

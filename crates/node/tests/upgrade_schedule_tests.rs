@@ -27,7 +27,11 @@ use tempfile::TempDir;
 mod common;
 
 const HOLDERS: usize = 2;
+/// Each holder's spendable balance, in units of [`UNIT_EXP`].
 const BALANCE: u64 = 10_000_000;
+/// One balance or lock unit is 10^23 base units, a tenth of a coin: a passing
+/// vote must clear ADR-180's absolute turnout floor of 100,000 coins.
+const UNIT_EXP: usize = 23;
 /// Blocks a proposal stays open before its timelock: voting plus timelock.
 const PROPOSED_AT: u64 = 3;
 const EXECUTABLE: u64 = PROPOSED_AT + MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS;
@@ -72,7 +76,9 @@ fn fixture() -> Fixture {
         db.put_account(
             &holder.address(),
             &Account {
-                balance: primitive_types::U256::from(BALANCE) + primitive_types::U256::exp10(27),
+                balance: primitive_types::U256::from(BALANCE)
+                    * primitive_types::U256::exp10(UNIT_EXP)
+                    + primitive_types::U256::exp10(27),
                 nonce: 0,
             },
         )
@@ -111,7 +117,8 @@ impl Fixture {
         self.act(
             index,
             TxKind::LockStake(custom_l1_node::core::governance_payload::StakeLock {
-                amount: primitive_types::U256::from(amount),
+                amount: primitive_types::U256::from(amount)
+                    * primitive_types::U256::exp10(UNIT_EXP),
                 unlock_height,
             }),
             height,

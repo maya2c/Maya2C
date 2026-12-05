@@ -33,7 +33,8 @@
 //!   rather than left to be inferred from the absence.
 
 use crate::limits::{
-    BPS_DENOMINATOR, MIN_APPROVAL_BPS, MIN_QUORUM_BPS, MIN_TIMELOCK_BLOCKS, MIN_VOTING_BLOCKS,
+    BPS_DENOMINATOR, MIN_APPROVAL_BPS, MIN_QUORUM_BPS, MIN_QUORUM_WEIGHT, MIN_TIMELOCK_BLOCKS,
+    MIN_VOTING_BLOCKS,
 };
 use crate::params::{ALL_KEYS, ParameterKey};
 use crate::proposal::{Proposal, ProposalState};
@@ -180,6 +181,30 @@ fn nothing_passes_against_an_empty_denominator() {
     assert!(!tally.passes(Amount::ZERO, quorum_bps, approval_bps));
 }
 
+/// Nothing passes with turnout below the absolute floor (ADR-180), whatever the
+/// denominator and thresholds: the genesis capture, where the only locker is
+/// the whole electorate, stated as an unreachable state.
+#[kani::proof]
+fn nothing_passes_below_the_turnout_floor() {
+    let tally = any_tally();
+    kani::assume(tally.turnout() < MIN_QUORUM_WEIGHT);
+    let eligible = any_amount();
+    let quorum_bps: u32 = kani::any();
+    let approval_bps: u32 = kani::any();
+    if let Ok(proposal) = Proposal::open(0, MIN_VOTING_BLOCKS, MIN_TIMELOCK_BLOCKS) {
+        let voted = Proposal { tally, ..proposal };
+        let closed = voted.schedule.voting_closes.saturating_add(1);
+        let finalized = voted.finalize(
+            closed,
+            eligible,
+            MIN_QUORUM_WEIGHT,
+            quorum_bps,
+            approval_bps,
+        );
+        assert!(finalized.is_ok_and(|p| p.state == ProposalState::Rejected));
+    }
+}
+
 /// A proposal that opens has a schedule that runs forward.
 ///
 /// A schedule that wrapped would produce a proposal executable the moment it was
@@ -272,7 +297,13 @@ fn a_settled_proposal_never_moves_again() {
             // Finalizing is a no-op rather than an error, because the end-of-block
             // pass visits every proposal and must not fail on a settled one.
             assert!(
-                settled.finalize(at, Amount::ONE, MIN_QUORUM_BPS, MIN_APPROVAL_BPS) == Ok(settled)
+                settled.finalize(
+                    at,
+                    Amount::ONE,
+                    MIN_QUORUM_WEIGHT,
+                    MIN_QUORUM_BPS,
+                    MIN_APPROVAL_BPS
+                ) == Ok(settled)
             );
         }
     }
