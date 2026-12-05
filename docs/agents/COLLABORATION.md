@@ -42,8 +42,9 @@ the start of a session.
    independent AI reviewers; every test, proof, drill published.") and in
    `roadmap.svg` ("no independent human audit"), and the defining paragraph
    (SECURITY.md § Audit status, with its short forms and RISKS.md R8). Those
-   AI reviewers are same-vendor models in separate sessions, not an outside
-   party. No other new use of either word is allowed.
+   AI reviewers are same-vendor models run as separate reviewer agents, each
+   with its own context, started and briefed by the same automated workflow,
+   under the same account, as the author agent; not an outside party. No other new use of either word is allowed.
    Known older uses call the November 2026 AI audit an "independent audit";
    each must be reworded to "AI audit" when its file is next edited:
    `crates/node/src/network/mempool.rs` (module doc, "independent audit

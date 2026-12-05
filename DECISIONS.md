@@ -1142,19 +1142,25 @@ The trust-boundaries diagram box uses the short form "Founder + independent
 AI reviewers; every test, proof, drill published."
 
 "Independent AI security reviewers" means only this (SECURITY.md § Audit
-status states it in full): from 2026-12-06, every security change is reviewed
-by AI models run in separate sessions that did not write it, a second-key
-review (Claude Opus) and an assurance review (Claude Fable, a different model
-tier), with the verdicts recorded as a comment on the pull request (first
-examples: #736, #714, #751). Before that, most review was by the same model
-(Claude Opus) that wrote the code, and most earlier pull requests have no
+status states it in full): from 2026-12-06 KST (2026-12-05 UTC), security
+changes are reviewed by separate AI reviewer agents, each with its own
+context, that did not write the change; they are started and briefed by the
+same automated workflow, under the same account, as the author agent. The
+reviews are a second-key review (Claude Opus) and an assurance review (Claude
+Fable, a different model tier), with the verdicts recorded as a "Security
+review record" comment on the pull request (first records: #736 and #751 had
+both; #714 had the Fable review only, BLOCK then APPROVE). Before that, the
+record does not show which model reviewed; most earlier pull requests have no
 recorded review. The reviewers are not an outside party and come from the
-same vendor (Anthropic) as the coding models; there is no outside review and
-no human code review on record. Fixed findings are recorded in
+same vendor (Anthropic) as the coding models; there is no outside security
+review by people or firms (automated scanners such as CodeQL run on pull
+requests) and no human code review on record. Fixed findings are recorded in
 `docs/audit/FINDINGS.md` (rows labelled "self" or "self (not independent)")
-and in dated entries here; unfixed findings are held privately until fixed
-(`.gitignore`: `/_audit/`, "findings before disclosure"). RISKS.md R8 stays
-Open.
+and in dated entries here. Some open and deferred findings are public
+(`docs/audit/FINDINGS.md`, `docs/audit/KNOWN_ISSUES.md`,
+`docs/audit/pending-consensus-decisions-2026-11-24.md`); others are kept in
+private working notes before disclosure (`.gitignore`: `/_audit/`, "findings
+before disclosure"). RISKS.md R8 stays Open.
 
 Dates: launching without an external audit was decided in the entry
 "2026-10-25 — Launch without an external audit" above and reaffirmed on

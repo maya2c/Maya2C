@@ -22,25 +22,35 @@ test, proof and drill published; no independent human audit.
 
 "Independent AI security reviewers" means only this, and nothing more:
 
-- **From 2026-12-06,** every security change is reviewed by AI models run in
-  separate sessions that did not write it: a second-key review (Claude Opus)
-  and an assurance review (Claude Fable, a different model tier). The verdicts
-  are recorded as a comment on the pull request; the first are on
-  [#736](https://github.com/maya2c/Maya2C/pull/736),
-  [#714](https://github.com/maya2c/Maya2C/pull/714) and
-  [#751](https://github.com/maya2c/Maya2C/pull/751) ("Security review record").
-- **Before 2026-12-06,** most review was done by the same model (Claude Opus)
-  that wrote the code, and most earlier pull requests have no recorded review.
+- **From 2026-12-06 KST (2026-12-05 UTC),** security changes are reviewed by
+  separate AI reviewer agents, each with its own context, that did not write
+  the change; they are started and briefed by the same automated workflow,
+  under the same account, as the author agent. The reviews are a second-key
+  review (Claude Opus) and an assurance review (Claude Fable, a different
+  model tier), and the verdicts are recorded as a "Security review record"
+  comment on the pull request. The first records:
+  [#736](https://github.com/maya2c/Maya2C/pull/736) and
+  [#751](https://github.com/maya2c/Maya2C/pull/751) had both reviews;
+  [#714](https://github.com/maya2c/Maya2C/pull/714) had the Fable review only
+  (BLOCK, then APPROVE after the fixes).
+- **Before 2026-12-06,** the record does not show which model reviewed; most
+  earlier pull requests have no recorded review.
 - **They are not an outside party.** They come from the same vendor
-  (Anthropic) as the models that write the code. There is no outside review
-  and no human code review on record: the founder approves decisions, and the
-  record does not say whether he reviews code line by line.
+  (Anthropic) as the models that write the code. There is no outside security
+  review by people or firms (automated scanners such as CodeQL run on pull
+  requests) and no human code review on record: the founder approves
+  decisions, and the record does not say whether he reviews code line by line.
 - **Where findings go.** Fixed findings are recorded in
   [docs/audit/FINDINGS.md](docs/audit/FINDINGS.md), whose rows are labelled
   "self" or "self (not independent)" because the project found them itself,
-  and in dated [DECISIONS.md](DECISIONS.md) entries. Unfixed findings are held
-  privately until they are fixed: `.gitignore` keeps `/_audit/` out of this
-  public repository as "findings before disclosure".
+  and in dated [DECISIONS.md](DECISIONS.md) entries. Some open and deferred
+  findings are public:
+  [docs/audit/FINDINGS.md](docs/audit/FINDINGS.md),
+  [docs/audit/KNOWN_ISSUES.md](docs/audit/KNOWN_ISSUES.md) and
+  [docs/audit/pending-consensus-decisions-2026-11-24.md](docs/audit/pending-consensus-decisions-2026-11-24.md).
+  Others are kept in private working notes before disclosure: `.gitignore`
+  keeps `/_audit/` out of this public repository as "findings before
+  disclosure".
 
 [RISKS.md](RISKS.md) R8 stays open for this reason.
 

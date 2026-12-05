@@ -36,9 +36,11 @@
 > ([proof](reports/sessions/2026-10-28-testnet-stopped.md)).
 > **Audit status:** reviewed by the founder and independent AI security
 > reviewers, with every test, proof and drill published; no independent human
-> audit. The AI reviewers are Anthropic models (the coding models' vendor) run
-> in sessions that did not write the change, with verdicts recorded on pull
-> requests from 2026-12-06; not an outside party
+> audit. The AI reviewers are Anthropic models (the coding models' vendor):
+> separate AI reviewer agents, each with its own context, that did not write
+> the change; they are started and briefed by the same automated workflow,
+> under the same account, as the author agent. Verdicts are recorded on pull
+> requests from 2026-12-06 KST (2026-12-05 UTC); not an outside party
 > ([SECURITY.md](SECURITY.md#audit-status)). Validators are run
 > by one operator at launch
 > ([ADR-042](docs/adr/ADR-042-solo-launch-path.md)). Shielded transfers stay
@@ -159,9 +161,12 @@ test. Status meanings and the reasoning behind each subsystem:
 
 - **Reviewed by the founder and independent AI security reviewers, with every
   test, proof and drill published; no independent human audit.** The AI
-  reviewers are Anthropic models (the coding models' vendor) run in sessions
-  that did not write the change, with verdicts recorded on pull requests from
-  2026-12-06; before that, most review was by the model that wrote the code.
+  reviewers are Anthropic models (the coding models' vendor): separate AI
+  reviewer agents, each with its own context, that did not write the change;
+  they are started and briefed by the same automated workflow, under the same
+  account, as the author agent. Verdicts are recorded on pull requests from
+  2026-12-06 KST (2026-12-05 UTC); before that, the record does not show which
+  model reviewed, and most earlier pull requests have no recorded review.
   They are not an outside party ([SECURITY.md](SECURITY.md#audit-status)).
   Fuzzing, Kani checks and
   self-run attack rounds are not independent review
