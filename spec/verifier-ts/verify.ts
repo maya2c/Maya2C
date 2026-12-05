@@ -6,11 +6,14 @@
 // It is a second opinion, not a node. Signatures are NOT verified: a vector
 // says whether its signature pair is valid, and this program trusts that flag,
 // because ML-DSA and SLH-DSA are checked against their FIPS KATs elsewhere.
+// One exception: the split-custody vector (CRY-13) is verified with
+// node:crypto when the runtime has ML-DSA and SLH-DSA, and the output says
+// how many were (`split_signatures_verified`).
 // Everything else — encoding, ids, addresses, the transfer rules, the root and
 // the fee arithmetic — is recomputed here from the spec text, with BigInt for
 // every u64 so no value is silently rounded.
 
-import { createHash, createHmac, pbkdf2Sync } from "node:crypto";
+import { createHash, createHmac, createPrivateKey, createPublicKey, pbkdf2Sync, verify as cryptoVerify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -465,6 +468,76 @@ function derivation(): number {
   return d.accounts.length + d.validators.length;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size, key_derivation: derivation() };
+// ------------------------------------------------------- split custody
+// CRY-13 from spec/08: a 0x30 key whose lattice half comes from one holder's
+// chain key and whose hash half comes from another's. Every hash step and the
+// links to the holders' own keys.json keys are recomputed. Where this Node's
+// node:crypto (OpenSSL 3.5+) has ML-DSA and SLH-DSA, the ML-DSA-65 half is
+// also rebuilt from its seed and both half-signatures are verified; where it
+// has not, that is printed and counted, never silently skipped.
+const pqInNode = (() => {
+  try {
+    createPrivateKey({ key: Buffer.alloc(32), format: "raw-seed", asymmetricKeyType: "ml-dsa-65" } as any);
+    createPublicKey({ key: Buffer.alloc(32), format: "raw-public", asymmetricKeyType: "slh-dsa-sha2-128s" } as any);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+let splitSignaturesVerified = 0;
+
+function splitCustody(): number {
+  const doc = load("split_keys.json");
+  const accounts = new Map<string, any>((keyDoc.derivation?.accounts ?? []).map((a: any) => [a.name, a]));
+  for (const c of doc.cases) {
+    const id = `split_keys.json ${c.name}`;
+    const a = accounts.get(c.lattice_holder);
+    const b = accounts.get(c.hash_holder);
+    if (!a || !b) {
+      check(false, `${id}: holder not in keys.json derivation`);
+      continue;
+    }
+    check(c.lattice_chain_key === a.chain_key && c.hash_chain_key === b.chain_key, `${id}: chain keys are the holders'`);
+    check(c.lattice_chain_key !== c.hash_chain_key, `${id}: one chain key, not a split`);
+    const sL = blake3(concat(text("custom-l1-node.hybrid-seed.ml-dsa-65.v1"), fromHex(c.lattice_chain_key)));
+    const sH = blake3(concat(text("custom-l1-node.hybrid-seed.slh-dsa-sha2-128s.v1"), fromHex(c.hash_chain_key)));
+    const hashSeeds = blake3Xof(concat(text("maya2c.slh-dsa-sha2-128s.seed.v1"), sH), 48);
+    check(toHex(sL) === c.lattice_seed && toHex(sH) === c.hash_seed, `${id}: seeds`);
+    check(toHex(hashSeeds) === c.hash_material, `${id}: hash-half seeds`);
+    const latticePk = fromHex(c.lattice_public_key);
+    const hashPk = fromHex(c.hash_public_key);
+    check(latticePk.length === 1952 && hashPk.length === 32, `${id}: half key lengths`);
+    check(equal(latticePk.subarray(0, 32), mlDsaRho(sL, 6, 5)), `${id}: lattice rho`);
+    check(equal(hashPk.subarray(0, 16), hashSeeds.subarray(32)), `${id}: PK.seed`);
+    // Each half is the matching half of its holder's own CRY-10 key.
+    check(equal(latticePk, fromHex(a.suites["30"].public_key).subarray(0, 1952)), `${id}: lattice half is ${c.lattice_holder}'s`);
+    check(equal(hashPk, fromHex(b.suites["30"].public_key).subarray(1952)), `${id}: hash half is ${c.hash_holder}'s`);
+    const pk = concat(latticePk, hashPk);
+    check(toHex(blake3(concat(text("custom-l1-node.address.v3"), pk))) === c.address, `${id}: untagged address`);
+    check(toHex(deriveKey("maya2c 2026-09-21 suite-tagged account address v1", concat(Uint8Array.of(0x30), pk))) === c.tagged_address, `${id}: tagged address`);
+    const latticeSig = fromHex(c.lattice_signature);
+    const hashSig = fromHex(c.hash_signature);
+    check(latticeSig.length === 3309 && hashSig.length === 7856, `${id}: half-signature lengths`);
+    check(toHex(blake3(concat(latticeSig, hashSig))) === c.signature_blake3, `${id}: signature hash`);
+    if (pqInNode) {
+      const message = fromHex(c.message);
+      const rebuilt = createPublicKey(createPrivateKey({ key: Buffer.from(sL), format: "raw-seed", asymmetricKeyType: "ml-dsa-65" } as any));
+      const latticeKey = createPublicKey({ key: Buffer.from(latticePk), format: "raw-public", asymmetricKeyType: "ml-dsa-65" } as any);
+      const hashKey = createPublicKey({ key: Buffer.from(hashPk), format: "raw-public", asymmetricKeyType: "slh-dsa-sha2-128s" } as any);
+      const rebuiltPk = new Uint8Array(Buffer.from(String(rebuilt.export({ format: "jwk" }).pub), "base64url"));
+      check(equal(rebuiltPk, latticePk), `${id}: lattice half from s_L (node:crypto)`);
+      check(cryptoVerify(null, message, latticeKey, latticeSig), `${id}: lattice half-signature (node:crypto)`);
+      check(cryptoVerify(null, message, hashKey, hashSig), `${id}: hash half-signature (node:crypto)`);
+      // The other holder's half under this half's key does not verify.
+      check(!cryptoVerify(null, text("another message"), latticeKey, latticeSig), `${id}: lattice half binds the message`);
+      splitSignaturesVerified++;
+    }
+  }
+  check(doc.cases.length > 0, "split_keys.json: no cases");
+  if (!pqInNode) console.log(`split_keys.json: NOT VERIFIED here: node:crypto in Node ${process.version} has no ML-DSA/SLH-DSA, so the half-signatures were not checked (hash steps were)`);
+  return doc.cases.length;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size, key_derivation: derivation(), split_keys: splitCustody(), split_signatures_verified: splitSignaturesVerified };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);

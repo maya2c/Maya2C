@@ -34,6 +34,8 @@ vector in `tests/` exercises it for acceptance and for rejection.
 ```
 spec/tests/keys.json          node-produced: 4 hybrid keys from fixed seeds, and the
                               CRY-10..12 derivation (words → chain key → every suite)
+spec/tests/split_keys.json    crypto-pq-produced: one 0x30 key split between two
+                              holders (CRY-13), checked by spec-ref and verify.ts
         │
         ▼
 crates/spec-ref  ──►  spec/tests/{state_transitions,encoding,fees}.json

@@ -47,5 +47,17 @@ Nothing in consensus changes. No node checks a derivation, because consensus see
 
 - Changing any domain string, the coin type or the path shape moves every account derived under it. The vectors make such a change fail CI in three languages.
 - A later rescue path can name CRY-10 and CRY-12 as the statement it proves. That path is not built.
-- CRY-10 defines both 0x30 halves from one `K`. The split-custody branch (X18, build-map item L1.4), with two independently held seeds, a "two seeds" subsection, the half-signature concatenation vector and the deterministic-signing vector, follows in a separate change. It is not in this ADR.
+- CRY-10 defines both 0x30 halves from one `K`. The split-custody branch (X18) is the addendum below.
 - Rejected: a new PQ-native hierarchical scheme. No standard exists for ML-DSA or SLH-DSA, and replacing a working derivation before genesis would move every testnet account for no gain in what can be proven.
+
+## Addendum, 2026-12-05: split custody (CRY-13, hook X18)
+
+- **Decision owner:** Eric, owner decision 2026-11-30 (hook X18: the two halves of a 0x30 key may be held apart).
+- **Decision.** spec/08 §"Two seeds (split custody)" adds CRY-13. The lattice half of a 0x30 key may come from one holder's chain key `K_A` and the hash half from another holder's `K_B`, each through CRY-10's step for its half. Each holder signs the same bytes alone, and the 0x30 signature is the two half-signatures joined, lattice half first (CRY-2). With `K_A = K_B` this is the CRY-10 key exactly.
+- **Why it needs no consensus change.** A node sees a 1,984-byte key and an 11,165-byte signature in both cases and has no way to tell them apart. The node, the suite registry and the wire format are unchanged.
+- **Why determinism is part of the rule.** The txid hashes the signature bytes (TX-3). Two holders who sign apart cannot coordinate a nonce, and a hedged half would give one transaction a new txid each time it was re-signed. Both halves therefore sign deterministically with an empty FIPS context. The code already did this; CRY-13 writes it down for a signer that is not this code.
+- **Vectors.** `spec/tests/split_keys.json` pins one split key, with `keys.json` accounts `d0` (lattice) and `d1` (hash) as the holders, and one signed message. Three programs check it:
+  - `crates/crypto-pq/tests/split_hybrid_tests.rs` writes it. It makes each half outside the suite's own signing code and verifies only through the 0x30 suite. It also checks that each half signs the same bytes twice, and refuses a half from a third seed, a lone half and swapped halves;
+  - `crates/spec-ref` recomputes the hash steps, the holder links and the addresses;
+  - the TS verifier does the same. With `node:crypto` from Node 26, it also rebuilds the lattice half from `s_L` and verifies both half-signatures. The CI spec job moves from Node 22 to 26 for that.
+- **Not built.** Rescue after a suite retirement would need one seed proof per holder. That path does not exist for single-seed accounts either. No wallet signs a split account today; a two-party signing flow is wallet work.

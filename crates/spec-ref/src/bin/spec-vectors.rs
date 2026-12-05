@@ -5,6 +5,8 @@
 //! reference produces now. `spec/tests/keys.json` is the one input: seeds and
 //! the hybrid public keys the node derives from them. This binary recomputes
 //! every address from its key (TX-2) and refuses to run if one disagrees.
+//! `spec/tests/split_keys.json` (CRY-13, written by a crypto-pq test) is read
+//! and checked the same way; this binary does not write it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -71,6 +73,14 @@ fn keys() -> BTreeMap<String, Address> {
     // CRY-10..12: every hash step of the derivation section, recomputed.
     maya_spec_ref::derivation::check(&doc["derivation"])
         .unwrap_or_else(|e| panic!("keys.json derivation: {e}"));
+    // CRY-13: the split key's hash steps, and that each half is its holder's.
+    let split = std::fs::read_to_string(spec_dir().join("split_keys.json"))
+        .expect("spec/tests/split_keys.json");
+    maya_spec_ref::derivation::check_split(
+        &serde_json::from_str(&split).unwrap(),
+        &doc["derivation"],
+    )
+    .unwrap_or_else(|e| panic!("split_keys.json: {e}"));
     out
 }
 
