@@ -40,9 +40,9 @@ pub const SUPPORTED_PROTOCOL_VERSION: u32 = 2;
 /// naming it is refused at boot; on a chain that carries no value a
 /// governance entry naming it halts this binary at its activation (the zkML
 /// model, ADR-082 amendment), while on a value-bearing chain it is refused at
-/// scheduling (CON-14, `state::constitution`); and the mempool refuses a claim (Eric 2026-11-14 MCQ). Set it to `true` only in the
-/// change that lands that ADR's code; it is compiled, so no vote or config can
-/// flip it.
+/// scheduling (CON-14, `state::constitution`); and the mempool refuses a
+/// claim (Eric 2026-11-14 MCQ). Set it to `true` only in the change that
+/// lands that ADR's code; it is compiled, so no vote or config can flip it.
 pub const WORK_CLAIM_ADR_ACCEPTED: bool = false;
 
 /// The dark features an upgrade entry can switch on, as a bitmask. The bit
