@@ -405,6 +405,16 @@ jobs:
       - name: Test (research features)
         run: cargo nextest run --cargo-profile ci -p maya-custody-mpc --features threshold-lattice --no-fail-fast
 
+      # The Ledger app is outside the workspace (it targets thumbv8m), so the
+      # runs above never reach it. Its parity test checks that the device-side
+      # parser accepts the fixture the node writes
+      # (`crates/node/tests/ledger_fixture_tests.rs`); without this step a
+      # change to the signed bytes regenerates the fixture, CI stays green,
+      # and a stale `review.rs` refuses every Ledger signing request. Host
+      # only: it needs no device.
+      - name: Ledger app parity (host)
+        run: cargo test --manifest-path apps/ledger-maya2c/Cargo.toml --test parity_tests
+
       # Now that the suite has run green, check that every test `features.toml`
       # names is a target that run would have executed. Cheap — it lists, it
       # does not build.

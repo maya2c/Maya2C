@@ -289,8 +289,8 @@ mod device {
         }
     }
 
-    /// The review screens: every output, the nonce, the paying account, and
-    /// the genesis of the chain the signature is valid on.
+    /// The review screens: every output, the nonce, the expiry, the paying
+    /// account, and the genesis of the chain the signature is valid on.
     ///
     /// That is the whole debit. This chain is account-based: a transfer debits
     /// the sender exactly the sum of its outputs and there is no fee field
@@ -314,6 +314,14 @@ mod device {
         }
         let mut nonce = Text::<20>::new();
         let _ = write!(nonce, "{}", shown.nonce);
+        // TX-7: the last block the transfer may land in. "No expiry" for 0,
+        // so a user is never shown a height of zero as if it meant one.
+        let mut valid_until = Text::<28>::new();
+        if shown.valid_until == 0 {
+            let _ = write!(valid_until, "No expiry");
+        } else {
+            let _ = write!(valid_until, "Block {}", shown.valid_until);
+        }
         let from = hex::<64>(&suite::address(public));
         let network = hex::<64>(&shown.genesis);
 
@@ -328,7 +336,7 @@ mod device {
                 name: "",
                 value: "",
             }
-        }; 2 * MAX_OUTPUTS + 3];
+        }; 2 * MAX_OUTPUTS + 4];
         let mut n = 0;
         for i in 0..shown.output_count {
             fields[n] = Field {
@@ -349,12 +357,16 @@ mod device {
             name: "Nonce",
             value: nonce.as_str(),
         };
-        // ADR-036: the signature is valid on this genesis and no other.
         fields[n + 2] = Field {
+            name: "Valid until",
+            value: valid_until.as_str(),
+        };
+        // ADR-036: the signature is valid on this genesis and no other.
+        fields[n + 3] = Field {
             name: "Network genesis",
             value: network.as_str(),
         };
-        n += 3;
+        n += 4;
 
         let approved = NbglReview::new()
             .titles(
