@@ -4,12 +4,12 @@
 //! attestation of the previous epoch is reported in the same words as a
 //! live one.
 
-use super::{Attestation, Collected, Step};
+use super::{Collected, Step};
 use crate::consensus::rules::{self, rules_digest_at};
 use crate::error::Result;
 
 /// Pushes the notices for one collected attestation. `foreign` is the
-/// attestation's [`Attestation::foreign_rules`] notice, taken before the
+/// attestation's [`crate::consensus::bft::attest::Attestation::foreign_rules`] notice, taken before the
 /// attestation was moved into the collector.
 ///
 /// Counted, ignored, a new checkpoint, or a forged attestation refused
@@ -46,6 +46,7 @@ pub(super) fn note_collected(outcome: Result<Collected>, foreign: Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::consensus::bft::attest::Attestation;
     use crate::error::NodeError;
 
     fn attestation(rules_digest: [u8; 32]) -> Attestation {
