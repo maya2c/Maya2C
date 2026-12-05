@@ -21,8 +21,10 @@ talk over libp2p with an ML-KEM-768 layer over Noise.
 ## Why an audit matters now
 
 Mainnet is planned with four project-run validators, to start the record a
-public chain needs. It will be labelled "external audit pending" until an
-independent report exists. The project has not yet commissioned one. Post-quantum signing in consensus is recent
+public chain needs. Until an independent report exists, its stated audit
+status is: "Reviewed by the founder and independent AI security reviewers,
+with every test, proof and drill published; no independent human audit."
+The project has not yet commissioned one. Post-quantum signing in consensus is recent
 territory, and a flaw in this code would be paid for by users, not by
 the project.
 

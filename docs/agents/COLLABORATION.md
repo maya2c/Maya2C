@@ -33,7 +33,10 @@ the start of a session.
 7. Claude never signs off its own consensus/crypto change; it gets the
    rust-reviewer + security-reviewer pass and Eric's review.
 8. The word "audited" or "independent" is not used until an external audit
-   exists (Standing Order 10).
+   exists (Standing Order 10). One exception, Eric's decision of 2026-12-06
+   (DECISIONS.md): the audit-status sentence "Reviewed by the founder and
+   independent AI security reviewers, with every test, proof and drill
+   published; no independent human audit." is used verbatim.
 
 ## Task queue (Gemini)
 

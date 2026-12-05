@@ -1128,3 +1128,19 @@ on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
 ## 2026-11-30 — curve25519-dalek is built with its serial backend, everywhere (RUSTSEC-2026-0620)
 
 curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for some points (upstream #934, fixed in 5.1.0 only). 4.1.3, which maya-vrf, maya-mev, maya-custody-mpc, the node, snow 0.10 and ed25519-dalek 2 require and which has no fixed release, picks that backend *at run time* when compiled on nightly, which this tree always is, on any CPU with avx512ifma + avx512vl. For maya-vrf that is a consensus divergence between validators on different hardware, not a red check. Decision: `.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` in a `[target.'cfg(all())']` table (joined with the per-target mold and getrandom flags instead of replaced by them, which a `[build] rustflags` would have been); 5.0.0 → 5.1.0 in every lockfile that had it; `RUSTSEC-2026-0620` ignored in `deny.toml` and `deny.tauri.toml` because 4.1.3 stays. Serial rather than AVX2 because the AVX2 path still lives inside the same `simd` backend that does the runtime AVX-512 selection, and serial is the one value both 4.x and 5.x build scripts accept unconditionally. It fails closed: maya-vrf, maya-mev and maya-custody-mpc `compile_error!` without the cfg, and their shared build script (`crates/build-guard/dalek_backend_build.rs`) refuses any `CARGO_CFG_CURVE25519_DALEK_BACKEND` but exactly `serial`, because dalek ignores the override once a second value is present. What anyone overriding flags must know: an environment `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replaces every config rustflag, so it must carry the cfg itself; cargo-fuzz, OSS-Fuzz, the Dockerfiles and `cargo xtask pgo` now do (docs/build.md). The cost of serial against AVX2 for VRF and ed25519 is not measured.
+
+## 2026-12-06 — The audit label states what happened: no independent human audit (Eric)
+
+Eric retired the label "external audit pending" (ADR-042 gate 7, entry of
+2026-10-05 above). Every current-state document now says exactly:
+"Reviewed by the founder and independent AI security reviewers, with every
+test, proof and drill published; no independent human audit."
+
+Why: no outside reviewers are engaged before mainnet, by Eric's decision.
+"Pending" implied an audit under way, and the label must be true. The facts
+that stay: no independent firm has audited the cryptography, consensus or
+contracts (SECURITY.md); the evidence that exists is published in
+`docs/security-audit.md`, `docs/audit/` and `reports/`; and
+`CIRCUIT_IS_AUDITED = false` keeps the shielded pool off. Historical records
+(this file's earlier entries, ADR bodies, `reports/`) are not rewritten;
+ADR-042 carries an "Amended 2026-12-06" note.
