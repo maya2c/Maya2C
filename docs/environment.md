@@ -59,6 +59,28 @@ Disabled deliberately:
 All of these are reversible: remove the name from the list. The pre-trim configs
 are in `~/.claude/backups/mcp-trim-20260911/`.
 
+**Every server `.mcp.json` fetches is pinned to one exact version**, and
+`cargo xtask agent-pins` (CI job `reality ledger`) fails on `@latest` or an unversioned
+`npx` / `uvx` / `pipx run` / `dlx` package in any tracked agent config, hook,
+script or workflow. An MCP server or hook runs with the account's full rights:
+the repository, the `gh` token, every file the user can read. A floating
+`npx -y pkg` or `uvx pkg` runs whatever the registry serves at start-up, so one
+hijacked maintainer account is code execution here (nx "s1ngularity",
+2025-08-26, stole tokens through this path). The pins, set 2026-12-06 from the
+versions already in the local caches and checked against OSV:
+
+| Server | Pin | Dependency cut-off |
+|---|---|---|
+| `serena` | `serena-agent==1.7.0` | `uvx --exclude-newer 2026-12-06T00:00:00Z` |
+| `fetch` | `mcp-server-fetch==2026.11.27` | `uvx --exclude-newer 2026-12-06T00:00:00Z` |
+| `context7` | `@upstash/context7-mcp@4.9.2` | `NPM_CONFIG_BEFORE=2026-12-06T00:00:00Z` |
+
+The cut-off matters because a top-level pin does not pin that package's own
+dependencies; the date stops a dependency published later from being resolved.
+Hooks that call a project tool use `npx --no`, which runs the lockfile's binary
+or fails, and never downloads. **To upgrade**: read the release notes, check the
+version on OSV, move the pin *and* the cut-off date in one commit that says why.
+
 **Research tooling is shell-side, not MCP**, so it costs nothing until it's used:
 
 | Tool | Use it for |
