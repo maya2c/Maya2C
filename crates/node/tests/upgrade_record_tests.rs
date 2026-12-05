@@ -202,7 +202,7 @@ fn a_reserved_upgrade_kind_in_state_is_a_decode_error_never_a_sunset() {
     // (erratum, X13) and `x` (successor, X17) are reserved in spec/11 R7 and
     // no binary writes them; a key under either must stop the reader, never
     // be read as a sunset record, which a key such as `up:succ` would be.
-    for kind in [b'e', b'x'] {
+    for kind in *b"ex" {
         let dir = TempDir::new().unwrap();
         let state = StateDB::open(dir.path()).unwrap();
         let mut key = UPGRADE_PREFIX.to_vec();
