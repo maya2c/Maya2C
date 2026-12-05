@@ -129,9 +129,9 @@ fn cheap_stake_takeover_new_stake_waits_the_activation_delay() {
     };
     let mut s = seated(params, 7);
     let bonded_in = s.epoch;
-    s.register(account(100), id(100), a(500), 0).unwrap();
+    s.register(account(100), id(100), a(1_000), 0).unwrap();
     // Bonded, held and slashable from now; voting from the delay's end.
-    assert_eq!(s.validators[&id(100)].self_bond, a(500));
+    assert_eq!(s.validators[&id(100)].self_bond, a(1_000));
     assert_eq!(s.voting_stake(&id(100)), Amount::ZERO);
     while s.epoch < bonded_in + params.activation_delay_epochs - 1 {
         boundary(&mut s);
@@ -141,7 +141,8 @@ fn cheap_stake_takeover_new_stake_waits_the_activation_delay() {
     boundary(&mut s);
     assert_eq!(s.epoch, bonded_in + params.activation_delay_epochs);
     assert!(s.active.contains(&id(100)));
-    assert_eq!(s.voting_stake(&id(100)), a(500));
+    // And then only the cap's share of it: 7,000 / 8.
+    assert_eq!(s.voting_stake(&id(100)), a(875));
 }
 
 #[test]
@@ -161,16 +162,17 @@ fn cheap_stake_takeover_a_new_validator_does_not_count_toward_the_floor_before_i
 
 #[test]
 fn withdrawals_leave_at_most_an_eighth_of_the_committee_per_epoch_in_queue_order() {
-    // Sixteen at 1,000: the cap is 2,000, two whole validators.
+    // Sixteen at 1,000: the cap is 1/8 of the committee as it stands, 2,000
+    // before the first exit and 1,875 after it.
     let mut s = seated(Params::DEVNET, 16);
     for i in 1..=8 {
         s.unbond(account(i), id(i), a(1_000)).unwrap();
     }
-    // Two start at once; six wait, still bonded and seated.
-    assert_eq!(s.unbonding.len(), 2);
-    assert_eq!(s.leaving.len(), 6);
+    // One starts at once; seven wait, still bonded and seated.
+    assert_eq!(s.unbonding.len(), 1);
+    assert_eq!(s.leaving.len(), 7);
     assert_eq!(s.validators[&id(3)].self_bond, a(1_000));
-    let mut left_order = vec![id(1), id(2)];
+    let mut left_order = vec![id(1)];
     let mut previous = s.committee_stake();
     for _ in 0..20 {
         let budget = s.churn_budget().unwrap();
@@ -241,6 +243,10 @@ fn a_slash_while_a_withdrawal_waits_shrinks_it_and_the_boundary_still_admits_it(
     // Half the delegation burns with the validator; the waiting
     // withdrawal shrinks with it and is admitted without an error.
     s.slash_double_sign(id(3)).unwrap();
+    assert_eq!(s.leaving.len(), 1);
+    // This epoch's cap went to validator 4's whole exit, so the withdrawal
+    // waits a boundary (its tombstone is held at the floor, still seated).
+    boundary(&mut s);
     assert_eq!(s.leaving.len(), 1);
     boundary(&mut s);
     assert!(s.leaving.is_empty());
