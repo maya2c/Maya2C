@@ -202,6 +202,25 @@ fn the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window() {
     assert_eq!(COUNCIL_SUNSET_LEAD_BLOCKS, 3_592_000);
 }
 
+/// The shortest governance upgrade, counted from the height its proposal is
+/// made: the voting floor, the timelock floor, the execution grace (the lead is
+/// measured from the last height the proposal could execute at) and the upgrade
+/// lead. The two tests either side of this one show `FIRST_LEGAL_ACTIVATION` is
+/// the real boundary at `propose`; this one states it as a number, so a change
+/// to any of the four constants shows up here in days. 2,713,600 blocks is about
+/// 31.4 days at one block per second (2,693,440 before the 2026-12-05 windows).
+/// A governance sunset is announced at its activation, so an emergency suite
+/// sunset through governance adds at least `MIN_EMERGENCY_WINDOW` on top.
+#[test]
+fn the_shortest_governance_upgrade_from_proposal_is_pinned() {
+    use maya_governance::limits::EXECUTION_GRACE_BLOCKS;
+    assert_eq!(
+        FIRST_LEGAL_ACTIVATION - PROPOSED_AT,
+        MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS + EXECUTION_GRACE_BLOCKS + MIN_UPGRADE_LEAD_BLOCKS
+    );
+    assert_eq!(FIRST_LEGAL_ACTIVATION - PROPOSED_AT, 2_713_600);
+}
+
 #[test]
 fn a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal() {
     let f = fixture();

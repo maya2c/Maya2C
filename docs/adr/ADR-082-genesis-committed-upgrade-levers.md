@@ -105,11 +105,22 @@ are now
 (4 hours, was 960), `MIN_MIGRATION_WINDOW` 2,592,000 (30 days, was 172,800) and
 `MIN_EMERGENCY_WINDOW` 259,200 (3 days, was 17,280), so
 `COUNCIL_SUNSET_LEAD_BLOCKS` is 3,592,000 blocks (about 41.6 days). The lead is
-derived, so it moves with the window. The governance ceilings moved x15 with
-them, so they keep the wall-clock time their 15 s sizes meant:
-`MAX_VOTING_BLOCKS` 1,500,000 (was 100,000), `MAX_TIMELOCK_BLOCKS` 3,000,000
-(was 200,000) and `EXECUTION_GRACE_BLOCKS` 1,500,000 (was 100,000). Pinned by
-`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window`
+derived, so it moves with the window. The voting and timelock ceilings moved
+x15 with them, so they keep the wall-clock time their 15 s sizes meant:
+`MAX_VOTING_BLOCKS` 1,500,000 (was 100,000) and `MAX_TIMELOCK_BLOCKS` 3,000,000
+(was 200,000). `EXECUTION_GRACE_BLOCKS` stays 100,000: the end-of-block pass
+executes or expires a queued proposal at exactly `executable_from`, so the
+grace is never waited in, but a `ScheduleUpgrade` lead is measured from
+`executable_from + EXECUTION_GRACE_BLOCKS`, so raising it would only lengthen
+every governance upgrade. A governance upgrade therefore takes at least
+2,713,600 blocks from its proposal (about 31.4 days; 7,200 + 14,400 + 100,000 +
+2,592,000), and an emergency suite sunset through governance at least 2,972,800
+(about 34.4 days, the emergency window counted from the activation that
+announces it). A chain already running when these constants change must restart
+from a new genesis: stored sunsets are re-validated against the new floors on
+every read. Pinned by
+`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window` and
+`the_shortest_governance_upgrade_from_proposal_is_pinned`
 (`crates/node/tests/upgrade_schedule_tests.rs`).
 
 **No exit-only mode.** An exit a broken suite can still sign would let an attacker

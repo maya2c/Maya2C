@@ -88,10 +88,15 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// nobody executed stays executable forever, and a stale change lands years
 /// later into a chain nobody expected it in.
 ///
-/// 1,500,000 blocks, about 17.4 days at one block per second: the original
-/// 100,000 blocks of 15 s. At 100,000 a passed proposal nobody executed inside
-/// 27.8 hours expired.
-pub const EXECUTION_GRACE_BLOCKS: u64 = 1_500_000;
+/// 100,000 blocks, about 27.8 hours at one block per second. Deliberately *not*
+/// rescaled with the 2026-12-05 windows (DECISIONS.md): the node's end-of-block
+/// pass (`settle_governance`) executes a queued proposal, or expires it, at
+/// exactly `executable_from`, so no proposal ever waits inside this window on
+/// chain. What the window does do is lengthen every governance upgrade: a
+/// `ScheduleUpgrade` lead is measured from `executable_from + EXECUTION_GRACE_BLOCKS`
+/// (the last height the proposal could execute at), so each block added here is
+/// a block added to the shortest governance upgrade and governance suite sunset.
+pub const EXECUTION_GRACE_BLOCKS: u64 = 100_000;
 
 /// Fewest blocks between a scheduled protocol upgrade's execution and its
 /// activation, when governance schedules it: 30 days at one block per second.

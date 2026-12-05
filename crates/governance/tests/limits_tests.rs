@@ -87,16 +87,14 @@ const SECONDS_PER_BLOCK: u64 = 1;
 const POW_SECONDS_PER_BLOCK: u64 = 15;
 
 #[test]
-fn the_ceilings_keep_their_15_second_era_durations_at_one_block_per_second() {
-    // Eric, 2026-11-13: the ceilings were sized as 100,000 / 200,000 / 100,000
-    // blocks of 15 s. At 1 block/s they must still mean the same wall-clock
-    // time, or a proposal nobody executes inside 27.8 h expires.
+fn the_voting_and_timelock_ceilings_keep_their_15_second_era_durations() {
+    // The two ceilings were first sized as 100,000 and 200,000 blocks of 15 s
+    // (DECISIONS.md 2026-12-05). At 1 block/s they keep the same wall-clock
+    // time, so the x15 rise of the floors does not squeeze the legal range.
     let designed = |pow_blocks: u64| pow_blocks * POW_SECONDS_PER_BLOCK;
-    // About 17.4 d, 34.7 d and 17.4 d.
+    // About 17.4 d and 34.7 d.
     assert_eq!(MAX_VOTING_BLOCKS * SECONDS_PER_BLOCK, designed(100_000));
     assert_eq!(MAX_TIMELOCK_BLOCKS * SECONDS_PER_BLOCK, designed(200_000));
-    let grace_seconds = EXECUTION_GRACE_BLOCKS * SECONDS_PER_BLOCK;
-    assert_eq!(grace_seconds, designed(100_000));
 
     // Every floor still sits under its ceiling, at the same rate; a build
     // that inverted one fails to compile.
@@ -104,6 +102,17 @@ fn the_ceilings_keep_their_15_second_era_durations_at_one_block_per_second() {
         assert!(MIN_VOTING_BLOCKS <= MAX_VOTING_BLOCKS);
         assert!(MIN_TIMELOCK_BLOCKS <= MAX_TIMELOCK_BLOCKS);
     }
+}
+
+#[test]
+fn the_execution_grace_was_not_rescaled_because_it_only_adds_upgrade_lead() {
+    // The node executes or expires a queued proposal at exactly
+    // `executable_from`, so the grace is never waited in on chain; but a
+    // `ScheduleUpgrade` lead is measured from `executable_from + grace`. A
+    // change here moves the shortest governance upgrade, which
+    // `the_shortest_governance_upgrade_from_proposal_is_pinned` (node
+    // `upgrade_schedule_tests.rs`) shows in days.
+    assert_eq!(EXECUTION_GRACE_BLOCKS, 100_000);
 }
 
 #[test]

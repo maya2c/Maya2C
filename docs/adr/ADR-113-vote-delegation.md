@@ -19,7 +19,7 @@ denominator is locked stake plus work credit of everyone
 explains why turnout may exceed the denominator. Floors are compiled
 (`crates/governance/src/limits.rs`): `MIN_VOTING_BLOCKS 7_200`,
 `MAX_VOTING_BLOCKS 1_500_000`, `MIN_TIMELOCK_BLOCKS 14_400`,
-`MAX_TIMELOCK_BLOCKS 3_000_000`, `EXECUTION_GRACE_BLOCKS 1_500_000`
+`MAX_TIMELOCK_BLOCKS 3_000_000`, `EXECUTION_GRACE_BLOCKS 100_000`
 (sized at one block per second since the block-time fix, DECISIONS.md
 2026-12-05; this ADR was
 written against the earlier 480 / 100,000 / 960 / 200,000 / 100,000).
@@ -81,7 +81,7 @@ shape of invariant 33 and ADR-109).
 ### Why the lead is what it is
 
 `UNDELEGATE_LEAD_BLOCKS = MAX_VOTING_BLOCKS + MAX_TIMELOCK_BLOCKS +
-EXECUTION_GRACE_BLOCKS` (6,000,000 blocks at today's bounds, about 69.4 days;
+EXECUTION_GRACE_BLOCKS` (4,600,000 blocks at today's bounds, about 53.2 days;
 400,000 before the 1 block/s rescale), to be compiled in `limits.rs`. A delegate who
 voted with this stake on any proposal open at the moment of `Undelegate`
 sees that proposal execute or expire before the stake can leave, which is
