@@ -139,6 +139,10 @@ pub struct CheckpointInfo {
     pub height: u64,
     /// Hex block id.
     pub block: String,
+    /// Hex digest of the rules every signature was made under (hook X12):
+    /// what a light client reports, and what a full node compares with the
+    /// rules it runs before it imports on this checkpoint's word.
+    pub rules_digest: String,
     /// `(committee index, hex ML-DSA-87 validator signature)`, ordered by index.
     pub signatures: Vec<(u16, String)>,
 }
@@ -149,6 +153,7 @@ impl From<&crate::consensus::bft::attest::Checkpoint> for CheckpointInfo {
             epoch: c.epoch,
             height: c.height,
             block: hex::encode(c.block),
+            rules_digest: hex::encode(c.rules_digest),
             signatures: c
                 .signatures
                 .iter()
@@ -166,10 +171,16 @@ impl CheckpointInfo {
     /// [`NodeError::Decode`] for a block id or signature that is not hex of
     /// the right length.
     pub fn checkpoint(&self) -> crate::error::Result<crate::consensus::bft::attest::Checkpoint> {
-        let block = hex::decode(&self.block)
-            .ok()
-            .and_then(|b| <[u8; 32]>::try_from(b).ok())
-            .ok_or_else(|| NodeError::Decode("checkpoint block is not 32 bytes of hex".into()))?;
+        let bytes32 = |text: &str, what: &str| {
+            hex::decode(text)
+                .ok()
+                .and_then(|b| <[u8; 32]>::try_from(b).ok())
+                .ok_or_else(|| {
+                    NodeError::Decode(format!("checkpoint {what} is not 32 bytes of hex"))
+                })
+        };
+        let block = bytes32(&self.block, "block")?;
+        let rules_digest = bytes32(&self.rules_digest, "rules digest")?;
         let mut signatures = std::collections::BTreeMap::new();
         for (validator, sig) in &self.signatures {
             let sig = hex::decode(sig)
@@ -180,6 +191,7 @@ impl CheckpointInfo {
             epoch: self.epoch,
             height: self.height,
             block,
+            rules_digest,
             signatures,
         })
     }

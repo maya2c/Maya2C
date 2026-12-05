@@ -343,6 +343,7 @@ fn attested_end(
     }
     let tag = ChainTag::from_genesis(chain.genesis());
     checkpoint.verify(&tag, keys, weights)?;
+    checkpoint.check_rules()?;
     if checkpoint.height > chain.height() {
         // Newer than the replayed history: nothing to check it against yet. A
         // finished epoch must reach its own end, so a short replay is refused.

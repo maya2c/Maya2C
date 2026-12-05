@@ -15,6 +15,14 @@
 //! client already trusts, so a committee is believed only because the previous
 //! quorum signed the block that commits to it.
 //!
+//! # Named rules
+//!
+//! Every checkpoint names the digest of the rules its quorum signed under
+//! (hook X12); a checkpoint whose signatures mix digests does not verify. The
+//! client reports the digest of the last checkpoint it accepted, so a wallet
+//! learns that the rules changed from the certificate itself, without
+//! trusting the server that handed it over.
+//!
 //! # Trusted period
 //!
 //! A chain has no clock but its height, so "old" is counted in blocks. The
@@ -119,6 +127,7 @@ pub struct FinalityClient {
     block: [u8; 32],
     committee: Vec<VerifyingKey>,
     weights: Option<Vec<u64>>,
+    rules_digest: Option<[u8; 32]>,
 }
 
 impl FinalityClient {
@@ -147,6 +156,7 @@ impl FinalityClient {
             block: anchor.block,
             committee: anchor.committee,
             weights: anchor.weights,
+            rules_digest: None,
         })
     }
 
@@ -166,6 +176,15 @@ impl FinalityClient {
     #[must_use]
     pub const fn block(&self) -> [u8; 32] {
         self.block
+    }
+
+    /// The rules digest the last accepted checkpoint was signed under, or
+    /// `None` before the first. A change between two checkpoints means the
+    /// chain moved to other rules: a wallet should say so, and check that it
+    /// still speaks them.
+    #[must_use]
+    pub const fn rules_digest(&self) -> Option<[u8; 32]> {
+        self.rules_digest
     }
 
     /// The trusted committee's keys, in committee order.
@@ -199,6 +218,7 @@ impl FinalityClient {
         self.check_checkpoint(checkpoint, header, now_height)?;
         self.height = checkpoint.height;
         self.block = checkpoint.block;
+        self.rules_digest = Some(checkpoint.rules_digest);
         Ok(())
     }
 
@@ -221,6 +241,7 @@ impl FinalityClient {
         self.epoch = next;
         self.height = handoff.checkpoint.height;
         self.block = handoff.checkpoint.block;
+        self.rules_digest = Some(handoff.checkpoint.rules_digest);
         self.committee = committee;
         self.weights = weights;
         Ok(())
@@ -235,7 +256,8 @@ impl FinalityClient {
     /// [`LightClientError::HeaderMismatch`] if `header` is not the checkpoint's
     /// block; [`LightClientError::StaleCheckpoint`] below the trusted floor;
     /// [`LightClientError::CheckpointRejected`] when the node's verifier refuses
-    /// the quorum (short, forged, or signed for another chain).
+    /// the quorum (short, forged, signed for another chain, or with
+    /// signatures made under more than one rules digest).
     pub fn check_checkpoint(
         &self,
         checkpoint: &Checkpoint,

@@ -181,6 +181,7 @@ fn own_epoch_final(
         )));
     }
     own.verify(&from.tag, committee, weights)?;
+    own.check_rules()?;
     if own.height <= from.height {
         return Err(NodeError::Network(format!(
             "stuck at the end of epoch {}: the peer's final checkpoint of it is at height {},              not past this node's {}; try another peer",
@@ -239,6 +240,9 @@ fn fetch_capped(
         core::cmp::Ordering::Less => return Ok(Vec::new()),
     };
     checkpoint.verify(&from.tag, committee, weights)?;
+    // A quorum under rules this binary does not run vouches for blocks it
+    // cannot judge: stop here rather than import on its word (hook X12).
+    checkpoint.check_rules()?;
     // A verified checkpoint whose block this source does not hold yet (it is
     // behind the checkpoint it serves) is not a failure: there is nothing it can
     // serve from its own chain, so nothing to import from it yet. Returning the
@@ -691,6 +695,7 @@ mod tests {
 
     use super::*;
     use crate::consensus::bft::attest::Attestation;
+    use crate::consensus::rules::RULES_DIGEST_GENESIS as GENESIS_RULES;
     use crate::crypto::validator_keys::{SigningKey, signing_key_from_seed};
 
     const TAG: ChainTag = ChainTag::from_genesis([7; 32]);
@@ -707,9 +712,16 @@ mod tests {
     fn checkpoint(signing: &[SigningKey], epoch: u64, height: u64) -> Checkpoint {
         let signatures = (0..3u16)
             .map(|v| {
-                let a =
-                    Attestation::sign(&signing[usize::from(v)], v, &TAG, epoch, height, [9; 32])
-                        .unwrap();
+                let a = Attestation::sign(
+                    &signing[usize::from(v)],
+                    v,
+                    &TAG,
+                    epoch,
+                    height,
+                    [9; 32],
+                    GENESIS_RULES,
+                )
+                .unwrap();
                 (v, a.signature)
             })
             .collect::<BTreeMap<_, _>>();
@@ -717,6 +729,7 @@ mod tests {
             epoch,
             height,
             block: [9; 32],
+            rules_digest: GENESIS_RULES,
             signatures,
         }
     }
@@ -1009,8 +1022,16 @@ mod tests {
         // A checkpoint signs (epoch, height, block): re-sign over the real id.
         newest.signatures = (0..3u16)
             .map(|v| {
-                let a =
-                    Attestation::sign(&signing[usize::from(v)], v, &TAG, 1, len, parent).unwrap();
+                let a = Attestation::sign(
+                    &signing[usize::from(v)],
+                    v,
+                    &TAG,
+                    1,
+                    len,
+                    parent,
+                    GENESIS_RULES,
+                )
+                .unwrap();
                 (v, a.signature)
             })
             .collect();
@@ -1178,8 +1199,16 @@ mod tests {
             block: id,
             signatures: (0..3u16)
                 .map(|v| {
-                    let a =
-                        Attestation::sign(&signing[usize::from(v)], v, &TAG, 1, 60, id).unwrap();
+                    let a = Attestation::sign(
+                        &signing[usize::from(v)],
+                        v,
+                        &TAG,
+                        1,
+                        60,
+                        id,
+                        GENESIS_RULES,
+                    )
+                    .unwrap();
                     (v, a.signature)
                 })
                 .collect(),

@@ -12,6 +12,7 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use custom_l1_node::consensus::bft::attest::{Attestation, Checkpoint};
+use custom_l1_node::consensus::rules::RULES_DIGEST_GENESIS;
 use custom_l1_node::core::{BlockHeader, ChainTag};
 use custom_l1_node::crypto::validator_keys::{SigningKey, signing_key_from_seed};
 use maya_light_client::{FinalityClient, TrustAnchor, TrustPolicy};
@@ -52,8 +53,16 @@ fn bench_accept(c: &mut Criterion) {
         let signatures: BTreeMap<u16, Vec<u8>> = (0..quorum(n))
             .map(|v| {
                 let v = u16::try_from(v).unwrap();
-                let att =
-                    Attestation::sign(&signing[usize::from(v)], v, &CHAIN, 0, 10, block).unwrap();
+                let att = Attestation::sign(
+                    &signing[usize::from(v)],
+                    v,
+                    &CHAIN,
+                    0,
+                    10,
+                    block,
+                    RULES_DIGEST_GENESIS,
+                )
+                .unwrap();
                 (v, att.signature)
             })
             .collect();
@@ -61,6 +70,7 @@ fn bench_accept(c: &mut Criterion) {
             epoch: 0,
             height: 10,
             block,
+            rules_digest: RULES_DIGEST_GENESIS,
             signatures,
         };
         let mut client = FinalityClient::new(CHAIN, policy, anchor).unwrap();

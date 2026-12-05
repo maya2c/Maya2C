@@ -10,6 +10,11 @@
 //! execution does not reproduce), so the peer that serves them is trusted for
 //! nothing: the quorum names the chain, re-execution checks the state.
 //!
+//! Every attestation also names the rules its signer runs at that height
+//! ([`crate::consensus::rules`], hook X12, CON-23): a checkpoint is a quorum
+//! under one rules digest, so it says which block, which state (through the
+//! block id, which commits to the header's state root) and which rules.
+//!
 //! Engine-free and transport-free, like the rest of `consensus::bft`'s pure
 //! parts: the driver signs and gossips, the node fetches and imports.
 
@@ -17,6 +22,7 @@ use std::collections::BTreeMap;
 
 use maya_dag_bft::Committee;
 
+use crate::consensus::rules::{self, rules_digest_at};
 use crate::core::ChainTag;
 use crate::crypto::validator_keys::{SIGNATURE_LENGTH, SigningKey, VerifyingKey};
 use crate::error::{NodeError, Result};
@@ -31,29 +37,44 @@ pub use maya_signer::service::ATTEST_DOMAIN;
 /// each other.
 pub const ATTEST_FRAME: u8 = 0xA7;
 
-/// Encoded length of an attestation frame.
-const FRAME_LEN: usize = 1 + 8 + 8 + 32 + 2 + SIGNATURE_LENGTH;
+/// Encoded length of an attestation frame: kind, epoch, height, block, rules
+/// digest, validator, signature.
+const FRAME_LEN: usize = 1 + 8 + 8 + 32 + 32 + 2 + SIGNATURE_LENGTH;
 
 /// How many recent heights the collector keeps partial attestation sets
 /// for. A block's attestations arrive within a few rounds of it; older
 /// partial sets will not complete and only cost memory.
 const PENDING_HEIGHTS: u64 = 64;
 
-/// What an attestation commits to: `blake3(chain ‖ epoch ‖ height ‖ block)`,
-/// keyed under [`ATTEST_DOMAIN`]. A digest, so the remote signer handles 32
-/// bytes per request as it does for vertices and votes (ADR-033).
+/// Derive-key context of the attestation digest. Version 2 added the rules
+/// digest (CON-23); version 1 is retired and never reused.
+const ATTEST_DIGEST_CONTEXT: &str = "maya2c block attestation digest v2";
+
+/// What an attestation commits to:
+/// `blake3(chain ‖ epoch ‖ height ‖ block ‖ rules_digest)`, keyed under
+/// [`ATTEST_DIGEST_CONTEXT`]. A digest, so the remote signer handles 32
+/// bytes per request as it does for vertices and votes (ADR-033), and needs
+/// no change to sign under named rules.
 #[must_use]
-pub fn attestation_digest(chain: &ChainTag, epoch: u64, height: u64, block: &[u8; 32]) -> [u8; 32] {
-    let mut h = blake3::Hasher::new_derive_key("maya2c block attestation digest v1");
+pub fn attestation_digest(
+    chain: &ChainTag,
+    epoch: u64,
+    height: u64,
+    block: &[u8; 32],
+    rules_digest: &[u8; 32],
+) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key(ATTEST_DIGEST_CONTEXT);
     h.update(chain.as_bytes());
     h.update(&epoch.to_le_bytes());
     h.update(&height.to_le_bytes());
     h.update(block);
+    h.update(rules_digest);
     *h.finalize().as_bytes()
 }
 
 /// The bytes committee member `validator` signs to attest that block `block`
-/// is height `height` of the chain `chain`, in staking epoch `epoch`:
+/// is height `height` of the chain `chain`, in staking epoch `epoch`, under
+/// the rules `rules_digest` names:
 /// `ATTEST_DOMAIN ‖ epoch ‖ height ‖ validator (u32 LE) ‖ attestation_digest`
 /// ([`maya_dag_bft::slot_message`], CON-21). The epoch, the height and the
 /// attester are signed as well as hashed, so a remote signer's
@@ -68,17 +89,18 @@ pub fn attestation_bytes(
     height: u64,
     validator: u16,
     block: &[u8; 32],
+    rules_digest: &[u8; 32],
 ) -> Vec<u8> {
     maya_dag_bft::slot_message(
         ATTEST_DOMAIN,
         epoch,
         height,
         validator,
-        &attestation_digest(chain, epoch, height, block),
+        &attestation_digest(chain, epoch, height, block, rules_digest),
     )
 }
 
-/// One validator's signature on one block.
+/// One validator's signature on one block, under the rules it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attestation {
     /// Staking epoch whose committee the validator belongs to.
@@ -87,6 +109,10 @@ pub struct Attestation {
     pub height: u64,
     /// The block's id.
     pub block: [u8; 32],
+    /// The digest of the rules the validator ran at that height
+    /// ([`crate::consensus::rules`]). Carried, not only hashed, so a
+    /// mismatch names the rules instead of failing as a bad signature.
+    pub rules_digest: [u8; 32],
     /// The validator's index in that epoch's committee.
     pub validator: u16,
     /// ML-DSA-87 validator signature over [`attestation_bytes`].
@@ -94,7 +120,8 @@ pub struct Attestation {
 }
 
 impl Attestation {
-    /// Signs block `block` at `height` as committee member `validator`.
+    /// Signs block `block` at `height` as committee member `validator`,
+    /// under the rules `rules_digest` names.
     ///
     /// # Errors
     ///
@@ -106,16 +133,44 @@ impl Attestation {
         epoch: u64,
         height: u64,
         block: [u8; 32],
+        rules_digest: [u8; 32],
     ) -> Result<Self> {
         let signature = key
-            .sign(&attestation_bytes(chain, epoch, height, validator, &block))?
+            .sign(&attestation_bytes(
+                chain,
+                epoch,
+                height,
+                validator,
+                &block,
+                &rules_digest,
+            ))?
             .to_vec();
         Ok(Self {
             epoch,
             height,
             block,
+            rules_digest,
             validator,
             signature,
+        })
+    }
+
+    /// A notice naming this validator and its rules when they are not
+    /// `expected`, the rules this node runs at that height; `None` when they
+    /// match. Such an attestation is still verified and collected, but under
+    /// its own digest, so it never counts toward this node's checkpoint.
+    #[must_use]
+    pub fn foreign_rules(&self, expected: &[u8; 32]) -> Option<String> {
+        (self.rules_digest != *expected).then(|| {
+            format!(
+                "validator {} attested height {} of epoch {} under rules {}, this node runs {}: \
+                 not counted toward this node's checkpoint",
+                self.validator,
+                self.height,
+                self.epoch,
+                rules::short(&self.rules_digest),
+                rules::short(expected)
+            )
         })
     }
 
@@ -138,12 +193,20 @@ impl Attestation {
                 NodeError::Decode("attestation signature has the wrong length".to_string())
             })?;
         key.verify(
-            &attestation_bytes(chain, self.epoch, self.height, self.validator, &self.block),
+            &attestation_bytes(
+                chain,
+                self.epoch,
+                self.height,
+                self.validator,
+                &self.block,
+                &self.rules_digest,
+            ),
             signature,
         )
     }
 
-    /// The frame gossiped on the BFT topic.
+    /// The frame gossiped on the BFT topic:
+    /// `ATTEST_FRAME ‖ epoch ‖ height ‖ block ‖ rules_digest ‖ validator ‖ signature`.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(FRAME_LEN);
@@ -151,6 +214,7 @@ impl Attestation {
         out.extend_from_slice(&self.epoch.to_le_bytes());
         out.extend_from_slice(&self.height.to_le_bytes());
         out.extend_from_slice(&self.block);
+        out.extend_from_slice(&self.rules_digest);
         out.extend_from_slice(&self.validator.to_le_bytes());
         out.extend_from_slice(&self.signature);
         out
@@ -170,19 +234,24 @@ impl Attestation {
             b.copy_from_slice(&frame[at..at + 8]);
             u64::from_le_bytes(b)
         };
-        let mut block = [0u8; 32];
-        block.copy_from_slice(&frame[17..49]);
+        let bytes32_at = |at: usize| {
+            let mut b = [0u8; 32];
+            b.copy_from_slice(&frame[at..at + 32]);
+            b
+        };
         Ok(Self {
             epoch: u64_at(1),
             height: u64_at(9),
-            block,
-            validator: u16::from_le_bytes([frame[49], frame[50]]),
-            signature: frame[51..].to_vec(),
+            block: bytes32_at(17),
+            rules_digest: bytes32_at(49),
+            validator: u16::from_le_bytes([frame[81], frame[82]]),
+            signature: frame[83..].to_vec(),
         })
     }
 }
 
-/// A block with a quorum of its epoch committee's attestations.
+/// A block with a quorum of its epoch committee's attestations, all made
+/// under one rules digest (CON-24).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkpoint {
     /// Staking epoch of the attesting committee.
@@ -191,11 +260,38 @@ pub struct Checkpoint {
     pub height: u64,
     /// The block's id.
     pub block: [u8; 32],
+    /// The one rules digest every signature here was made under. A
+    /// checkpoint has exactly one: a signature over another digest does not
+    /// verify against this field, so a mixed set is refused, never averaged.
+    pub rules_digest: [u8; 32],
     /// Signatures by committee index; ordered, so the encoding is canonical.
     pub signatures: BTreeMap<u16, Vec<u8>>,
 }
 
 impl Checkpoint {
+    /// Refuses a checkpoint made under other rules than this binary runs at
+    /// its height. A full node imports blocks on a checkpoint's word; one
+    /// signed under rules it does not run vouches for a chain this node
+    /// cannot judge, so it stops there, as it would at an unsupported
+    /// version, rather than follow it.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Network`] naming both digests.
+    pub fn check_rules(&self) -> Result<()> {
+        let expected = rules_digest_at(self.height);
+        if self.rules_digest == expected {
+            return Ok(());
+        }
+        Err(NodeError::Network(format!(
+            "the checkpoint at height {} was made under rules {}, this binary runs {}: \
+             upgrade, or catch up from another peer",
+            self.height,
+            rules::short(&self.rules_digest),
+            rules::short(&expected)
+        )))
+    }
+
     /// Checks that a quorum of distinct `committee` members signed it, the
     /// quorum counted in `weights` (one per member, committee order) on a
     /// stake-weighted chain (ADR-040 part 2), or in heads where `weights` is
@@ -227,6 +323,7 @@ impl Checkpoint {
                 epoch: self.epoch,
                 height: self.height,
                 block: self.block,
+                rules_digest: self.rules_digest,
                 validator,
                 signature: signature.clone(),
             }
@@ -346,21 +443,28 @@ pub enum Collected {
     Ignored,
     /// It completed a quorum: the newest checkpoint.
     Checkpoint(Checkpoint),
-    /// The validator attested a different block at a height it had already
-    /// attested: evidence of a broken or malicious node, kept for staking.
+    /// The validator signed a second statement at a height it had already
+    /// attested (another block, or the same block under other rules):
+    /// evidence of a broken or malicious node, kept for staking. An honest
+    /// signer never does either; its protection record refuses a second
+    /// digest at one height.
     Equivocation(Box<(Attestation, Attestation)>),
 }
 
 /// Signatures on one block by committee index.
 type Signatures = BTreeMap<u16, Vec<u8>>;
 
+/// What one attestation states: the block, and the rules it was made under.
+type Statement = ([u8; 32], [u8; 32]);
+
 /// Gathers attestations into checkpoints and keeps the newest.
 #[derive(Debug, Default)]
 pub struct Collector {
-    /// Partial sets by `(epoch, height, block)`.
-    pending: BTreeMap<(u64, u64, [u8; 32]), Signatures>,
-    /// The first block each validator attested at each pending height.
-    seen: BTreeMap<(u64, u64, u16), [u8; 32]>,
+    /// Partial sets by `(epoch, height, block, rules_digest)`: attestations
+    /// under different rules never add up to one quorum (CON-24).
+    pending: BTreeMap<(u64, u64, [u8; 32], [u8; 32]), Signatures>,
+    /// The first statement each validator signed at each pending height.
+    seen: BTreeMap<(u64, u64, u16), Statement>,
     newest: Option<Checkpoint>,
     /// The epoch whose committee this collector is given, when bound. The
     /// driver routes by epoch; binding it here keeps an attestation of
@@ -416,23 +520,30 @@ impl Collector {
             return Ok(Collected::Ignored);
         }
         let slot = (attestation.epoch, attestation.height, attestation.validator);
-        // A repeat of the block already counted is dropped before the ML-DSA
-        // check, so replayed frames cost no signature verification.
-        if self.seen.get(&slot) == Some(&attestation.block) {
+        let statement = (attestation.block, attestation.rules_digest);
+        // A repeat of the statement already counted is dropped before the
+        // ML-DSA check, so replayed frames cost no signature verification.
+        if self.seen.get(&slot) == Some(&statement) {
             return Ok(Collected::Ignored);
         }
         attestation.verify(chain, committee)?;
-        if let Some(first) = self.seen.get(&slot) {
+        if let Some(&(block, rules_digest)) = self.seen.get(&slot) {
             let earlier = Attestation {
-                block: *first,
-                signature: self.pending[&(slot.0, slot.1, *first)][&slot.2].clone(),
+                block,
+                rules_digest,
+                signature: self.pending[&(slot.0, slot.1, block, rules_digest)][&slot.2].clone(),
                 ..attestation.clone()
             };
             return Ok(Collected::Equivocation(Box::new((earlier, attestation))));
         }
         self.forget_stale(attestation.epoch, attestation.height);
-        self.seen.insert(slot, attestation.block);
-        let key = (attestation.epoch, attestation.height, attestation.block);
+        self.seen.insert(slot, statement);
+        let key = (
+            attestation.epoch,
+            attestation.height,
+            attestation.block,
+            attestation.rules_digest,
+        );
         let set = self.pending.entry(key).or_default();
         set.insert(attestation.validator, attestation.signature);
         if !has_quorum(set.keys().copied(), committee.len(), weights)? {
@@ -442,6 +553,7 @@ impl Collector {
             epoch: key.0,
             height: key.1,
             block: key.2,
+            rules_digest: key.3,
             signatures: set.clone(),
         };
         self.newest = Some(checkpoint.clone());
@@ -453,7 +565,7 @@ impl Collector {
     /// longer make a newer one.
     fn forget_through(&mut self, epoch: u64, height: u64) {
         self.pending
-            .retain(|&(e, h, _), _| (e, h) > (epoch, height));
+            .retain(|&(e, h, _, _), _| (e, h) > (epoch, height));
         self.seen.retain(|&(e, h, _), _| (e, h) > (epoch, height));
     }
 
@@ -462,7 +574,7 @@ impl Collector {
     fn forget_stale(&mut self, epoch: u64, height: u64) {
         let floor = height.saturating_sub(PENDING_HEIGHTS);
         let fresh = |e: u64, h: u64| e > epoch || (e == epoch && h >= floor);
-        self.pending.retain(|&(e, h, _), _| fresh(e, h));
+        self.pending.retain(|&(e, h, _, _), _| fresh(e, h));
         self.seen.retain(|&(e, h, _), _| fresh(e, h));
     }
 }
@@ -475,10 +587,11 @@ mod tests {
 
     const CHAIN: ChainTag = ChainTag::from_genesis([7; 32]);
 
-    /// The CON-21 attestation vector, end to end: from the chain tag and the
-    /// attestation's fields to the exact bytes an attester signs. Computed
-    /// independently (Python `blake3`); an implementation that matches the
-    /// layout but derives the digest differently fails here.
+    /// The CON-21/CON-23 attestation vector, end to end: from the chain tag,
+    /// the attestation's fields and the rules digest to the exact bytes an
+    /// attester signs. Computed independently (Python `blake3`); an
+    /// implementation that matches the layout but derives the digest
+    /// differently, or leaves the rules digest out, fails here.
     #[test]
     fn the_attestation_signed_bytes_vector() {
         let bytes = attestation_bytes(
@@ -487,11 +600,133 @@ mod tests {
             0x0102_0304_0506_0708,
             0x0A0B,
             &[0x33; 32],
+            &[0x44; 32],
         );
         assert_eq!(
             hex::encode(bytes),
-            "6d617961326320626c6f636b206174746573746174696f6e207631030000000000000008070605040302010b0a0000bd4a636235f2a89676c5ee3936fe40ea291a20086f6e513eb00976615616e30d"
+            "6d617961326320626c6f636b206174746573746174696f6e207631030000000000000008070605040302010b0a0000b644f37ddcce244fad7a8dc733c98cdf219755334a2448007e283558ffefd6d6"
         );
+    }
+
+    #[test]
+    fn the_rules_digest_is_signed_and_carried_in_the_frame() {
+        let (signing, committee) = keys(4);
+        let a = attest(&signing, 1, 7, 3);
+        let decoded = Attestation::decode(&a.encode()).unwrap();
+        assert_eq!(decoded.rules_digest, RULES);
+        decoded.verify(&CHAIN, &committee).unwrap();
+        // The same signature claimed under other rules does not verify.
+        let relabelled = Attestation {
+            rules_digest: [0xEE; 32],
+            ..decoded
+        };
+        assert!(relabelled.verify(&CHAIN, &committee).is_err());
+        assert!(
+            relabelled
+                .foreign_rules(&RULES)
+                .is_some_and(|n| n.contains("validator 1"))
+        );
+        assert_eq!(a.foreign_rules(&RULES), None);
+    }
+
+    #[test]
+    fn attestations_under_other_rules_never_add_up_to_a_quorum() {
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        let patched = |v: u16| {
+            Attestation::sign(
+                &signing[usize::from(v)],
+                v,
+                &CHAIN,
+                0,
+                5,
+                [1; 32],
+                [0xEE; 32],
+            )
+            .unwrap()
+        };
+        for v in 0..2 {
+            collector
+                .add(attest(&signing, v, 5, 1), &CHAIN, &committee, None)
+                .unwrap();
+        }
+        assert_eq!(
+            collector.add(patched(2), &CHAIN, &committee, None).unwrap(),
+            Collected::Counted,
+            "verified and held, but under its own digest"
+        );
+        assert!(
+            collector.newest().is_none(),
+            "two plus one other is not three"
+        );
+        let Collected::Checkpoint(c) = collector
+            .add(attest(&signing, 3, 5, 1), &CHAIN, &committee, None)
+            .unwrap()
+        else {
+            panic!("three under one digest are a quorum");
+        };
+        assert_eq!(c.rules_digest, RULES);
+        assert!(!c.signatures.contains_key(&2));
+    }
+
+    #[test]
+    fn one_validator_signing_one_block_under_two_rules_is_equivocation() {
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        collector
+            .add(attest(&signing, 1, 8, 1), &CHAIN, &committee, None)
+            .unwrap();
+        let other = Attestation::sign(&signing[1], 1, &CHAIN, 0, 8, [1; 32], [0xEE; 32]).unwrap();
+        let Collected::Equivocation(pair) = collector.add(other, &CHAIN, &committee, None).unwrap()
+        else {
+            panic!("a second statement at one height is evidence");
+        };
+        assert_eq!(
+            (pair.0.rules_digest, pair.1.rules_digest),
+            (RULES, [0xEE; 32])
+        );
+        pair.0.verify(&CHAIN, &committee).unwrap();
+        pair.1.verify(&CHAIN, &committee).unwrap();
+    }
+
+    #[test]
+    fn a_checkpoint_with_mixed_rules_digests_is_refused() {
+        let (signing, committee) = keys(4);
+        let mut c = Checkpoint {
+            epoch: 0,
+            height: 3,
+            block: [2; 32],
+            rules_digest: RULES,
+            signatures: BTreeMap::new(),
+        };
+        for v in 0..3u16 {
+            c.signatures.insert(v, attest(&signing, v, 3, 2).signature);
+        }
+        c.verify(&CHAIN, &committee, None).unwrap();
+        let other = Attestation::sign(&signing[2], 2, &CHAIN, 0, 3, [2; 32], [0xEE; 32]).unwrap();
+        c.signatures.insert(2, other.signature);
+        assert!(
+            c.verify(&CHAIN, &committee, None).is_err(),
+            "one signature under other rules"
+        );
+    }
+
+    #[test]
+    fn a_checkpoint_under_rules_this_binary_does_not_run_is_refused_by_name() {
+        let ours = Checkpoint {
+            epoch: 0,
+            height: 3,
+            block: [2; 32],
+            rules_digest: rules_digest_at(3),
+            signatures: BTreeMap::new(),
+        };
+        ours.check_rules().unwrap();
+        let theirs = Checkpoint {
+            rules_digest: [0xEE; 32],
+            ..ours
+        };
+        let err = theirs.check_rules().unwrap_err().to_string();
+        assert!(err.contains("eeeeeeee"), "{err}");
     }
 
     fn keys(n: u8) -> (Vec<SigningKey>, Vec<VerifyingKey>) {
@@ -502,8 +737,20 @@ mod tests {
         (signing, verifying)
     }
 
+    /// The rules every honest test validator runs.
+    const RULES: [u8; 32] = rules_digest_at(0);
+
     fn attest(keys: &[SigningKey], v: u16, height: u64, block: u8) -> Attestation {
-        Attestation::sign(&keys[usize::from(v)], v, &CHAIN, 0, height, [block; 32]).unwrap()
+        Attestation::sign(
+            &keys[usize::from(v)],
+            v,
+            &CHAIN,
+            0,
+            height,
+            [block; 32],
+            RULES,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -577,6 +824,7 @@ mod tests {
             epoch: 0,
             height: 3,
             block: [2; 32],
+            rules_digest: RULES,
             signatures: BTreeMap::new(),
         };
         for v in 0..2u16 {
@@ -642,7 +890,16 @@ mod tests {
         // collector's epoch keeps it out.
         let (signing, committee) = keys(4);
         let of_epoch = |epoch: u64, v: u16| {
-            Attestation::sign(&signing[usize::from(v)], v, &CHAIN, epoch, 5, [1; 32]).unwrap()
+            Attestation::sign(
+                &signing[usize::from(v)],
+                v,
+                &CHAIN,
+                epoch,
+                5,
+                [1; 32],
+                RULES,
+            )
+            .unwrap()
         };
         let mut bound = Collector::for_epoch(1);
         for v in 0..3 {
@@ -755,6 +1012,7 @@ mod tests {
             epoch,
             height,
             block: [1; 32],
+            rules_digest: RULES,
             signatures: BTreeMap::from([(0, attest(&signing, 0, height, 1).signature)]),
         };
         let mut book = CheckpointBook::default();
@@ -776,6 +1034,7 @@ mod tests {
             epoch: 1,
             height,
             block: [1; 32],
+            rules_digest: RULES,
             signatures: BTreeMap::from([(0, attest(signing, 0, height, 1).signature)]),
         }
     }

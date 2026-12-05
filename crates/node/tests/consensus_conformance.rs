@@ -290,6 +290,7 @@ fn check(case: &Value) {
                 num(&case["height"]),
                 u16::try_from(num(&case["validator"])).unwrap(),
                 &bytes32(&case["block"]),
+                &bytes32(&case["rules_digest"]),
             );
             assert_eq!(
                 hex::encode(bytes),

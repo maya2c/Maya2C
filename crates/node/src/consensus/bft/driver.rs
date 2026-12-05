@@ -28,6 +28,7 @@ use super::builder::{build_block, unseal};
 use super::remote::ValidatorKey;
 use super::store::SafetyStore;
 use super::wire::{BROADCAST, Envelope};
+use crate::consensus::rules::rules_digest_at;
 use crate::consensus::{BlockId, Chain, InsertOutcome};
 use crate::core::{ChainTag, Transaction};
 use crate::crypto::validator_keys::VerifyingKey;
@@ -610,13 +611,17 @@ impl BftDriver {
         };
         let tag = ChainTag::from_genesis(chain.genesis());
         let height = chain.height();
-        let Some(signature) = signer.sign_attestation(id, &tag, self.epoch, height, &block) else {
+        let rules_digest = rules_digest_at(height);
+        let Some(signature) =
+            signer.sign_attestation(id, &tag, self.epoch, height, &block, &rules_digest)
+        else {
             return;
         };
         let attestation = Attestation {
             epoch: self.epoch,
             height,
             block,
+            rules_digest,
             validator: id,
             signature,
         };
@@ -660,16 +665,25 @@ impl BftDriver {
     }
 
     fn collect(&mut self, attestation: Attestation, tag: &ChainTag, step: &mut Step) {
+        // An attestation under other rules is collected under its own digest,
+        // so it never counts toward this node's checkpoint (hook X12). Said
+        // only once it has verified and been newly held, so a forged or
+        // replayed frame cannot fill the log.
+        let foreign = attestation.foreign_rules(&rules_digest_at(attestation.height));
         // Counted, ignored, a new checkpoint, or a forged attestation refused
         // before it counted: only an equivocation is for the node to act on.
-        if let Ok(Collected::Equivocation(pair)) =
-            self.attestations
-                .add(attestation, tag, &self.committee, self.weights.as_deref())
+        match self
+            .attestations
+            .add(attestation, tag, &self.committee, self.weights.as_deref())
         {
-            step.notices.push(format!(
-                "validator {} attested two blocks at height {} — evidence held",
+            Ok(Collected::Equivocation(pair)) => step.notices.push(format!(
+                "validator {} signed two statements at height {} — evidence held",
                 pair.1.validator, pair.1.height
-            ));
+            )),
+            Ok(Collected::Counted | Collected::Checkpoint(_)) => {
+                step.notices.extend(foreign);
+            }
+            Ok(Collected::Ignored) | Err(_) => {}
         }
     }
 
