@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
-use maya_spec_ref::stf::{Account, Transfer, apply_block};
+use maya_spec_ref::stf::{Account, ExpiryRule, Transfer, apply_block, check_expiry};
 use maya_spec_ref::wire::{self, Frame};
 use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
 use serde_json::{Value, json};
@@ -288,8 +288,64 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
         ),
         stf_case(k, "empty-state", &["ROOT-3"], &json!([]), &json!([])),
     ];
-    let cases: Vec<Value> = cases.into_iter().chain(declared_root_cases(k)).collect();
+    let cases: Vec<Value> = cases
+        .into_iter()
+        .chain(declared_root_cases(k))
+        .chain(expiry_cases())
+        .collect();
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
+
+/// STF-9: the expiry comparison alone, `"fn": "expiry"`. No frame carries the
+/// field yet, so these pin the rule the transaction and council paths will
+/// call, at its boundaries: the last valid height, one past it, zero, and the
+/// required-expiry horizon.
+fn expiry_cases() -> Vec<Value> {
+    const H: u64 = 1_000;
+    const TTL: u64 = 50;
+    let optional = ExpiryRule::Optional;
+    let required = ExpiryRule::Required { max_ahead: TTL };
+    let table: [(&str, u64, u64, ExpiryRule); 11] = [
+        ("expiry-at-last-height-valid", H, H, optional),
+        ("expiry-one-past-refused", H, H + 1, optional),
+        ("expiry-zero-means-never", 0, H, optional),
+        ("expiry-zero-at-max-height", 0, u64::MAX, optional),
+        ("expiry-max-never-passes", u64::MAX, u64::MAX, optional),
+        ("expiry-ahead-valid", H + 1, H, optional),
+        ("expiry-required-zero-refused", 0, H, required),
+        ("expiry-required-at-horizon-valid", H + TTL, H, required),
+        (
+            "expiry-required-past-horizon-refused",
+            H + TTL + 1,
+            H,
+            required,
+        ),
+        ("expiry-required-one-past-refused", H, H + 1, required),
+        (
+            "expiry-required-max-past-horizon",
+            u64::MAX,
+            u64::MAX - TTL - 1,
+            required,
+        ),
+    ];
+    table
+        .iter()
+        .map(|(id, valid_until, height, rule)| {
+            let (kind, max_ahead) = match rule {
+                ExpiryRule::Optional => ("optional", Value::Null),
+                ExpiryRule::Required { max_ahead } => ("required", json!(max_ahead.to_string())),
+            };
+            let expect = match check_expiry(*valid_until, *height, *rule) {
+                Ok(()) => json!({"result": "ok"}),
+                Err(why) => json!({"result": "error", "error": why.name()}),
+            };
+            let mut case = json!({"id": id, "rules": ["STF-9"], "fn": "expiry", "valid_until": valid_until.to_string(), "height": height.to_string(), "require": kind, "expect": expect});
+            if !max_ahead.is_null() {
+                case["max_ahead"] = max_ahead;
+            }
+            case
+        })
+        .collect()
 }
 
 fn fee_vectors() -> Value {

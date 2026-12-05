@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use custom_l1_node::core::expiry::{self, Require};
 use custom_l1_node::core::{Block, BlockHeader, ChainTag, Transaction, TxOutput};
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, signing_key_from_seed};
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
@@ -227,13 +228,50 @@ fn run_stf_case(keys: &BTreeMap<String, HybridSigningKey>, case: &Value) {
     }
 }
 
+/// STF-9 against `core::expiry::check`, the one comparison the transaction and
+/// council paths call.
+fn run_expiry_case(case: &Value) {
+    let id = case["id"].as_str().unwrap();
+    let require = match case["require"].as_str().unwrap() {
+        "optional" => Require::Optional,
+        "required" => Require::NonZero {
+            max_ahead: num(&case["max_ahead"]),
+        },
+        other => panic!("{id}: unknown require {other}"),
+    };
+    let got = expiry::check(num(&case["valid_until"]), num(&case["height"]), require);
+    let expect = &case["expect"];
+    match got {
+        Ok(()) => assert_eq!(
+            expect["result"], "ok",
+            "{id}: node accepted an expiry the reference refuses ({})",
+            expect["error"]
+        ),
+        Err(e) => {
+            assert_eq!(
+                expect["result"], "error",
+                "{id}: node refused a valid expiry: {e}"
+            );
+            assert_eq!(
+                e.name(),
+                expect["error"].as_str().unwrap(),
+                "{id}: wrong error kind ({e})"
+            );
+        }
+    }
+}
+
 #[test]
 fn state_transition_vectors() {
     let keys = node_keys();
     let doc = load("state_transitions.json");
     let cases = doc["cases"].as_array().unwrap();
     for case in cases {
-        run_stf_case(&keys, case);
+        if case["fn"] == "expiry" {
+            run_expiry_case(case);
+        } else {
+            run_stf_case(&keys, case);
+        }
     }
     println!(
         "{} state-transition vectors agree with the reference",

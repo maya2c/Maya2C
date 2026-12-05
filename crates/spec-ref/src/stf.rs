@@ -1,4 +1,4 @@
-//! The transfer state transition — `spec/03-state.md` STF-1 .. STF-8.
+//! The transfer state transition — `spec/03-state.md` STF-1 .. STF-9.
 
 use std::collections::BTreeMap;
 
@@ -96,6 +96,70 @@ pub fn apply_transfer(
             .checked_add(*amount)
             .ok_or(Rejection::BalanceOverflow)?; // STF-5
         state.insert(*recipient, r);
+    }
+    Ok(())
+}
+
+/// What a signed action's expiry must satisfy besides not having passed
+/// (STF-9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpiryRule {
+    /// Zero means no expiry: a transaction.
+    Optional,
+    /// Non-zero, and at most `max_ahead` blocks past the applying height: a
+    /// council action.
+    Required {
+        /// The furthest an expiry may lie past the applying height.
+        max_ahead: u64,
+    },
+}
+
+/// The spec's names for an expiry rejection (STF-9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpiryRejection {
+    /// The applying height is past the last height the signer accepted.
+    Expired,
+    /// A required expiry is zero.
+    ExpiryMissing,
+    /// A required expiry lies further ahead than permitted.
+    ExpiryTooFar,
+}
+
+impl ExpiryRejection {
+    /// The spec's name for it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Expired => "Expired",
+            Self::ExpiryMissing => "ExpiryMissing",
+            Self::ExpiryTooFar => "ExpiryTooFar",
+        }
+    }
+}
+
+/// STF-9, clauses in the spec's order: a required expiry is present, the
+/// expiry has not passed, and a required expiry is within its horizon.
+///
+/// # Errors
+///
+/// The first clause the expiry breaks.
+pub fn check_expiry(
+    valid_until: u64,
+    height: u64,
+    rule: ExpiryRule,
+) -> Result<(), ExpiryRejection> {
+    let required = matches!(rule, ExpiryRule::Required { .. });
+    if valid_until == 0 && required {
+        return Err(ExpiryRejection::ExpiryMissing); // STF-9 (b)
+    }
+    if valid_until != 0 && height > valid_until {
+        return Err(ExpiryRejection::Expired); // STF-9 (a)
+    }
+    if let ExpiryRule::Required { max_ahead } = rule {
+        // Compared as `height + max_ahead`, widened so neither side wraps.
+        if u128::from(valid_until) > u128::from(height) + u128::from(max_ahead) {
+            return Err(ExpiryRejection::ExpiryTooFar); // STF-9 (b)
+        }
     }
     Ok(())
 }
