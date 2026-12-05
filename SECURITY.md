@@ -33,12 +33,17 @@ test, proof and drill published; no independent human audit.
   [#751](https://github.com/maya2c/Maya2C/pull/751) had both reviews;
   [#714](https://github.com/maya2c/Maya2C/pull/714) had the Fable review only
   (BLOCK, then APPROVE after the fixes).
-- **Before 2026-12-06,** the record does not show which model reviewed; most
-  earlier pull requests have no recorded review.
+- **Before 2026-12-06,** most pull requests have no recorded review. Some
+  carry review comments, and a few of those name the reviewing model (for
+  example #489 and #493, 2026-11-12, name Claude Opus). A third-party
+  automated review bot (Graphify) also posted reviews on 42 pull requests
+  between 2026-09-28 and 2026-11-01; it is an automated tool, not a security
+  audit.
 - **They are not an outside party.** They come from the same vendor
   (Anthropic) as the models that write the code. There is no outside security
-  review by people or firms (automated scanners such as CodeQL run on pull
-  requests) and no human code review on record: the founder approves
+  review by people or firms (automated tools do run on pull requests: CodeQL,
+  and a third-party review bot, Graphify, on 42 pull requests from 2026-09-28
+  to 2026-11-01) and no human code review on record: the founder approves
   decisions, and the record does not say whether he reviews code line by line.
 - **Where findings go.** Fixed findings are recorded in
   [docs/audit/FINDINGS.md](docs/audit/FINDINGS.md), whose rows are labelled

@@ -1159,12 +1159,14 @@ same automated workflow, under the same account, as the author agent. The
 reviews are a second-key review (Claude Opus) and an assurance review (Claude
 Fable, a different model tier), with the verdicts recorded as a "Security
 review record" comment on the pull request (first records: #736 and #751 had
-both; #714 had the Fable review only, BLOCK then APPROVE). Before that, the
-record does not show which model reviewed; most earlier pull requests have no
-recorded review. The reviewers are not an outside party and come from the
-same vendor (Anthropic) as the coding models; there is no outside security
-review by people or firms (automated scanners such as CodeQL run on pull
-requests) and no human code review on record. Fixed findings are recorded in
+both; #714 had the Fable review only, BLOCK then APPROVE). Before that, most
+pull requests have no recorded review; a few review comments name the model
+(#489 and #493 name Claude Opus). The reviewers are not an outside party and
+come from the same vendor (Anthropic) as the coding models; there is no
+outside security
+review by people or firms (automated tools do run on pull requests: CodeQL,
+and a third-party review bot, Graphify, on 42 pull requests from 2026-09-28 to
+2026-11-01) and no human code review on record. Fixed findings are recorded in
 `docs/audit/FINDINGS.md` (rows labelled "self" or "self (not independent)")
 and in dated entries here. Some open and deferred findings are public
 (`docs/audit/FINDINGS.md`, `docs/audit/KNOWN_ISSUES.md`,

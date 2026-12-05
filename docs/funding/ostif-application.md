@@ -28,11 +28,12 @@ The AI reviewers are Anthropic models (the coding models' vendor): separate
 AI reviewer agents, each with its own context, that did not write the change;
 they are started and briefed by the same automated workflow, under the same
 account, as the author agent. Verdicts are recorded on pull requests from
-2026-12-06 KST (2026-12-05 UTC); before that, the record does not show which
-model reviewed, and most earlier pull requests have no recorded review. They
+2026-12-06 KST (2026-12-05 UTC); before that, most pull requests have no
+recorded review, and only a few review comments name the reviewing model. They
 are not an outside party; there is no outside security review by people or
-firms (automated scanners such as CodeQL run on pull requests) and no human
-code review on record (`SECURITY.md`, Audit status).
+firms (automated tools do run on pull requests: CodeQL, and a third-party
+review bot, Graphify, on 42 pull requests from 2026-09-28 to 2026-11-01) and
+no human code review on record (`SECURITY.md`, Audit status).
 The project has not yet commissioned one. Post-quantum signing in consensus is recent
 territory, and a flaw in this code would be paid for by users, not by
 the project.

@@ -165,8 +165,8 @@ test. Status meanings and the reasoning behind each subsystem:
   reviewer agents, each with its own context, that did not write the change;
   they are started and briefed by the same automated workflow, under the same
   account, as the author agent. Verdicts are recorded on pull requests from
-  2026-12-06 KST (2026-12-05 UTC); before that, the record does not show which
-  model reviewed, and most earlier pull requests have no recorded review.
+  2026-12-06 KST (2026-12-05 UTC); before that, most pull requests have no
+  recorded review, and only a few review comments name the reviewing model.
   They are not an outside party ([SECURITY.md](SECURITY.md#audit-status)).
   Fuzzing, Kani checks and
   self-run attack rounds are not independent review
