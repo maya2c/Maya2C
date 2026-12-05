@@ -50,7 +50,7 @@ mod tests {
     fn draws_vary() {
         // 64 draws of 32 bits all equal has probability 2^-2016: a failure
         // means the source is stuck, not unlucky.
-        let first = fee_tip().unwrap();
-        assert!((0..64).any(|_| fee_tip().unwrap() != first));
+        let first = fee_tip().expect("os entropy");
+        assert!((0..64).any(|_| fee_tip().expect("os entropy") != first));
     }
 }
