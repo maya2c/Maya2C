@@ -33,6 +33,8 @@ use crate::core::{ChainTag, Transaction};
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
 
+#[cfg(test)]
+mod attest_tests;
 mod check;
 
 /// Everything a node needs to run one epoch of DAG-BFT.
@@ -658,6 +660,7 @@ impl BftDriver {
             signature,
         };
         step.frames.push(attestation.encode());
+        self.attestations.set_tip(height);
         self.collect(attestation, &tag, step);
     }
 
@@ -671,6 +674,9 @@ impl BftDriver {
         let tag = ChainTag::from_genesis(chain.genesis());
         if attestation.epoch == self.epoch {
             if attestation.height <= chain.height().saturating_add(ATTEST_AHEAD) {
+                // The local height, not the frame's, bounds what evidence
+                // the collector forgets.
+                self.attestations.set_tip(chain.height());
                 self.collect(attestation, &tag, step);
             }
         } else if let Some(closing) = self
@@ -682,6 +688,7 @@ impl BftDriver {
             // against that epoch's committee. A forged one is refused before
             // it counts, which is all an error here means; an equivocation is
             // reported like one in the live epoch.
+            closing.attestations.set_tip(closing.last_height);
             if let Ok(Collected::Equivocation(pair)) = closing.attestations.add(
                 attestation,
                 &tag,

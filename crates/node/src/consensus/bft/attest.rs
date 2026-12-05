@@ -47,6 +47,12 @@ const FRAME_LEN: usize = VALIDATOR_AT + 4 + SIGNATURE_LENGTH;
 /// sign: at most one signature per validator per height is held for it.
 const PENDING_HEIGHTS: u64 = 64;
 
+/// How far below the local tip `seen` is ever kept. The evidence window runs
+/// [`PENDING_HEIGHTS`] below the newest checkpoint; this caps it when the
+/// checkpoint stalls while the tip moves on, so memory stays bounded by the
+/// committee times a fixed number of heights.
+const SEEN_SPAN: u64 = 2 * PENDING_HEIGHTS;
+
 /// What an attestation commits to: `blake3(chain ‖ epoch ‖ height ‖ block)`,
 /// keyed under [`ATTEST_DOMAIN`]. A digest, so the remote signer handles 32
 /// bytes per request as it does for vertices and votes (ADR-033).
@@ -387,6 +393,10 @@ pub struct Collector {
     /// another epoch out even if a caller passes the wrong committee, since
     /// the same keys at the same indices verify in both epochs.
     epoch: Option<u64>,
+    /// The local chain's height, when the caller gives it: what bounds how
+    /// far `seen` is pruned. An attestation's own height is the signer's
+    /// choice, so it alone must never move that floor.
+    tip: Option<u64>,
 }
 
 impl Collector {
@@ -403,6 +413,13 @@ impl Collector {
     #[must_use]
     pub fn newest(&self) -> Option<&Checkpoint> {
         self.newest.as_ref()
+    }
+
+    /// Records the local chain's height. Call before each [`Collector::add`]:
+    /// a far-ahead attestation then cannot prune the evidence held at
+    /// heights this node has already passed.
+    pub fn set_tip(&mut self, height: u64) {
+        self.tip = Some(height);
     }
 
     /// Adds a verified-on-entry attestation from `committee` (the epoch's),
@@ -501,11 +518,31 @@ impl Collector {
 
     /// Bounds memory when no quorum forms: partial sets more than
     /// [`PENDING_HEIGHTS`] below the newest height seen will never complete.
+    ///
+    /// `seen` is pruned against a different floor. `height` is whatever the
+    /// signer put in the frame: one validly signed attestation far ahead
+    /// would otherwise drop the first half of every double sign below the
+    /// tip, and the second half would then be taken for a first. So `seen`
+    /// is kept [`PENDING_HEIGHTS`] below the lowest of that height, the local
+    /// tip and the newest checkpoint — the window a late attestation is
+    /// checked in — and never more than [`SEEN_SPAN`] below the tip.
     fn forget_stale(&mut self, epoch: u64, height: u64) {
         let floor = height.saturating_sub(PENDING_HEIGHTS);
-        let fresh = |e: u64, h: u64| e > epoch || (e == epoch && h >= floor);
-        self.pending.retain(|&(e, h, _), _| fresh(e, h));
-        self.seen.retain(|&(e, h, _), _| fresh(e, h));
+        self.pending
+            .retain(|&(e, h, _), _| e > epoch || (e == epoch && h >= floor));
+        let checkpoint = self
+            .newest
+            .as_ref()
+            .filter(|c| c.epoch == epoch)
+            .map_or(height, |c| c.height);
+        let tip = self.tip.unwrap_or(height);
+        let seen_floor = height
+            .min(tip)
+            .min(checkpoint)
+            .saturating_sub(PENDING_HEIGHTS)
+            .max(self.tip.map_or(0, |t| t.saturating_sub(SEEN_SPAN)));
+        self.seen
+            .retain(|&(e, h, _), _| e > epoch || (e == epoch && h >= seen_floor));
     }
 }
 
@@ -759,6 +796,57 @@ mod tests {
             collector.add(ancient, &CHAIN, &committee, None).unwrap(),
             Collected::Ignored
         );
+    }
+
+    #[test]
+    fn nothing_at_stake_a_far_ahead_attestation_does_not_erase_the_evidence_below_it() {
+        // One committee member signs a junk block far above the checkpoint —
+        // as far as the driver lets in (tip + ATTEST_AHEAD = 64), or just past
+        // the pending window. Pruning `seen` against that height dropped the
+        // checkpoint signers' first halves, and the second block they then
+        // signed at a checkpointed height came back `Ignored`, not evidence.
+        let (signing, committee) = keys(4);
+        for ahead in [10 + PENDING_HEIGHTS, 10 + PENDING_HEIGHTS + 1] {
+            for tip in [None, Some(10)] {
+                let mut collector = checkpointed_at_ten(&signing, &committee);
+                if let Some(tip) = tip {
+                    collector.set_tip(tip);
+                }
+                assert_eq!(
+                    collector
+                        .add(attest(&signing, 3, ahead, 9), &CHAIN, &committee, None)
+                        .unwrap(),
+                    Collected::Counted
+                );
+                assert!(
+                    matches!(
+                        collector
+                            .add(attest(&signing, 0, 10, 2), &CHAIN, &committee, None)
+                            .unwrap(),
+                        Collected::Equivocation(_)
+                    ),
+                    "a double sign at the checkpoint after one at {ahead} (tip {tip:?})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn evidence_memory_stays_bounded_when_the_checkpoint_stalls() {
+        // The checkpoint never moves past 10 while the local tip goes on: the
+        // window below the checkpoint gives way to the cap below the tip.
+        let (signing, committee) = keys(4);
+        let mut collector = checkpointed_at_ten(&signing, &committee);
+        let tip = 10 + SEEN_SPAN + 5;
+        collector.set_tip(tip);
+        collector
+            .add(attest(&signing, 3, tip, 9), &CHAIN, &committee, None)
+            .unwrap();
+        assert!(
+            collector.seen.keys().all(|&(_, h, _)| h >= tip - SEEN_SPAN),
+            "nothing held more than SEEN_SPAN below the tip"
+        );
+        assert_eq!(collector.seen.len(), 1);
     }
 
     #[test]

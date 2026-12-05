@@ -612,6 +612,14 @@ impl SafetyStore {
             .and_then(|()| self.certs.flush())
             .map_err(|e| io_err("append", &path, &e))
     }
+
+    /// Swaps `attest.log` for a read-only handle, so the next
+    /// [`SafetyStore::record_attestation`] fails as a failing disk would.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) fn fail_attestation_writes(&mut self) {
+        self.attest = File::open(self.dir.join(ATTEST_LOG)).expect("reopen attest.log read-only");
+    }
 }
 
 /// Refuses a record no reader will accept, before anything is written. A record

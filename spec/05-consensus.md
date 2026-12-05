@@ -61,7 +61,10 @@ counted without verifying it again (ADR-147). An attestation at or below the
 newest checkpoint is never counted, but within 64 heights of it it is still
 verified and checked against the first attestation held for its slot, so a
 second block at a checkpointed height is reported as equivocation; older
-than that it is dropped unverified. A validator writes each height and block
+than that it is dropped unverified. The first attestations held are pruned
+against the lowest of the incoming height, the local tip and the newest
+checkpoint, never the incoming height alone, and never kept more than 128
+heights below the tip. A validator writes each height and block
 it attests to `attest.log` and fsyncs it before signing, and after a restart
 attests nothing at or below the highest height logged except that same block
 again. No rule IDs, no vectors. Node:

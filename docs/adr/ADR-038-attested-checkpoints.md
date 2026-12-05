@@ -242,18 +242,27 @@ an attested height and sign that too. The remote signer's protection database
 covered only remote keys.
 
 **Decision.** The collector keeps the first attestation (block and signature)
-of each slot for 64 heights, through checkpoints, and runs the equivocation
-check before it drops a late attestation; a late one is verified and
-remembered, never counted, and one older than the window is dropped unverified
-as before. Each epoch's log directory gains `attest.log`: the height and block
+of each slot for 64 heights below the newest checkpoint, through checkpoints,
+and runs the equivocation check before it drops a late attestation; a late one
+is verified and remembered, never counted, and one older than the window is
+dropped unverified as before. What it forgets is measured from the lowest of
+the incoming attestation's height, the local tip and the newest checkpoint,
+never from the incoming height alone: that height is the signer's choice, and
+one valid attestation 64 heights ahead would otherwise erase every first half
+below the tip, so the second half of a double sign would be taken for a first.
+The window is capped at 128 heights below the local tip, so a stalled
+checkpoint cannot make it grow. Each epoch's log directory gains `attest.log`: the height and block
 of every own attestation, fsync'd before the signature is made. After a
 restart the driver attests nothing at or below the highest logged height but
 that same block. Node-local, like the rest of collection: no validity rule, no
 encoding, no state root changes.
 
 **Consequences.** A late honest attestation now costs one ML-DSA verification
-where it cost none, and the collector holds up to `64 x committee` signatures
-(at most 64 x 100 x 4,627 bytes, about 30 MB, at the 100-seat maximum; computed, not measured). A refusal after a crash costs a
+where it cost none, and the collector holds one signature per member per
+height from at most 128 below the tip to 64 above it: `193 x committee` (at
+most 193 x 100 x 4,627 bytes, about 89 MB, at the 100-seat maximum with the
+checkpoint stalled and every member attesting 64 heights ahead; about two
+thirds of that while checkpoints keep up; computed, not measured). A refusal after a crash costs a
 checkpoint, never safety. The pair is reported in the driver's notices; turning
 it into a slashing transaction is the attestation-evidence kind still to be
 activated.
