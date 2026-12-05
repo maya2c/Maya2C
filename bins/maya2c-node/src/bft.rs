@@ -1079,6 +1079,17 @@ async fn act(
             ),
         }
     }
+    // Slashing evidence (STK-15), filed with `l1-wallet report-equivocation`:
+    // the first pair per validator and epoch, so repeats cost no disk.
+    let unsaved = custom_l1_node::consensus::bft::evidence::save_attestations(
+        evidence_dir,
+        &step.attestation_equivocations,
+    );
+    for (validator, error) in unsaved {
+        eprintln!(
+            "bft: attestation double-sign by validator {validator} — evidence NOT saved: {error}"
+        );
+    }
 }
 
 /// Runs DAG-BFT until the process stops.

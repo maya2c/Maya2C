@@ -172,3 +172,96 @@ the lines this ADR changes; the rest of that review is ADR-151.
   loopback), a 60 s lifetime per connection, routing on a blocking thread, and a
   fixed `supply unavailable` body with the cause in the log. This narrows, but does
   not close, the global-cap trade-off above: sockets are still counted globally.
+
+## Amendment 2026-11-24: orphans expire, and each peer has a share (BFT-01)
+
+Closes the open item in Consequences ("Orphans still never expire").
+
+Scope: the orphan pool runs only in `argonblake-pow` devnet mode. A node whose
+genesis names a `bft` committee never spawns the gossip import loop
+(`block_import_loop`), and production builds refuse a genesis without one
+(`check_consensus_mode`), so this has no mainnet surface; it keeps devnets and
+testnets from stranding.
+
+- **Expiry runs on chain height, not on a clock.** Every orphan records the
+  chain height when it was buffered; once the chain is more than
+  `ORPHAN_TTL_BLOCKS` (128, twice `MAX_SYNC_DEPTH`) blocks higher, it is
+  dropped. The height is read from the chain on every `import_block` call, so
+  extensions the pool never saw (the node's own mined blocks, `--sync-from`
+  backfill) age orphans too; the first version counted only the pool's own
+  extensions, and a node growing the other way kept its orphans until restart.
+  A halted chain expires nothing, which costs nothing: no honest children
+  arrive while it is halted. The sweep runs after an import's cascade, so
+  children taken by that cascade are never aged out first.
+- **One connected peer holds at most `MAX_ORPHANS_PER_SOURCE` (64) places.**
+  The share is counted against the relay (the connection a gossiped block
+  arrived on) or a walk's responder, never the gossip author. Blame still goes
+  to the author (see `NodeEvent::BlockReceived`). The first version counted the
+  share against the author as well, but gossip only proves that *some* key
+  signed a message, so one connection could sign each orphan with a new key and
+  fill the pool alone; blocks from the request-response relay path had no
+  author and so no share at all. Connections are capped by the connection
+  limits and cost something to hold. A walk buffers at most `MAX_SYNC_DEPTH`
+  blocks from its responder, so an honest walk fits. Filling the 512-block pool
+  takes at least eight connections. The operator's `--sync-from` RPC source
+  (`None`) is not a network peer and has no share.
+- Tests (`import::tests`): `one_source_cannot_fill_the_pool_and_an_honest_child_still_buffers`,
+  `orphans_nothing_claims_expire_after_enough_imports` (both failed before the change),
+  `one_relay_cannot_fill_the_pool_by_signing_each_orphan_with_a_new_author`,
+  `orphans_expire_when_the_chain_grows_without_this_pool`.
+- Left: honest nodes relay an orphan on stateless checks, so junk sent to one
+  node reaches others through honest relays, each with its own share. A node
+  with eight or more relays carrying such a flood can still see its pool fill
+  for up to 128 imports at a time; while it does, honest out-of-order blocks
+  fall back to backfill and certificate replay as before. Consensus is
+  unaffected. Node-local memory only; no invariant is touched.
+- **Gossiped transactions are checked off the swarm task (BFT-06).** The mempool
+  check (state reads and post-quantum signature verification) ran inline on the
+  one task that also delivers DAG-BFT frames, so a transaction flood delayed
+  votes. It now runs on the blocking pool, four at a time, with at most 1,024
+  waiting and 32 MiB of waiting wire bytes (`network::node::txcheck`), and at
+  most 64 waiting places per relay (`MAX_TX_CHECKS_PER_SOURCE`), so one
+  connection cannot fill the backlog. A waiting job whose relay was quarantined
+  after it queued is ignored unchecked when its turn comes, and transaction
+  data over `MAX_TX_BYTES` is refused as malformed before it is copied into a
+  job. Gossipsub validation is already deferred (`validate_messages`), so
+  nothing is relayed before its verdict. A verdict has a deadline: gossipsub
+  keeps an unvalidated message `history_length` heartbeats (5 x 200 ms, 0.8 to
+  1 s), and a later verdict is dropped, so the transaction is pooled here but
+  not forwarded by this node (a late `Reject` also loses its gossipsub
+  penalty; the local strike still applies). The tail of a full backlog waits
+  256 check-times, so this happens once checks average more than about 3 ms.
+  Left: no metric counts late verdicts, and the wait under load is not
+  measured. A transaction that finds no room is ignored: not relayed by this
+  node, not scored against its sender. Tests:
+  `a_stuck_check_does_not_hold_up_the_caller`, `a_full_backlog_refuses_instead_of_growing`,
+  `the_backlog_is_bounded_in_bytes`, `one_relay_cannot_fill_the_backlog`,
+  `a_quarantined_relays_waiting_jobs_are_skipped_unchecked`. Not measured: frame
+  latency under a real flood (no multi-node load run).
+- **Attestation double-signs are kept (CON-05, node-local part).** The first
+  pair per validator and epoch is written to
+  `<data-dir>/evidence/attestation-e<epoch>-v<index>.hex` (two hex frames)
+  instead of being dropped after an "evidence held" notice. It is slashing
+  evidence: STK-15 (#704) accepts the pair as a `ReportEquivocation` at
+  `double_sign_slash_bps`, and the node's notice names the file and says to
+  file it with `l1-wallet report-equivocation` within `unbonding_epochs + 1`
+  epochs. One pair is all a report needs, so a later double-sign by the same
+  validator in that epoch neither adds a file nor replaces a readable one; a
+  file per height, as first written, let one committee member who double-signs
+  at every height grow every node's disk without limit. A file that does not
+  read back as two attestation frames (a crash mid-write) is replaced. The pair
+  is written under a temporary name, synced, and renamed into place, and the
+  directory is synced on Unix. Operator text says that equivocation, two
+  proposals for a round or two attestations for a height, is slashed. Tests:
+  `bft_node_tests::an_attestation_double_sign_is_kept_as_evidence` (also runs
+  the node's save step, `evidence::save_attestations`),
+  `bft_node_tests::a_validator_that_double_signs_at_every_height_leaves_one_evidence_file`,
+  `bft_node_tests::a_damaged_attestation_file_is_replaced_not_kept`.
+- **A reported double-sign is not checked again.** The collector records each
+  slot `(epoch, height, validator)` it has reported as an equivocation and
+  ignores any later attestation for that slot before ML-DSA verification. The
+  record is cleared by the same rules that clear the slot (`forget_through`,
+  `forget_stale`). Before, a replay of the conflicting attestation, which anyone
+  holding the frame can resend under a new gossip author, was verified,
+  reported and written to disk again on every copy. Test:
+  `attest::tests::a_replayed_double_sign_is_reported_once_and_never_verified_again`.

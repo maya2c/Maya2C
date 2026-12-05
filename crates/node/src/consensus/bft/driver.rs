@@ -101,6 +101,9 @@ pub struct Step {
     pub build_time: std::time::Duration,
     /// Equivocations this node witnessed, for the staking module.
     pub equivocations: Vec<Equivocation>,
+    /// Attestation double-signs this node witnessed: slashing evidence
+    /// (CON-05, STK-15), which the node saves for an operator to file.
+    pub attestation_equivocations: Vec<(Attestation, Attestation)>,
     /// Housekeeping that failed without touching safety — an old epoch's
     /// logs that could not be removed. The node reports them; they cost
     /// disk, never a vote.
@@ -172,6 +175,18 @@ impl EpochCommittee {
         }
         .ok_or_else(|| NodeError::Decode("committee exceeds u16".to_string()))
     }
+}
+
+/// What an operator does with an attestation double-sign: it is slashed
+/// (STK-15) once someone files the pair the node saves.
+fn attestation_notice(first: &Attestation) -> String {
+    format!(
+        "equivocation, slashed when filed. Evidence saved to <data-dir>/evidence/{}; file it \
+         with `l1-wallet report-equivocation --evidence <file>` within unbonding_epochs + 1 \
+         epochs of epoch {}",
+        super::evidence::attestation_file_name(first),
+        first.epoch
+    )
 }
 
 /// The `(epoch, round)` sealed in the chain's tip, or `None` at genesis.
@@ -652,9 +667,13 @@ impl BftDriver {
                 closing.weights.as_deref(),
             ) {
                 step.notices.push(format!(
-                    "validator {} attested two blocks at height {} of epoch {} — evidence held",
-                    pair.1.validator, pair.1.height, pair.1.epoch
+                    "validator {} attested two blocks at height {} of epoch {}: {}",
+                    pair.1.validator,
+                    pair.1.height,
+                    pair.1.epoch,
+                    attestation_notice(&pair.0)
                 ));
+                step.attestation_equivocations.push(*pair);
             }
         }
     }
@@ -667,9 +686,12 @@ impl BftDriver {
                 .add(attestation, tag, &self.committee, self.weights.as_deref())
         {
             step.notices.push(format!(
-                "validator {} attested two blocks at height {} — evidence held",
-                pair.1.validator, pair.1.height
+                "validator {} attested two blocks at height {}: {}",
+                pair.1.validator,
+                pair.1.height,
+                attestation_notice(&pair.0)
             ));
+            step.attestation_equivocations.push(*pair);
         }
     }
 
