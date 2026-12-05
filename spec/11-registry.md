@@ -10,12 +10,12 @@ every decoder refuses it until the activation that defines it
 table is introduced by a `registry:` comment that names it to the parser, and
 its rows must cover the whole number space, each value exactly once.
 
-**Status of the hook numbers: proposed, awaiting owner confirmation.** The
-rows marked `reserved` for a hook moved from the first draft allocation to
-the next free values after ADR-086 and ADR-135 (ADR-156, "Deviations"). Until
-the owner confirms that renumbering in `DECISIONS.md`, no other PR builds on
-a hook number in this file. The `live`, `claimed` and `released` rows copy
-master and the ADRs, and do not wait on that confirmation.
+**Status of the hook numbers: confirmed by the owner on 2026-12-05** (DECISIONS.md).
+The rows marked `reserved` for a hook moved from the first draft allocation to
+the next free values after ADR-086 and ADR-135 (ADR-156, "Deviations"). Other
+PRs may now build on them. The released values (feature bits 11-17, wire and
+txid 11) are not reused before genesis: reuse is where old branches and old
+ADRs collide silently.
 
 ## Status words
 
@@ -458,3 +458,46 @@ by certificates that name the rules they were made under, and in the open:
 - No record leaves the state except under a rule published at genesis, or into the permanent graveyard.
 - Delegated keys never govern.
 - An account proof against any finalized root stays verifiable.
+
+## R14. Signature suites and KEM ids
+
+The `SuiteId` byte in a suite-tagged frame (`crates/crypto-pq/src/suite/mod.rs`)
+and the `KemId` byte of a key-encapsulation suite (`crates/crypto-pq/src/kem_suite/mod.rs`)
+are permanent wire format (invariant 29): an unknown byte is a decode error, and a
+new suite is a code change with NIST known-answer vectors, never a governance act.
+The two are separate namespaces, so `0x31` in each means different things. The test
+does not read these tables yet; they record the allocation so that no two features
+take the same byte.
+
+<!-- registry:suite -->
+| Id | Suite | Status | Owner |
+|---|---|---|---|
+| 0x00 | — | never | — |
+| 0x01 | Ed25519 (devnet and legacy only) | live | — |
+| 0x02-0x0f | — | unassigned | — |
+| 0x10 | ML-DSA-65 | live | — |
+| 0x11 | ML-DSA-87 | live | — |
+| 0x12-0x1f | — | unassigned | — |
+| 0x20 | SLH-DSA-SHA2-128s | live | — |
+| 0x21 | SLH-DSA-SHAKE-256f | live | — |
+| 0x22-0x2f | — | unassigned | — |
+| 0x30 | hybrid ML-DSA-65 + SLH-DSA-SHA2-128s | live | — |
+| 0x31 | Fortress: ML-DSA-87 + SLH-DSA-SHA2-256s (NIST category 5) | reserved | owner decision 2026-12-05; built after genesis |
+| 0x32-0xff | — | unassigned | — |
+
+<!-- registry:kem -->
+| Id | KEM | Status | Owner |
+|---|---|---|---|
+| 0x00 | — | never | — |
+| 0x01 | ML-KEM-768 | live | — |
+| 0x02 | ML-KEM-1024 | live | — |
+| 0x03-0x10 | — | unassigned | — |
+| 0x11 | HQC-128 (draft standard) | live | — |
+| 0x12 | — | unassigned | — |
+| 0x13 | HQC-256 (draft standard) | live | — |
+| 0x14-0x20 | — | unassigned | — |
+| 0x21 | X-Wing: ML-KEM-768 + X25519 | live | — |
+| 0x22-0x30 | — | unassigned | — |
+| 0x31 | dual ML-KEM-768 + HQC-128 | live | ADR-009 |
+| 0x32 | dual ML-KEM-1024 + HQC-256 | live | ADR-009 |
+| 0x33-0xff | — | unassigned | — |
