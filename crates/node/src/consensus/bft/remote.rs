@@ -1,10 +1,11 @@
 //! A validator key held by `maya2c-signer` in another process (ADR-033).
 //!
 //! The node never sees the key. For each proposal or vote it sends the
-//! signer the slot (`kind`, `round`, `author`) and the vertex digest over the
+//! signer the slot (`kind`, `epoch`, `round`, `author`) and the vertex digest over the
 //! mutually authenticated post-quantum channel (`maya_signer::channel`). The
 //! signer applies its own slashing protection and returns a signature over
-//! exactly the bytes every validator verifies (`VOTE_DOMAIN ‖ digest`).
+//! exactly the bytes every validator verifies
+//! (`VOTE_DOMAIN ‖ epoch ‖ round ‖ author ‖ digest`, CT-05, CON-21).
 //!
 //! Every failure is a missing vote, never a wrong one. A refusal, a timeout, a
 //! broken channel or a signature that does not verify under the validator's
@@ -64,11 +65,12 @@ impl ValidatorKey {
         use super::attest::{attestation_bytes, attestation_digest};
         match self {
             Self::Local(key) => key
-                .sign(&attestation_bytes(chain, epoch, height, block))
+                .sign(&attestation_bytes(chain, epoch, height, validator, block))
                 .map(|s| s.to_vec())
                 .map_err(|e| eprintln!("attestation at height {height} not signed: {e}"))
                 .ok(),
             Self::Remote(remote) => remote.sign_attestation(
+                epoch,
                 height,
                 validator,
                 &attestation_digest(chain, epoch, height, block),
@@ -165,6 +167,7 @@ impl RemoteSigner {
                 SignKind::Proposal => Kind::Vertex,
                 SignKind::Vote => Kind::Vote,
             },
+            epoch: ctx.epoch,
             round: ctx.round,
             author: ctx.author,
             digest: *digest,
@@ -173,12 +176,19 @@ impl RemoteSigner {
     }
 
     /// The signer's attestation of the block whose attestation digest is
-    /// `digest`, at `height`, by committee member `author` (ADR-038). The
-    /// signer refuses a second block at one height.
+    /// `digest`, at `height` of staking epoch `epoch`, by committee member
+    /// `author` (ADR-038). The signer refuses a second block at one height.
     #[must_use]
-    pub fn sign_attestation(&self, height: u64, author: u16, digest: &Digest) -> Option<Vec<u8>> {
+    pub fn sign_attestation(
+        &self,
+        epoch: u64,
+        height: u64,
+        author: u16,
+        digest: &Digest,
+    ) -> Option<Vec<u8>> {
         self.sign_request(&Request {
             kind: Kind::Attestation,
+            epoch,
             round: height,
             author,
             digest: *digest,
@@ -198,7 +208,10 @@ impl RemoteSigner {
             match self.open() {
                 Ok(channel) => *conn = Some(channel),
                 Err(e) => {
-                    eprintln!("{e}; {:?} {} not signed", request.kind, request.round);
+                    eprintln!(
+                        "{e}; {:?} epoch {} round {} not signed",
+                        request.kind, request.epoch, request.round
+                    );
                     return None;
                 }
             }
@@ -208,8 +221,8 @@ impl RemoteSigner {
             Ok(Response::Signed(sig)) => self.checked(sig, request),
             Ok(Response::Refused(why)) => {
                 eprintln!(
-                    "remote signer refused {:?} {} author {}: {why}",
-                    request.kind, request.round, request.author
+                    "remote signer refused {:?} epoch {} round {} author {}: {why}",
+                    request.kind, request.epoch, request.round, request.author
                 );
                 None
             }
