@@ -550,9 +550,15 @@ fn successor_claim_vectors_match() {
     let committed = std::fs::read_to_string(&path).unwrap_or_default();
     if committed != text {
         // A hosted runner cannot write back to the tree, so a stale or
-        // missing file prints the expected bytes, hex on one line, for
-        // whoever regenerates it from the job log.
-        println!("SUCCESSOR_CLAIMS_JSON_HEX={}", hex::encode(&text));
+        // missing file prints the expected bytes, hex in numbered lines
+        // short enough for the job log to keep, for whoever regenerates it.
+        let encoded = hex::encode(&text);
+        for (i, chunk) in encoded.as_bytes().chunks(4096).enumerate() {
+            println!(
+                "SUCCESSOR_CLAIMS_JSON_HEX {i:04} {}",
+                std::str::from_utf8(chunk).unwrap()
+            );
+        }
     }
     assert!(
         committed == text,
