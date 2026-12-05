@@ -65,10 +65,17 @@ fn the_review_shows_what_the_node_encoded() {
     assert_eq!(shown.input_count, 1);
     assert_eq!(shown.output_count, 2);
     assert_eq!(shown.nonce, 7);
+    assert_eq!(shown.valid_until, 1_000_000, "the signed expiry (TX-7)");
     assert_eq!(shown.genesis, f.genesis, "the network the user approves");
-    assert_eq!(shown.outputs[0].amount, maya_amount::Amount::from_u64(1_250_000));
+    assert_eq!(
+        shown.outputs[0].amount,
+        maya_amount::Amount::from_u64(1_250_000)
+    );
     assert_eq!(shown.outputs[0].recipient, [0x33; 32]);
-    assert_eq!(shown.outputs[1].amount, maya_amount::Amount::from_u64(40_000));
+    assert_eq!(
+        shown.outputs[1].amount,
+        maya_amount::Amount::from_u64(40_000)
+    );
     assert_eq!(shown.outputs[1].recipient, [0x44; 32]);
 }
 
@@ -78,6 +85,33 @@ fn the_review_refuses_what_it_cannot_honestly_show() {
     let (public, _) = suite::keypair_from_chain_key(&f.chain_key);
     // The domain, then the genesis the signature commits to (ADR-036).
     let domain = review::TX_DOMAIN_SUITE.len() + review::GENESIS_LEN;
+    // Then the signed header: wire version, suite (ADR-143).
+    let body = domain + review::SIGNED_HEADER_LEN;
+
+    // Another wire version in the signed header.
+    let mut v8 = f.signing_bytes.clone();
+    v8[domain] = 8;
+    assert_eq!(
+        review::review(&v8, &public),
+        Err(ReviewError::NotATransaction)
+    );
+
+    // Another suite in the signed header.
+    let mut header_suite = f.signing_bytes.clone();
+    header_suite[domain + 1] = 0x30;
+    assert_eq!(
+        review::review(&header_suite, &public),
+        Err(ReviewError::WrongSuite(0x30))
+    );
+
+    // The pre-ADR-143 layout: no header, under the old domain.
+    let mut headerless = b"custom-l1-node.tx.suite.v2".to_vec();
+    headerless.extend_from_slice(&f.signing_bytes[review::TX_DOMAIN_SUITE.len()..domain]);
+    headerless.extend_from_slice(&f.signing_bytes[body..]);
+    assert_eq!(
+        review::review(&headerless, &public),
+        Err(ReviewError::NotATransaction)
+    );
 
     // Another key's transaction: the device will not sign for it.
     let (other, _) = suite::keypair_from_chain_key(&[0x99; 32]);
@@ -94,7 +128,7 @@ fn the_review_refuses_what_it_cannot_honestly_show() {
         Err(ReviewError::NotATransaction)
     );
 
-    // A payload kind appended after the nonce.
+    // A payload kind appended after the signed terms.
     let mut payload = f.signing_bytes.clone();
     payload.push(0x05);
     assert_eq!(
@@ -114,12 +148,29 @@ fn the_review_refuses_what_it_cannot_honestly_show() {
     let short = &f.signing_bytes[..review::TX_DOMAIN_SUITE.len() + 10];
     assert_eq!(review::review(short, &public), Err(ReviewError::Truncated));
 
+    // A signed flag set (TX-7): the last byte is the flags byte.
+    for flag in [0x01u8, 0x80] {
+        let mut flagged = f.signing_bytes.clone();
+        *flagged.last_mut().unwrap() = flag;
+        assert_eq!(
+            review::review(&flagged, &public),
+            Err(ReviewError::ReservedFlags(flag))
+        );
+    }
+
+    // Cut inside the signed terms after the nonce.
+    let terms_cut = &f.signing_bytes[..f.signing_bytes.len() - 1];
+    assert_eq!(
+        review::review(terms_cut, &public),
+        Err(ReviewError::Truncated)
+    );
+
     // Truncated inside the key.
     let cut = &f.signing_bytes[..f.signing_bytes.len() - 20];
     assert_eq!(review::review(cut, &public), Err(ReviewError::Truncated));
 
     // More outputs than fit on screen: the count is read before any output.
-    let outputs_at = domain + 8 + 36; // one input
+    let outputs_at = body + 8 + 36; // one input
     let mut many = f.signing_bytes.clone();
     many[outputs_at..outputs_at + 8].copy_from_slice(&((MAX_OUTPUTS + 1) as u64).to_le_bytes());
     assert_eq!(review::review(&many, &public), Err(ReviewError::TooMany));

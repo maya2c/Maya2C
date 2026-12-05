@@ -582,7 +582,7 @@ fn every_transaction_proves_its_inclusion_against_the_header() {
     for (index, tx) in block.transactions.iter().enumerate() {
         let path = block.tx_inclusion_path(index).expect("in range");
         assert_eq!(
-            verify_path(&transaction_leaf(&tx.txid()), &path),
+            verify_path(&transaction_leaf(&tx.body_id(), &tx.witness_id()), &path),
             block.header.tx_root,
             "transaction {index} did not prove"
         );

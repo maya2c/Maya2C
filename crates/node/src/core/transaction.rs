@@ -44,6 +44,7 @@
 //! so the account is the policy. Behind the same gate as version 7.
 
 use crate::core::codec::ByteReader;
+use crate::core::expiry;
 use crate::core::multisig_tx::{self, MultisigAuth};
 use crate::core::payload::TxKind;
 use crate::core::suite_tx::{self, SuiteAuth};
@@ -53,6 +54,7 @@ use crate::crypto::hybrid::{
 };
 use crate::crypto::keys::ADDRESS_LEN;
 use crate::error::{NodeError, Result};
+use maya_crypto_pq::suite::SuiteId;
 use std::fmt;
 
 /// Chain identifier: the genesis block id of the chain a transaction is valid on.
@@ -88,10 +90,10 @@ impl fmt::Display for ChainTag {
 /// Domain separator for signatures. Prevents a signed transaction payload from ever being
 /// reinterpreted as a signed message of some other kind.
 ///
-/// Bumped to v4 with chain-bound signatures (ADR-036). Transactions now commit to
-/// the genesis block id, preventing cross-chain replay attacks. The domain bump means
-/// all signatures under v3 are invalid (intentional: testnet requires a new genesis).
-const TX_DOMAIN: &[u8] = b"custom-l1-node.tx.v4";
+/// Bumped to v4 with chain-bound signatures (ADR-036), and to v5 when the signed
+/// header (wire version and suite, ADR-143) arrived, so no message under an
+/// older layout can be read under this one on any genesis.
+const TX_DOMAIN: &[u8] = b"custom-l1-node.tx.v5";
 
 /// Domain separator for txid computation. Txids are chain-independent (used only
 /// for deduplication within a chain). Signature verification is what prevents
@@ -133,6 +135,45 @@ pub const MAX_TX_BYTES: usize = 4 * 1024 * 1024;
 /// carry two signatures, so nothing in it can satisfy the rule that both must
 /// verify.
 const LAST_SINGLE_SIGNATURE_WIRE_VERSION: u8 = 4;
+
+/// Bit 0 of a transaction's signed `flags` byte, reserved for the claim window
+/// (owner decision 2026-11-30, hook X5): a payment its sender can pull back
+/// until the recipient first uses it. Nothing implements it yet, so a frame
+/// setting it is refused by [`Transaction::check_signed_terms`] (TX-7).
+pub const TX_FLAG_CLAIM_WINDOW: u8 = 0x01;
+
+/// The flag bits an activation has turned on: none. A bit enters this mask
+/// only in the binary that implements it, behind its activation height, so
+/// every other bit stays a refusal on every node.
+const TX_FLAGS_ACTIVE: u8 = 0;
+
+/// The bytes every transaction signature covers (TX-6, ADR-143):
+/// `domain ‖ chain_tag ‖ wire_version ‖ suite ‖ body`.
+///
+/// The version and suite are signed so a signature is bound to one version's
+/// reading of the body. This is defence in depth: today v5/v6 and v7 already
+/// differ by domain (`tx.v5` against `tx.suite.v3`) and v7's body puts
+/// `suite ‖ pk_len` before the key, so no current pair collides without it.
+/// The header makes separation hold by construction for a later version that
+/// reuses a domain, instead of resting on layout alone.
+pub(crate) fn signed_message(
+    domain: &[u8],
+    chain: &ChainTag,
+    version: u8,
+    suite: u8,
+    body: &[u8],
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(domain.len() + 32 + 2 + body.len());
+    buf.extend_from_slice(domain);
+    buf.extend_from_slice(&chain.0);
+    buf.push(version);
+    buf.push(suite);
+    buf.extend_from_slice(body);
+    buf
+}
+
+/// Encoded size of the signed terms after the nonce: `valid_until_u64 || flags_u8` (TX-7).
+const TERMS_LEN: usize = 9;
 
 /// Encoded size of a [`TxInput`]: 32-byte hash plus a `u32` index.
 const INPUT_SIZE: usize = 36;
@@ -185,6 +226,14 @@ pub struct Transaction {
     pub public_key: Box<HybridPublicKey>,
     /// Replay-protection counter.
     pub nonce: u64,
+    /// The last height this transaction may execute at; `0` means no expiry
+    /// (TX-7). Signed, so a relayer cannot extend it, and it is what keeps a
+    /// signed transaction from landing months after its signer gave up on it.
+    pub valid_until: u64,
+    /// Signed flags (TX-7). Must be `0`: [`TX_FLAG_CLAIM_WINDOW`] is reserved
+    /// and no bit is active. Carried in every frame from genesis so that
+    /// turning a bit on later is an activation, not a new wire format.
+    pub flags: u8,
     /// What the transaction does. [`TxKind::Transfer`] adds nothing to the
     /// wire or signing encoding.
     pub kind: TxKind,
@@ -206,6 +255,8 @@ impl Transaction {
             signature: None,
             public_key: Box::new(HybridPublicKey::default()),
             nonce,
+            valid_until: 0,
+            flags: 0,
             kind: TxKind::Transfer,
             suite_auth: None,
             multisig: None,
@@ -221,6 +272,8 @@ impl Transaction {
             signature: None,
             public_key: Box::new(HybridPublicKey::default()),
             nonce,
+            valid_until: 0,
+            flags: 0,
             kind,
             suite_auth: None,
             multisig: None,
@@ -249,7 +302,8 @@ impl Transaction {
         }
     }
 
-    /// Canonical byte encoding of transaction fields (IO, key, nonce, kind).
+    /// Canonical byte encoding of transaction fields (IO, key, nonce, signed
+    /// terms, kind).
     ///
     /// Excludes `signature` and domains. This is hashed in both `txid` and `signing_bytes`
     /// computations, so the two use the same payload but with different domain
@@ -260,7 +314,8 @@ impl Transaction {
             16 + self.inputs.len() * INPUT_SIZE
                 + self.outputs.len() * OUTPUT_SIZE
                 + HYBRID_PUBLIC_KEY_LEN
-                + 8,
+                + 8
+                + TERMS_LEN,
         );
 
         self.encode_io_into(&mut buf);
@@ -275,6 +330,7 @@ impl Transaction {
         // partner key the attacker picked.
         self.public_key.encode_into(&mut buf);
         buf.extend_from_slice(&self.nonce.to_le_bytes());
+        self.encode_terms_into(&mut buf);
 
         // Transfers append nothing here, so a transfer's signed bytes are a
         // strict prefix of any payload'd transaction's. The two can never
@@ -284,13 +340,37 @@ impl Transaction {
         buf
     }
 
+    /// The wire version [`Transaction::to_bytes`] writes.
+    ///
+    /// For v5 and v6 this is also the version the signed header names, so
+    /// encoder and signer cannot differ. v7 and v8 do not call it: their
+    /// encoders and signers write the module constants (`WIRE_VERSION_SUITE`,
+    /// `WIRE_VERSION_MULTISIG`), and must keep doing so, because
+    /// `sign_with_suite` signs a draft whose `suite_auth` is still `None`, when
+    /// this function would return 5 or 6. `signed_header_tests.rs` pins the
+    /// header of all four versions.
+    #[must_use]
+    pub fn wire_version(&self) -> u8 {
+        if self.multisig.is_some() {
+            multisig_tx::WIRE_VERSION_MULTISIG
+        } else if self.suite_auth.is_some() {
+            suite_tx::WIRE_VERSION_SUITE
+        } else if self.kind.has_payload() {
+            WIRE_VERSION_PAYLOAD
+        } else {
+            WIRE_VERSION
+        }
+    }
+
     /// Canonical byte encoding covered by the signature.
     ///
     /// Excludes `signature` itself — a signature cannot commit to its own value.
     /// The chain tag is written immediately after the domain, binding the
     /// signature to a specific chain and preventing cross-chain replay (ADR-036).
     ///
-    /// Structure: `TX_DOMAIN || chain_tag || body_bytes()`
+    /// Structure: `TX_DOMAIN || chain_tag || wire_version || 0x30 || body_bytes()`,
+    /// the body ending `nonce || valid_until || flags || kind` (TX-3, TX-7)
+    /// ([`signed_message`]; the suite of an untagged frame is the hybrid).
     #[must_use]
     pub fn signing_bytes(&self, chain: &ChainTag) -> Vec<u8> {
         if let Some(auth) = &self.multisig {
@@ -299,14 +379,13 @@ impl Transaction {
         if let Some(auth) = &self.suite_auth {
             return suite_tx::signing_bytes(self, auth, chain);
         }
-        let body = self.body_bytes();
-        let mut buf = Vec::with_capacity(TX_DOMAIN.len() + 32 + body.len());
-
-        buf.extend_from_slice(TX_DOMAIN);
-        buf.extend_from_slice(&chain.0);
-        buf.extend_from_slice(&body);
-
-        buf
+        signed_message(
+            TX_DOMAIN,
+            chain,
+            self.wire_version(),
+            SuiteId::HybridMlDsa65SlhDsa128s.to_byte(),
+            &self.body_bytes(),
+        )
     }
 
     /// Signs the transaction under both schemes, adopting `signing_key`'s
@@ -356,7 +435,7 @@ impl Transaction {
     /// ML-DSA-65 encoding, [`NodeError::SignatureVerification`] when the
     /// lattice proof does not match, and
     /// [`NodeError::HashSignatureVerification`] when the hash-based proof does
-    /// not.
+    /// not, and [`NodeError::ReservedTxFlags`] for a set flag (TX-7).
     pub fn verify(&self, chain: &ChainTag) -> Result<()> {
         if self.suite_auth.is_some() || self.multisig.is_some() {
             // No height here, and suite-tagged and multisig transactions
@@ -365,6 +444,9 @@ impl Transaction {
                 "suite-tagged transactions verify only through verify_at".into(),
             ));
         }
+        // No height here, so only the flags half of TX-7; `verify_at` adds
+        // the expiry.
+        self.check_flags()?;
         let signature = self
             .signature
             .as_deref()
@@ -393,18 +475,16 @@ impl Transaction {
                 + self.outputs.len() * OUTPUT_SIZE
                 + HYBRID_PUBLIC_KEY_LEN
                 + 9
+                + TERMS_LEN
                 + HYBRID_SIGNATURE_LENGTH,
         );
 
-        buf.push(if self.kind.has_payload() {
-            WIRE_VERSION_PAYLOAD
-        } else {
-            WIRE_VERSION
-        });
+        buf.push(self.wire_version());
         self.encode_io_into(&mut buf);
 
         self.public_key.encode_into(&mut buf);
         buf.extend_from_slice(&self.nonce.to_le_bytes());
+        self.encode_terms_into(&mut buf);
 
         // One presence flag for the pair. There is no frame that carries only
         // one signature, so there is no flag that could describe one.
@@ -467,6 +547,7 @@ impl Transaction {
 
         let public_key = Box::new(HybridPublicKey::decode(&mut reader)?);
         let nonce = reader.read_u64()?;
+        let (valid_until, flags) = Self::decode_terms(&mut reader)?;
 
         let signature = match reader.read_u8()? {
             0 => None,
@@ -495,10 +576,63 @@ impl Transaction {
             signature,
             public_key,
             nonce,
+            valid_until,
+            flags,
             kind,
             suite_auth: None,
             multisig: None,
         })
+    }
+
+    /// Appends `valid_until_le64 || flags`, the signed terms every frame
+    /// carries right after its nonce, in its wire and its signed bytes alike
+    /// (TX-7).
+    pub(crate) fn encode_terms_into(&self, buf: &mut Vec<u8>) {
+        buf.extend_from_slice(&self.valid_until.to_le_bytes());
+        buf.push(self.flags);
+    }
+
+    /// Reads what [`Self::encode_terms_into`] wrote.
+    ///
+    /// Any flags value decodes: whether it is valid is a rule of the height
+    /// it is judged at ([`Self::check_signed_terms`]), not of the bytes, so
+    /// activating a bit later changes no decoder.
+    pub(crate) fn decode_terms(reader: &mut ByteReader<'_>) -> Result<(u64, u8)> {
+        Ok((reader.read_u64()?, reader.read_u8()?))
+    }
+
+    /// TX-7: refuses a transaction judged at `height` past its signed
+    /// `valid_until` (`0` is no expiry), or setting a flag bit that no
+    /// activation has turned on.
+    ///
+    /// Valid at `height == valid_until`, refused from `valid_until + 1`: the
+    /// field names the last height, so a wallet that writes `tip + n` gives
+    /// exactly `n` blocks. Every height-aware path runs it: `verify_at` (apply,
+    /// mempool admission, block pre-checks), and the verified-signature cache
+    /// before it answers from memory, because a cached signature says nothing
+    /// about the height.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::ReservedTxFlags`] or [`NodeError::SignedActionExpired`].
+    pub fn check_signed_terms(&self, height: u64) -> Result<()> {
+        self.check_flags()?;
+        // STF-9 is the one expiry rule for every signed action; a transaction's
+        // expiry is optional, so `Optional` can only ever report `Expired`.
+        expiry::check(self.valid_until, height, expiry::Require::Optional).map_err(|_| {
+            NodeError::SignedActionExpired {
+                valid_until: self.valid_until,
+                height,
+            }
+        })
+    }
+
+    /// The height-free half of [`Self::check_signed_terms`].
+    fn check_flags(&self) -> Result<()> {
+        if self.flags & !TX_FLAGS_ACTIVE != 0 {
+            return Err(NodeError::ReservedTxFlags { flags: self.flags });
+        }
+        Ok(())
     }
 
     /// Appends the counted inputs and outputs, the section every wire and
@@ -561,18 +695,7 @@ impl Transaction {
     /// payload signed by one key pair always yields one id.
     #[must_use]
     pub fn txid(&self) -> [u8; 32] {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(TXID_DOMAIN);
-        if let Some(auth) = &self.multisig {
-            hasher.update(&[TXID_KIND_MULTISIG]);
-            hasher.update(&multisig_tx::body_bytes(self, auth));
-        } else if let Some(auth) = &self.suite_auth {
-            hasher.update(&[TXID_KIND_SUITE]);
-            hasher.update(&suite_tx::body_bytes(self, auth));
-        } else {
-            hasher.update(&[TXID_KIND_HYBRID]);
-            hasher.update(&self.body_bytes());
-        }
+        let mut hasher = self.body_hasher();
         if let Some(signature) = self.suite_auth.as_ref().and_then(|a| a.signature.as_ref()) {
             hasher.update(signature);
         }
@@ -588,5 +711,36 @@ impl Transaction {
             hasher.update(&signature.hash_based);
         }
         *hasher.finalize().as_bytes()
+    }
+
+    /// What the transaction does, without how it was authorized (CON-3):
+    /// `blake3(TXID_DOMAIN ‖ kind ‖ body)`, the [`Self::txid`]
+    /// preimage with every signature left out.
+    ///
+    /// Half of the block's transaction leaf; [`Self::witness_id`] is the
+    /// other. Kept apart so a later activation can replace the signatures of
+    /// old blocks with one proof and drop them from history while every
+    /// body stays provable against its header (hook X11).
+    #[must_use]
+    pub fn body_id(&self) -> [u8; 32] {
+        *self.body_hasher().finalize().as_bytes()
+    }
+
+    /// `TXID_DOMAIN ‖ kind ‖ body`: the part of the id preimage every
+    /// signature is appended to, and all of [`Self::body_id`]'s.
+    fn body_hasher(&self) -> blake3::Hasher {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(TXID_DOMAIN);
+        if let Some(auth) = &self.multisig {
+            hasher.update(&[TXID_KIND_MULTISIG]);
+            hasher.update(&multisig_tx::body_bytes(self, auth));
+        } else if let Some(auth) = &self.suite_auth {
+            hasher.update(&[TXID_KIND_SUITE]);
+            hasher.update(&suite_tx::body_bytes(self, auth));
+        } else {
+            hasher.update(&[TXID_KIND_HYBRID]);
+            hasher.update(&self.body_bytes());
+        }
+        hasher
     }
 }

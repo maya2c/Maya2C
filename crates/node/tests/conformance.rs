@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use custom_l1_node::core::expiry::{self, Require};
 use custom_l1_node::core::{Block, BlockHeader, ChainTag, Transaction, TxOutput};
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, signing_key_from_seed};
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
@@ -227,13 +228,75 @@ fn run_stf_case(keys: &BTreeMap<String, HybridSigningKey>, case: &Value) {
     }
 }
 
+/// STF-9 against `core::expiry::check`. The transaction path calls it today
+/// (`Transaction::check_signed_terms`, `Require::Optional`); the council path
+/// (L6.4) is still to come.
+fn run_expiry_case(case: &Value) {
+    let id = case["id"].as_str().unwrap();
+    let require = match case["require"].as_str().unwrap() {
+        "optional" => Require::Optional,
+        "required" => Require::NonZero {
+            max_ahead: num(&case["max_ahead"]),
+        },
+        other => panic!("{id}: unknown require {other}"),
+    };
+    let got = expiry::check(num(&case["valid_until"]), num(&case["height"]), require);
+    let expect = &case["expect"];
+    match got {
+        Ok(()) => assert_eq!(
+            expect["result"], "ok",
+            "{id}: node accepted an expiry the reference refuses ({})",
+            expect["error"]
+        ),
+        Err(e) => {
+            assert_eq!(
+                expect["result"], "error",
+                "{id}: node refused a valid expiry: {e}"
+            );
+            assert_eq!(
+                e.name(),
+                expect["error"].as_str().unwrap(),
+                "{id}: wrong error kind ({e})"
+            );
+        }
+    }
+}
+
+/// TX-7 against `Transaction::check_signed_terms`, the check apply, the
+/// mempool and the verified-signature cache all run.
+fn run_tx_terms_case(case: &Value) {
+    let id = case["id"].as_str().unwrap();
+    let mut tx = Transaction::new(Vec::new(), Vec::new(), 0);
+    tx.valid_until = num(&case["valid_until"]);
+    tx.flags = u8::try_from(case["flags"].as_u64().unwrap()).unwrap();
+    let got = match tx.check_signed_terms(num(&case["height"])) {
+        Ok(()) => "ok",
+        Err(NodeError::ReservedTxFlags { .. }) => "ReservedTxFlags",
+        Err(NodeError::SignedActionExpired { .. }) => "Expired",
+        Err(other) => panic!("{id}: unexpected error {other:?}"),
+    };
+    let expect = &case["expect"];
+    let want = if expect["result"] == "ok" {
+        "ok"
+    } else {
+        expect["error"].as_str().unwrap()
+    };
+    assert_eq!(got, want, "{id}: TX-7 terms");
+}
+
 #[test]
 fn state_transition_vectors() {
     let keys = node_keys();
     let doc = load("state_transitions.json");
     let cases = doc["cases"].as_array().unwrap();
     for case in cases {
-        run_stf_case(&keys, case);
+        if case["fn"] == "expiry" {
+            run_expiry_case(case);
+        } else if case["fn"] == "tx_terms" {
+            run_tx_terms_case(case);
+        } else {
+            run_stf_case(&keys, case);
+        }
     }
     println!(
         "{} state-transition vectors agree with the reference",
@@ -264,6 +327,16 @@ fn encoding_vectors() {
                     "{id}: sender"
                 );
                 assert_eq!(tx.nonce, num(&case["expect"]["nonce"]), "{id}: nonce");
+                assert_eq!(
+                    tx.valid_until,
+                    num(&case["expect"]["valid_until"]),
+                    "{id}: valid_until (TX-7)"
+                );
+                assert_eq!(
+                    u64::from(tx.flags),
+                    case["expect"]["flags"].as_u64().unwrap(),
+                    "{id}: flags (TX-7)"
+                );
                 let tag: [u8; 32] = unhex(case["chain_tag"].as_str().unwrap())
                     .try_into()
                     .expect("a 32-byte chain tag");
@@ -394,6 +467,29 @@ fn header_vectors() {
             header,
             transactions,
         };
+        // ENC-8 and CON-3 per transaction, where the case lists them: two v8
+        // quorums share a txid and must not share a leaf.
+        let listed = |key: &str| -> Option<Vec<String>> {
+            expect[key]
+                .as_array()
+                .map(|a| a.iter().map(|v| v.as_str().unwrap().to_owned()).collect())
+        };
+        if let Some(txids) = listed("txids") {
+            let got: Vec<String> = block
+                .transactions
+                .iter()
+                .map(|tx| hex::encode(tx.txid()))
+                .collect();
+            assert_eq!(got, txids, "{id}: txids");
+        }
+        if let Some(leaves) = listed("leaves") {
+            let got: Vec<String> = block
+                .transactions
+                .iter()
+                .map(|tx| hex::encode(custom_l1_node::core::block_leaf(tx)))
+                .collect();
+            assert_eq!(got, leaves, "{id}: leaves");
+        }
         match (block.check_tx_root(), expect["result"].as_str().unwrap()) {
             (Ok(()), "ok") => assert_eq!(
                 hex::encode(block.tx_root()),

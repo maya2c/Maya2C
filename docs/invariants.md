@@ -140,7 +140,9 @@ phase that did it.
 24. **A block's id and proof of work cover its transactions, and its declared
     state root is checked.** `BlockHeader::tx_root` (bytes 112..144, after the
     nonce so `NONCE_RANGE` never moved) is a `state::merkle` root over
-    `transaction_leaf(txid)`. `Chain::insert_block` calls `check_tx_root`
+    `block_leaf(tx)`, the two-part leaf of `body_id ‖ witness_id` for every
+    frame (CON-3, ADR-171), so the header binds the signatures and a v8
+    frame's approvals, which its id omits. `Chain::insert_block` calls `check_tx_root`
     *first*, ahead of the duplicate check and before anything is stored: a
     mismatched body filed under an honest id would turn the genuine block into
     a `Duplicate`, which is censorship by one relay. `apply_block_journaled` —
@@ -232,6 +234,13 @@ phase that did it.
     is a constant — the genesis schedule under mainnet rules — so neither a
     governance vote nor a node's config can change which signatures a block's
     validity rests on. `SUITE_ENVELOPE_ACTIVATION_HEIGHT` is 0 (ADR-013).
+    Every signed message names its wire version and suite right after the
+    chain tag, the same version byte the frame's encoder writes: for
+    versions 5 and 6 both take it from `Transaction::wire_version`, and for
+    7 and 8 the module encoder and signer write the same constant
+    (`WIRE_VERSION_SUITE`, `WIRE_VERSION_MULTISIG`). A signature made under
+    one version's reading therefore never verifies another's (TX-6, ADR-143;
+    all four versions pinned by `crates/node/tests/signed_header_tests.rs`).
     Pinned by `crates/node/tests/suite_parity_tests.rs` and
     `crates/node/tests/suite_envelope_live_tests.rs` — ADR-007, ADR-013.
 32. **A vault account moves at most its `limit` per window of `delay_blocks`

@@ -16,6 +16,19 @@ order, and the first rule that fails is the result:
 - **STF-7** An address with no record reads as balance 0, nonce 0; a credit creates the record.
 - **STF-8** A block applies all its transactions in order, each seeing the effects of those before it, or it applies none: one failing transaction makes the block invalid and leaves state untouched.
 
+## Signed-action expiry
+
+A signed action may carry an expiry height `valid_until: u64` inside its signed
+bytes: the last block height its signer accepts. Every transaction frame
+carries the field (TX-7) and its check calls this rule with an optional expiry;
+the council action gains the field in a later change (owner decisions
+2026-11-30 #4 and #7). This rule is the one comparison all of them call. Reference:
+`crates/spec-ref/src/stf.rs` `check_expiry`. Node: `core::expiry::check`.
+
+- **STF-9** An action applied in a block at height `h` is checked in this order, and the first clause that fails is the result: (1) when the action's kind requires an expiry (a council action), `valid_until = 0` is `ExpiryMissing`; (2) a non-zero `valid_until < h` is `Expired`, and `valid_until = h` is still valid; (3) when the kind requires an expiry, `valid_until − h` greater than the kind's compiled horizon `max_ahead` is `ExpiryTooFar`. For a kind that does not require one (a transaction), `valid_until = 0` means no expiry. Heights only: no clock enters the rule.
+
+Clause (3) bounds the window that *remains* at `h`, not the time since the action was signed: the rule has no input that says when signing happened. An action signed with `valid_until` far in the future is `ExpiryTooFar` until `h ≥ valid_until − max_ahead`, and is then accepted through `valid_until` (vectors `expiry-required-presigned-far-future-*`). A rule that bounds a signature's age needs a recent-block anchor (height and hash) inside the signed bytes, checked against the canonical chain by the caller; STF-9 does not provide one.
+
 ## Shielded pool activation
 
 - **SHL-1** A shielded join-split executes only in a block whose height is at or above the genesis's `shielded_activation_height`; below it, or when the genesis names no height at all, the join-split makes its block invalid and nothing moves. An absent field means never (`u64::MAX`, Eric 2026-11-24, P4); a named field is folded into the genesis id (ADR-037), an absent one is not. *(external vectors: crates/node/tests/genesis_tests.rs)*
@@ -30,6 +43,8 @@ order, and the first rule that fails is the result:
 
 ## Gaps
 
+- STF-9 is pinned by `"fn": "expiry"` vectors on the comparison alone, against `core::expiry::check`. Transaction frames v5 to v8 carry `valid_until` (TX-7) and the node's transaction check calls this function; no vector yet applies an expired transaction or council action through `StateDB::apply_block`, so the apply-path cases are pinned by `crates/node/tests/signed_header_tests.rs` for transactions and come with the council frame for council actions.
+- STF-9 does not bound how long a required-expiry action may be held between signing and landing, only the window left when it lands (see the note under STF-9). The council action's signed format decides whether an anchor closes that.
 - ROOT-5 is pinned by the accounts-only vectors: the node folds every layer it has and must still reproduce the reference's accounts-only root. No vector yet populates a layer.
 - The end-of-block passes (sealed swaps, trading, oracle, governance,
   invariant guard) run after the transfers; with no records they are inert,

@@ -55,6 +55,8 @@ fn fixture() -> String {
         ],
         7,
     );
+    // A real expiry (TX-7), so the device parses and shows a non-zero one.
+    tx.valid_until = 1_000_000;
     tx.sign_with_suite::<MlDsa65>(&key, &CHAIN).expect("sign");
     let auth = tx.suite_auth.as_ref().expect("v7");
     let signature = auth.signature.as_ref().expect("signed");
