@@ -897,7 +897,7 @@ fn resigned(c: &Certificate, mesh: &Mesh) -> Certificate {
     let mut alt = c.clone();
     alt.vertex.timestamp_ms += 1;
     let digest = alt.digest();
-    let (round, author) = (alt.vertex.round, alt.vertex.author);
+    let (epoch, round, author) = (alt.vertex.epoch, alt.vertex.round, alt.vertex.author);
     let committee = Arc::clone(&mesh.setups[0].committee);
     alt.signatures = alt
         .votes
@@ -911,6 +911,7 @@ fn resigned(c: &Certificate, mesh: &Mesh) -> Certificate {
             .sign(
                 SignContext {
                     kind: SignKind::Vote,
+                    epoch,
                     round,
                     author,
                 },

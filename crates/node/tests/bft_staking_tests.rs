@@ -286,6 +286,7 @@ fn double_proposal(i: usize, committee: &Arc<[VerifyingKey]>, tag: ChainTag) -> 
         let signature = auth.sign(
             maya_dag_bft::SignContext {
                 kind: maya_dag_bft::SignKind::Proposal,
+                epoch: vertex.epoch,
                 round: vertex.round,
                 author: vertex.author,
             },
@@ -490,6 +491,7 @@ fn incident_rehearsal_a_stolen_key_is_detected_slashed_and_replaced() {
     let signature = thief.sign(
         maya_dag_bft::SignContext {
             kind: maya_dag_bft::SignKind::Proposal,
+            epoch: forged.epoch,
             round: forged.round,
             author: forged.author,
         },

@@ -39,7 +39,7 @@ use crate::error::{Result, VmError};
 ///
 /// Asserted by a test. If the dependency moves, that test fails and the change
 /// is surfaced as the consensus event it is.
-pub const WASMTIME_VERSION: &str = "48.0.10";
+pub const WASMTIME_VERSION: &str = "48.0.11";
 
 /// The Cranelift release `WASMTIME_VERSION` resolves to in `Cargo.lock`.
 ///
@@ -47,7 +47,7 @@ pub const WASMTIME_VERSION: &str = "48.0.10";
 /// edges into Cranelift are caret requirements, so the code generator can move
 /// under an unchanged wasmtime. `tests/compiler_pin_tests.rs` walks the lock
 /// and holds every `cranelift-*` crate here, with the two below.
-pub const CRANELIFT_VERSION: &str = "0.135.10";
+pub const CRANELIFT_VERSION: &str = "0.135.11";
 
 /// The register allocator Cranelift resolves to (a caret edge, like Cranelift's).
 pub const REGALLOC2_VERSION: &str = "0.15.2";
@@ -273,6 +273,11 @@ fn digest_for_compiler(wasmtime_version: &str) -> [u8; 32] {
     // invalidate every cached module too.
     hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
     hasher.update(wasmtime_version.as_bytes());
+    // The call-depth rewrite every module compiles through (re-freeze R-6):
+    // a module cached under another rewrite or budget is other code.
+    hasher.update(crate::depth::REWRITE_VERSION);
+    hasher.update(&crate::depth::DEPTH_LIMIT_SLOTS.to_le_bytes());
+    hasher.update(&crate::depth::FRAME_SLOTS.to_le_bytes());
     *hasher.finalize().as_bytes()
 }
 
