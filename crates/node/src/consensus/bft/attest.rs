@@ -388,8 +388,15 @@ pub struct CheckpointBook {
 
 impl CheckpointBook {
     /// Keeps `checkpoint` among its epoch's newest [`HELD_PER_EPOCH`], and
-    /// forgets epochs beyond [`KEPT_EPOCHS`].
+    /// forgets epochs beyond [`KEPT_EPOCHS`]. A checkpoint under rules this
+    /// binary does not run at its height is not kept: this node would refuse
+    /// to import on it ([`Checkpoint::check_rules`]), so it does not serve it
+    /// either. The collector never makes one; this keeps any other caller
+    /// from slipping one in.
     pub fn offer(&mut self, checkpoint: &Checkpoint) {
+        if checkpoint.check_rules().is_err() {
+            return;
+        }
         let held = self.by_epoch.entry(checkpoint.epoch).or_default();
         held.entry(checkpoint.height)
             .or_insert_with(|| checkpoint.clone());
@@ -443,6 +450,18 @@ pub enum Collected {
     Ignored,
     /// It completed a quorum: the newest checkpoint.
     Checkpoint(Checkpoint),
+    /// It completed a quorum under rules this node does not run at that
+    /// height. Not a checkpoint: this node neither keeps nor serves it, and
+    /// stalls there rather than follow rules it cannot judge (CON-24).
+    /// Returned once per set, so the operator hears of it once.
+    ForeignQuorum {
+        /// Staking epoch of the signing committee.
+        epoch: u64,
+        /// The height the quorum signed.
+        height: u64,
+        /// The rules the quorum signed under.
+        rules_digest: [u8; 32],
+    },
     /// The validator signed a second statement at a height it had already
     /// attested (another block, or the same block under other rules):
     /// evidence of a broken or malicious node, kept for staking. An honest
@@ -544,10 +563,29 @@ impl Collector {
             attestation.block,
             attestation.rules_digest,
         );
+        // A set under rules this node does not run at that height is held so
+        // the driver can name it, but it never becomes this node's checkpoint:
+        // the node would serve, and its operator would read as final, a
+        // quorum its own catch-up refuses (CON-24). Nor does it retire the
+        // height, so a checkpoint under this node's rules can still form.
+        let ours = key.3 == rules_digest_at(key.1);
         let set = self.pending.entry(key).or_default();
+        let had_quorum = !ours && has_quorum(set.keys().copied(), committee.len(), weights)?;
         set.insert(attestation.validator, attestation.signature);
         if !has_quorum(set.keys().copied(), committee.len(), weights)? {
             return Ok(Collected::Counted);
+        }
+        if !ours {
+            // Reported once, by the attestation that completed the set.
+            return Ok(if had_quorum {
+                Collected::Counted
+            } else {
+                Collected::ForeignQuorum {
+                    epoch: key.0,
+                    height: key.1,
+                    rules_digest: key.3,
+                }
+            });
         }
         let checkpoint = Checkpoint {
             epoch: key.0,
@@ -670,6 +708,73 @@ mod tests {
     }
 
     #[test]
+    fn a_quorum_under_other_rules_is_never_this_nodes_checkpoint() {
+        // Three of four sign under rules this node does not run: a quorum,
+        // but not one this node may keep, serve or read as final, and it must
+        // not retire the height either.
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        let patched = |v: u16| {
+            Attestation::sign(&signing[usize::from(v)], v, &CHAIN, 0, 5, [1; 32], PATCHED).unwrap()
+        };
+        for v in 0..2 {
+            assert_eq!(
+                collector.add(patched(v), &CHAIN, &committee, None).unwrap(),
+                Collected::Counted
+            );
+        }
+        assert_eq!(
+            collector.add(patched(2), &CHAIN, &committee, None).unwrap(),
+            Collected::ForeignQuorum {
+                epoch: 0,
+                height: 5,
+                rules_digest: PATCHED,
+            }
+        );
+        assert!(
+            collector.newest().is_none(),
+            "a foreign quorum is no checkpoint"
+        );
+        assert_eq!(
+            collector.add(patched(3), &CHAIN, &committee, None).unwrap(),
+            Collected::Counted,
+            "the foreign quorum is reported once"
+        );
+        // The height is still open: an honest attestation there is counted,
+        // not ignored as at or below a checkpoint.
+        let (signing7, committee7) = keys(7);
+        let mut seven = Collector::default();
+        for v in 0..5u16 {
+            let a = Attestation::sign(&signing7[usize::from(v)], v, &CHAIN, 0, 5, [1; 32], PATCHED)
+                .unwrap();
+            seven.add(a, &CHAIN, &committee7, None).unwrap();
+        }
+        assert!(seven.newest().is_none());
+        let honest = |v: u16| {
+            Attestation::sign(&signing7[usize::from(v)], v, &CHAIN, 0, 5, [1; 32], RULES).unwrap()
+        };
+        assert_eq!(
+            seven.add(honest(5), &CHAIN, &committee7, None).unwrap(),
+            Collected::Counted
+        );
+        // And the book refuses the foreign set if anyone offers it.
+        let foreign = Checkpoint {
+            epoch: 0,
+            height: 5,
+            block: [1; 32],
+            rules_digest: PATCHED,
+            signatures: (0..3u16).map(|v| (v, patched(v).signature)).collect(),
+        };
+        foreign.verify(&CHAIN, &committee, None).unwrap();
+        let mut book = CheckpointBook::default();
+        book.offer(&foreign);
+        assert!(
+            book.newest().is_none(),
+            "the book serves nothing it would refuse"
+        );
+    }
+
+    #[test]
     fn one_validator_signing_one_block_under_two_rules_is_equivocation() {
         let (signing, committee) = keys(4);
         let mut collector = Collector::default();
@@ -739,6 +844,9 @@ mod tests {
 
     /// The rules every honest test validator runs.
     const RULES: [u8; 32] = rules_digest_at(0);
+
+    /// What a validator built with other rules signs instead.
+    const PATCHED: [u8; 32] = [0xEE; 32];
 
     fn attest(keys: &[SigningKey], v: u16, height: u64, block: u8) -> Attestation {
         Attestation::sign(

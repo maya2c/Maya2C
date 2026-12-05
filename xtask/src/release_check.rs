@@ -8,6 +8,9 @@
 //! 2. `cargo tree -e features` for that build names no forbidden feature and
 //!    no crate `features.toml` classes as **SIM**.
 //! 3. The binary's symbol table contains no symbol from those crates.
+//! 4. The node's genesis rules digest is set, not all zero (ADR-160): a
+//!    zero signed at genesis would be permanent. Until `xtask rules-digest`
+//!    exists this is a source read; that tool turns it into a comparison.
 //!
 //! `--force-sim` runs the negative case instead: the same production build
 //! with `maya-entropy/sim-sources` forced into the graph, which must fail at
@@ -126,6 +129,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Err(why) => println!("  [skip] symbol table: {why}"),
     }
 
+    match rules_digest_gate(&root) {
+        Ok(()) => println!("  [ok]   RULES_DIGEST_GENESIS is set"),
+        Err(why) => failures.push(why),
+    }
+
     let dark: Vec<&String> = research.iter().filter(|p| linked(p)).collect();
     println!(
         "  [info] RESEARCH crates linked dark for consensus determinism (ADR-002): {}",
@@ -145,6 +153,39 @@ pub fn run(args: &[String]) -> Result<(), String> {
     } else {
         Err(format!("release-check: FAIL\n  {}", failures.join("\n  ")))
     }
+}
+
+/// The node source that declares the genesis rules digest (hook X12, ADR-160).
+const RULES_SOURCE: &str = "crates/node/src/consensus/rules.rs";
+const RULES_DECL: &str = "pub const RULES_DIGEST_GENESIS: [u8; 32] =";
+
+/// Refuses a mainnet build whose genesis rules digest is unset. Every
+/// attestation before the first upgrade that names another digest signs this
+/// value, so a zero shipped at genesis is permanent. Until `xtask
+/// rules-digest` (build map L1.8) computes it and this step compares the two,
+/// a zero value is the one thing known to be wrong, so it fails closed.
+fn rules_digest_gate(root: &Path) -> Result<(), String> {
+    let source = std::fs::read_to_string(root.join(RULES_SOURCE))
+        .map_err(|e| format!("cannot read {RULES_SOURCE}: {e}"))?;
+    if genesis_digest_is_unset(&source)? {
+        return Err(format!(
+            "RULES_DIGEST_GENESIS in {RULES_SOURCE} is unset (all zero);              a mainnet build must name its rules (ADR-160)"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the declaration in `source` is the all-zero digest. A missing
+/// declaration is an error, not a pass: a check that cannot find what it
+/// checks has checked nothing.
+fn genesis_digest_is_unset(source: &str) -> Result<bool, String> {
+    let value = source
+        .lines()
+        .find_map(|l| l.trim().strip_prefix(RULES_DECL))
+        .ok_or_else(|| format!("no `{RULES_DECL}` line in {RULES_SOURCE}"))?;
+    let value: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    let zero = ["[0;32];", "[0u8;32];", "[0x00;32];", "[0x0;32];"];
+    Ok(zero.contains(&value.as_str()))
 }
 
 fn force_sim(root: &Path) -> Result<(), String> {
@@ -268,5 +309,30 @@ fn symbol_text(root: &Path) -> Result<(String, String), String> {
         Err(format!(
             "{source} names no custom_l1_node symbol, so it cannot vouch for absence"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_zero_genesis_rules_digest_is_unset_and_a_named_one_is_not() {
+        let zero = "x
+pub const RULES_DIGEST_GENESIS: [u8; 32] = [0; 32];
+";
+        assert_eq!(genesis_digest_is_unset(zero), Ok(true));
+        let spaced = "    pub const RULES_DIGEST_GENESIS: [u8; 32] = [ 0u8 ; 32 ];";
+        assert_eq!(genesis_digest_is_unset(spaced), Ok(true));
+        let set = "pub const RULES_DIGEST_GENESIS: [u8; 32] = [0x1f, 0x2e, 0x3d];";
+        assert_eq!(genesis_digest_is_unset(set), Ok(false));
+        assert!(genesis_digest_is_unset("pub const OTHER: u8 = 0;").is_err());
+    }
+
+    #[test]
+    fn the_node_source_still_declares_the_digest_on_one_line() {
+        let source = std::fs::read_to_string(crate::workspace_root().join(RULES_SOURCE)).unwrap();
+        assert!(genesis_digest_is_unset(&source).is_ok());
     }
 }

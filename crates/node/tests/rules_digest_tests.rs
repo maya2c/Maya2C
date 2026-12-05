@@ -8,12 +8,24 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use custom_l1_node::consensus::bft::attest::{Attestation, Checkpoint, Collected, Collector};
+use custom_l1_node::consensus::bft::attest::{
+    Attestation, Checkpoint, CheckpointBook, Collected, Collector,
+};
+use custom_l1_node::consensus::bft::{BftDriver, BftSetup};
+use custom_l1_node::consensus::chain::ChainConfig;
 use custom_l1_node::consensus::rules::{RULES_DIGEST_GENESIS, rules_digest_at};
 use custom_l1_node::core::ChainTag;
+use custom_l1_node::core::block::{Block, BlockHeader};
+use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
 use custom_l1_node::crypto::validator_keys::{SigningKey, VerifyingKey, signing_key_from_seed};
 use custom_l1_node::rpc::types::CheckpointInfo;
+use custom_l1_node::state::db::StateDB;
+use maya_dag_bft::Params;
+use tempfile::TempDir;
+
+mod common;
 
 const CHAIN: ChainTag = ChainTag::from_genesis([0x3C; 32]);
 /// What a validator built with patched constants would sign instead.
@@ -151,4 +163,135 @@ fn the_frame_carries_the_digest_and_a_frame_without_it_is_refused() {
     let mut old = frame[..49].to_vec();
     old.extend_from_slice(&frame[81..]);
     assert!(Attestation::decode(&old).is_err());
+}
+
+#[test]
+fn a_quorum_under_patched_rules_is_never_this_nodes_checkpoint() {
+    // Three of four sign under other rules: a quorum, but this node neither
+    // keeps it as its checkpoint nor lets the book serve it, which its own
+    // catch-up would refuse.
+    let (signing, keys) = committee(4);
+    let mut collector = Collector::for_epoch(0);
+    for v in 0..2 {
+        assert_eq!(
+            collector
+                .add(attest(&signing, v, PATCHED), &CHAIN, &keys, None)
+                .unwrap(),
+            Collected::Counted
+        );
+    }
+    assert!(matches!(
+        collector
+            .add(attest(&signing, 2, PATCHED), &CHAIN, &keys, None)
+            .unwrap(),
+        Collected::ForeignQuorum { rules_digest, .. } if rules_digest == PATCHED
+    ));
+    assert!(collector.newest().is_none());
+
+    let mut signatures = BTreeMap::new();
+    for v in 0..3u16 {
+        signatures.insert(v, attest(&signing, v, PATCHED).signature);
+    }
+    let foreign = Checkpoint {
+        epoch: 0,
+        height: HEIGHT,
+        block: BLOCK,
+        rules_digest: PATCHED,
+        signatures,
+    };
+    foreign.verify(&CHAIN, &keys, None).unwrap();
+    let mut book = CheckpointBook::default();
+    book.offer(&foreign);
+    assert!(book.newest().is_none());
+    assert!(book.of_epoch(0).is_none());
+}
+
+/// A genesis for the driver test; its id is the chain tag attesters sign.
+fn genesis() -> Block {
+    Block::new(
+        BlockHeader {
+            version: 0,
+            prev_hash: [0; 32],
+            state_root: [0; 32],
+            timestamp: 1_000_000,
+            nonce: 0,
+            difficulty_target: target_from_leading_zero_bits(0),
+            tx_root: [0; 32],
+        },
+        Vec::new(),
+    )
+}
+
+#[test]
+fn the_driver_names_a_validator_under_other_rules_and_never_adopts_their_quorum() {
+    let root = TempDir::new().unwrap();
+    let (signing, keys) = committee(4);
+    let setup = BftSetup {
+        epoch: 0,
+        committee: keys.into(),
+        signer: None,
+        params: Params::default(),
+    };
+    let state = Arc::new(StateDB::open(root.path().join("state")).unwrap());
+    let mut chain = common::open_chain(state, genesis(), ChainConfig::dag_bft()).unwrap();
+    let (mut driver, _) = BftDriver::open(&setup, &root.path().join("bft"), &mut chain, 0).unwrap();
+    let tag = ChainTag::from_genesis(chain.genesis());
+    let frame = |v: u16| {
+        Attestation::sign(&signing[usize::from(v)], v, &tag, 0, 1, BLOCK, PATCHED)
+            .unwrap()
+            .encode()
+    };
+
+    let first = driver.on_frame(&mut chain, 1, &frame(0)).unwrap();
+    assert!(
+        first
+            .notices
+            .iter()
+            .any(|n| n.contains("validator 0") && n.contains("eeeeeeee")),
+        "the log names the validator and its rules: {:?}",
+        first.notices
+    );
+    let replay = driver.on_frame(&mut chain, 2, &frame(0)).unwrap();
+    assert!(
+        !replay.notices.iter().any(|n| n.contains("validator 0")),
+        "a replayed frame is not said twice: {:?}",
+        replay.notices
+    );
+    driver.on_frame(&mut chain, 3, &frame(1)).unwrap();
+    let third = driver.on_frame(&mut chain, 4, &frame(2)).unwrap();
+    assert!(
+        third
+            .notices
+            .iter()
+            .any(|n| n.contains("a quorum of epoch 0 attested height 1 under rules eeeeeeee")),
+        "{:?}",
+        third.notices
+    );
+    assert!(
+        driver.checkpoint().is_none(),
+        "a quorum under other rules is not this node's checkpoint"
+    );
+}
+
+#[test]
+fn a_forged_attestation_under_other_rules_is_never_named() {
+    // The notice comes only after the signature verifies, so a stranger
+    // cannot fill an operator's log with a validator's name.
+    let root = TempDir::new().unwrap();
+    let (_, keys) = committee(4);
+    let setup = BftSetup {
+        epoch: 0,
+        committee: keys.into(),
+        signer: None,
+        params: Params::default(),
+    };
+    let state = Arc::new(StateDB::open(root.path().join("state")).unwrap());
+    let mut chain = common::open_chain(state, genesis(), ChainConfig::dag_bft()).unwrap();
+    let (mut driver, _) = BftDriver::open(&setup, &root.path().join("bft"), &mut chain, 0).unwrap();
+    let (outsider, _) = committee(5);
+    let tag = ChainTag::from_genesis(chain.genesis());
+    // Validator 1's slot, signed with a key that is not validator 1's.
+    let forged = Attestation::sign(&outsider[4], 1, &tag, 0, 1, BLOCK, PATCHED).unwrap();
+    let step = driver.on_frame(&mut chain, 1, &forged.encode()).unwrap();
+    assert!(step.notices.is_empty(), "{:?}", step.notices);
 }

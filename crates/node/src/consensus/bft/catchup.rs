@@ -710,6 +710,19 @@ mod tests {
 
     /// Three of four sign: a quorum.
     fn checkpoint(signing: &[SigningKey], epoch: u64, height: u64) -> Checkpoint {
+        checkpoint_under(signing, epoch, height, GENESIS_RULES)
+    }
+
+    /// Rules this binary does not run at any height.
+    const FOREIGN_RULES: [u8; 32] = [0xEE; 32];
+
+    /// Three of four sign under `rules`: a quorum under those rules.
+    fn checkpoint_under(
+        signing: &[SigningKey],
+        epoch: u64,
+        height: u64,
+        rules: [u8; 32],
+    ) -> Checkpoint {
         let signatures = (0..3u16)
             .map(|v| {
                 let a = Attestation::sign(
@@ -719,7 +732,7 @@ mod tests {
                     epoch,
                     height,
                     [9; 32],
-                    GENESIS_RULES,
+                    rules,
                 )
                 .unwrap();
                 (v, a.signature)
@@ -729,7 +742,7 @@ mod tests {
             epoch,
             height,
             block: [9; 32],
-            rules_digest: GENESIS_RULES,
+            rules_digest: rules,
             signatures,
         }
     }
@@ -873,6 +886,38 @@ mod tests {
         };
         let err = fetch(at(60, 1), &source, &committee, None).unwrap_err();
         assert!(err.to_string().contains("no block at height 61"), "{err}");
+    }
+
+    #[test]
+    fn a_quorum_under_other_rules_imports_nothing_and_names_the_rules() {
+        // A valid quorum, and a source that holds the block: everything a
+        // fetch needs except rules this binary runs. It must stop before
+        // asking for a single block (hook X12, CON-24).
+        let (signing, committee) = keys();
+        let foreign = checkpoint_under(&signing, 1, 61, FOREIGN_RULES);
+        foreign.verify(&TAG, &committee, None).unwrap();
+        let source = BehindItsCheckpoint {
+            newest: foreign,
+            tip: 61,
+        };
+        let err = fetch(at(60, 1), &source, &committee, None).unwrap_err();
+        assert!(err.to_string().contains("rules eeeeeeee"), "{err}");
+        assert!(!err.to_string().contains("no block"), "{err}");
+    }
+
+    #[test]
+    fn an_epochs_final_checkpoint_under_other_rules_is_refused() {
+        // The same refusal on the boundary path, which fetches up to its own
+        // epoch's final checkpoint rather than the newest.
+        let (signing, committee) = keys();
+        let source = Source {
+            newest: checkpoint(&signing, 2, 90),
+            of_epoch: Some(checkpoint_under(&signing, 1, 60, FOREIGN_RULES)),
+            asked: Mutex::default(),
+        };
+        let err = fetch(at(40, 1), &source, &committee, None).unwrap_err();
+        assert!(err.to_string().contains("rules eeeeeeee"), "{err}");
+        assert!(!err.to_string().contains("requested"), "{err}");
     }
 
     /// A source whose tip cannot be read.
