@@ -874,36 +874,43 @@ fn header_vectors(k: &BTreeMap<String, Address>) -> Value {
         })
         .collect();
     let txs: Vec<String> = frames.iter().map(|f| hex(&wire::encode(f))).collect();
-    let v5_ids: Vec<([u8; 32], [u8; 32])> = frames
+    let v5_ids: Vec<LeafIds> = frames
         .iter()
         .map(|f| (wire::body_id(f), wire::witness_id(f)))
         .collect();
     let root = header::tx_root(&v5_ids);
-    let fields = |tx_root: [u8; 32]| json!({"prev_hash": hex(&h.prev_hash), "state_root": hex(&h.state_root), "timestamp": h.timestamp.to_string(), "nonce": h.nonce.to_string(), "difficulty_target": hex(&h.difficulty_target), "tx_root": hex(&tx_root), "version": h.version});
-    let leaves = |ids: &[([u8; 32], [u8; 32])]| -> Vec<String> {
-        ids.iter()
-            .map(|(b, w)| hex(&header::tx_leaf(b, w)))
-            .collect()
-    };
+    let fields = |tx_root: [u8; 32]| header_fields(&h, tx_root);
     let txids: Vec<String> = frames.iter().map(|f| hex(&wire::txid(f))).collect();
     let mut cases = vec![
         json!({"id": "header-layout-and-id", "rules": ["CON-1", "CON-2"], "header": fields(h.tx_root), "expect": {"result": "ok", "bytes": hex(&header::serialize(&h)), "id": hex(&header::block_id(&h))}}),
         json!({"id": "tx-root-matches", "rules": ["CON-3", "ROOT-3"], "header": fields(root), "transactions": txs, "expect": {"result": "ok", "tx_root": hex(&root), "txids": txids, "leaves": leaves(&v5_ids)}}),
         json!({"id": "tx-root-mismatch", "rules": ["CON-3"], "header": fields([0; 32]), "transactions": txs, "expect": {"result": "error", "error": "TxRootMismatch"}}),
     ];
-    cases.extend(multisig_tx_root_cases(k, &fields, &leaves));
+    cases.extend(multisig_tx_root_cases(k, &h));
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/05-consensus.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
+
+/// A transaction's `(body_id, witness_id)`, the two halves of its CON-3 leaf.
+type LeafIds = ([u8; 32], [u8; 32]);
+
+/// A header's fields as the vectors write them, with `tx_root` replaced.
+fn header_fields(h: &header::Header, tx_root: [u8; 32]) -> Value {
+    json!({"prev_hash": hex(&h.prev_hash), "state_root": hex(&h.state_root), "timestamp": h.timestamp.to_string(), "nonce": h.nonce.to_string(), "difficulty_target": hex(&h.difficulty_target), "tx_root": hex(&tx_root), "version": h.version})
+}
+
+/// CON-3: each transaction's leaf, hex, in block order.
+fn leaves(ids: &[LeafIds]) -> Vec<String> {
+    ids.iter()
+        .map(|(b, w)| hex(&header::tx_leaf(b, w)))
+        .collect()
 }
 
 /// CON-3 for v8: two different 2-of-3 quorums over one spend share a txid and
 /// differ in leaf, so the header binds which quorum signed; a body carrying
 /// the other quorum under the first one's header is refused.
-fn multisig_tx_root_cases(
-    k: &BTreeMap<String, Address>,
-    fields: &dyn Fn([u8; 32]) -> Value,
-    leaves: &dyn Fn(&[([u8; 32], [u8; 32])]) -> Vec<String>,
-) -> Vec<Value> {
+fn multisig_tx_root_cases(k: &BTreeMap<String, Address>, h: &header::Header) -> Vec<Value> {
     use maya_spec_ref::multisig::{self, MultisigFrame};
+    let fields = |tx_root: [u8; 32]| header_fields(h, tx_root);
     // 2-of-3 over SLH-DSA-SHA2-128s keys (suite 0x20: 32-byte keys, 7,856-byte
     // signatures). The bytes are patterns; CON-3 verifies no signature.
     const SLH_128S: u8 = 0x20;
