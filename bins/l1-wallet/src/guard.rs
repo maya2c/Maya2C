@@ -144,29 +144,21 @@ pub fn check_collector(collector: &str) -> Result<()> {
 }
 
 /// Width of the random tip a quoted fee carries, in bits (hook X6,
-/// `docs/wallet-fee-tip.md`).
-///
-/// The tip is drawn as one `u32`, so the bound is `2^32` base units: at 24
-/// decimals (ADR-068) that is under `4.3 x 10^-15` MAYA. Adding a uniform value
-/// below `2^32` makes the fee's low 32 bits uniform whatever the quote was,
-/// which is the property a later keyed wallet signal needs: it can only hide
-/// in those bits if every launch-wallet fee has had random ones from block 1.
-/// The GUI wallet core (`maya_wallet_core::payment::FEE_TIP_BITS`) uses the
-/// same width; the two must not drift.
-pub const FEE_TIP_BITS: u32 = u32::BITS;
+/// `docs/wallet-fee-tip.md`). Defined once in [`maya_entropy::fee_tip`] for
+/// every fee builder, so this wallet and the desktop wallet cannot drift.
+pub use maya_entropy::fee_tip::FEE_TIP_BITS;
 
-/// A uniformly random fee tip in `[0, 2^FEE_TIP_BITS)` base units, from OS entropy.
+/// A uniformly random fee tip in `[0, 2^FEE_TIP_BITS)` base units, from OS
+/// entropy ([`maya_entropy::fee_tip::fee_tip`]).
 ///
 /// # Errors
 ///
 /// Returns an error when the OS has no entropy to give. No fixed tip is
 /// substituted: a constant would mark the transaction out from every other.
 pub fn fee_tip() -> Result<U256> {
-    // One u32: FEE_TIP_BITS is u32::BITS, so the draw and the bound agree.
-    let mut bytes = [0u8; size_of::<u32>()];
-    getrandom::fill(&mut bytes)
-        .map_err(|e| anyhow!("OS entropy unavailable for the fee tip: {e}"))?;
-    Ok(U256::from(u32::from_le_bytes(bytes)))
+    maya_entropy::fee_tip::fee_tip()
+        .map(U256::from)
+        .map_err(|e| anyhow!("no fee tip: {e}"))
 }
 
 /// Chooses the fee to pay and refuses one above the cap.
@@ -424,8 +416,8 @@ mod tests {
         // The overpay is the fee above 2 x base_fee x size. A uniform tip on
         // [0, 2^32) has mean 2^31 and standard deviation 2^32 / sqrt(12); over
         // 4096 draws the sample mean's deviation is 2^32 / sqrt(12 * 4096),
-        // under 2^26, so [2^30, 2^32) is more than 16 deviations wide on
-        // either side. Base fee 10^9 per byte keeps the quote itself far above
+        // under 2^26, so the band (2^30, 3 x 2^30) the mean is held to reaches
+        // more than 16 deviations from 2^31 on either side. Base fee 10^9 per byte keeps the quote itself far above
         // the tip, as on a priced chain.
         const DRAWS: u64 = 4096;
         let info = protocol_info("1000000000");

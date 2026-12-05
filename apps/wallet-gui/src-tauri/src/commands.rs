@@ -40,7 +40,7 @@ use crate::sign_checks;
 
 use maya_wallet_core::confirm::{Confirmation, approval_message};
 use maya_wallet_core::hd::seed_from_mnemonic;
-use maya_wallet_core::payment::{ChatRequest, FeeTier, PaymentRequest, SignedTransfer};
+use maya_wallet_core::payment::{ChatRequest, PaymentRequest, SignedTransfer};
 use maya_wallet_core::vault::{OsKeychain, Vault, check_new_passphrase};
 use maya_wallet_core::wallet::{
     Account, ChainTag, PendingTransfer, SignTerms, TransferStatus, Wallet,
@@ -1019,41 +1019,38 @@ pub async fn fee_options(
     }
     let chain = parse_genesis(&status.genesis)?;
     let genesis = status.genesis;
-    let tiers = FeeTier::all();
-    if !quote.active {
-        return Ok(FeeTerms {
-            collector: None,
-            base_fee: "0".to_string(),
-            genesis,
-            options: tiers
-                .iter()
-                .map(|tier| FeeOption {
-                    label: tier.label().to_string(),
-                    fee: tier.suggested_fee().to_string(),
-                })
-                .collect(),
-        });
-    }
-    let size = session.with(|wallet| {
-        wallet
-            .transfer_size(index, &quote.collector, nonce, &chain)
-            .map_err(|e| e.to_string())
-    })?;
-    // Each tier carries one random tip below 2^32 base units (hook X6), drawn
-    // here so preview and signing reuse the same fee the person picked.
-    let fees = payment::offered_fee_tiers(quote.base_fee, size).map_err(|e| e.to_string())?;
+    // The size is only priced where fees are on; off, nothing is required.
+    let size = if quote.active {
+        session.with(|wallet| {
+            wallet
+                .transfer_size(index, &quote.collector, nonce, &chain)
+                .map_err(|e| e.to_string())
+        })?
+    } else {
+        0
+    };
+    // The tiers, with one random tip below 2^32 base units where fees are on
+    // (hook X6), come from the wallet core so its tests pin what is shown.
+    // Drawn here, once, so preview and signing reuse the fee the person picked.
+    let options = quote
+        .offered_fees(size)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(|(tier, fee)| FeeOption {
+            label: tier.label().to_string(),
+            fee: fee.to_string(),
+        })
+        .collect();
+    let base_fee = if quote.active {
+        quote.base_fee.to_string()
+    } else {
+        "0".to_string()
+    };
     Ok(FeeTerms {
-        collector: Some(quote.collector),
-        base_fee: quote.base_fee.to_string(),
+        collector: quote.active.then_some(quote.collector),
+        base_fee,
         genesis,
-        options: tiers
-            .iter()
-            .zip(fees)
-            .map(|(tier, fee)| FeeOption {
-                label: tier.label().to_string(),
-                fee: fee.to_string(),
-            })
-            .collect(),
+        options,
     })
 }
 

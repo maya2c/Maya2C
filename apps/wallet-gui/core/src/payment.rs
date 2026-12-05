@@ -569,29 +569,21 @@ pub fn priced_fee_tiers(
 }
 
 /// Width of the random tip every offered fee carries, in bits (hook X6,
-/// `docs/wallet-fee-tip.md`).
-///
-/// Drawn as one `u32`, so a tip is below `2^32` base units: under
-/// `4.3 x 10^-15` MAYA at 24 decimals (ADR-068). Adding a uniform value below
-/// `2^32` makes the fee's low 32 bits uniform whatever the quote was. A later
-/// keyed wallet signal can only hide in those bits if every launch-wallet fee
-/// has carried random ones from block 1. The command-line wallet
-/// (`l1_wallet::guard::FEE_TIP_BITS`) uses the same width; they must not drift.
-pub const FEE_TIP_BITS: u32 = u32::BITS;
+/// `docs/wallet-fee-tip.md`). Defined once in [`maya_entropy::fee_tip`] for
+/// every fee builder, so this wallet and the command-line wallet cannot drift.
+pub use maya_entropy::fee_tip::FEE_TIP_BITS;
 
-/// A uniformly random fee tip in `[0, 2^FEE_TIP_BITS)` base units, from OS entropy.
+/// A uniformly random fee tip in `[0, 2^FEE_TIP_BITS)` base units, from OS
+/// entropy ([`maya_entropy::fee_tip::fee_tip`]).
 ///
 /// # Errors
 ///
 /// [`WalletError::Entropy`] when the OS has no entropy to give. No fixed tip is
 /// substituted: a constant would mark the transaction out from every other.
 pub fn fee_tip() -> Result<primitive_types::U256> {
-    // One u32: FEE_TIP_BITS is u32::BITS, so the draw and the bound agree.
-    let mut bytes = [0u8; size_of::<u32>()];
-    getrandom::fill(&mut bytes).map_err(|e| {
-        WalletError::Entropy(format!("OS entropy unavailable for the fee tip: {e}"))
-    })?;
-    Ok(primitive_types::U256::from(u32::from_le_bytes(bytes)))
+    maya_entropy::fee_tip::fee_tip()
+        .map(primitive_types::U256::from)
+        .map_err(|e| WalletError::Entropy(format!("no fee tip: {e}")))
 }
 
 /// [`priced_fee_tiers`] with `tip` added to each tier: the fees the wallet

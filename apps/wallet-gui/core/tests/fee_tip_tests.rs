@@ -9,8 +9,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use maya_wallet_core::payment::{
-    FEE_TIP_BITS, fee_tip, offered_fee_tiers, priced_fee_tiers, tipped_fee_tiers,
+    FEE_TIP_BITS, FeeTier, fee_tip, offered_fee_tiers, priced_fee_tiers, tipped_fee_tiers,
 };
+use maya_wallet_core::wallet::FeeQuote;
 use primitive_types::U256;
 
 /// About the size of a hybrid-signed transfer, in bytes; the exact figure does
@@ -115,4 +116,47 @@ fn every_overpay_is_below_two_to_the_32_and_the_mean_is_near_half_of_it() {
         mean > quarter && mean < quarter * 3,
         "mean overpay {mean} is not near 2^31"
     );
+}
+
+// --- what the desktop wallet shows ----------------------------------------
+//
+// `fee_options` in `src-tauri` hands `FeeQuote::offered_fees` straight to the
+// screen, so these pin the desktop wallet's half of X6 in a crate CI tests.
+
+fn quote(active: bool) -> FeeQuote {
+    FeeQuote {
+        active,
+        base_fee: U256::from(1_000_000_000u64),
+        collector: "00".repeat(32),
+    }
+}
+
+#[test]
+fn the_desktop_tiers_on_a_fee_chain_carry_one_fresh_tip() {
+    let quote = quote(true);
+    let floors = priced_fee_tiers(quote.base_fee, SIZE).expect("priced");
+    let first = quote.offered_fees(SIZE).expect("offered");
+    let second = quote.offered_fees(SIZE).expect("offered");
+    assert_eq!(first.map(|(tier, _)| tier), FeeTier::all());
+    let overpay = first[0].1 - floors[0];
+    assert!(overpay < tip_bound(), "overpay {overpay} reached 2^32");
+    for ((tier, fee), floor) in first.iter().zip(floors) {
+        assert_eq!(*fee - floor, overpay, "{tier:?} carries the shared tip");
+    }
+    for ((_, a), (_, b)) in first.iter().zip(second) {
+        assert_ne!(
+            low_bits(*a),
+            low_bits(b),
+            "fees {a} and {b} share their low bits"
+        );
+    }
+}
+
+#[test]
+fn the_desktop_tiers_with_fees_off_are_the_fixed_suggestions() {
+    // Nothing is required where fees are off, and the size is not read.
+    let offered = quote(false).offered_fees(0).expect("offered");
+    for (tier, fee) in offered {
+        assert_eq!(fee, tier.suggested_fee());
+    }
 }

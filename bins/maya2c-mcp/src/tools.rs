@@ -203,6 +203,17 @@ fn fee_for(base: Amount, size: usize) -> Amount {
         .unwrap_or(Amount::MAX)
 }
 
+/// The fee a draft pays on a fee-charging chain: [`fee_for`] plus `tip`, the
+/// random low bits every launch-wallet fee carries (hook X6,
+/// `docs/wallet-fee-tip.md`). Saturating, like [`fee_for`]: a fee near 2^256
+/// is one no account can pay, and the node refuses it rather than a wrapped
+/// one being drafted.
+fn drafted_fee(base: Amount, size: usize, tip: u32) -> Amount {
+    fee_for(base, size)
+        .checked_add(Amount::from_u64(u64::from(tip)))
+        .unwrap_or(Amount::MAX)
+}
+
 fn get_height(node: &mut Node) -> Result<Value, String> {
     let info = node.call("get_chain_info", &json!([]))?;
     Ok(json!({"height": info["height"], "chain_id": info["chain_id"], "genesis": info["genesis"]}))
@@ -292,7 +303,15 @@ fn draft_transfer(node: &mut Node, args: &Value) -> Result<Value, String> {
 
     let (active, base, collector) = fee_rules(node)?;
     let size = signed_size(outputs(active, to, amount, Amount::ZERO, collector));
-    let fee = fee_for(base, size);
+    // The person signs this fee as drafted, so it carries the same random tip
+    // a launch wallet adds; a round fee would set these drafts apart. With
+    // fees off there is no fee output to tip.
+    let tip = if active {
+        maya_entropy::fee_tip::fee_tip().map_err(|e| format!("no fee tip: {e}"))?
+    } else {
+        0
+    };
+    let fee = drafted_fee(base, size, tip);
     let total = amount
         .checked_add(fee)
         .ok_or("amount plus fee exceeds 2^256 - 1")?;
@@ -450,4 +469,24 @@ pub(crate) fn explain(kind: &str) -> Result<Value, String> {
         other => return Err(format!("unknown error kind {other}")),
     };
     Ok(json!({"explanation": text, "rule": rule}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drafted_fee_is_the_base_requirement_plus_the_tip() {
+        let base = Amount::from_u64(1_000);
+        assert_eq!(drafted_fee(base, 13_000, 0), fee_for(base, 13_000));
+        assert_eq!(
+            drafted_fee(base, 13_000, u32::MAX),
+            Amount::from_u64(13_000_000 + u64::from(u32::MAX))
+        );
+    }
+
+    #[test]
+    fn a_drafted_fee_saturates_rather_than_wraps() {
+        assert_eq!(drafted_fee(Amount::MAX, 1, 1), Amount::MAX);
+    }
 }
