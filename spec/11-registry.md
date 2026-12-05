@@ -273,6 +273,28 @@ is `live`; the byte and its decoder land with ADR-155.
 | 2 | account single voice | reserved | hook X15 |
 | 3-255 | — | unassigned | — |
 
+Kind 1 activates under feature bit 55 (`EVIDENCE_TRANSITION`) and kind 2
+under bit 56 (`SINGLE_VOICE`), both in R4. Until a binary defines a kind's
+body, its decoder refuses it whatever the feature set says.
+
+### Single-voice key kinds
+
+The kind of key a single-voice bond (`VoiceBond`, payload tag 73) commits
+to, and so the kind of signature an evidence kind 2 body is checked against.
+Nothing on master reads this byte: no bond record, frame or decoder exists,
+and the whole space is paper until the activation that defines `VoiceBond`
+flips a row. It is fixed now so that a hash-based voice key, whose fault is
+signing two statements under one one-time leaf and which needs no key
+extraction from the signature, has a number before any other use takes the
+space.
+
+<!-- registry:voicekey -->
+| Kind | Key | Status | Owner |
+|---|---|---|---|
+| 0 | the account's own signing key (a live suite, R14) | reserved | hook X15 |
+| 1 | hash-based single-voice root: a Merkle root over one-time hash-based keys | reserved | hook X15 |
+| 2-255 | — | unassigned | — |
+
 ## R10. Hash ids
 
 The high nibble of the block header's version byte (CON-16, ADR-143). On
