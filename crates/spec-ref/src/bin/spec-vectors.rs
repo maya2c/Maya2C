@@ -15,7 +15,7 @@ use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
 use maya_spec_ref::stf::{Account, Transfer, apply_block};
 use maya_spec_ref::wire::{self, Frame};
-use maya_spec_ref::{Address, consensus, fees, header, mining, root};
+use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
 use serde_json::{Value, json};
 
 fn hex(bytes: &[u8]) -> String {
@@ -691,6 +691,7 @@ fn consensus_vectors() -> Value {
         verification_cases(),
         block_size_cases(),
         decode_fair_cases(),
+        signed_bytes_cases(),
     ]
     .into_iter()
     .flatten()
@@ -1132,6 +1133,60 @@ fn main() {
 /// CON-13 fair share: deficit round-robin over authors. `authors`, `lens` and
 /// `keys` are parallel lists in commit order; the expectation is the spec-ref
 /// oracle's, so the committed vectors and the oracle cannot drift apart.
+/// CON-21: the exact bytes a vote or an attestation signs. The pairs that
+/// differ only in the epoch pin that round `r` of epoch `e + 1` is a different
+/// message from round `r` of epoch `e` (rounds restart every epoch).
+fn signed_bytes_cases() -> Vec<Value> {
+    let chain = [0x11; 32];
+    let votes: [(&str, u64, u64, u32, [u8; 32]); 4] = [
+        (
+            "vote-bytes-layout",
+            0x1112_1314_1516_1718,
+            0x0102_0304_0506_0708,
+            0x0A0B,
+            [0x22; 32],
+        ),
+        ("vote-bytes-epoch-3-round-5", 3, 5, 1, [0x44; 32]),
+        ("vote-bytes-epoch-4-round-5", 4, 5, 1, [0x44; 32]),
+        ("vote-bytes-genesis-epoch-round-1", 0, 1, 0, [0x55; 32]),
+    ];
+    let attestations: [(&str, u64, u64, u32, [u8; 32]); 3] = [
+        (
+            "attestation-bytes-layout",
+            3,
+            0x0102_0304_0506_0708,
+            0x0A0B,
+            [0x33; 32],
+        ),
+        (
+            "attestation-bytes-epoch-3-height-100",
+            3,
+            100,
+            2,
+            [0x66; 32],
+        ),
+        (
+            "attestation-bytes-epoch-4-height-100",
+            4,
+            100,
+            2,
+            [0x66; 32],
+        ),
+    ];
+    let mut cases: Vec<Value> = votes
+        .iter()
+        .map(|(id, epoch, round, author, digest)| {
+            let bytes = signing::vote_signed_bytes(&chain, *epoch, *round, *author, digest);
+            json!({"id": id, "rules": ["CON-21"], "fn": "vote_signed_bytes", "chain_tag": hex(&chain), "epoch": epoch.to_string(), "round": round.to_string(), "author": author.to_string(), "vertex_digest": hex(digest), "expect": {"result": "ok", "bytes": hex(&bytes)}})
+        })
+        .collect();
+    cases.extend(attestations.iter().map(|(id, epoch, height, validator, block)| {
+        let bytes = signing::attestation_signed_bytes(&chain, *epoch, *height, *validator, block);
+        json!({"id": id, "rules": ["CON-21"], "fn": "attestation_signed_bytes", "chain_tag": hex(&chain), "epoch": epoch.to_string(), "height": height.to_string(), "validator": validator.to_string(), "block": hex(block), "expect": {"result": "ok", "bytes": hex(&bytes)}})
+    }));
+    cases
+}
+
 fn decode_fair_cases() -> Vec<Value> {
     let mib = 1u64 << 20;
     let case =

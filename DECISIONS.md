@@ -1026,6 +1026,14 @@ Raised with Eric, not decided here: one gas-filling call per block crowds out ot
 - **Not done:** `spec/` has no VM gas section and `spec-ref` cannot compute wasm gas, so there is no conformance vector here; #674 adds spec rule VMI-1. Stack depth is still a byte budget that differs by tier (open, ADR-034 amendment).
 ## 2026-11-17 — Node-local network, RPC and validator-guard bounds enter re-freeze bundle 3 (Claude, Eric 2026-11-17 pre-approval)
 
+## 2026-11-24 — Consensus signatures commit to their slot (audit CT-05, Eric 2026-11-24, option B1)
+
+- **Guarantee:** a validator signature is valid for exactly one `(round, author)` slot. The signed bytes are `domain ‖ round ‖ author ‖ digest` for vertices, votes and block attestations (spec CON-21). A compromised node cannot get a remote-signer validator to equivocate by giving a false slot label: the signature it gets back fills the slot it named and verifies for nothing at the slot it hid.
+- **Why B1:** it is the smallest change that removes the whole class. Requests stay a 32-byte digest plus the slot, and the signer never handles batch payloads, which option A would have required. ADR-033 amendment 2026-11-24, ADR-038 attestation bytes. The draft analysis is #685, and this change is stacked on it.
+- **Consensus:** every vertex, vote and attestation signature changes bytes, landed with the genesis format. The testnet re-genesises or upgrades all validators and signers together (runbook row).
+- **Attestations are protected per height (review of #693):** a committee index changes between epochs and the epoch is only inside the digest, so the signer's attestation record is keyed by height alone; a second attestation digest at a height is refused under any index. Signer-only change, no wire change. Test `an_attestation_at_a_signed_height_is_refused_under_another_committee_index`.
+- **Author width (format-room window, 2026-11-30):** the signed author is `u32 LE` (`domain ‖ round ‖ author:u32 ‖ digest`), matching the four-byte validator ids #696 hashes into certificates and digests, so a committee wider than `u16` changes no signed byte. The rule is CON-21 (CON-14 belongs to #506). End-to-end vectors: `the_vote_signed_bytes_vector`, `the_attestation_signed_bytes_vector`.
+- **Epochs: decided (a), sign the epoch (Eric, 2026-11-30; review of #693, CRITICAL):** DAG rounds restart at 0 each staking epoch, and the remote signer's records were keyed by `(round, author)` for the validator's life, so a remote-signer validator stopped signing at the first epoch switch. The signed bytes are now `domain ‖ epoch ‖ round ‖ author:u32 ‖ digest` (CON-21) for votes and attestations; `SignContext`, the signer `Request` and `Authenticator::verify` carry the epoch; the signer keys vertex and vote records by `(epoch, round, author)` with a per-epoch floor and watermark, keeps the current and previous epoch, refuses older ones and refuses one more than 2 ahead. Catch-up after a longer absence is the operator's `maya2c-signer open-epoch` (forward only). Attestations keep one slot per height across epochs. Protection files and interchange (`5-maya2c-3`) carry the epoch; old files are refused. ADR-033 amendment 2026-11-30; tests `crates/signer/tests/epoch_tests.rs`, `a_remote_signer_keeps_signing_across_an_epoch_switch`; vectors in `spec/tests/consensus.json`.
 - **What:** PR #589 ([ADR-147](docs/adr/ADR-147-node-local-network-bounds.md)): the orphan pool is bounded at 512 blocks and 64 MiB of wire bytes with a per-parent share of 8, and refuses an over-cap block before buffering; the block-sync and RPC rate tables evict their oldest entry at the ceiling; the market HTTP server caps live connections at 256 and the request head at 10 s; a repeat of a counted attestation is ignored before signature checks; the double-sign guard needs `safety.log` itself; the node key file is created owner-only and never overwritten.
 - **Why now:** each is a bound on one node's resources or a stricter restart check; none changes a validity rule, a state root or the wire format, so it fits the re-freeze without a re-genesis.
 - **Accepted trade-off:** eviction at a full table lets the oldest entry regain its quota after a table's worth of newer ids; the previous behaviour refused newcomers (sync) or grew past the ceiling (RPC).
@@ -1086,6 +1094,46 @@ Eric chose "all format fixes" in the 2026-11-14 re-freeze MCQ. Two of them land 
 Eric: "we use only nightly of rust, don't ever download rust stable." `rust-toolchain.toml` already pinned `nightly-2026-07-15` (it needs `-Z build-std` for the eBPF program and the sanitizer flags for `fuzz/`), but other places still fetched stable: seven `toolchain: stable` CI jobs (ebpf-net ×3, offsec-sandbox harness, security-audit kani, geiger, consensus vectors), the wheel build's `"1.88"` (action input and manylinux rustup), the Ansible role's `maya_rust_version: "1.88"`, both production Dockerfiles (`FROM rust:1-alpine`), and all three cargo-deny jobs (the action's image is `FROM rust:1.85.0-alpine3.20`). In every case the download built nothing, because cargo runs inside the checkout and `rust-toolchain.toml` overrides the default; the CI logs say so ("nightly-2026-07-15 ... is currently in use (overridden by rust-toolchain.toml)"). `Dockerfile.pool` never copied the toolchain file, but it built nothing either: its stub stage copied 11 of the workspace's members (not `crates/node`, a path dependency of the pool) and a root `src/` that the move into `crates/` and `bins/` (8d0ff94e) removed on 2026-09-20, three hours after the toolchain file landed. *Corrected 2026-11-29: the first version of this entry said the pool binary was the one artefact a floating stable compiler built; no pool image could be built at all after that move.* `Dockerfile` cannot have built since `econ` became a member (9cdbd681, 2026-09-26) either, because it never copied `econ`. Both conclusions are read from the COPY lists against the member list; neither image was built to confirm them. Now: every job pins the nightly, the Dockerfiles start from a digest-pinned Alpine plus a SHA-256-checked `rustup-init --default-toolchain none` and install what the file names, cargo-deny is a SHA-256-checked release binary run on the pinned nightly, and `cargo xtask toolchain-check` (in the always-run `reality ledger` job) fails on any other selection. The `"1.88"` in the wheel build was not an MSRV check, because it never compiled; `rust-version = "1.88"` stays a declaration, checked for std APIs by clippy's `incompatible_msrv` and not for language syntax or dependency MSRVs. Not covered: the stable toolchain a GitHub-hosted runner image preinstalls (part of the image, not downloaded by any job). Details: docs/build.md, "Toolchain".
 
 Amendment, same day, after an adversarial review of the first version (PR #715). The gate read physical lines, took any `$`-value on trust and matched case-sensitively, so `curl https://sh.rustup.rs | sh -s -- -y`, `rustup update stable`, `toolchain: ${{ matrix.rust }}` over `rust: [stable]`, `from rust:1.85` and `Dtolnay/rust-toolchain@stable` all passed it. It now joins continuation lines and folded YAML scalars before matching; resolves every `$NAME` and `${{ env.NAME }}` against the file's own assignments and fails when there is none; refuses any other `${{ }}` expression; fails on rustup-init without `--default-toolchain`, on every rustup alias that installs, on `rust` images in `docker run` and `docker://`, on distribution Rust packages, on the devcontainer Rust feature, and on any GitHub action outside a reviewed list; and reads scripts, `build.rs`, Makefiles, `package.json` and `.cargo/config.toml` anywhere in the tree, plus the site's install data. It still reads no Markdown: a guide's fenced block is checked by review. The review also found both production Dockerfiles unbuildable (above): they now copy the whole workspace, `docker-toolchain.yml` builds both files up to a new `sources` stage, which runs `cargo metadata --locked` over the copied workspace, whenever a Dockerfile, the root manifest or the lock changes, both runtime stages use the digest-pinned Alpine, and every `cargo build` there is `--locked`. The images build the default (devnet) features, not `--features production`, as before. CONTRIBUTING.md and the site's Windows and GPU-miner steps installed stable through rustup's default; they now pass `--default-toolchain none`. Nothing bumps a cargo-deny pinned in a shell script, so `scripts/check_cargo_deny_pin.sh` (security-audit, scheduled) fails once a newer release is 30 days old.
+## 2026-11-24 — Call depth is bounded by the wasm, not the native stack (re-freeze R-6, G4 option b)
+
+Recursion used to stop where wasmtime's native stack check fired, and that
+point belongs to each validator's binary (10,915 levels on Windows release,
+10,919 on Linux release, same CPU, ADR-142 amendment 6): one fee-paying call
+recursing between the two split the state root. Eric's brief of 2026-11-24
+puts security first, and the area brief lists R-6 as a fix, so G4's option
+(b) is taken rather than (a), operating one binary, which nothing could
+enforce. Every module is rewritten before it compiles (`maya_vm::depth`,
+hand-written beside the shape scan, no new dependency): a counter of frame
+slots, each frame `8 + params + locals + max operand height`, trapping above
+16,384. Measured, the deepest admitted chain uses at most 26% of the 512 KiB
+native stack on x86-64 Windows for every shape tested, and a CI test fails
+if any shape passes a third on the platforms CI builds. The cost: 12 units of
+fuel per function call (every gas vector moved by exactly that) and a
+recursion depth of 1,487 for the smallest frame. Spec GAS-10 (10-vm-gas
+v0.4.0), ADR-142 amendment 8, vectors at 1,486, 1,487 and 1,488 levels.
+
+## 2026-11-24 — The call-depth bound counts what the compiler holds, and validates first (R-6 review)
+
+Two review findings on the bound above, both reproduced before the fix. One:
+the deployed bytes were rewritten before anything validated them, so a
+`global.set` one past the module's own globals became valid and wrote the
+counter, and an endless recursion ran into the native stack check again.
+The deployed bytes are now validated first (`maya_vm::depth::compile`, the
+one path deploy and execution share). Two: the frame weight counted what the
+wasm holds, not what Cranelift holds. Equal pure computations before and
+after a call are merged into one value kept live across it, which the wasm
+names nowhere; 64 such terms overflowed the native stack inside the bound.
+The weight now also counts every value an operator produces, 3 more for
+operators lowered to several values, one block parameter per open block for
+each `local.set`/`local.tee`, and 9 for the bound's own operators: an upper
+bound on the values a frame can hold, whatever is merged or spilled. With
+that, the budget doubled to 32,768 slots (worst case 8 bytes a slot, 256 KiB,
+half the native stack); measured, the deepest admitted chain held at most
+56,160 bytes (11%) over twelve shapes, four of them merged terms. The cost:
+heavier frames, so the vectors' frame recurses 1,090 deep (was 1,487) and a
+1,000-local frame 2 (was 15); a function weighing more than 32,768 slots traps
+on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
+1,090 and 1,091 levels.
 
 ## 2026-11-30 — curve25519-dalek is built with its serial backend, everywhere (RUSTSEC-2026-0620)
 
