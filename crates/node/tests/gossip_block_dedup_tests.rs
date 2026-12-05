@@ -3,9 +3,11 @@
 //! Gossipsub's message id is author and sequence number, so a block
 //! re-published under a fresh sequence number is a new message to it
 //! (P2P-02). The node remembers what it accepted, and must key that on the
-//! bytes: a block id alone does not commit to multisig approvals, which the
-//! txid leaves out on purpose (`Transaction::txid`), so a copy with other
-//! approvals carries the same header and must not shut the original out.
+//! bytes, not the block id: a relay can always pair an honest header with
+//! another body. The txid leaves multisig approvals out on purpose
+//! (`Transaction::txid`), so the sharpest such copy carries other approvals.
+//! Since the two-part leaf (CON-3, ADR-171) the header commits to them, so
+//! that copy fails its `tx_root`; it must still not shut the original out.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -134,10 +136,25 @@ fn multisig_block(garbled: bool) -> Block {
 
 /// Every block body `b` accepted from gossip until `last` arrives, in order.
 async fn received_until(events: &mut broadcast::Receiver<NodeEvent>, last: &Block) -> Vec<Vec<u8>> {
-    let (last, mut seen) = (last.to_bytes(), Vec::new());
+    received_until_refusing(events, last, 0).await
+}
+
+/// [`received_until`], where up to `tx_root_refusals` gossiped bodies may fail
+/// their `tx_root` (any other refusal, or one more, still fails the test).
+async fn received_until_refusing(
+    events: &mut broadcast::Receiver<NodeEvent>,
+    last: &Block,
+    tx_root_refusals: usize,
+) -> Vec<Vec<u8>> {
+    let (last, mut seen, mut refused) = (last.to_bytes(), Vec::new(), 0);
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     loop {
         match tokio::time::timeout_at(deadline, events.recv()).await {
+            Ok(Ok(NodeEvent::TransactionRejected(why)))
+                if refused < tx_root_refusals && why.contains("tx_root") =>
+            {
+                refused += 1;
+            }
             Ok(Ok(NodeEvent::TransactionRejected(why))) => {
                 panic!("a test block was refused: {why}")
             }
@@ -178,13 +195,20 @@ async fn a_block_republished_under_a_new_sequence_number_is_relayed_once() {
 async fn a_copy_with_other_approvals_does_not_shut_the_original_out() {
     let (a, _b, mut events) = pair().await;
     let honest = multisig_block(false);
-    let tampered = multisig_block(true);
+    // Other approvals under the honest header: one block id, other bytes.
+    let tampered = Block {
+        header: honest.header.clone(),
+        transactions: multisig_block(true).transactions,
+    };
     assert_eq!(
-        honest.header.id(),
-        tampered.header.id(),
-        "approvals are outside the txid, so the header is shared"
+        honest.transactions[0].txid(),
+        tampered.transactions[0].txid(),
+        "approvals are outside the txid"
     );
+    assert_eq!(honest.header.id(), tampered.header.id());
     assert_ne!(honest.to_bytes(), tampered.to_bytes());
+    // The leaf takes the approvals in (CON-3), so the header refuses them.
+    assert!(tampered.check_tx_root().is_err());
 
     // The tampered copy wins the race to `b`.
     a.handle
@@ -198,7 +222,8 @@ async fn a_copy_with_other_approvals_does_not_shut_the_original_out() {
     let end = marker(8);
     a.handle.publish_block(&end).await.expect("publish end");
 
-    let seen = received_until(&mut events, &end).await;
+    // The tampered copy is refused on its tx_root; the honest one lands.
+    let seen = received_until_refusing(&mut events, &end, 1).await;
     assert!(
         seen.contains(&honest.to_bytes()),
         "the honest copy must still be accepted and relayed"
