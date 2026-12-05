@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! genesis-ceremony council key      --label pc --passphrase-file F [--out-dir D]
+//!                                   [--dice-entropy -] [--i-am-offline-confirmed]
 //! genesis-ceremony council approve  --key pc.council.sealed --passphrase-file F
 //!                                   --council D --genesis G --nonce N
 //!                                   (--pause MODULE --blocks N | --resume MODULE)
@@ -24,7 +25,7 @@ use custom_l1_node::core::ChainTag;
 use custom_l1_node::core::codec::ByteReader;
 use custom_l1_node::core::council_payload::{COUNCIL_DOMAIN, CouncilAction, CouncilKind};
 use custom_l1_node::crypto::keys::{
-    self, PUBLIC_KEY_LEN, SECRET_KEY_LEN, SIGNATURE_LENGTH, SigningKey, VerifyingKey,
+    PUBLIC_KEY_LEN, SECRET_KEY_LEN, SIGNATURE_LENGTH, SigningKey, VerifyingKey,
 };
 use custom_l1_node::genesis::{CouncilGenesis, GenesisConfig};
 use custom_l1_node::state::invariant_guard::Module;
@@ -76,6 +77,8 @@ struct Flags {
     resume: Option<String>,
     genesis: Option<PathBuf>,
     files: Vec<PathBuf>,
+    /// `key` only: `--dice-entropy`, `--i-am-offline-confirmed` (ADR-183).
+    keygen: super::entropy::KeyGenOptions,
 }
 
 impl Flags {
@@ -100,6 +103,8 @@ impl Flags {
                 "--blocks" => f.blocks = Some(value()?.parse()?),
                 "--resume" => f.resume = Some(value()?),
                 "--genesis" => f.genesis = Some(value()?.into()),
+                "--dice-entropy" => f.keygen.dice = Some(value()?),
+                "--i-am-offline-confirmed" => f.keygen.offline_confirmed = true,
                 other if other.starts_with("--") => {
                     return Err(format!("unknown flag {other}").into());
                 }
@@ -153,9 +158,12 @@ fn make_key(f: &Flags) -> Res<()> {
         .into());
     }
     let passphrase = f.passphrase()?;
+    // ADR-183: a council key is made offline, with the dice if given, and
+    // before its directory exists.
+    let source = f.keygen.prepare()?;
     fs::create_dir_all(&dir)?;
 
-    let key = keys::generate_signing_key()?;
+    let key = source.council_key(&format!("council:{}", f.label))?;
     let public = key.verifying_key().to_bytes();
     let text = sealed::seal(key.to_bytes().as_slice(), &public, SEALED_KIND, &passphrase)?;
     super::write_secret(&sealed_path, text.as_bytes())?;
@@ -167,12 +175,14 @@ fn make_key(f: &Flags) -> Res<()> {
          \n\
          label        {}\n\
          commitment   {}\n\
+         {}\
          \n\
          Send ONLY {} to the coordinator.\n\
          {} is sealed with your passphrase. Keep it, and a copy of the\n\
          passphrase, on this device and nowhere else.\n",
         f.label,
         commitment(&public),
+        source.sheet_lines(),
         public_path.display(),
         sealed_path.display(),
     );
@@ -448,6 +458,7 @@ fn combine(f: &Flags) -> Res<()> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use custom_l1_node::crypto::keys;
 
     fn member(i: u8) -> (SigningKey, Member) {
         let k = keys::signing_key_from_seed(&[0x70 + i; 32]).unwrap();
