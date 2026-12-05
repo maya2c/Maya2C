@@ -96,6 +96,9 @@ fn refused<T>(decode: fn(&mut ByteReader<'_>) -> custom_l1_node::Result<T>, byte
     decode(&mut reader).is_err() || reader.finish().is_err()
 }
 
+/// Whether one typed decoder refuses the bytes.
+type Refuses = fn(&[u8]) -> bool;
+
 #[test]
 fn the_vectors_are_claims_under_the_reserved_domain() {
     let doc = vectors();
@@ -131,7 +134,7 @@ fn no_typed_payload_decoder_accepts_a_claim() {
     // Each of these is reached only behind a payload tag inside a signed
     // transaction, so accepting a claim here would not by itself be a
     // replay; refusing it whole keeps the property simple to state.
-    let decoders: &[(&str, fn(&[u8]) -> bool)] = &[
+    let decoders: &[(&str, Refuses)] = &[
         ("council", |b| refused(CouncilAction::decode, b)),
         ("staking", |b| refused(StakingAction::decode, b)),
         ("vault config", |b| refused(VaultConfig::decode, b)),
