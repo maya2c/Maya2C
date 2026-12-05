@@ -908,7 +908,7 @@ Eric 2026-11-14 MCQ, "all format fixes", applied before the re-genesis. ADR-044 
 
 - **`WorkKind` byte:** `MiningShare` and `WorkClaim` now start with a closed `#[repr(u8)]` kind byte. `0 = DagPow` is the only kind. Any other byte is a decode error (spec MINE-11). This is a wire change for both payloads (share 16 → 17 bytes, claim 32 → 33), so it lands only with the re-genesis.
 - **Registry:** new kinds come only from a new binary, gated by a new feature bit and a scheduled activation (ADR-082). Neither governance nor genesis can add one. ADR-079's `kind = 1` and ADR-129's `ClaimCompute` are both still open.
-- **`WORK_CLAIM_ADR_ACCEPTED = false`:** while it is false, `FeatureSet::WORK_CLAIM` is outside `FeatureSet::IMPLEMENTED` (the zkML model of PR #506). A genesis naming it is refused at boot; a governance entry naming it is admitted, written, and halts this binary at its activation height; `features().work_claim` stays `u64::MAX`. The mempool refuses `TxKind::ClaimWork`. The executor's existing refusal (`WorkClaimInactive` below `u64::MAX`) is unchanged. Flipping the flag is part of the change that lands an Accepted ADR binding a claim to a verified share.
+- **`WORK_CLAIM_ADR_ACCEPTED = false`:** while it is false, `FeatureSet::WORK_CLAIM` is outside `FeatureSet::IMPLEMENTED` (the zkML model of PR #506). A genesis naming it is refused at boot; on a chain that carries no value a governance entry naming it is admitted, written, and halts this binary at its activation height (on a value-bearing chain it is refused at scheduling, CON-14, decision 14 of 2026-11-30, recorded 2026-12-05); `features().work_claim` stays `u64::MAX`. The mempool refuses `TxKind::ClaimWork`. The executor's existing refusal (`WorkClaimInactive` below `u64::MAX`) is unchanged. Flipping the flag is part of the change that lands an Accepted ADR binding a claim to a verified share.
 - **Why not refuse at the vote (review of #570, 2026-11-15):** the first version refused the entry in `UpgradeSchedule::new`. A later binary with the flag set would admit the same entry, and this binary would refuse the block carrying the vote: a fork at the vote, which #506 removes for zkML. The brief said "refuse scheduling"; that wording conflicts with #506's halt model, and this is reported rather than worked around. What is refused is genesis scheduling (at boot) and the claim itself (mempool, executor); a governance entry halts instead. #570 merges #506 into its branch, so #506 merges first.
 - **Kind namespaces:** the share header and spent-share key do not commit to the kind. Rather than change the share header now, any new kind must use its own header domain and spent-key prefix (MINE-11, ADR-044 amendment); both executors destructure the kind irrefutably so a new variant fails to compile until its gate is written.
 - **Open for Eric (third review of #570, 2026-11-15):** the MCQ approved "refuse scheduling"; what ships refuses a genesis entry and halts at activation for a governance `ScheduleUpgrade` entry (a council entry cannot carry feature bits: `stage_council_sunset` builds its request with `FeatureSet::default()`, and `admit` refuses any feature on a sunset-only entry). In practice a passed vote naming bit `0x10` halts the whole network at its activation height, as scheduling an unsupported version already does. Eric has not yet acknowledged this reading; it needs his explicit OK before #570 merges, and the merge order stays #506, then #570. Also declined in that review: mixing the kind into MINE-9's share header and spent-share key now. It would change MINE-9's vectors and every miner for a kind that does not exist; the irrefutable destructure plus MINE-11's own-domain rule keep kinds apart, and a new kind's binary adds its domain then.
@@ -1146,12 +1146,20 @@ naming a bit this binary does not implement is written and halts the node at
 its height. On mainnet that lets a passed vote stop the network on a date it
 chooses. Decision 14 refuses such an entry at scheduling instead, on a
 value-bearing chain only (chain id contains `mainnet`): any bit outside
-`constitution::MAINNET_ALLOWED` (`IMPLEMENTED` less DVP, the RESEARCH bits,
-work claims and zkML; RWA_STRICT today) is refused at the proposal and at
-execution, so it is never written. It does not reopen the fork at the vote
-that the 2026-11-12 amendment closed, because a binary that widens the list
-must apply the wider list only from its own version entry's activation, when
-every older binary has already halted. Devnets and testnets keep the halt
+`constitution::MAINNET_ALLOWED` (named bit by bit, never derived from
+`IMPLEMENTED` or `KNOWN`, so defining a bit cannot widen it; RWA_STRICT
+today) is refused at the proposal and at execution, so it is never written.
+It does not reopen the fork at the vote that the 2026-11-12 amendment closed,
+because a binary that widens the list must apply the wider list only from its
+own version entry's activation, when every older binary has already halted;
+`constitution::mainnet_allowed_at(height)` is where that height gate goes,
+and every check calls it with the height of the block running the check. Devnets and testnets keep the halt
 model, which is how a later feature is tried before mainnet. The
 constitution module carries only this check; the rest of the promise list
 (invariant 35, CNS-1..5) lands with the constitution change.
+
+This answers the 2026-11-15 "Open for Eric" item on #570 (refuse at
+scheduling or halt at activation): decision 14 chose refusal at scheduling
+for value-bearing chains and kept the halt for the rest. `is_value_bearing`
+has one definition (`constitution`), which the genesis ceremony and the
+node's shielded startup guard now call too.

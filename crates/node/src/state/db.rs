@@ -410,6 +410,15 @@ impl StateDB {
         self.value_bearing.get().copied().unwrap_or(true)
     }
 
+    /// The allow-list inputs for a schedule check run by the block at `height`.
+    #[must_use]
+    pub fn chain_rule_at(&self, height: u64) -> crate::state::constitution::ChainRule {
+        crate::state::constitution::ChainRule {
+            value_bearing: self.chain_is_value_bearing(),
+            height,
+        }
+    }
+
     /// Returns the chain tag this database is bound to, or an error if not yet bound.
     ///
     /// # Errors

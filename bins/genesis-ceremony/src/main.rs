@@ -323,14 +323,13 @@ fn shielded_activation_for(chain_id: &str, circuit_audited: bool) -> u64 {
     }
 }
 
-/// Whether `chain_id` names a value-bearing network (case and spaces ignored).
-///
-/// Any name containing "mainnet" counts, so `maya2c-mainnet` or `maya-mainnet-1`
-/// cannot skip the premine, council and shielded guards by spelling. The node's
-/// startup guard still matches only the exact names it lists (not changed here).
-fn is_value_bearing(chain_id: &str) -> bool {
-    chain_id.trim().to_ascii_lowercase().contains("mainnet")
-}
+// Whether `chain_id` names a value-bearing network (case and spaces ignored).
+//
+// Any name containing "mainnet" counts, so `maya2c-mainnet` or `maya-mainnet-1`
+// cannot skip the premine, council and shielded guards by spelling. The node's
+// startup guard and the governance allow-list call the same definition, so the
+// ceremony and the chain it writes cannot disagree about what carries value.
+use custom_l1_node::state::constitution::is_value_bearing;
 
 /// The committee named by `--validators`, checked for a launch's size.
 fn read_committee(args: &Args) -> Result<Option<Vec<committee::Member>>, Box<dyn Error>> {

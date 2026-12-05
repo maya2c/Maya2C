@@ -451,7 +451,9 @@ impl StateDB {
                 proposal.schedule.expires_after,
                 maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS,
                 self.default_after(overlay, &submission.changes)?,
-                self.chain_is_value_bearing(),
+                // The allow-list of the block carrying the proposal, not of its
+                // last execution height: every node running now must agree.
+                self.chain_rule_at(context.height),
             )?;
         }
 
@@ -622,7 +624,7 @@ impl StateDB {
                                 context.height,
                                 maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS,
                                 default,
-                                self.chain_is_value_bearing(),
+                                self.chain_rule_at(context.height),
                             )
                             .is_ok()
                     }

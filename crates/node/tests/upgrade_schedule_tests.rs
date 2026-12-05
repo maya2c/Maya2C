@@ -19,6 +19,7 @@ use custom_l1_node::crypto::suites::{SuiteSunsets, verification_policy};
 use custom_l1_node::error::NodeError;
 use custom_l1_node::genesis::GenesisConfig;
 use custom_l1_node::governance::derive_proposal_id;
+use custom_l1_node::state::constitution::ChainRule;
 use custom_l1_node::state::upgrades::{ScheduleRequest, SunsetSpec};
 use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
 use custom_l1_node::upgrade::{FeatureSet, ProtocolUpgrade, SUPPORTED_PROTOCOL_VERSION};
@@ -39,7 +40,7 @@ const EXECUTABLE: u64 = PROPOSED_AT + MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS;
 const EXPIRES_AFTER: u64 = EXECUTABLE + maya_governance::limits::EXECUTION_GRACE_BLOCKS;
 /// `EffectiveSchedule::admit` on a chain that carries no value (the halt
 /// model); the value-bearing cases are in their own section below.
-const DEVNET: bool = false;
+const DEVNET: ChainRule = ChainRule::DEVNET;
 
 struct Fixture {
     db: StateDB,
@@ -504,6 +505,47 @@ fn a_value_bearing_chain_refuses_every_bit_outside_the_allow_list_at_the_proposa
             ))
             .unwrap_or_else(|e| panic!("bits {bit:#x} on a devnet are admitted: {e}"));
     }
+}
+
+#[test]
+fn execution_re_checks_the_allow_list_and_expires_a_passed_entry_it_refuses() {
+    // The proposal-time check is not the only gate: execution runs the same
+    // rule against the block that would write the entry. Seed a proposal the
+    // devnet rule admitted, then run the vote and its execution on the same
+    // state under the value-bearing rule. It must expire, never write.
+    let f = fixture();
+    let id = f
+        .propose(upgrade(
+            SUPPORTED_PROTOCOL_VERSION,
+            FIRST_LEGAL_ACTIVATION,
+            FeatureSet::WORK_CLAIM,
+        ))
+        .expect("admitted under the devnet rule");
+    let Fixture {
+        db,
+        holders,
+        _dir: dir,
+    } = f;
+    drop(db);
+    let db = common::bound_state(dir.path());
+    db.bind_value_bearing(true)
+        .expect("a fresh handle takes the value-bearing rule");
+    let g = Fixture {
+        db,
+        holders,
+        _dir: dir,
+    };
+    g.pass(id);
+    assert_eq!(
+        g.db.proposal_state(&id),
+        Some(maya_governance::proposal::ProposalState::Expired),
+        "a passed entry outside the allow-list expires at execution"
+    );
+    let schedule = g.db.effective_schedule().expect("schedule");
+    assert!(schedule.upgrades.entries().is_empty(), "nothing is written");
+    schedule
+        .check_halt(u64::MAX)
+        .expect("no entry is left to halt at");
 }
 
 #[test]

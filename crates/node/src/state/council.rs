@@ -240,7 +240,7 @@ impl StateDB {
             context.height,
             COUNCIL_SUNSET_LEAD_BLOCKS,
             default,
-            self.chain_is_value_bearing(),
+            self.chain_rule_at(context.height),
         );
         if let Err(error) = admitted {
             return Err(NodeError::Network(format!(

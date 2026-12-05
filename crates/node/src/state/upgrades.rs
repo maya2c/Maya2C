@@ -20,6 +20,7 @@
 
 use crate::crypto::suites::{SuiteSunset, SuiteSunsets};
 use crate::error::{NodeError, Result};
+use crate::state::constitution::ChainRule;
 use crate::state::db::{Overlay, StateDB};
 use crate::state::vault::MAX_DELAY_BLOCKS;
 use crate::upgrade::{
@@ -142,11 +143,13 @@ impl EffectiveSchedule {
     /// feature, a fork at the vote. Governance gains nothing it lacked: it can
     /// already schedule a version this binary does not implement.
     ///
-    /// When `value_bearing`, any bit outside
-    /// [`crate::state::constitution::MAINNET_ALLOWED`] is refused here instead
-    /// (owner decision 14, ADR-082 amendment 2026-12-05): the list is
-    /// compiled, so every node of a binary applies the same rule, and widening
-    /// it takes a new binary before the vote rather than a halt after it.
+    /// When `rule.value_bearing`, any bit outside the allow-list in force at
+    /// `rule.height` ([`crate::state::constitution::mainnet_allowed_at`]) is
+    /// refused here instead (owner decision 14, ADR-082 amendment 2026-12-05):
+    /// the list is compiled, so every node of a binary applies the same rule,
+    /// and widening it takes a new binary before the vote rather than a halt
+    /// after it. `rule.height` is the block running the check, which differs
+    /// from `now` on the proposal path (`now` is the last execution height).
     ///
     /// # Errors
     ///
@@ -157,7 +160,7 @@ impl EffectiveSchedule {
         now: u64,
         min_lead: u64,
         default_suite: SuiteId,
-        value_bearing: bool,
+        rule: ChainRule,
     ) -> Result<()> {
         let refuse = |reason: String| Err(NodeError::Governance { reason });
         if request.version.is_none() && request.sunsets.is_empty() {
@@ -166,7 +169,7 @@ impl EffectiveSchedule {
         if request.version.is_none() && request.features.0 != 0 {
             return refuse("a sunset-only entry cannot switch features on".into());
         }
-        crate::state::constitution::admit_entry(value_bearing, request)?;
+        crate::state::constitution::admit_entry(rule, request)?;
         // Heights are bounded above as well as below. Without a horizon one far
         // entry would fix the floor for every later entry of its kind.
         let horizon = now.saturating_add(MAX_SCHEDULE_HORIZON_BLOCKS);
@@ -402,7 +405,7 @@ mod tests {
 
     const NOW: u64 = 1_000;
     /// The halt-at-activation model: a chain that carries no value.
-    const DEVNET: bool = false;
+    const DEVNET: ChainRule = ChainRule::DEVNET;
     const DEFAULT: SuiteId = SuiteId::MlDsa87;
     const WINDOW: u64 = maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 
@@ -623,7 +626,13 @@ mod tests {
             };
             assert!(
                 empty()
-                    .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, true)
+                    .admit(
+                        &request,
+                        NOW,
+                        MIN_UPGRADE_LEAD_BLOCKS,
+                        DEFAULT,
+                        ChainRule::value_bearing_at(NOW)
+                    )
                     .is_err(),
                 "bit {bit:#x} on a value-bearing chain"
             );
@@ -639,7 +648,13 @@ mod tests {
             ..version_at(activation)
         };
         empty()
-            .admit(&allowed, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, true)
+            .admit(
+                &allowed,
+                NOW,
+                MIN_UPGRADE_LEAD_BLOCKS,
+                DEFAULT,
+                ChainRule::value_bearing_at(NOW),
+            )
             .expect("the allow-list itself is admitted");
     }
 }

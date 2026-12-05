@@ -167,9 +167,12 @@ Decision 14 replaces the halt with a refusal at scheduling, for value-bearing
 chains only.
 
 - **The list.** `crates/node/src/state/constitution.rs` holds
-  `MAINNET_ALLOWED`: `FeatureSet::IMPLEMENTED` less DVP, STATELESS,
-  HTLC_LATTICE, IOT, THREAT_INTEL, WORK_CLAIM and ZKML. Today that leaves
-  `RWA_STRICT`. Turning any excluded bit on needs a new binary.
+  `MAINNET_ALLOWED`, named bit by bit: `RWA_STRICT` today. DVP, STATELESS,
+  HTLC_LATTICE, IOT, THREAT_INTEL, WORK_CLAIM and ZKML are excluded. It is
+  not derived from `FeatureSet::IMPLEMENTED` or `KNOWN`, so a later binary
+  that defines or implements a bit does not widen the list by accident (a
+  derived list would fail open); a compile-time assertion keeps it inside
+  `IMPLEMENTED`. Turning any other bit on needs a new binary.
 - **The rule.** `EffectiveSchedule::admit` calls `constitution::admit_entry`
   before every other check. On a value-bearing chain an entry with any bit
   outside the list is refused, at the proposal (the block carrying it is
@@ -191,7 +194,11 @@ chains only.
   never differs between binaries running at the same height. So, binding on
   every later binary: **a binary that widens `MAINNET_ALLOWED` applies the
   wider list only from the activation height of the version entry that
-  introduced it.** Before that height every binary refuses the same entries.
+  introduced it.** The place for that gate is
+  `constitution::mainnet_allowed_at(height)`, which returns the genesis list
+  at every height today; every check passes the height of the block running
+  it (`ChainRule`), never the entry's activation or a proposal's last
+  execution height. Before that height every binary refuses the same entries.
   At it, every older binary halts (CON-15). After it, only binaries with the
   wider list are running. Replaying history, the new binary uses the list in
   force at each height, so it refuses exactly what was refused.
