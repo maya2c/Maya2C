@@ -89,8 +89,11 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      # Leaves room under the org's concurrent-job limit for ci.yml.
-      max-parallel: 20
+      # Leaves room under the org's concurrent-job limit for ci.yml and the
+      # merge queue. 12, not 20: the limit is not something this file can
+      # read, and a campaign that starves PR checks costs more than one that
+      # takes longer.
+      max-parallel: 12
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
     steps:

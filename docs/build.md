@@ -241,7 +241,6 @@ is a person's commit, made after reading the run.
 | `scripts/dudect.sh` | `benchmarks.yml` `dudect` | weekly, dispatch | shared host raises the noise floor |
 | Long fuzzing | `fuzz-campaign.yml` | Sat 300 min, Tue/Thu 120 min, dispatch | every `fuzz/` target on its own runner, fork mode; corpus uploaded |
 | `cargo xtask attacknet` (five variants) | `attacknet.yml` | Sat 1 round, Wed 3 rounds, dispatch | one runner per variant |
-| `cargo xtask proving` | `proving-segment.yml` | dispatch | **1-5 h segment only**; the 24 h run cannot move (6 h job limit, no resume) |
 | `cargo xtask sweep --clean` | `sweep.yml` | weekly, dispatch | Linux, dev profile without debug info |
 | Heavy Kani harnesses | `kani-heavy.yml` (already there) | nightly | raw log now uploaded |
 | Reproducible build | `reproducible-build.yml` (already there) | weekly, on change | |
@@ -251,3 +250,25 @@ CPU model, `nproc`, RAM, disk, OS, kernel, toolchain and exact command above
 the raw output and in the job summary. On a GitHub-hosted runner it marks the
 figure as coming from a shared runner, not a dedicated bench machine: those
 figures are not a regression comparison, and none is a network figure.
+
+### CI never mines
+
+GitHub's Acceptable Use Policies forbid cryptomining on GitHub-hosted
+runners. No workflow starts a miner: nothing runs `maya2c-gpu-miner`,
+`--mine`, `cargo xtask proving`, `mining-localnet` or `ceremony-rehearsal`,
+each of which drives a miner. CI only builds and unit-tests the miner crates
+(`nightly.yml` `cargo check -p maya-wgpu-miner`, `security-audit.yml`
+`dag_parity`, `release-binaries.yml` hash-pin check), none of which produces
+a block.
+
+`cargo xtask proving`, `mining-localnet` and `ceremony-rehearsal` stay on
+hardware the project owns. A day-long proving run needs such a machine anyway
+(a hosted job stops at 6 h and `proving` has no resume). Before adding a
+workflow, check that it does not reach one of those commands:
+
+```bash
+grep -rnE -- '--mine|gpu-miner|xtask (proving|mining-localnet|ceremony-rehearsal)' .github/workflows/
+```
+
+The only matches allowed are a `cargo check`/`cargo test` of a miner crate
+and the release job that bundles and hash-checks the miner binary.

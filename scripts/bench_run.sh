@@ -81,7 +81,7 @@ record=$(cat <<EOF
 - disk (working directory): $(missing "$disk")
 - os: $(missing "$os")
 - kernel: $(missing "$kernel")
-- toolchain: $(missing "$rustc_v")
+- rustc: $(missing "$rustc_v")
 - build environment: $(missing "$build_env")
 - started (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
 - command: \`${cmd}\`
