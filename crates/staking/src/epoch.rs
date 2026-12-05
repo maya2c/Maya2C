@@ -90,6 +90,8 @@ impl Staking {
         self.validators.retain(|id, v| {
             v.status == Status::Tombstoned || !v.total().is_zero() || unbonding.contains(id)
         });
+        // Unconditionally, not inside the budgeted walk below (ADR-185).
+        self.drop_orphaned_queue_items();
         // After the epoch number moved, so stake bonded `activation_delay_epochs`
         // ago is ready; before selection, so what enters ranks now.
         self.activate(budget);

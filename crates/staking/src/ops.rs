@@ -437,6 +437,7 @@ impl Staking {
         }
         self.entering.retain(|e| !e.amount.is_zero());
         self.leaving.retain(|l| !l.amount.is_zero());
+        self.clamp_queues(id);
         Ok(burned)
     }
 

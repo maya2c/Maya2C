@@ -14,6 +14,7 @@
 //! once, because a cap on them would protect the offender.
 
 use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 use maya_amount::Amount;
 
@@ -188,6 +189,77 @@ impl Staking {
             room = room.map(|r| r.saturating_sub(take));
         }
         self.entering.retain(|e| !e.amount.is_zero());
+    }
+
+    /// What `owner` holds in `validator`: the self bond for its operator, the
+    /// delegation otherwise. What a queue item for that position may claim.
+    fn position(&self, owner: Address, validator: ValidatorId, delegation: bool) -> Amount {
+        if delegation {
+            return self
+                .delegations
+                .get(&(owner, validator))
+                .copied()
+                .unwrap_or(Amount::ZERO);
+        }
+        self.validators
+            .get(&validator)
+            .filter(|v| v.operator == owner)
+            .map_or(Amount::ZERO, |v| v.self_bond)
+    }
+
+    /// After a slash of `validator`: no position's waiting stake, and no
+    /// waiting withdrawal, may claim more than the position still holds.
+    /// The slash cuts each queue item on its own and rounds each down, so two
+    /// entries of one position (150 + 150 of a 300 delegation, cut 1%) keep
+    /// 298 of a position that kept 297. That unit is never drained by a full
+    /// withdrawal, outlives its validator, and a record naming a validator
+    /// that is gone does not decode: every later block would be refused.
+    /// The excess goes newest first, as a withdrawal takes it.
+    pub(crate) fn clamp_queues(&mut self, validator: ValidatorId) {
+        let mut keys: Vec<(Address, bool)> = self
+            .entering
+            .iter()
+            .filter(|e| e.validator == validator)
+            .map(|e| (e.owner, e.delegation))
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        for (owner, delegation) in keys {
+            let excess = self
+                .entering_of(owner, validator, delegation)
+                .saturating_sub(self.position(owner, validator, delegation));
+            if !excess.is_zero() {
+                self.drain_entering(owner, validator, delegation, excess);
+            }
+        }
+        let caps: Vec<Amount> = self
+            .leaving
+            .iter()
+            .map(|l| {
+                if l.validator == validator {
+                    self.position(l.owner, l.validator, l.delegation)
+                } else {
+                    l.amount
+                }
+            })
+            .collect();
+        for (l, cap) in self.leaving.iter_mut().zip(caps) {
+            l.amount = l.amount.min(cap);
+        }
+        self.leaving.retain(|l| !l.amount.is_zero());
+    }
+
+    /// At a boundary, straight after emptied validators are removed: drops
+    /// every queue item whose validator is gone. Not left to `activate`,
+    /// whose walk stops at the budget or at an item not yet ready and so may
+    /// never reach one; the record encoding refuses an item naming an
+    /// unknown validator, so one left behind would halt the chain.
+    pub(crate) fn drop_orphaned_queue_items(&mut self) {
+        let validators = &self.validators;
+        self.entering
+            .retain(|e| validators.contains_key(&e.validator));
+        self.leaving
+            .retain(|l| validators.contains_key(&l.validator));
     }
 
     /// What `owner` already asked to withdraw from `validator` and is still
