@@ -1,7 +1,7 @@
 # ADR-156: Genesis reservations, one registry for every number space
 
 - **Status:** proposed, 2026-12-01. Lands before genesis with the re-freeze.
-- **Decision owner:** Eric, owner decision 2026-11-30 (the genesis hooks X1-X22 are taken as hooks; features come after genesis). The renumbering in "Deviations" below waits for his confirmation, recorded in `DECISIONS.md` before this ADR merges. Until then the hook numbers are proposed, and `spec/11-registry.md` says so at its top.
+- **Decision owner:** Eric, owner decision 2026-11-30 (the genesis hooks X1-X22 are taken as hooks; features come after genesis). The renumbering in "Deviations" below was confirmed by him on 2026-12-05 (`DECISIONS.md`, 2026-12-05), and `spec/11-registry.md` records the confirmation.
 - **Related:** [spec/11-registry.md](../../spec/11-registry.md), ADR-082 (upgrade levers), ADR-086, ADR-107, ADR-135 (the v4 number allocation), ADR-143 (header hash id), ADR-155 (format room); spec ROOT-5, CON-16; invariants 25 and 29.
 
 ## Context

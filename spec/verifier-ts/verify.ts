@@ -389,21 +389,35 @@ const taggedAddress = (suite: number, pk: Uint8Array) =>
   deriveKey("maya2c 2026-09-21 suite-tagged account address v1", concat(Uint8Array.of(suite), pk));
 const untaggedAddress = (pk: Uint8Array) => blake3(concat(text("custom-l1-node.address.v3"), pk));
 
-function pqVerify(suite: number, pk: Uint8Array, msg: Uint8Array, sig: Uint8Array): boolean | null {
-  const raw = (type: string, key: Uint8Array) => createPublicKey({ key: Buffer.from(key), format: "raw-public", asymmetricKeyType: type } as any);
+const rawPublicKey = (type: string, key: Uint8Array) =>
+  createPublicKey({ key: Buffer.from(key), format: "raw-public", asymmetricKeyType: type } as any);
+// Whether this runtime's node:crypto imports each algorithm at all, probed
+// once with a well-formed key. Only this probe may fail quietly: once an
+// algorithm is known to be supported, an error verifying a vector is a
+// refusal, never a reason to trust the vector's verdict.
+const PQ_SUPPORTED = (() => {
   try {
-    if (suite === 0x11) return cryptoVerify(null, msg, raw("ml-dsa-87", pk), sig);
-    if (suite === 0x30) {
-      if (pk.length !== 1952 + 32 || sig.length !== 3309 + 7856) return false;
-      return (
-        cryptoVerify(null, msg, raw("ml-dsa-65", pk.subarray(0, 1952)), sig.subarray(0, 3309)) &&
-        cryptoVerify(null, msg, raw("slh-dsa-sha2-128s", pk.subarray(1952)), sig.subarray(3309))
-      );
-    }
+    rawPublicKey("ml-dsa-65", new Uint8Array(1952));
+    rawPublicKey("ml-dsa-87", new Uint8Array(2592));
+    rawPublicKey("slh-dsa-sha2-128s", new Uint8Array(32));
+    return true;
   } catch {
-    return null; // this runtime's node:crypto has no such algorithm
+    return false;
   }
-  return null;
+})();
+
+function pqVerify(suite: number, pk: Uint8Array, msg: Uint8Array, sig: Uint8Array): boolean | null {
+  if (!PQ_SUPPORTED || (suite !== 0x11 && suite !== 0x30)) return null;
+  try {
+    if (suite === 0x11) return cryptoVerify(null, msg, rawPublicKey("ml-dsa-87", pk), sig);
+    if (pk.length !== 1952 + 32 || sig.length !== 3309 + 7856) return false;
+    return (
+      cryptoVerify(null, msg, rawPublicKey("ml-dsa-65", pk.subarray(0, 1952)), sig.subarray(0, 3309)) &&
+      cryptoVerify(null, msg, rawPublicKey("slh-dsa-sha2-128s", pk.subarray(1952)), sig.subarray(3309))
+    );
+  } catch {
+    return false; // a malformed key or signature under a supported algorithm
+  }
 }
 
 let sclUnchecked = 0;
@@ -447,7 +461,12 @@ function successorClaims(): number {
     const want = c.expect.result === "ok" ? null : c.expect.error;
     check(got === want, `${c.id}: got ${got ?? "ok"}, want ${want ?? "ok"}`);
   }
-  if (sclUnchecked > 0) console.log(`successor_claims.json: NOT VERIFIED here: ${sclUnchecked} signatures, node:crypto in Node ${process.version} has no ML-DSA/SLH-DSA (layout, addresses and refusal order were checked)`);
+  if (sclUnchecked > 0) {
+    console.log(`successor_claims.json: NOT VERIFIED here: ${sclUnchecked} signatures, node:crypto in Node ${process.version} has no ML-DSA/SLH-DSA (layout, addresses and refusal order were checked)`);
+    // CI sets this, so a runner without the algorithms fails instead of
+    // trusting the vectors' signature verdicts.
+    check(process.env.MAYA_SCL_REQUIRE_PQ !== "1", "successor_claims.json: MAYA_SCL_REQUIRE_PQ=1 but signatures went unchecked");
+  } else console.log(`successor_claims.json: ${doc.cases.length} cases, every signature reached was checked through node:crypto (Node ${process.version})`);
   return doc.cases.length;
 }
 

@@ -295,14 +295,17 @@ feature signs only under a domain listed here. The state-layer fold domains
 are in R2; this table holds every other one.
 
 **What the test checks.** It scans `crates/node/src`, `crates/crypto-pq/src`,
-`crates/signer/src` and `crates/dag-bft/src`, outside `//` comment lines, for
-every string literal that begins `maya` or `custom-l1-node` and ends in a
-version (`v<n>`, optionally followed by `:`). That set must equal the `live`
-rows here plus the `live` rows of R2, so a domain added to the code without a
-row, or a row whose domain left the code, fails. A `reserved` domain must not
-appear in that code yet. Across R2 and R11, no two domains are equal and no
-domain is a byte prefix of another (REG-3). Domains in other crates (wallets,
-SDKs, the light client) are outside the scan and are not listed.
+`crates/signer/src`, `crates/dag-bft/src`, the Rust SDKs (`sdks/sdk-ffi/src`,
+`sdks/sdk-wasm/src`, `sdks/rust/src`) and the wallets (`bins/l1-wallet/src`,
+`apps/wallet-gui/src-tauri/src`), outside `//` comment lines, for every
+string literal that begins `maya` or `custom-l1-node` and ends in a version
+(`v<n>`, optionally followed by `:`, or by a `\0` terminator that is not part
+of the listed name). That set must equal the `live` rows here plus the `live`
+rows of R2, so a domain added to that code without a row, or a row whose
+domain left the code, fails. A `reserved` domain must not appear in that code
+yet. Across R2 and R11, no two domains are equal and no domain is a byte
+prefix of another (REG-3). Domains in code outside those trees (the
+TypeScript SDK, the light client) are not scanned and are not listed.
 
 <!-- registry:domain -->
 | Domain | Use | Status | Owner |
@@ -409,6 +412,7 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c.p2p.mlkem1024.transcript.v1` | P2P handshake transcript | live | `node/network/pq/handshake.rs` |
 | `maya2c.p2p.dualkem.mlkem768.hqc192.transcript.v1` | P2P handshake transcript | live | `node/network/pq/dual.rs` |
 | `maya2c.dualkem.v1` | dual KEM combiner | live | `crypto-pq/kem_suite/dual.rs` |
+| `maya2c.sdk-ffi.signed-message.v1` | wallet message signing (signed with a `\0` terminator) | live | `sdks/sdk-ffi/src/lib.rs` |
 | `maya2c.successor-claim.v1` | ownership claim on a successor chain | reserved | hook X17; format R15 (ADR-161) |
 | `maya2c.kill-ticket.v1` | pre-signed revocation of an agent's authority | reserved | hook X4 |
 | `maya2c.island-batch.v1` | offline payment batch | reserved | hook X10 |
@@ -466,8 +470,9 @@ and the `KemId` byte of a key-encapsulation suite (`crates/crypto-pq/src/kem_sui
 are permanent wire format (invariant 29): an unknown byte is a decode error, and a
 new suite is a code change with NIST known-answer vectors, never a governance act.
 The two are separate namespaces, so `0x31` in each means different things. The test
-does not read these tables yet; they record the allocation so that no two features
-take the same byte.
+reads both tables: each must cover `0x00..=0xff` once, a suite byte must decode
+(`SuiteId::try_from`) exactly when its row is `live`, and the `KemId` variants must
+be exactly the `live` KEM rows, so a byte added to the code without a row fails.
 
 <!-- registry:suite -->
 | Id | Suite | Status | Owner |
@@ -528,17 +533,20 @@ offset  len  field
 ```
 
 - **SCL-1** The signed bytes of a version-1 successor claim are exactly the 193 bytes laid out above, beginning with the 25 ASCII bytes `maya2c.successor-claim.v1`. Bytes of any other length, or with any other leading domain, are not a version-1 claim and are refused.
-- **SCL-2** A claim is `(suite, public_key, claim bytes, signature)`. It is valid when, checked in this order and refused by the name of the first that fails: `suite`, the suite byte names a suite that is `live` in R14 and allowed on mainnet (Ed25519, `0x01`, never is); `length` and `domain`, the bytes satisfy SCL-1; `address`, the claimed address is an account the key controls, which is the suite-tagged address `BLAKE3-derive-key("maya2c 2026-09-21 suite-tagged account address v1", suite ‖ public_key)` for any suite and, for suite `0x30` alone, also TX-2's untagged address `BLAKE3("custom-l1-node.address.v3" ‖ public_key)`; `signature`, the signature verifies over the claim bytes under that suite exactly as the suite signs a transaction (ML-DSA with the empty context and deterministic signing, the hybrid lattice half first, CRY-2).
+- **SCL-2** A claim is `(suite, public_key, claim bytes, signature)`. It is valid when, checked in this order and refused by the name of the first that fails: `suite`, the suite byte names a suite that is `live` in R14 and allowed on mainnet (Ed25519, `0x01`, never is; a suite's sunset, which depends on state, is SCL-4 (c)); `length` and `domain`, the bytes satisfy SCL-1; `address`, the claimed address is an account the key controls, which is the suite-tagged address `BLAKE3-derive-key("maya2c 2026-09-21 suite-tagged account address v1", suite ‖ public_key)` for any suite and, for suite `0x30` alone, also TX-2's untagged address `BLAKE3("custom-l1-node.address.v3" ‖ public_key)`; `signature`, the signature verifies over the claim bytes under that suite exactly as the suite signs a transaction (ML-DSA with the empty context and deterministic signing, the hybrid lattice half first, CRY-2).
 - **SCL-3** No decoder of this chain accepts a claim's bytes, and no signature over them is a signature over anything this chain verifies. The first byte, `0x6d`, is no wire version (R5) and no payload tag (R1), and the domain is distinct from, and prefix-free with, every domain in R2 and R11 (REG-3), the domains under which this chain signs and verifies. *(external vectors: crates/node/tests/signing_domain_tests.rs)*
+- **SCL-4** A claim valid under SCL-2 proves control of a key. A successor honours it as a claim on an account's value only when all of these hold. (a) **One snapshot:** the successor names one finalized root of this chain for every claim it honours (its genesis document's predecessor record, hook X17), and reads every account's value from that root alone; a claim naming another root proves control of the key and nothing about value, so one coin is never honoured twice through two roots. (b) **Key-only authority:** read with an account proof against that snapshot root, the account has no vault policy under `q:v:<address>` (ADR-030), its authorization kind is 0 (R8), it has no account-authority record under `ka:` (ADR-086), and it is not a multisig account; any of these means the key alone did not move the account's value on this chain, so it does not move it on the successor. (c) **No sunset suite:** the claim's suite has no sunset in this chain's upgrade schedule or genesis (R7 `up:s`, ADR-082) at or below the snapshot height, whatever height the claim names, because from its sunset a suite's keys are assumed broken and a claim under one could be forged; a successor also refuses a suite its own genesis declares broken. No code of this chain applies SCL-4: it binds whoever honours claims, and is checked against this chain's state, not against the claim bytes.
 
 What the fields mean, and what a claim does not do:
 
 - **One state.** `chain_tag`, `finalized_height` and `state_root` name one
-  state of one chain. Whoever honours a claim checks that the root is the
+  state of one chain. Whoever checks a claim checks that the root is the
   state root of a block this chain's validators certified final at that
-  height, and reads the account from that root with an account proof (R13:
-  an account proof against any finalized root stays verifiable). The claim
-  proves control of the key; the proof shows what the account held.
+  height (R13: an account proof against any finalized root stays
+  verifiable). The claim proves control of the key at that state. What the
+  account is worth on a successor is read from the successor's one snapshot
+  root, not from the root the claim names (SCL-4 a): a holder who claims at
+  one height and pays someone at the next has not kept the payment.
 - **One successor.** `successor_id` is the name a successor chain publishes
   for itself before it accepts claims: the BLAKE3 hash of its genesis
   document. A claim made for one successor is no claim on another. Thirty-two
@@ -554,10 +562,16 @@ What the fields mean, and what a claim does not do:
   claim cannot be withdrawn: a successor that honours claims decides which
   of several claims for one address it accepts, and that rule is the
   successor's.
-- **Single-key accounts.** Multisig (wire 8) and vault accounts have no
-  single key and are not covered by version 1. A later domain version takes
-  them; adding one is a registry row, not a fork, because this chain never
-  reads a claim.
+- **Single-key accounts.** Version 1 covers accounts that their key alone
+  controls. A multisig account (wire 8) has an address derived from its
+  policy, which no key's address matches, so SCL-2 refuses any claim to one.
+  A vault account (ADR-030) is an ordinary key account whose owner set a
+  policy under `q:v:`; its key passes SCL-2, but the vault exists so that a
+  stolen key cannot move value at once, and a claim must not be the way
+  round that, so SCL-4 (b) refuses it. The same holds for any account
+  authority other than the key (R8 kinds 1-4, `ka:`). A later domain version
+  takes such accounts; adding one is a registry row, not a fork, because
+  this chain never reads a claim.
 - **Wallets.** Signing a claim is shown as its own act, naming the chain,
   the height, the account and the successor, and never through a generic
   "sign message" path: a claim with a non-zero `successor_id` is what a
@@ -565,11 +579,19 @@ What the fields mean, and what a claim does not do:
 
 Vectors: `spec/tests/successor_claims.json`, three accepted claims (suite
 `0x11`; suite `0x30` under its untagged and its suite-tagged address) and
-twelve refusals. They are produced by
-`crates/crypto-pq/tests/successor_claim_tests.rs` (`MAYA_SPEC_BLESS=1`)
-through the suite registry's own signing and verification. `crates/spec-ref`
-recomputes the layout, the addresses and the refusal order; `spec/verifier-ts`
-does the same and checks the signatures through `node:crypto` where the
-runtime has ML-DSA and SLH-DSA; `crates/node/tests/signing_domain_tests.rs`
-checks that the node's own hybrid agrees and that no node decoder accepts a
-claim.
+sixteen refusals, four of which fail two checks at once so that the refusal
+order is pinned between each pair of neighbouring checks. They cover SCL-1
+to SCL-3; SCL-4 reads this chain's state and has no vectors. They are
+produced by `crates/crypto-pq/tests/successor_claim_tests.rs`
+(`MAYA_SPEC_BLESS=1`) through the suite registry's own signing and
+verification. Who checks what:
+
+- layout, addresses and refusal order: `crates/spec-ref` and
+  `spec/verifier-ts`, each from this text;
+- `0x30` signatures: also the node's own hybrid, a separate implementation
+  over the same backends (`crates/node/tests/signing_domain_tests.rs`, which
+  also checks that no node decoder accepts a claim);
+- `0x11` and `0x30` signatures through OpenSSL: `spec/verifier-ts` on a
+  Node with ML-DSA and SLH-DSA in `node:crypto` (CI runs Node 26 and sets
+  `MAYA_SCL_REQUIRE_PQ=1`, which fails the run if any signature goes
+  unchecked). `crates/spec-ref` does not check signatures.

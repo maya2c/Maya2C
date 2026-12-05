@@ -154,7 +154,10 @@ mod tests {
 
     #[test]
     fn every_vector_matches_the_spec_text() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/tests/successor_claims.json");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../spec/tests/successor_claims.json"
+        );
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(doc["domain"].as_str().unwrap().as_bytes(), DOMAIN);
 
@@ -162,14 +165,27 @@ mod tests {
         for k in keys {
             let suite = suite_byte(&k["suite"]);
             let pk = unhex(k["public_key"].as_str().unwrap());
-            assert_eq!(tagged_address(suite, &pk), arr(&k["tagged_address"]), "{}", k["name"]);
+            assert_eq!(
+                tagged_address(suite, &pk),
+                arr(&k["tagged_address"]),
+                "{}",
+                k["name"]
+            );
             if suite == HYBRID {
-                assert_eq!(untagged_address(&pk), arr(&k["untagged_address"]), "{}", k["name"]);
+                assert_eq!(
+                    untagged_address(&pk),
+                    arr(&k["untagged_address"]),
+                    "{}",
+                    k["name"]
+                );
             }
         }
 
         let cases = doc["cases"].as_array().unwrap();
-        assert!(cases.len() >= 15, "three accepted claims and twelve refusals");
+        assert!(
+            cases.len() >= 19,
+            "three accepted claims and sixteen refusals"
+        );
         for c in cases {
             let id = c["id"].as_str().unwrap();
             let claim = unhex(c["claim_bytes"].as_str().unwrap());

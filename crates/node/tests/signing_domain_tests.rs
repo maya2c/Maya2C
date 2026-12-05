@@ -59,8 +59,8 @@ use serde_json::Value;
 const DOMAIN: &[u8] = b"maya2c.successor-claim.v1";
 
 fn vectors() -> Value {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../spec/tests/successor_claims.json");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/tests/successor_claims.json");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -80,7 +80,12 @@ fn claims() -> Vec<(String, Vec<u8>)> {
     assert!(!cases.is_empty());
     cases
         .iter()
-        .map(|c| (c["id"].as_str().unwrap().to_owned(), unhex(&c["claim_bytes"])))
+        .map(|c| {
+            (
+                c["id"].as_str().unwrap().to_owned(),
+                unhex(&c["claim_bytes"]),
+            )
+        })
         .collect()
 }
 
@@ -108,7 +113,10 @@ fn the_vectors_are_claims_under_the_reserved_domain() {
 fn no_frame_decoder_accepts_a_claim() {
     for (id, bytes) in claims() {
         assert_eq!(bytes.first(), Some(&0x6d), "{id}: a claim starts with 'm'");
-        assert!(Transaction::from_bytes(&bytes).is_err(), "{id}: transaction");
+        assert!(
+            Transaction::from_bytes(&bytes).is_err(),
+            "{id}: transaction"
+        );
         assert!(Block::from_bytes(&bytes).is_err(), "{id}: block");
         assert!(BlockHeader::from_bytes(&bytes).is_err(), "{id}: header");
         assert!(refused(TxKind::decode, &bytes), "{id}: payload section");
@@ -136,11 +144,17 @@ fn no_typed_payload_decoder_accepts_a_claim() {
         ("stake unlock", |b| refused(StakeUnlock::decode, b)),
         ("proposal", |b| refused(ProposalSubmission::decode, b)),
         ("ballot", |b| refused(Ballot::decode, b)),
-        ("asset registration", |b| refused(AssetRegistration::decode, b)),
+        ("asset registration", |b| {
+            refused(AssetRegistration::decode, b)
+        }),
         ("asset transfer", |b| refused(AssetTransfer::decode, b)),
         ("pool creation", |b| refused(PoolCreation::decode, b)),
-        ("liquidity deposit", |b| refused(LiquidityDeposit::decode, b)),
-        ("liquidity withdrawal", |b| refused(LiquidityWithdrawal::decode, b)),
+        ("liquidity deposit", |b| {
+            refused(LiquidityDeposit::decode, b)
+        }),
+        ("liquidity withdrawal", |b| {
+            refused(LiquidityWithdrawal::decode, b)
+        }),
         ("swap request", |b| refused(SwapRequest::decode, b)),
         ("swap route", |b| refused(SwapRoute::decode, b)),
         ("order placement", |b| refused(OrderPlacement::decode, b)),
@@ -150,24 +164,40 @@ fn no_typed_payload_decoder_accepts_a_claim() {
         ("register did", |b| refused(RegisterDid::decode, b)),
         ("rotate did key", |b| refused(RotateDidKey::decode, b)),
         ("revoke did", |b| refused(RevokeDid::decode, b)),
-        ("anchor attestation", |b| refused(AnchorAttestation::decode, b)),
+        ("anchor attestation", |b| {
+            refused(AnchorAttestation::decode, b)
+        }),
         ("revocation bit", |b| refused(SetRevocationBit::decode, b)),
         ("mining share", |b| refused(MiningShare::decode, b)),
         ("feed observation", |b| refused(FeedObservation::decode, b)),
         ("feed submission", |b| refused(FeedSubmission::decode, b)),
         ("feed creation", |b| refused(FeedCreation::decode, b)),
-        ("registry rotation", |b| refused(RegistryRotation::decode, b)),
-        ("beacon submission", |b| refused(BeaconSubmission::decode, b)),
-        ("shielded join-split", |b| refused(ShieldedJoinSplit::decode, b)),
+        ("registry rotation", |b| {
+            refused(RegistryRotation::decode, b)
+        }),
+        ("beacon submission", |b| {
+            refused(BeaconSubmission::decode, b)
+        }),
+        ("shielded join-split", |b| {
+            refused(ShieldedJoinSplit::decode, b)
+        }),
         ("issue rwa", |b| refused(IssueRwa::decode, b)),
         ("settle dvp", |b| refused(SettleDvp::decode, b)),
-        ("record eligibility", |b| refused(RecordEligibility::decode, b)),
-        ("distribute revenue", |b| refused(DistributeRevenue::decode, b)),
+        ("record eligibility", |b| {
+            refused(RecordEligibility::decode, b)
+        }),
+        ("distribute revenue", |b| {
+            refused(DistributeRevenue::decode, b)
+        }),
         ("attest legal", |b| refused(AttestLegal::decode, b)),
-        ("iot enrollment", |b| refused(iot_payload::decode_enrollment, b)),
+        ("iot enrollment", |b| {
+            refused(iot_payload::decode_enrollment, b)
+        }),
         ("iot batch", |b| refused(iot_payload::decode_batch, b)),
         ("iot tamper", |b| refused(iot_payload::decode_tamper, b)),
-        ("iot equivocation", |b| refused(iot_payload::decode_equivocation, b)),
+        ("iot equivocation", |b| {
+            refused(iot_payload::decode_equivocation, b)
+        }),
         ("iot device", |b| refused(iot_payload::decode_device, b)),
         ("threat attestation", |b| refused(threat_payload::decode, b)),
     ];
@@ -184,7 +214,10 @@ fn the_nodes_addresses_match_the_vectors() {
     for k in doc["keys"].as_array().unwrap() {
         let suite = SuiteId::try_from(suite_of(&k["suite"])).unwrap();
         let pk = unhex(&k["public_key"]);
-        assert_eq!(suite_address(suite, &pk).to_vec(), unhex(&k["tagged_address"]));
+        assert_eq!(
+            suite_address(suite, &pk).to_vec(),
+            unhex(&k["tagged_address"])
+        );
         if suite == SuiteId::HybridMlDsa65SlhDsa128s {
             let decoded = HybridPublicKey::decode(&mut ByteReader::new(&pk)).unwrap();
             assert_eq!(address_of(&decoded).to_vec(), unhex(&k["untagged_address"]));
@@ -218,7 +251,12 @@ fn the_nodes_hybrid_agrees_on_every_0x30_signature() {
         let verifier = HybridVerifyingKey::from_public_key(&public_key).unwrap();
         let signature = HybridSignature::decode(&mut ByteReader::new(&signature)).unwrap();
         let claim = unhex(&c["claim_bytes"]);
-        assert_eq!(verifier.verify(&claim, &signature).is_ok(), want, "{}", c["id"]);
+        assert_eq!(
+            verifier.verify(&claim, &signature).is_ok(),
+            want,
+            "{}",
+            c["id"]
+        );
         checked += 1;
     }
     assert!(checked >= 4, "two accepted and two replayed 0x30 claims");

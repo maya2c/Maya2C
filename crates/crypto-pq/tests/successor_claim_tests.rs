@@ -13,7 +13,8 @@
 //! `crates/spec-ref` and `spec/verifier-ts` recompute the layout, addresses
 //! and refusal order independently; `crates/node/tests/signing_domain_tests.rs`
 //! checks that the node's own hybrid agrees and that no node decoder accepts
-//! a claim (SCL-3).
+//! a claim (SCL-3). SCL-4, what a successor checks before it honours a
+//! claim, reads this chain's state and has no vectors here.
 //!
 //! The seeds below are public test values. No key made from them may hold
 //! value anywhere.
@@ -483,6 +484,48 @@ fn book() -> Book {
         Some(0x31),
         Some(p11.clone()),
         p11.bytes(),
+        Err(Refusal::Suite),
+    );
+
+    // Order (SCL-2): two faults at once, so the refusal named is the earlier
+    // check's. Each pair of neighbouring checks is split by one case; a
+    // checker that swaps any two of them names the wrong refusal here.
+    let mut short_other_domain = p11.bytes_under(b"maya2c.successor-claim.v2");
+    short_other_domain.pop();
+    b.signed(
+        "scl-refuse-short-other-domain",
+        BOTH,
+        "k11",
+        None,
+        short_other_domain,
+        Err(Refusal::Length),
+    );
+    b.signed(
+        "scl-refuse-other-domain-another-keys-account",
+        BOTH,
+        "k11",
+        None,
+        Fields::base(k30_tagged).bytes_under(b"maya2c.successor-claim.v2"),
+        Err(Refusal::Domain),
+    );
+    let f = Fields::base(k30_tagged);
+    b.replayed(
+        "scl-refuse-another-keys-account-replayed",
+        VALIDITY,
+        "scl-0x11-successor",
+        None,
+        Some(f.clone()),
+        f.bytes(),
+        Err(Refusal::Address),
+    );
+    let mut ed25519_short = Fields::base(k01).bytes();
+    ed25519_short.pop();
+    b.signed(
+        "scl-refuse-ed25519-short",
+        BOTH,
+        "k01",
+        None,
+        ed25519_short,
         Err(Refusal::Suite),
     );
     b
