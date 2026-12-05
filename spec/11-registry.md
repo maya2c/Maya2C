@@ -539,7 +539,7 @@ offset  len  field
 
 What the fields mean, and what a claim does not do:
 
-- **One state.** `chain_tag`, `finalized_height` and `state_root` name one
+- *One state.* `chain_tag`, `finalized_height` and `state_root` name one
   state of one chain. Whoever checks a claim checks that the root is the
   state root of a block this chain's validators certified final at that
   height (R13: an account proof against any finalized root stays
@@ -547,22 +547,22 @@ What the fields mean, and what a claim does not do:
   account is worth on a successor is read from the successor's one snapshot
   root, not from the root the claim names (SCL-4 a): a holder who claims at
   one height and pays someone at the next has not kept the payment.
-- **One successor.** `successor_id` is the name a successor chain publishes
+- *One successor.* `successor_id` is the name a successor chain publishes
   for itself before it accepts claims: the BLAKE3 hash of its genesis
   document. A claim made for one successor is no claim on another. Thirty-two
   zero bytes make a proof of control that names no successor.
-- **The new key.** `new_key_commitment` is 32 bytes whose meaning the
+- *The new key.* `new_key_commitment` is 32 bytes whose meaning the
   successor's genesis defines, for example the address that receives the
   account's value there. In a proof of control (zero `successor_id`) it
   carries a challenge chosen by whoever asked for the proof, so the proof
   does not convince a second verifier who chose a different challenge.
-- **No expiry.** A claim is meant to outlive this network, so it carries no
+- *No expiry.* A claim is meant to outlive this network, so it carries no
   height of this chain after which it fails; the signed-action expiry that
   transactions and council actions carry does not apply to it. A signed
   claim cannot be withdrawn: a successor that honours claims decides which
   of several claims for one address it accepts, and that rule is the
   successor's.
-- **Single-key accounts.** Version 1 covers accounts that their key alone
+- *Single-key accounts.* Version 1 covers accounts that their key alone
   controls. A multisig account (wire 8) has an address derived from its
   policy, which no key's address matches, so SCL-2 refuses any claim to one.
   A vault account (ADR-030) is an ordinary key account whose owner set a
@@ -572,7 +572,7 @@ What the fields mean, and what a claim does not do:
   authority other than the key (R8 kinds 1-4, `ka:`). A later domain version
   takes such accounts; adding one is a registry row, not a fork, because
   this chain never reads a claim.
-- **Wallets.** Signing a claim is shown as its own act, naming the chain,
+- *Wallets.* Signing a claim is shown as its own act, naming the chain,
   the height, the account and the successor, and never through a generic
   "sign message" path: a claim with a non-zero `successor_id` is what a
   successor may honour as the owner's choice of key there.
