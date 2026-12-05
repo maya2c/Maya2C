@@ -96,8 +96,11 @@ impl Params {
     /// [`MAINNET_EPOCH_BLOCKS`] that is 1,814,400 ÷ 3,600 = 504 epochs of
     /// unbonding and 86,400 ÷ 3,600 = 24 epochs of jail.
     ///
-    /// Only the two windows change. A mainnet genesis names these values in
-    /// its staking rules (ADR-190); [`Params::DEVNET`] keeps its short windows
+    /// Only the two windows change. A mainnet genesis must name these values
+    /// in its staking rules (ADR-190), but nothing calls this yet: genesis
+    /// still takes [`Params::DEVNET`]'s windows, and wiring it in with a
+    /// fail-closed genesis check is an open launch blocker
+    /// (`docs/block-time.md` §5). [`Params::DEVNET`] keeps its short windows
     /// so test networks with tiny epochs can still exercise an unbond.
     #[must_use]
     pub const fn with_mainnet_windows(self, epoch_blocks: u64) -> Self {
@@ -147,7 +150,8 @@ mod tests {
     }
 
     /// Register item one-second-windows-undersized: the mainnet windows are
-    /// stated in wall time and converted at one block per second.
+    /// stated in wall time and converted at one block per second. This pins
+    /// the constants only; it does not show that any genesis uses them.
     #[test]
     fn one_second_windows_undersized_mainnet_windows_are_pinned() {
         const SECS_PER_DAY: u64 = 24 * 60 * 60;

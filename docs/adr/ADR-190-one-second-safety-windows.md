@@ -1,6 +1,10 @@
 # ADR-190: Safety windows sized for one-second blocks
 
 - **Status:** accepted, 2026-12-06. Lands before genesis with the re-freeze.
+  Implemented in part: the breaker window is in force; the mainnet staking
+  windows are constants with no caller until the genesis staking-rules change
+  wires them and adds a fail-closed check (launch blocker,
+  `docs/block-time.md` §5).
 - **Decision owner:** Eric, 2026-12-06 (pre-genesis safety fixes authorised).
 - **Related:** ADR-028 (staking), ADR-082 (upgrade levers), invariant 28 (the guard), `docs/block-time.md` §5. Stacks on the governance-window rescale (`MIN_VOTING_BLOCKS` and the rest).
 
@@ -72,8 +76,12 @@ networks with 20- or 60-block epochs must still see an unbond finish.
   (`bft.staking.rules`, hashed into the genesis id) must take
   `Params::DEVNET.with_mainnet_windows(epoch_blocks)` for a value-bearing
   chain, and `xtask genesis-check`'s launch rules (`unbonding_epochs: 504`,
-  `jail_epochs: 24` at 3,600-block epochs) must match. Until it does, a
-  mainnet genesis would still launch with 7-hour unbonding.
+  `jail_epochs: 24` at 3,600-block epochs) must match. Matching is not
+  enough: genesis-check, and node start on a value-bearing chain id, must
+  refuse windows shorter than `MAINNET_UNBONDING_BLOCKS` and
+  `MAINNET_JAIL_BLOCKS`, so a genesis that forgets them fails closed. Until
+  then a mainnet genesis would still launch with 7-hour unbonding, and the
+  staking half of this decision is a launch blocker, not a fix.
 - `xtask genesis-check`'s launch-window rule restates `UNBONDING_EPOCHS = 7`
   and a 15-second block. Once mainnet genesis names 504 epochs it should read
   the value from the genesis rather than the restated devnet constant.
