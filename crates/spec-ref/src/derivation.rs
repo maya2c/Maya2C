@@ -110,7 +110,9 @@ fn unhex(s: &str) -> Result<Vec<u8>, String> {
         return Err(format!("odd-length hex {s}"));
     }
     s.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let digits = std::str::from_utf8(pair).map_err(|e| e.to_string())?;
             u8::from_str_radix(digits, 16).map_err(|e| e.to_string())
@@ -277,7 +279,10 @@ mod tests {
     fn an_empty_case_list_is_refused() {
         let mut d = pinned();
         d["validators"] = Value::Array(Vec::new());
-        assert_eq!(check(&d), Err("derivation: validators is empty".to_string()));
+        assert_eq!(
+            check(&d),
+            Err("derivation: validators is empty".to_string())
+        );
         let mut d = pinned();
         d["accounts"] = Value::Array(Vec::new());
         assert_eq!(check(&d), Err("derivation: accounts is empty".to_string()));
