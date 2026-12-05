@@ -1098,6 +1098,8 @@ fn main() {
 /// differ only in the epoch pin that round `r` of epoch `e + 1` is a different
 /// message from round `r` of epoch `e` (rounds restart every epoch).
 fn signed_bytes_cases() -> Vec<Value> {
+    // Fields: id, epoch, height, validator, block, rules digest.
+    type AttestationCase = (&'static str, u64, u64, u32, [u8; 32], [u8; 32]);
     let chain = [0x11; 32];
     let votes: [(&str, u64, u64, u32, [u8; 32]); 4] = [
         (
@@ -1114,7 +1116,7 @@ fn signed_bytes_cases() -> Vec<Value> {
     // CON-23: the rules digest is the last field. The two cases that differ
     // only in it pin that one block at one height under other rules is a
     // different message.
-    let attestations: [(&str, u64, u64, u32, [u8; 32], [u8; 32]); 4] = [
+    let attestations: [AttestationCase; 4] = [
         (
             "attestation-bytes-layout",
             3,
