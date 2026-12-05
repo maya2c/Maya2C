@@ -209,31 +209,57 @@ fn a_share_is_paid_from_the_reserve_and_a_new_miner_pays_no_fee() {
 /// The step counts only bytes the base fee priced (ADR-191, FEE-5).
 #[test]
 fn fee_free_bytes_bloat_and_base_fee_a_free_share_does_not_move_the_base_fee() {
-    let mut config = config(Some(mining()));
-    // A target below one share's size and a base fee above the floor, so
-    // counting the share would raise the fee and not counting it lowers it.
+    // The smallest target the fee market accepts, a base fee above its floor,
+    // and a share cap high enough that free shares alone overfill the target:
+    // the attack as a producer would run it.
+    const FEE_TARGET: u64 = 64 * 1024;
+    let mut config = config(Some(MiningGenesis {
+        max_shares_per_block: TARGET_SHARES,
+        ..mining()
+    }));
     config.bft.as_mut().unwrap().fees = Some(FeesGenesis {
         initial_base_fee: primitive_types::U256::from(1_000),
         min_base_fee: primitive_types::U256::one(),
-        target_block_bytes: 1_000,
+        target_block_bytes: FEE_TARGET,
         change_denominator: 8,
     });
     let dir = TempDir::new().unwrap();
     let mut c = chain_from(&dir, &config);
     to_epoch_one(&mut c);
-    let nonce = find_shares(&c, 1, 0, 1)[0];
-    let free = share(1, nonce, 0);
-    let size = u64::try_from(free.to_bytes().len()).unwrap();
-    assert!(size > 1_000, "the share must be over target: {size} bytes");
+
+    let one = u64::try_from(share(1, 0, 0).to_bytes().len()).unwrap();
+    let count = usize::try_from(FEE_TARGET / one + 1).unwrap();
+    assert!(
+        u64::try_from(count).unwrap() <= TARGET_SHARES,
+        "{count} shares of {one} bytes must fit the cap and the epoch budget"
+    );
+    let free: Vec<Transaction> = find_shares(&c, 1, 0, count)
+        .into_iter()
+        .zip(0..)
+        .map(|(nonce, tx_nonce)| share(1, nonce, tx_nonce))
+        .collect();
+    let bytes: u64 = free
+        .iter()
+        .map(|tx| u64::try_from(tx.to_bytes().len()).unwrap())
+        .sum();
+    assert!(
+        bytes > FEE_TARGET,
+        "free shares must overfill the target: {bytes} bytes"
+    );
     let parent = c.state().committed_fees().unwrap().unwrap();
 
-    mine(&mut c, H1, vec![free]).unwrap();
+    let block = c.candidate_block(1_000_000 + H1, free).unwrap();
+    assert_eq!(
+        block.transactions.len(),
+        count,
+        "every free share was included"
+    );
+    c.insert_block(block).unwrap();
 
     let after = c.state().committed_fees().unwrap().unwrap();
-    assert_ne!(
-        parent.next(size).base_fee,
-        parent.next(0).base_fee,
-        "the test must tell the two rules apart"
+    assert!(
+        parent.next(bytes).base_fee > parent.base_fee,
+        "counted, these bytes would raise the base fee"
     );
     assert_eq!(
         after.base_fee,
@@ -241,7 +267,11 @@ fn fee_free_bytes_bloat_and_base_fee_a_free_share_does_not_move_the_base_fee() {
         "a free share's bytes must not step the base fee"
     );
     assert!(after.base_fee < parent.base_fee);
-    assert_eq!(balance(&c, &miner().address()), per_share(), "still paid");
+    assert_eq!(
+        balance(&c, &miner().address()),
+        per_share() * u64::try_from(count).unwrap(),
+        "still paid"
+    );
 }
 
 #[test]
