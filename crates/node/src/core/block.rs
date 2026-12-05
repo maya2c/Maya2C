@@ -164,15 +164,14 @@ pub fn decode_plan<K: Ord + Copy>(
 /// Domain separator for the seed a DAG hash is searched against.
 const POW_SEED_CONTEXT: &str = "custom-l1-node 2026-08-31 dag pow seed v1";
 
-/// Domain separator for a transaction's leaf in the header's `tx_root` tree.
+/// Domain separator for a transaction's leaf in the header's `tx_root` tree
+/// (CON-3).
 ///
 /// Keyed rather than tagged, so a transaction leaf can never be mistaken for an
-/// account leaf from the state tree, which shares the internal-node rule.
-const TX_LEAF_CONTEXT: &str = "custom-l1-node tx leaf v1";
-
-/// Domain for the leaf of a multisig (v8) transaction. Its id leaves the
-/// approvals out on purpose, so its leaf also hashes the whole wire frame.
-const TX_LEAF_WITNESS_CONTEXT: &str = "custom-l1-node tx leaf witness v1";
+/// account leaf from the state tree, which shares the internal-node rule. v2:
+/// the leaf is two-part for every frame (hook X11). The v1 context hashed the
+/// txid alone; it is retired and never reused (spec/11).
+const TX_LEAF_CONTEXT: &str = "custom-l1-node tx leaf v2";
 
 /// Serialized length of a [`BlockHeader`]: 32 + 32 + 8 + 8 + 32 + 32 + 1.
 pub const HEADER_LEN: usize = 145;
@@ -455,30 +454,32 @@ pub struct Block {
     pub transactions: Vec<Transaction>,
 }
 
-/// Hashes a transaction id into its leaf of the `tx_root` tree.
+/// A transaction's leaf from its two halves (CON-3):
+/// `blake3_derive_key("custom-l1-node tx leaf v2", body_id ‖ witness_id)`.
+///
+/// What an inclusion prover needs: the two ids, not the whole frame. A light
+/// client that holds a body proves what was done with `body_id` and takes
+/// `witness_id` as given; one that must also see who authorized it hashes the
+/// signatures itself.
 #[must_use]
-pub fn transaction_leaf(txid: &[u8; HASH_LEN]) -> [u8; HASH_LEN] {
+pub fn transaction_leaf(body_id: &[u8; HASH_LEN], witness_id: &[u8; HASH_LEN]) -> [u8; HASH_LEN] {
     let mut hasher = blake3::Hasher::new_derive_key(TX_LEAF_CONTEXT);
-    hasher.update(txid);
+    hasher.update(body_id);
+    hasher.update(witness_id);
     *hasher.finalize().as_bytes()
 }
 
-/// A transaction's leaf in the block's `tx_root` tree.
+/// A transaction's leaf in the block's `tx_root` tree: [`transaction_leaf`]
+/// of its [`Transaction::body_id`] and [`Transaction::witness_id`], the same
+/// form for every frame (hook X11).
 ///
-/// For every frame but v8 this is [`transaction_leaf`] of the txid, which
-/// already hashes the signatures. A v8 id leaves its approvals out, so its
-/// leaf also commits to the whole wire frame; otherwise a body with other
-/// approvals would pass `check_tx_root` under the honest header (invariant 24).
+/// The leaf binds both halves, so the header commits to the signatures as
+/// well as the body: a v8 id leaves its approvals out, and a leaf of the id
+/// alone would let a body with other approvals pass `check_tx_root` under the
+/// honest header (invariant 24). The txid itself is unchanged.
 #[must_use]
 pub fn block_leaf(transaction: &Transaction) -> [u8; HASH_LEN] {
-    let txid = transaction.txid();
-    if transaction.multisig.is_none() {
-        return transaction_leaf(&txid);
-    }
-    let mut hasher = blake3::Hasher::new_derive_key(TX_LEAF_WITNESS_CONTEXT);
-    hasher.update(&txid);
-    hasher.update(blake3::hash(&transaction.to_bytes()).as_bytes());
-    *hasher.finalize().as_bytes()
+    transaction_leaf(&transaction.body_id(), &transaction.witness_id())
 }
 
 impl Block {
@@ -499,7 +500,7 @@ impl Block {
         }
     }
 
-    /// Merkle root over the leaves of the contained transaction ids, in block
+    /// Merkle root over the leaves of the contained transactions, in block
     /// order.
     ///
     /// The tree is `state::merkle`'s: tagged internal nodes and a promoted,
@@ -524,8 +525,9 @@ impl Block {
     /// `tx_root`.
     ///
     /// Check it with `state::merkle::verify_path(&block_leaf(&tx), &path)`,
-    /// which must reproduce `tx_root`; for a v8 transaction the prover needs
-    /// the whole frame, not only its id. Returns `None` if `index` is out of
+    /// which must reproduce `tx_root`. A prover needs the transaction's
+    /// `body_id` and `witness_id` ([`transaction_leaf`]), not the whole frame,
+    /// and the txid alone proves nothing. Returns `None` if `index` is out of
     /// range.
     #[must_use]
     pub fn tx_inclusion_path(&self, index: usize) -> Option<Vec<PathStep>> {

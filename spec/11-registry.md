@@ -312,7 +312,9 @@ SDKs, the light client) are outside the scan and are not listed.
 | `custom-l1-node.tx.suite.v3` | suite-tagged transaction signing | live | `node/core/suite_tx.rs` (ADR-143) |
 | `custom-l1-node.tx.multisig.v3` | multisig transaction signing | live | `node/core/multisig_tx.rs` (ADR-143) |
 | `custom-l1-node.txid.v1` | transaction id | live | `node/core/transaction.rs` |
-| `custom-l1-node tx leaf v1` | block transaction leaf | live | `node/core/block.rs` |
+| `custom-l1-node tx leaf v1` | block transaction leaf over the txid alone, replaced before genesis by the two-part leaf (CON-3, ADR-171) | retired | — |
+| `custom-l1-node tx leaf v2` | block transaction leaf, `body_id ‖ witness_id` for every frame (CON-3, hook X11) | live | `node/core/block.rs` (ADR-171) |
+| `maya2c tx witness v1` | transaction witness id: the signatures and v8 approvals a leaf binds (CON-3) | live | `node/core/tx_witness.rs` (ADR-171) |
 | `custom-l1-node header id v1` | block id | live | `node/core/block.rs` |
 | `custom-l1-node genesis chain id v2` | genesis chain id | live | `node/genesis.rs` |
 | `custom-l1-node 2026-08-31 dag pow seed v1` | proof-of-work seed | live | `node/core/block.rs` |

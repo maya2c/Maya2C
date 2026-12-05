@@ -121,6 +121,33 @@ pub fn txid(frame: &Frame) -> [u8; 32] {
     *blake3::hash(&bytes).as_bytes()
 }
 
+/// CON-3: what a transfer does, without how it was authorized — ENC-8's
+/// preimage with the signature left out.
+#[must_use]
+pub fn body_id(frame: &Frame) -> [u8; 32] {
+    let mut bytes = TXID_DOMAIN.to_vec();
+    bytes.push(TXID_KIND_HYBRID);
+    bytes.extend(body(frame));
+    *blake3::hash(&bytes).as_bytes()
+}
+
+/// CON-3: `derive_key("maya2c tx witness v1", suite ‖ hybrid ‖ approvals)`.
+/// A v5 frame carries only the hybrid section, `0x01 ‖ signature` or `0x00`;
+/// the suite section and the approval count are `0x00`.
+#[must_use]
+pub fn witness_id(frame: &Frame) -> [u8; 32] {
+    let mut bytes = vec![0u8];
+    match &frame.signature {
+        Some(sig) => {
+            bytes.push(1);
+            bytes.extend_from_slice(sig);
+        }
+        None => bytes.push(0),
+    }
+    bytes.push(0);
+    blake3::derive_key(crate::header::TX_WITNESS_CONTEXT, &bytes)
+}
+
 /// TX-2: `blake3(address_domain ‖ ml_dsa_pk ‖ slh_dsa_pk)`.
 #[must_use]
 pub fn address_of(public_key: &[u8]) -> Address {

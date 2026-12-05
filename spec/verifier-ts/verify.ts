@@ -225,6 +225,68 @@ function fees(): number {
 }
 
 // ------------------------------------------------------------------ headers
+// Suite registry rows a v8 policy may list: public key and signature lengths.
+const SUITES: Record<number, [number, number]> = { 0x10: [1952, 3309], 0x11: [2592, 4627], 0x20: [32, 7856], 0x21: [64, 49856], 0x30: [PK, SIG] };
+const readLe32 = (b: Uint8Array, at: number) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] * 0x1000000);
+interface LeafIds { txid: Uint8Array; bodyId: Uint8Array; witnessId: Uint8Array }
+
+/** A v8 transfer: `8 ‖ io ‖ policy ‖ nonce ‖ terms ‖ approvals ‖ 0`. Null for any frame the spec rejects. */
+function decodeMultisig(b: Uint8Array): { body: Uint8Array; approvals: Uint8Array } | null {
+  if (b.length < 1 || b[0] !== 8) return null;
+  let at = 1;
+  for (const elem of [36, 64]) {
+    if (at + 8 > b.length) return null;
+    const n = readLe64(b, at);
+    at += 8;
+    if (n > MAX_COLLECTION || BigInt(b.length - at) < n * BigInt(elem)) return null; // ENC-6, ENC-7
+    at += Number(n) * elem;
+  }
+  if (at + 2 > b.length) return null;
+  const [m, n] = [b[at], b[at + 1]];
+  if (n > 16 || m === 0 || m > n) return null;
+  const sigLens: number[] = [];
+  at += 2;
+  for (let i = 0; i < n; i++) {
+    const row = SUITES[b[at]];
+    if (!row) return null;
+    sigLens.push(row[1]);
+    at += 1 + row[0];
+  }
+  at += 17; // nonce, valid_until, flags (TX-7)
+  if (at + 1 > b.length) return null;
+  const body = b.subarray(1, at);
+  const start = at;
+  const count = b[at++];
+  if (count > n) return null;
+  let previous = -1;
+  for (let i = 0; i < count; i++) {
+    const index = b[at];
+    if (index <= previous || index >= n) return null; // strictly increasing member index, the only order that decodes
+    if (at + 5 > b.length || readLe32(b, at + 1) !== sigLens[index]) return null;
+    at += 5 + sigLens[index];
+    previous = index;
+  }
+  if (at + 1 !== b.length || b[at] !== 0) return null; // a transfer: no payload, nothing after
+  return { body, approvals: b.subarray(start, at) };
+}
+
+/** CON-3: a frame's txid and the two halves of its leaf. */
+function leafIds(t: Uint8Array, id: string): LeafIds {
+  const domain = text("custom-l1-node.txid.v1");
+  const v5 = decode(t);
+  if (v5) {
+    const bodyId = blake3(concat(domain, Uint8Array.of(0), body(v5)));
+    const hybrid = v5.sig.length > 0 ? concat(Uint8Array.of(1), v5.sig) : Uint8Array.of(0);
+    const witnessId = deriveKey("maya2c tx witness v1", concat(Uint8Array.of(0), hybrid, Uint8Array.of(0)));
+    return { txid: txid(body(v5), v5.sig), bodyId, witnessId };
+  }
+  const v8 = decodeMultisig(t);
+  if (!v8) throw new Error(`${id}: undecodable transaction`);
+  const bodyId = blake3(concat(domain, Uint8Array.of(8), v8.body)); // a v8 id hashes no approval
+  const witnessId = deriveKey("maya2c tx witness v1", concat(Uint8Array.of(0, 0), v8.approvals));
+  return { txid: bodyId, bodyId, witnessId };
+}
+
 function headers(): number {
   const doc = load("headers.json");
   for (const c of doc.cases) {
@@ -235,11 +297,10 @@ function headers(): number {
       check(toHex(deriveKey("custom-l1-node header id v1", bytes)) === c.expect.id, `${c.id}: id`); // CON-2
       continue;
     }
-    let level = c.transactions.map((t: string) => {
-      const f = decode(fromHex(t));
-      if (!f) throw new Error(`${c.id}: undecodable transaction`);
-      return deriveKey("custom-l1-node tx leaf v1", txid(body(f), f.sig)); // CON-3
-    });
+    const ids = c.transactions.map((t: string) => leafIds(fromHex(t), c.id));
+    let level = ids.map((i: LeafIds) => deriveKey("custom-l1-node tx leaf v2", concat(i.bodyId, i.witnessId))); // CON-3
+    if (c.expect.txids) check(ids.map((i: LeafIds) => toHex(i.txid)).join() === c.expect.txids.join(), `${c.id}: txids`); // ENC-8
+    if (c.expect.leaves) check(level.map(toHex).join() === c.expect.leaves.join(), `${c.id}: leaves`); // CON-3
     while (level.length > 1) {
       const next: Uint8Array[] = [];
       for (let i = 0; i < level.length; i += 2) next.push(i + 1 < level.length ? node(level[i], level[i + 1]) : level[i]);

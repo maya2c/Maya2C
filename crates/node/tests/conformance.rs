@@ -467,6 +467,29 @@ fn header_vectors() {
             header,
             transactions,
         };
+        // ENC-8 and CON-3 per transaction, where the case lists them: two v8
+        // quorums share a txid and must not share a leaf.
+        let listed = |key: &str| -> Option<Vec<String>> {
+            expect[key]
+                .as_array()
+                .map(|a| a.iter().map(|v| v.as_str().unwrap().to_owned()).collect())
+        };
+        if let Some(txids) = listed("txids") {
+            let got: Vec<String> = block
+                .transactions
+                .iter()
+                .map(|tx| hex::encode(tx.txid()))
+                .collect();
+            assert_eq!(got, txids, "{id}: txids");
+        }
+        if let Some(leaves) = listed("leaves") {
+            let got: Vec<String> = block
+                .transactions
+                .iter()
+                .map(|tx| hex::encode(custom_l1_node::core::block_leaf(tx)))
+                .collect();
+            assert_eq!(got, leaves, "{id}: leaves");
+        }
         match (block.check_tx_root(), expect["result"].as_str().unwrap()) {
             (Ok(()), "ok") => assert_eq!(
                 hex::encode(block.tx_root()),

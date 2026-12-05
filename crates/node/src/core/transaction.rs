@@ -695,18 +695,7 @@ impl Transaction {
     /// payload signed by one key pair always yields one id.
     #[must_use]
     pub fn txid(&self) -> [u8; 32] {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(TXID_DOMAIN);
-        if let Some(auth) = &self.multisig {
-            hasher.update(&[TXID_KIND_MULTISIG]);
-            hasher.update(&multisig_tx::body_bytes(self, auth));
-        } else if let Some(auth) = &self.suite_auth {
-            hasher.update(&[TXID_KIND_SUITE]);
-            hasher.update(&suite_tx::body_bytes(self, auth));
-        } else {
-            hasher.update(&[TXID_KIND_HYBRID]);
-            hasher.update(&self.body_bytes());
-        }
+        let mut hasher = self.body_hasher();
         if let Some(signature) = self.suite_auth.as_ref().and_then(|a| a.signature.as_ref()) {
             hasher.update(signature);
         }
@@ -722,5 +711,36 @@ impl Transaction {
             hasher.update(&signature.hash_based);
         }
         *hasher.finalize().as_bytes()
+    }
+
+    /// What the transaction does, without how it was authorized (CON-3):
+    /// `blake3(TXID_DOMAIN ‖ kind ‖ body)`, the [`Self::txid`]
+    /// preimage with every signature left out.
+    ///
+    /// Half of the block's transaction leaf; [`Self::witness_id`] is the
+    /// other. Kept apart so a later activation can replace the signatures of
+    /// old blocks with one proof and drop them from history while every
+    /// body stays provable against its header (hook X11).
+    #[must_use]
+    pub fn body_id(&self) -> [u8; 32] {
+        *self.body_hasher().finalize().as_bytes()
+    }
+
+    /// `TXID_DOMAIN ‖ kind ‖ body`: the part of the id preimage every
+    /// signature is appended to, and all of [`Self::body_id`]'s.
+    fn body_hasher(&self) -> blake3::Hasher {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(TXID_DOMAIN);
+        if let Some(auth) = &self.multisig {
+            hasher.update(&[TXID_KIND_MULTISIG]);
+            hasher.update(&multisig_tx::body_bytes(self, auth));
+        } else if let Some(auth) = &self.suite_auth {
+            hasher.update(&[TXID_KIND_SUITE]);
+            hasher.update(&suite_tx::body_bytes(self, auth));
+        } else {
+            hasher.update(&[TXID_KIND_HYBRID]);
+            hasher.update(&self.body_bytes());
+        }
+        hasher
     }
 }

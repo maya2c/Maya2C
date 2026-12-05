@@ -323,3 +323,48 @@ fn approvals_out_of_member_order_do_not_decode() {
         "approvals out of member order decoded"
     );
 }
+
+#[test]
+fn the_two_ids_split_what_was_done_from_who_authorized_it() {
+    let keys = members();
+    let (a, b) = (spend(&keys, [0, 1], None), spend(&keys, [0, 2], None));
+    // One spend: one body. Two quorums: two witnesses.
+    assert_eq!(a.body_id(), b.body_id());
+    assert_ne!(a.witness_id(), b.witness_id());
+    // A v8 id hashes no signature, so its body id is its txid.
+    assert_eq!(a.body_id(), a.txid());
+    // A signed hybrid id does hash its signature; the body id does not.
+    let mut v5 = transfer();
+    let unsigned_body = v5.body_id();
+    v5.sign(&signing_key_from_seed(&[5; 32]).expect("key"), &CHAIN)
+        .expect("sign");
+    assert_eq!(v5.body_id(), unsigned_body);
+    assert_ne!(v5.txid(), v5.body_id());
+}
+
+#[test]
+fn an_inclusion_proof_needs_both_ids_and_the_txid_alone_proves_nothing() {
+    use custom_l1_node::core::transaction_leaf;
+    use custom_l1_node::state::merkle::verify_path;
+
+    let keys = members();
+    let tx = spend(&keys, [0, 1], None);
+    let other = spend(&keys, [0, 2], None);
+    let block = Block::new(header(), vec![tx.clone(), every_frame().remove(1).1]);
+    let path = block.tx_inclusion_path(0).expect("in range");
+    let root = block.header.tx_root;
+    assert_eq!(
+        verify_path(&transaction_leaf(&tx.body_id(), &tx.witness_id()), &path),
+        root
+    );
+    // The same body under another quorum's witness does not prove.
+    assert_ne!(
+        verify_path(&transaction_leaf(&tx.body_id(), &other.witness_id()), &path),
+        root
+    );
+    // Nor does any leaf built from the txid in place of either half.
+    assert_ne!(
+        verify_path(&transaction_leaf(&tx.txid(), &[0; 32]), &path),
+        root
+    );
+}

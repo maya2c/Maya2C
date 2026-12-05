@@ -874,14 +874,67 @@ fn header_vectors(k: &BTreeMap<String, Address>) -> Value {
         })
         .collect();
     let txs: Vec<String> = frames.iter().map(|f| hex(&wire::encode(f))).collect();
-    let root = header::tx_root(&frames.iter().map(wire::txid).collect::<Vec<_>>());
+    let v5_ids: Vec<([u8; 32], [u8; 32])> = frames
+        .iter()
+        .map(|f| (wire::body_id(f), wire::witness_id(f)))
+        .collect();
+    let root = header::tx_root(&v5_ids);
     let fields = |tx_root: [u8; 32]| json!({"prev_hash": hex(&h.prev_hash), "state_root": hex(&h.state_root), "timestamp": h.timestamp.to_string(), "nonce": h.nonce.to_string(), "difficulty_target": hex(&h.difficulty_target), "tx_root": hex(&tx_root), "version": h.version});
-    let cases = vec![
+    let leaves = |ids: &[([u8; 32], [u8; 32])]| -> Vec<String> {
+        ids.iter()
+            .map(|(b, w)| hex(&header::tx_leaf(b, w)))
+            .collect()
+    };
+    let txids: Vec<String> = frames.iter().map(|f| hex(&wire::txid(f))).collect();
+    let mut cases = vec![
         json!({"id": "header-layout-and-id", "rules": ["CON-1", "CON-2"], "header": fields(h.tx_root), "expect": {"result": "ok", "bytes": hex(&header::serialize(&h)), "id": hex(&header::block_id(&h))}}),
-        json!({"id": "tx-root-matches", "rules": ["CON-3", "ROOT-3"], "header": fields(root), "transactions": txs, "expect": {"result": "ok", "tx_root": hex(&root)}}),
+        json!({"id": "tx-root-matches", "rules": ["CON-3", "ROOT-3"], "header": fields(root), "transactions": txs, "expect": {"result": "ok", "tx_root": hex(&root), "txids": txids, "leaves": leaves(&v5_ids)}}),
         json!({"id": "tx-root-mismatch", "rules": ["CON-3"], "header": fields([0; 32]), "transactions": txs, "expect": {"result": "error", "error": "TxRootMismatch"}}),
     ];
+    cases.extend(multisig_tx_root_cases(k, &fields, &leaves));
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/05-consensus.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
+
+/// CON-3 for v8: two different 2-of-3 quorums over one spend share a txid and
+/// differ in leaf, so the header binds which quorum signed; a body carrying
+/// the other quorum under the first one's header is refused.
+fn multisig_tx_root_cases(
+    k: &BTreeMap<String, Address>,
+    fields: &dyn Fn([u8; 32]) -> Value,
+    leaves: &dyn Fn(&[([u8; 32], [u8; 32])]) -> Vec<String>,
+) -> Vec<Value> {
+    use maya_spec_ref::multisig::{self, MultisigFrame};
+    // 2-of-3 over SLH-DSA-SHA2-128s keys (suite 0x20: 32-byte keys, 7,856-byte
+    // signatures). The bytes are patterns; CON-3 verifies no signature.
+    const SLH_128S: u8 = 0x20;
+    const SLH_128S_PK: usize = 32;
+    const SLH_128S_SIG: usize = 7856;
+    let mut policy = vec![2u8, 3u8];
+    for member in 0..3u8 {
+        policy.push(SLH_128S);
+        policy.extend(pattern(SLH_128S_PK, 40 + member));
+    }
+    let quorum = |members: [u8; 2]| MultisigFrame {
+        outputs: vec![(k["k2"], Balance::from(40u64))],
+        policy: policy.clone(),
+        nonce: 3,
+        valid_until: 900,
+        flags: 0,
+        approvals: members
+            .iter()
+            .map(|&m| (m, pattern(SLH_128S_SIG, 60 + m)))
+            .collect(),
+    };
+    let (a, b) = (quorum([0, 1]), quorum([0, 2]));
+    let ids = |f: &MultisigFrame| (multisig::body_id(f), multisig::witness_id(f));
+    let root_a = header::tx_root(&[ids(&a)]);
+    let root_b = header::tx_root(&[ids(&b)]);
+    let one = |f: &MultisigFrame| vec![hex(&multisig::encode(f))];
+    vec![
+        json!({"id": "tx-root-multisig-quorum-a", "rules": ["CON-3", "ROOT-3"], "header": fields(root_a), "transactions": one(&a), "expect": {"result": "ok", "tx_root": hex(&root_a), "txids": [hex(&multisig::txid(&a))], "leaves": leaves(&[ids(&a)])}}),
+        json!({"id": "tx-root-multisig-quorum-b-same-txid", "rules": ["CON-3", "ROOT-3"], "header": fields(root_b), "transactions": one(&b), "expect": {"result": "ok", "tx_root": hex(&root_b), "txids": [hex(&multisig::txid(&b))], "leaves": leaves(&[ids(&b)])}}),
+        json!({"id": "tx-root-multisig-other-quorum-under-honest-header", "rules": ["CON-3"], "header": fields(root_a), "transactions": one(&b), "expect": {"result": "error", "error": "TxRootMismatch"}}),
+    ]
 }
 
 fn mining_vectors() -> Value {

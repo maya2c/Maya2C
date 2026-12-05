@@ -3,6 +3,11 @@
 
 use crate::root::merkle_root;
 
+/// CON-3: the context a transaction's leaf is derived under.
+pub const TX_LEAF_CONTEXT: &str = "custom-l1-node tx leaf v2";
+/// CON-3: the context a transaction's witness id is derived under.
+pub const TX_WITNESS_CONTEXT: &str = "maya2c tx witness v1";
+
 /// A header's fields.
 #[derive(Clone, Copy, Debug)]
 pub struct Header {
@@ -16,7 +21,7 @@ pub struct Header {
     pub nonce: u64,
     /// Difficulty target, big-endian 256-bit.
     pub difficulty_target: [u8; 32],
-    /// Root of the block's transaction ids.
+    /// Root of the block's transaction leaves.
     pub tx_root: [u8; 32],
     /// Header layout version (CON-10): 0.
     pub version: u8,
@@ -42,12 +47,22 @@ pub fn block_id(h: &Header) -> [u8; 32] {
     blake3::derive_key("custom-l1-node header id v1", &serialize(h))
 }
 
-/// CON-3: ROOT-3's tree over `derive_key("custom-l1-node tx leaf v1", txid)`.
+/// CON-3: one transaction's leaf, `derive_key("custom-l1-node tx leaf v2",
+/// body_id ‖ witness_id)`, the same form for every frame.
 #[must_use]
-pub fn tx_root(txids: &[[u8; 32]]) -> [u8; 32] {
-    let leaves: Vec<[u8; 32]> = txids
+pub fn tx_leaf(body_id: &[u8; 32], witness_id: &[u8; 32]) -> [u8; 32] {
+    let mut bytes = body_id.to_vec();
+    bytes.extend_from_slice(witness_id);
+    blake3::derive_key(TX_LEAF_CONTEXT, &bytes)
+}
+
+/// CON-3: ROOT-3's tree over the leaves of `(body_id, witness_id)`, in block
+/// order.
+#[must_use]
+pub fn tx_root(ids: &[([u8; 32], [u8; 32])]) -> [u8; 32] {
+    let leaves: Vec<[u8; 32]> = ids
         .iter()
-        .map(|id| blake3::derive_key("custom-l1-node tx leaf v1", id))
+        .map(|(body, witness)| tx_leaf(body, witness))
         .collect();
     merkle_root(&leaves)
 }
