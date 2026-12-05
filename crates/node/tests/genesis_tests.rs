@@ -412,6 +412,11 @@ fn the_upgrade_schedule_suite_deprecations_and_pow_floor_each_change_the_id() {
     scheduled.protocol_upgrades = vec![ProtocolUpgrade {
         version: 2,
         features: FeatureSet::default(),
+        binary_hash: [0; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
         activation_height: 100,
     }];
     let mut sunset = config();
@@ -423,12 +428,16 @@ fn the_upgrade_schedule_suite_deprecations_and_pow_floor_each_change_the_id() {
     }];
     let mut floor = config();
     floor.pow_limit_bits = 8;
+    // The release an upgrade names is part of what genesis commits to (ADR-155).
+    let mut named = scheduled.clone();
+    named.protocol_upgrades[0].binary_hash = [0x5a; 32];
 
     let ids = [
         genesis_id(&plain),
         genesis_id(&scheduled),
         genesis_id(&sunset),
         genesis_id(&floor),
+        genesis_id(&named),
     ];
     for (i, a) in ids.iter().enumerate() {
         for b in &ids[i + 1..] {
@@ -438,11 +447,129 @@ fn the_upgrade_schedule_suite_deprecations_and_pow_floor_each_change_the_id() {
 }
 
 #[test]
+fn every_field_of_a_genesis_upgrade_changes_the_id() {
+    // The `up:v` re-cut (hooks X12, X13 and the shadow-run rider): the rules
+    // digest and the vector log are committed from block 0. A field the id
+    // left out could differ between two nodes that agree on the genesis.
+    let mut base = config();
+    base.protocol_upgrades = vec![ProtocolUpgrade::new(2, 100, [0x72; 32])];
+    let variants: Vec<(&str, ProtocolUpgrade)> = {
+        let u = base.protocol_upgrades[0];
+        vec![
+            ("version", ProtocolUpgrade { version: 3, ..u }),
+            (
+                "activation_height",
+                ProtocolUpgrade {
+                    activation_height: 101,
+                    ..u
+                },
+            ),
+            (
+                "features",
+                ProtocolUpgrade {
+                    features: FeatureSet(FeatureSet::DVP),
+                    ..u
+                },
+            ),
+            (
+                "binary_hash",
+                ProtocolUpgrade {
+                    binary_hash: [0x5a; 32],
+                    ..u
+                },
+            ),
+            (
+                "rules_digest",
+                ProtocolUpgrade {
+                    rules_digest: [0x73; 32],
+                    ..u
+                },
+            ),
+            (
+                "vectors_root and vectors_len",
+                ProtocolUpgrade {
+                    vectors_root: [0x11; 32],
+                    vectors_len: 221,
+                    ..u
+                },
+            ),
+            (
+                "vectors_len",
+                ProtocolUpgrade {
+                    vectors_root: [0x11; 32],
+                    vectors_len: 222,
+                    ..u
+                },
+            ),
+        ]
+    };
+    let mut ids = vec![("base", genesis_id(&base))];
+    for (field, upgrade) in variants {
+        let mut changed = base.clone();
+        changed.protocol_upgrades = vec![upgrade];
+        ids.push((field, genesis_id(&changed)));
+    }
+    for (i, (a_name, a)) in ids.iter().enumerate() {
+        for (b_name, b) in &ids[i + 1..] {
+            assert_ne!(a, b, "{a_name} and {b_name} gave the same genesis id");
+        }
+    }
+    // `shadow_blocks`: a genesis carrying a non-zero value is refused before
+    // a block is built, so it is pinned on the commitment the genesis id is
+    // built from, which hashes without validating. An id that ignored it
+    // would let two nodes disagree on a field the id claims to cover.
+    let mut shadow = base.clone();
+    shadow.protocol_upgrades = vec![ProtocolUpgrade {
+        shadow_blocks: 1,
+        ..base.protocol_upgrades[0]
+    }];
+    assert!(
+        shadow.genesis_block().is_err(),
+        "a shadow run is refused at genesis"
+    );
+    assert_ne!(
+        base.chain_id_commitment(),
+        shadow.chain_id_commitment(),
+        "shadow_blocks left the genesis commitment unchanged"
+    );
+}
+
+#[test]
+fn a_genesis_upgrade_without_a_rules_digest_or_with_a_shadow_run_is_refused() {
+    let mut unnamed = config();
+    unnamed.protocol_upgrades = vec![ProtocolUpgrade::new(2, 100, [0; 32])];
+    let err = unnamed
+        .validate()
+        .expect_err("a zero rules digest is refused");
+    assert!(err.to_string().contains("no rules digest"), "{err}");
+
+    let mut shadow = config();
+    shadow.protocol_upgrades = vec![ProtocolUpgrade {
+        shadow_blocks: 10,
+        ..ProtocolUpgrade::new(2, 100, [0x72; 32])
+    }];
+    let err = shadow.validate().expect_err("a shadow run is refused");
+    assert!(err.to_string().contains("shadow run"), "{err}");
+
+    let mut half_log = config();
+    half_log.protocol_upgrades = vec![ProtocolUpgrade {
+        vectors_root: [0x11; 32],
+        ..ProtocolUpgrade::new(2, 100, [0x72; 32])
+    }];
+    assert!(half_log.validate().is_err(), "a root without a length");
+}
+
+#[test]
 fn the_upgrade_schedule_is_bound_in_whatever_order_the_file_lists_it() {
     let upgrade = |version, activation_height| ProtocolUpgrade {
         version,
         activation_height,
         features: FeatureSet::default(),
+        binary_hash: [0; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
     };
     let mut forward = config();
     forward.protocol_upgrades = vec![upgrade(2, 10), upgrade(3, 20)];
@@ -482,10 +609,16 @@ fn a_genesis_names_only_implemented_feature_bits() {
         version: 2,
         activation_height: 100,
         features: FeatureSet(features),
+        binary_hash: [0; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
     };
     for bad in [
         FeatureSet::ZKML,
         1 << 63,
+        1 << 127,
         FeatureSet::IOT | FeatureSet::ZKML,
     ] {
         let mut config = config();

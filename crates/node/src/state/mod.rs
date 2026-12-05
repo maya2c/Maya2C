@@ -18,6 +18,7 @@ pub mod balance_changes;
 pub mod blocks;
 pub mod channel;
 pub mod commitments;
+pub mod constitution;
 pub mod context;
 pub mod contracts;
 pub mod council;

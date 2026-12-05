@@ -421,6 +421,20 @@ impl Mempool {
         {
             return self.validate_share(tx, share, gaps);
         }
+        // A work claim is never pooled or relayed below its activation, the
+        // height the executor refuses it below (ADR-044). Keyed on the
+        // schedule rather than on `WORK_CLAIM_ADR_ACCEPTED`: while the flag is
+        // false the bit is unimplemented and the activation stays `u64::MAX`,
+        // and once it is true this still refuses every claim the executor
+        // would drop from a block. Placed here, in `validate_with`, so a gapped
+        // claim is refused before it can be queued and promoted.
+        if matches!(tx.kind, crate::core::TxKind::ClaimWork(_)) {
+            let height = self.admission_height()?;
+            let activation = self.state.effective_schedule()?.features().work_claim;
+            if height < activation {
+                return Err(NodeError::WorkClaimInactive { height, activation });
+            }
+        }
         let sender_address = self.check_against_state(tx, gaps)?;
 
         // A contract call over the gas cap, or a deployment whose length alone

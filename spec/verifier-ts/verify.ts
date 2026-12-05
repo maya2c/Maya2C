@@ -336,11 +336,106 @@ function mining(): number {
     } else if (c.fn === "meets_target") {
       const met = bigOf("0x" + c.digest) <= bigOf("0x" + c.target);
       check(met === (c.expect.result === "ok"), `${c.id}: meets target`);
+    } else if (c.fn === "work_payload") {
+      // MINE-11: kind 0 only, exact length (kind ‖ epoch ‖ nonce, or kind ‖ beneficiary).
+      const p = fromHex(c.payload);
+      const len = c.payload_type === "mining_share" ? 1 + 8 + 8 : 1 + 32;
+      check((p.length === len && p[0] === 0) === (c.expect.result === "ok"), `${c.id}: work payload`);
     } else check(false, `${c.id}: unknown fn ${c.fn}`);
   }
   return doc.cases.length;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), keys: keys.size };
+// --------------------------------------------------------------- consensus
+// CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
+// digest`, recomputed from the spec text. These and the CON-14 upgrade-record
+// cases below are replayed here;
+// the rest of consensus.json (retargeting, fork choice, block sizes) is
+// checked against the node by crates/node/tests/consensus_conformance.rs.
+const le32 = (v: bigint) => leN(v, 4);
+function slotMessage(domain: string, epoch: bigint, round: bigint, author: bigint, digest: Uint8Array): Uint8Array {
+  return concat(text(domain), le64(epoch), le64(round), le32(author), digest);
+}
+
+// CON-14: the stored `up:v` record, `1 ‖ version:u32 ‖ activation:u64 ‖
+// features:u128 ‖ binary_hash[32] ‖ rules_digest[32] ‖ vectors_root[32] ‖
+// vectors_len:u64 ‖ shadow_blocks:u64` (141 bytes), refused for another
+// length or layout, a zero rules digest, or a vector root and length of which
+// exactly one is zero. Read here from the spec text.
+interface UpEntry { version: bigint; activation_height: bigint; features: bigint; binary_hash: string; rules_digest: string; vectors_root: string; vectors_len: bigint; shadow_blocks: bigint }
+const ZERO32 = "00".repeat(32);
+const readLe = (b: Uint8Array, at: number, n: number) => b.subarray(at, at + n).reduceRight((acc, x) => (acc << 8n) | BigInt(x), 0n);
+function decodeUpRecord(b: Uint8Array): UpEntry | null {
+  if (b.length !== 141 || b[0] !== 1) return null;
+  const e: UpEntry = {
+    version: readLe(b, 1, 4),
+    activation_height: readLe(b, 5, 8),
+    features: readLe(b, 13, 16),
+    binary_hash: toHex(b.subarray(29, 61)),
+    rules_digest: toHex(b.subarray(61, 93)),
+    vectors_root: toHex(b.subarray(93, 125)),
+    vectors_len: readLe(b, 125, 8),
+    shadow_blocks: readLe(b, 133, 8),
+  };
+  if (e.rules_digest === ZERO32) return null;
+  if ((e.vectors_root === ZERO32) !== (e.vectors_len === 0n)) return null;
+  return e;
+}
+// CON-14: L_0 = genesis id; L_n = derive-key("maya2c rules lineage v1",
+// L_{n-1} ‖ rules_digest_n ‖ activation_n:u64), version entries in height order.
+function rulesLineage(genesis: Uint8Array, entries: any[]): string {
+  // Array.prototype.sort is stable, and a comparator that returns 0 on a tie
+  // keeps it consistent, matching Rust's stable `sort_by_key`. Ties cannot
+  // occur in a valid schedule (CON-14: heights strictly increase).
+  const ordered = [...entries].sort((a, b) => {
+    const ha = bigOf(a.activation_height);
+    const hb = bigOf(b.activation_height);
+    return ha < hb ? -1 : ha > hb ? 1 : 0;
+  });
+  let l = genesis;
+  for (const e of ordered) l = deriveKey("maya2c rules lineage v1", concat(l, fromHex(e.rules_digest), le64(bigOf(e.activation_height))));
+  return toHex(l);
+}
+
+function consensus(): number {
+  const doc = load("consensus.json");
+  let replayed = 0;
+  for (const c of doc.cases) {
+    if (c.fn === "vote_signed_bytes") {
+      const bound = deriveKey("maya2c dag-bft vote chain v1", concat(fromHex(c.chain_tag), fromHex(c.vertex_digest)));
+      const got = slotMessage("maya2c/dag-bft/vote/v1", bigOf(c.epoch), bigOf(c.round), bigOf(c.author), bound);
+      check(toHex(got) === c.expect.bytes, `${c.id}: vote signed bytes`);
+      replayed++;
+    } else if (c.fn === "attestation_signed_bytes") {
+      const digest = deriveKey(
+        "maya2c block attestation digest v1",
+        concat(fromHex(c.chain_tag), le64(bigOf(c.epoch)), le64(bigOf(c.height)), fromHex(c.block)),
+      );
+      const got = slotMessage("maya2c block attestation v1", bigOf(c.epoch), bigOf(c.height), bigOf(c.validator), digest);
+      check(toHex(got) === c.expect.bytes, `${c.id}: attestation signed bytes`);
+      replayed++;
+    } else if (c.fn === "upgrade_version_record") {
+      const e = decodeUpRecord(fromHex(c.bytes));
+      if (c.expect.result === "error") check(e === null, `${c.id}: accepted an upgrade record CON-14 refuses`);
+      else {
+        check(e !== null, `${c.id}: refused a valid upgrade record`);
+        if (e) {
+          const want = c.expect.entry;
+          for (const k of ["version", "activation_height", "features", "vectors_len", "shadow_blocks"] as const)
+            check(e[k] === bigOf(want[k]), `${c.id}: ${k}`);
+          for (const k of ["binary_hash", "rules_digest", "vectors_root"] as const) check(e[k] === want[k], `${c.id}: ${k}`);
+        }
+      }
+      replayed++;
+    } else if (c.fn === "rules_lineage") {
+      check(rulesLineage(fromHex(c.genesis_id), c.entries) === c.expect.lineage, `${c.id}: rules lineage`);
+      replayed++;
+    }
+  }
+  check(replayed > 0, "consensus.json: no CON-14 or CON-21 cases");
+  return replayed;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus: consensus(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);

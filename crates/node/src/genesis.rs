@@ -623,7 +623,8 @@ impl GenesisConfig {
     ///
     /// # Errors
     ///
-    /// [`NodeError::Decode`] if the upgrades are out of order, or an entry
+    /// [`NodeError::Decode`] if the upgrades are out of order, an entry names
+    /// no rules digest or half a vector log, asks for a shadow run, or
     /// carries a feature bit this binary does not implement. Admission and
     /// stored records accept such bits (ADR-082 amendment); a genesis is
     /// written for this binary, so one there is a mistake, refused at boot.
@@ -637,6 +638,12 @@ impl GenesisConfig {
                 "genesis upgrade to version {} names feature bits {:#x} this binary does not implement",
                 u.version,
                 u.features.unimplemented()
+            )));
+        }
+        if let Some(u) = self.protocol_upgrades.iter().find(|u| u.shadow_blocks != 0) {
+            return Err(NodeError::Decode(format!(
+                "genesis upgrade to version {} asks for a shadow run, which no binary defines",
+                u.version
             )));
         }
         UpgradeSchedule::new(self.protocol_upgrades.clone())
@@ -690,7 +697,9 @@ impl GenesisConfig {
         // The upgrade schedule and suite sunsets are seeded into state
         // (`seeded_records`), not carried here: every reader takes them from
         // the committed records (ADR-082).
-        Ok(base.with_shielded_activation(self.shielded_activation()))
+        Ok(base
+            .with_shielded_activation(self.shielded_activation())
+            .with_value_bearing(crate::state::constitution::is_value_bearing(&self.chain_id)))
     }
 
     /// Validates the configuration.
@@ -1159,6 +1168,11 @@ impl GenesisConfig {
             h.update(&u.version.to_le_bytes());
             h.update(&u.activation_height.to_le_bytes());
             h.update(&u.features.0.to_le_bytes());
+            h.update(&u.binary_hash);
+            h.update(&u.rules_digest);
+            h.update(&u.vectors_root);
+            h.update(&u.vectors_len.to_le_bytes());
+            h.update(&u.shadow_blocks.to_le_bytes());
         }
         *h.finalize().as_bytes()
     }

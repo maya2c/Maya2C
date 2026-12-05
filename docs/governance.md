@@ -152,6 +152,15 @@ governance decision applied only to pools created afterwards, which is not what
 
 Locked stake **plus** decaying work credit.
 
+**At launch the work credit is zero for everyone.** `TxKind::ClaimWork` is
+refused at every height, by the mempool and the executor, until an Accepted ADR
+binds a claim to a verified share (`WORK_CLAIM_ADR_ACCEPTED` in
+`crates/node/src/upgrade.rs`; ADR-044 amendment 2026-11-15). The reason: under
+DAG-BFT a block is ordered by validators, so the block's author did no proof of
+work and a claim naming a beneficiary would sell voting weight. Governance
+weight at launch is locked stake alone. The rest of this section describes the
+mechanism as built, which stays dark until that ADR.
+
 ### Locked stake
 
 Coin is debited from the spendable balance into a lock record. Weight that could

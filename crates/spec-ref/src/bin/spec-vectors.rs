@@ -15,7 +15,7 @@ use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
 use maya_spec_ref::stf::{Account, Transfer, apply_block};
 use maya_spec_ref::wire::{self, Frame};
-use maya_spec_ref::{Address, consensus, fees, header, mining, root};
+use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing, upgrade};
 use serde_json::{Value, json};
 
 fn hex(bytes: &[u8]) -> String {
@@ -691,6 +691,8 @@ fn consensus_vectors() -> Value {
         verification_cases(),
         block_size_cases(),
         decode_fair_cases(),
+        signed_bytes_cases(),
+        upgrade_record_cases(),
     ]
     .into_iter()
     .flatten()
@@ -873,6 +875,7 @@ fn mining_vectors() -> Value {
     mine_retarget_cases(&mut cases);
     validate_cases(&mut cases);
     share_header_and_target_cases(&mut cases);
+    work_kind_cases(&mut cases);
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/09-mining.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
 }
 
@@ -1058,6 +1061,44 @@ fn share_header_and_target_cases(cases: &mut Vec<Value>) {
     }
 }
 
+/// MINE-11: a share's and a claim's payload under kind 0, 1 and 255.
+fn work_kind_cases(cases: &mut Vec<Value>) {
+    let mut share = vec![0u8];
+    share.extend_from_slice(&7u64.to_le_bytes());
+    share.extend_from_slice(&9u64.to_le_bytes());
+    let mut claim = vec![0u8];
+    claim.extend_from_slice(&[0x33; 32]);
+    for (payload_type, base, len) in [
+        ("mining_share", share, mining::SHARE_PAYLOAD_LEN),
+        ("work_claim", claim, mining::CLAIM_PAYLOAD_LEN),
+    ] {
+        for kind in [0u8, 1, 255] {
+            let mut payload = base.clone();
+            payload[0] = kind;
+            let expect = match mining::work_payload(&payload, len) {
+                Ok(()) => json!({"result": "ok"}),
+                Err(rule) => json!({"result": "error", "error": rule}),
+            };
+            let id = if kind == 0 {
+                format!("{payload_type}-kind-0")
+            } else {
+                format!("refuse-{payload_type}-kind-{kind}")
+            };
+            cases.push(json!({"id": id, "rules": ["MINE-11"], "fn": "work_payload", "payload_type": payload_type, "payload": hex(&payload), "expect": expect}));
+        }
+        // The exact-length half of MINE-11, with kind 0 so only the length is
+        // wrong: one byte short (a pre-kind 16-byte share or 32-byte claim
+        // whose first byte happens to be 0 decodes this way) and one trailing.
+        let mut long = base.clone();
+        long.push(0);
+        for payload in [&base[..len - 1], &long[..]] {
+            assert!(mining::work_payload(payload, len).is_err());
+            let id = format!("refuse-{payload_type}-len-{}", payload.len());
+            cases.push(json!({"id": id, "rules": ["MINE-11"], "fn": "work_payload", "payload_type": payload_type, "payload": hex(payload), "expect": {"result": "error", "error": "MINE-11"}}));
+        }
+    }
+}
+
 fn main() {
     let check = std::env::args().any(|a| a == "--check");
     let k = keys();
@@ -1093,6 +1134,152 @@ fn main() {
 /// CON-13 fair share: deficit round-robin over authors. `authors`, `lens` and
 /// `keys` are parallel lists in commit order; the expectation is the spec-ref
 /// oracle's, so the committed vectors and the oracle cannot drift apart.
+/// CON-21: the exact bytes a vote or an attestation signs. The pairs that
+/// differ only in the epoch pin that round `r` of epoch `e + 1` is a different
+/// message from round `r` of epoch `e` (rounds restart every epoch).
+fn signed_bytes_cases() -> Vec<Value> {
+    let chain = [0x11; 32];
+    let votes: [(&str, u64, u64, u32, [u8; 32]); 4] = [
+        (
+            "vote-bytes-layout",
+            0x1112_1314_1516_1718,
+            0x0102_0304_0506_0708,
+            0x0A0B,
+            [0x22; 32],
+        ),
+        ("vote-bytes-epoch-3-round-5", 3, 5, 1, [0x44; 32]),
+        ("vote-bytes-epoch-4-round-5", 4, 5, 1, [0x44; 32]),
+        ("vote-bytes-genesis-epoch-round-1", 0, 1, 0, [0x55; 32]),
+    ];
+    let attestations: [(&str, u64, u64, u32, [u8; 32]); 3] = [
+        (
+            "attestation-bytes-layout",
+            3,
+            0x0102_0304_0506_0708,
+            0x0A0B,
+            [0x33; 32],
+        ),
+        (
+            "attestation-bytes-epoch-3-height-100",
+            3,
+            100,
+            2,
+            [0x66; 32],
+        ),
+        (
+            "attestation-bytes-epoch-4-height-100",
+            4,
+            100,
+            2,
+            [0x66; 32],
+        ),
+    ];
+    let mut cases: Vec<Value> = votes
+        .iter()
+        .map(|(id, epoch, round, author, digest)| {
+            let bytes = signing::vote_signed_bytes(&chain, *epoch, *round, *author, digest);
+            json!({"id": id, "rules": ["CON-21"], "fn": "vote_signed_bytes", "chain_tag": hex(&chain), "epoch": epoch.to_string(), "round": round.to_string(), "author": author.to_string(), "vertex_digest": hex(digest), "expect": {"result": "ok", "bytes": hex(&bytes)}})
+        })
+        .collect();
+    cases.extend(attestations.iter().map(|(id, epoch, height, validator, block)| {
+        let bytes = signing::attestation_signed_bytes(&chain, *epoch, *height, *validator, block);
+        json!({"id": id, "rules": ["CON-21"], "fn": "attestation_signed_bytes", "chain_tag": hex(&chain), "epoch": epoch.to_string(), "height": height.to_string(), "validator": validator.to_string(), "block": hex(block), "expect": {"result": "ok", "bytes": hex(&bytes)}})
+    }));
+    cases
+}
+
+fn upgrade_entry_json(e: &upgrade::VersionEntry) -> Value {
+    json!({"version": e.version.to_string(), "activation_height": e.activation_height.to_string(), "features": e.features.to_string(),
+           "binary_hash": hex(&e.binary_hash), "rules_digest": hex(&e.rules_digest), "vectors_root": hex(&e.vectors_root),
+           "vectors_len": e.vectors_len.to_string(), "shadow_blocks": e.shadow_blocks.to_string()})
+}
+
+/// CON-14: the stored `up:v` record, every field distinct so a swapped or
+/// dropped field shows, the records the rules refuse, and the rules lineage.
+fn upgrade_record_cases() -> Vec<Value> {
+    let full = upgrade::VersionEntry {
+        version: 0x0102_0304,
+        activation_height: 0x1112_1314_1516_1718,
+        features: (1 << 127) | (1 << 53) | 1,
+        binary_hash: [0x5a; 32],
+        rules_digest: [0x72; 32],
+        vectors_root: [0x11; 32],
+        vectors_len: 221,
+        shadow_blocks: 0x2122_2324_2526_2728,
+    };
+    let bare = upgrade::VersionEntry {
+        version: 2,
+        activation_height: 2_592_000,
+        features: 0,
+        binary_hash: [0; 32],
+        rules_digest: [0x73; 32],
+        vectors_root: [0; 32],
+        vectors_len: 0,
+        shadow_blocks: 0,
+    };
+    let ok = |id: &str, e: &upgrade::VersionEntry| {
+        let bytes = upgrade::encode(e);
+        assert_eq!(bytes.len(), upgrade::RECORD_LEN);
+        assert_eq!(upgrade::decode(&bytes), Some(*e));
+        json!({"id": id, "rules": ["CON-14"], "fn": "upgrade_version_record", "bytes": hex(&bytes), "expect": {"result": "ok", "entry": upgrade_entry_json(e)}})
+    };
+    let refused = |id: &str, bytes: Vec<u8>| {
+        assert_eq!(upgrade::decode(&bytes), None, "{id}");
+        json!({"id": id, "rules": ["CON-14"], "fn": "upgrade_version_record", "bytes": hex(&bytes), "expect": {"result": "error"}})
+    };
+    let zero_digest = upgrade::VersionEntry {
+        rules_digest: [0; 32],
+        ..bare
+    };
+    let root_only = upgrade::VersionEntry {
+        vectors_root: [0x11; 32],
+        ..bare
+    };
+    let len_only = upgrade::VersionEntry {
+        vectors_len: 1,
+        ..bare
+    };
+    let mut other_layout = upgrade::encode(&bare);
+    other_layout[0] = 2;
+    let first_cut = upgrade::encode(&bare)[..61].to_vec();
+    let mut trailing = upgrade::encode(&bare);
+    trailing.push(0);
+    let genesis_id = [0x5A; 32];
+    let later = upgrade::VersionEntry {
+        version: 3,
+        activation_height: 5_184_000,
+        rules_digest: [0x74; 32],
+        ..bare
+    };
+    let lineage = |id: &str, entries: &[upgrade::VersionEntry]| {
+        let listed: Vec<Value> = entries.iter().map(upgrade_entry_json).collect();
+        json!({"id": id, "rules": ["CON-14"], "fn": "rules_lineage", "genesis_id": hex(&genesis_id), "entries": listed,
+               "expect": {"result": "ok", "lineage": hex(&upgrade::lineage(&genesis_id, entries))}})
+    };
+    vec![
+        ok("upgrade-record-every-field", &full),
+        ok("upgrade-record-rules-only", &bare),
+        refused(
+            "upgrade-record-zero-rules-digest",
+            upgrade::encode(&zero_digest),
+        ),
+        refused(
+            "upgrade-record-vector-root-without-length",
+            upgrade::encode(&root_only),
+        ),
+        refused(
+            "upgrade-record-vector-length-without-root",
+            upgrade::encode(&len_only),
+        ),
+        refused("upgrade-record-other-layout", other_layout),
+        refused("upgrade-record-first-cut-61-bytes", first_cut),
+        refused("upgrade-record-trailing-byte", trailing),
+        lineage("rules-lineage-empty", &[]),
+        lineage("rules-lineage-two-versions", &[bare, later]),
+        lineage("rules-lineage-listed-out-of-order", &[later, bare]),
+    ]
+}
+
 fn decode_fair_cases() -> Vec<Value> {
     let mib = 1u64 << 20;
     let case =

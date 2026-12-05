@@ -146,7 +146,7 @@ pub enum NodeError {
     /// does not implement in force at the height being validated (`crate::upgrade`).
     #[error(
         "upgrade required before height {height}: {}",
-        upgrade_reason(*.version, *.supported, *.unimplemented_features)
+        upgrade_reason(*.version, *.supported, *.unimplemented_features, *.shadow_blocks)
     )]
     UpgradeRequired {
         /// The version that activates.
@@ -158,7 +158,12 @@ pub enum NodeError {
         /// Feature bits the entry carries that this binary cannot execute:
         /// undefined ones, and zkML until it has a verifier. Zero when the
         /// version alone is what this binary lacks.
-        unimplemented_features: u64,
+        unimplemented_features: u128,
+        /// The shadow run the entry asks for, in blocks; zero when it asks
+        /// for none. No binary defines a shadow run yet, so a non-zero value
+        /// alone makes the entry unsupported (`ProtocolUpgrade::is_supported_by`),
+        /// and the message must say so rather than blame the version.
+        shadow_blocks: u64,
     },
 
     /// The computed post-state root did not match the value committed in the
@@ -920,17 +925,49 @@ impl From<std::io::Error> for NodeError {
 pub type Result<T> = ::core::result::Result<T, NodeError>;
 
 /// The cause half of [`NodeError::UpgradeRequired`]'s message: the version, the
-/// feature bits, or both, whichever this binary lacks.
-fn upgrade_reason(version: u32, supported: u32, unimplemented: u64) -> String {
-    match (version > supported, unimplemented) {
-        (true, 0) => format!(
-            "protocol version {version} activates there and this binary supports up to version {supported}"
+/// feature bits, the shadow run, or several, whichever this binary lacks.
+fn upgrade_reason(version: u32, supported: u32, unimplemented: u128, shadow_blocks: u64) -> String {
+    let shadow = (shadow_blocks != 0).then(|| {
+        format!(
+            "asks for a shadow run of {shadow_blocks} blocks, which this binary does not define"
+        )
+    });
+    match (version > supported, unimplemented, shadow) {
+        // A supported version with every bit implemented is refused only for
+        // its shadow run: name that, not the version.
+        (false, 0, Some(shadow)) => {
+            format!("protocol version {version} activates there and {shadow}")
+        }
+        (true, 0, shadow) => with_shadow(
+            format!(
+                "protocol version {version} activates there and this binary supports up to version {supported}"
+            ),
+            shadow.as_deref(),
         ),
-        (false, bits) => format!(
-            "protocol version {version} activates there with feature bits {bits:#x} this binary does not implement"
+        // Not built by `refuse_unsupported`, which refuses only an
+        // unsupported entry; kept honest for a hand-built error.
+        (false, 0, None) => format!(
+            "protocol version {version} activates there; this binary supports up to version {supported} and implements every bit it names"
         ),
-        (true, bits) => format!(
-            "protocol version {version} activates there with feature bits {bits:#x}; this binary supports up to version {supported} and does not implement those bits"
+        (false, bits, shadow) => with_shadow(
+            format!(
+                "protocol version {version} activates there with feature bits {bits:#x} this binary does not implement"
+            ),
+            shadow.as_deref(),
         ),
+        (true, bits, shadow) => with_shadow(
+            format!(
+                "protocol version {version} activates there with feature bits {bits:#x}; this binary supports up to version {supported} and does not implement those bits"
+            ),
+            shadow.as_deref(),
+        ),
+    }
+}
+
+/// Appends the shadow-run cause to another cause, when there is one.
+fn with_shadow(reason: String, shadow: Option<&str>) -> String {
+    match shadow {
+        Some(shadow) => format!("{reason}; the entry also {shadow}"),
+        None => reason,
     }
 }

@@ -321,6 +321,7 @@ mod tests {
             height: 900,
             supported: 2,
             unimplemented_features: 0,
+            shadow_blocks: 0,
         };
         assert_eq!(explained(&e)["kind"], "UpgradeRequired");
     }
@@ -336,6 +337,7 @@ mod tests {
             height: 900,
             supported: 2,
             unimplemented_features: 1 << 63,
+            shadow_blocks: 0,
         };
         assert_eq!(explained(&e)["kind"], "UpgradeRequired");
         let both = NodeError::UpgradeRequired {
@@ -343,8 +345,23 @@ mod tests {
             height: 900,
             supported: 2,
             unimplemented_features: 1 << 63,
+            shadow_blocks: 0,
         };
         assert_eq!(explained(&both)["kind"], "UpgradeRequired");
+    }
+
+    #[test]
+    fn shadow_run_upgrade_refusal() {
+        // A supported version refused only for its shadow run renders
+        // through the shadow arm of `upgrade_reason`.
+        let e = NodeError::UpgradeRequired {
+            version: 2,
+            height: 900,
+            supported: 2,
+            unimplemented_features: 0,
+            shadow_blocks: 5,
+        };
+        assert_eq!(explained(&e)["kind"], "UpgradeRequired");
     }
 
     #[test]

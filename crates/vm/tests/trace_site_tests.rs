@@ -61,3 +61,37 @@ fn a_traced_call_burns_identical_gas_and_records_distinct_sites() {
     assert_eq!(distinct.len(), 3, "{sites:?}");
     assert!(distinct.windows(2).all(|w| w[0] < w[1]));
 }
+
+/// Offsets of the `call` instructions in `module()`'s deployed bytes: each
+/// is preceded by its last argument, `i32.const 2`, and names import 0 or 1.
+fn deployed_calls(code: &[u8]) -> Vec<usize> {
+    code.windows(4)
+        .enumerate()
+        .filter(|(_, w)| w[..3] == [0x41, 0x02, 0x10] && w[3] <= 1)
+        .map(|(at, _)| at + 2)
+        .collect()
+}
+
+#[test]
+fn each_site_is_an_offset_into_the_deployed_bytes() {
+    // The module that runs is the depth-bounded rewrite, whose bodies start
+    // later (a prologue) in sections that grew; a debugger maps sites
+    // through the deployed bytes' DWARF, so a site must name the deployed
+    // call instruction, not the rewritten one.
+    let vm = Vm::new().unwrap();
+    let code = module();
+    let calls = deployed_calls(&code);
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    let traced = vm.execute_traced(
+        &code,
+        CONTRACT,
+        &[],
+        1_000_000,
+        Traced::new(MemoryState::at_height(1)),
+    );
+    traced.outcome.unwrap();
+    let (_, timeline) = traced.state.finish();
+    let mut sites: Vec<usize> = timeline.sites().iter().filter_map(|s| s.offset).collect();
+    sites.dedup();
+    assert_eq!(sites, calls);
+}

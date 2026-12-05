@@ -34,35 +34,59 @@ use crate::state::context::{
 /// The newest protocol version whose rules this binary implements.
 pub const SUPPORTED_PROTOCOL_VERSION: u32 = 2;
 
+/// Whether an Accepted ADR binds a work claim to a verified share in the same
+/// block (ADR-044, "Work credit at launch"). None does, so
+/// [`FeatureSet::WORK_CLAIM`] is outside [`FeatureSet::IMPLEMENTED`]: a genesis
+/// naming it is refused at boot; on a chain that carries no value a
+/// governance entry naming it halts this binary at its activation (the zkML
+/// model, ADR-082 amendment), while on a value-bearing chain it is refused at
+/// scheduling (CON-14, `state::constitution`); and the mempool refuses a
+/// claim (Eric 2026-11-14 MCQ). Set it to `true` only in the change that
+/// lands that ADR's code; it is compiled, so no vote or config can flip it.
+pub const WORK_CLAIM_ADR_ACCEPTED: bool = false;
+
 /// The dark features an upgrade entry can switch on, as a bitmask. The bit
 /// positions are consensus: never renumber, only append.
+///
+/// 128 bits (ADR-155, NEW-3): bits 0-10 are taken on master and the v2/v3
+/// branches and the v4 umbrella claims 40-47, so a `u64` would have run out
+/// after a few dozen features. The width is in the proposal, the stored record
+/// and the genesis id from block 0, and the record carries its own version
+/// byte, so a wider set later is a new record version, not a new kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct FeatureSet(pub u64);
+pub struct FeatureSet(pub u128);
 
 impl FeatureSet {
     /// Delivery-versus-payment swaps.
-    pub const DVP: u64 = 1 << 0;
+    pub const DVP: u128 = 1 << 0;
     /// `IoT` anchor transactions.
-    pub const IOT: u64 = 1 << 1;
+    pub const IOT: u128 = 1 << 1;
     /// Attack attestations.
-    pub const THREAT_INTEL: u64 = 1 << 2;
+    pub const THREAT_INTEL: u128 = 1 << 2;
     /// The sparse accounts tree.
-    pub const STATELESS: u64 = 1 << 3;
+    pub const STATELESS: u128 = 1 << 3;
     /// Work-claim credit.
-    pub const WORK_CLAIM: u64 = 1 << 4;
+    pub const WORK_CLAIM: u128 = 1 << 4;
     /// Lattice HTLCs.
-    pub const HTLC_LATTICE: u64 = 1 << 5;
+    pub const HTLC_LATTICE: u128 = 1 << 5;
     /// zkML proof verification.
-    pub const ZKML: u64 = 1 << 6;
+    pub const ZKML: u128 = 1 << 6;
     /// Strictly ascending RWA issuer lists.
-    pub const RWA_STRICT: u64 = 1 << 7;
+    pub const RWA_STRICT: u128 = 1 << 7;
     /// Every bit this binary defines. A bit outside it names no feature.
-    pub const KNOWN: u64 = (1 << 8) - 1;
+    pub const KNOWN: u128 = (1 << 8) - 1;
 
     /// Every bit this binary can execute: the known bits less zkML, which
-    /// stays unimplemented until `zkml::verdict` is a real verifier (M3).
-    pub const IMPLEMENTED: u64 = Self::KNOWN & !Self::ZKML;
+    /// stays unimplemented until `zkml::verdict` is a real verifier (M3), and
+    /// less work claim credit until its ADR is accepted (ADR-044).
+    pub const IMPLEMENTED: u128 = Self::KNOWN
+        & !Self::ZKML
+        & !(if WORK_CLAIM_ADR_ACCEPTED {
+            0
+        } else {
+            Self::WORK_CLAIM
+        });
 
     /// Whether every bit names a feature this binary defines. An entry
     /// carrying any other bit is still valid: it is unsupported here, and this
@@ -72,15 +96,16 @@ impl FeatureSet {
         self.0 & !Self::KNOWN == 0
     }
 
-    /// The bits this binary cannot execute: undefined ones, and zkML.
+    /// The bits this binary cannot execute: undefined ones, zkML, and work
+    /// claim credit while its ADR is not accepted.
     #[must_use]
-    pub const fn unimplemented(self) -> u64 {
+    pub const fn unimplemented(self) -> u128 {
         self.0 & !Self::IMPLEMENTED
     }
 
     /// Whether `bit` is set.
     #[must_use]
-    pub const fn contains(self, bit: u64) -> bool {
+    pub const fn contains(self, bit: u128) -> bool {
         self.0 & bit != 0
     }
 }
@@ -140,18 +165,138 @@ pub struct ProtocolUpgrade {
     /// suite sunsets.
     #[serde(default)]
     pub features: FeatureSet,
+    /// BLAKE3 hash of the release that implements this version (ADR-155,
+    /// G21). All zeros when the entry names none. Committed in the record,
+    /// the proposal and the genesis id; no node compares it with its own
+    /// executable, which cannot reliably hash itself, and no tool displays
+    /// or checks it yet (its preimage is not yet defined).
+    #[serde(default, with = "hex32")]
+    pub binary_hash: [u8; 32],
+    /// The digest of the rules this version runs (hook X12), defined in
+    /// spec/05 CON-14 as `blake3("maya2c rules digest v1" ‖ constants digest
+    /// ‖ spec bundle digest)`. The two inputs, a digest of the consensus
+    /// constants table and a digest of the `spec/` bundle, are defined by the
+    /// `cargo xtask rules-digest` tooling (build map L1.8), which has not
+    /// landed: this binary carries the value, commits it (record, proposal,
+    /// genesis id) and requires it non-zero, but neither derives it nor
+    /// checks it against its own rules. A version that cannot say which
+    /// rules it runs is refused ([`UpgradeSchedule::new`]). Its succession
+    /// is the lineage `L_n` of spec/05 CON-14, derived from the records in
+    /// order ([`rules_lineage`]) and never stored, so it adds no consistency
+    /// rule.
+    #[serde(default, with = "hex32")]
+    pub rules_digest: [u8; 32],
+    /// Root of the append-only conformance-vector log this version is held
+    /// to (hook X13), with [`Self::vectors_len`] its leaf count. Zero, with a
+    /// zero length, until the errata-admission bit (53, spec/11 R4)
+    /// activates; from then a later binary refuses an entry whose root does
+    /// not extend the previous one. This binary only carries and commits the
+    /// pair, and refuses one half of it without the other.
+    #[serde(default, with = "hex32")]
+    pub vectors_root: [u8; 32],
+    /// Leaf count of [`Self::vectors_root`]; zero exactly when the root is.
+    #[serde(default)]
+    pub vectors_len: u64,
+    /// Blocks a shadow run of this version would last before it binds (the
+    /// shadow-run rider). Zero, and refused otherwise: no binary defines a
+    /// shadow run, and one as first proposed halts a network of mixed
+    /// binaries. The field exists so the record need not be re-cut when one
+    /// is defined; a binary that defines it admits a non-zero value only from
+    /// the activation height of the version that introduced it, and this
+    /// binary treats such an entry as unsupported ([`Self::is_supported_by`]).
+    #[serde(default)]
+    pub shadow_blocks: u64,
+}
+
+/// A 32-byte hash as a hex string in genesis JSON.
+mod hex32 {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8; 32], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&hex::encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error> {
+        let text = String::deserialize(d)?;
+        let bytes = hex::decode(&text).map_err(D::Error::custom)?;
+        bytes
+            .try_into()
+            .map_err(|_| D::Error::custom("a 32-byte hash must be 64 hex digits"))
+    }
 }
 
 impl ProtocolUpgrade {
+    /// A version entry naming only its rules: no feature, no release, no
+    /// vector log and no shadow run.
+    #[must_use]
+    pub const fn new(version: u32, activation_height: u64, rules_digest: [u8; 32]) -> Self {
+        Self {
+            version,
+            activation_height,
+            features: FeatureSet(0),
+            binary_hash: [0; 32],
+            rules_digest,
+            vectors_root: [0; 32],
+            vectors_len: 0,
+            shadow_blocks: 0,
+        }
+    }
+
     /// Whether a binary implementing versions up to `supported`, with this
     /// binary's feature bits, can execute this entry. An entry with a bit this
-    /// binary does not implement is unsupported however low its version.
+    /// binary does not implement is unsupported however low its version, and
+    /// so is one asking for a shadow run, which no binary defines yet.
     /// Support is a property of the binary, never of validity: every binary
     /// admits the same entries, and each halts at the first it cannot execute.
     #[must_use]
     pub const fn is_supported_by(&self, supported: u32) -> bool {
-        self.version <= supported && self.features.unimplemented() == 0
+        self.version <= supported && self.features.unimplemented() == 0 && self.shadow_blocks == 0
     }
+
+    /// The format rules every version entry meets in every binary: it names
+    /// its rules (a non-zero [`Self::rules_digest`]), and its vector log is
+    /// either absent (root and length zero) or both present.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Decode`] naming the rule.
+    pub fn check_format(&self) -> Result<()> {
+        if self.rules_digest == [0; 32] {
+            return Err(NodeError::Decode(format!(
+                "protocol upgrade to version {} names no rules digest",
+                self.version
+            )));
+        }
+        if (self.vectors_root == [0; 32]) != (self.vectors_len == 0) {
+            return Err(NodeError::Decode(format!(
+                "protocol upgrade to version {} carries a vector root and length that disagree \
+                 (a root without a length, or a length without a root)",
+                self.version
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The rules lineage after `entries` (spec/05 CON-14):
+/// `L_0 = genesis_id`, `L_n = BLAKE3-derive-key("maya2c rules lineage v1",
+/// L_{n-1} ‖ rules_digest_n ‖ activation_height_n as u64 LE)` over the
+/// version entries in height order.
+///
+/// Derived, never stored: every input is already in the genesis id and the
+/// `up:v` records, so a light client that holds them recomputes it, and no
+/// stored copy can disagree with them.
+#[must_use]
+pub fn rules_lineage(genesis_id: &[u8; 32], entries: &[ProtocolUpgrade]) -> [u8; 32] {
+    let mut ordered = entries.to_vec();
+    ordered.sort_by_key(|u| u.activation_height);
+    ordered.iter().fold(*genesis_id, |previous, u| {
+        let mut h = blake3::Hasher::new_derive_key("maya2c rules lineage v1");
+        h.update(&previous);
+        h.update(&u.rules_digest);
+        h.update(&u.activation_height.to_le_bytes());
+        *h.finalize().as_bytes()
+    })
 }
 
 /// A validated upgrade schedule, ordered by height.
@@ -162,8 +307,10 @@ pub struct UpgradeSchedule {
 
 impl UpgradeSchedule {
     /// Validates `upgrades`: every version above 1, versions strictly
-    /// increasing with strictly increasing heights. Feature bits are not
-    /// checked here: a bit this binary cannot execute (undefined, or zkML)
+    /// increasing with strictly increasing heights, and every entry's format
+    /// ([`ProtocolUpgrade::check_format`]: a rules digest, and a vector root
+    /// and length that agree). Feature bits are not
+    /// checked here: a bit this binary cannot execute (undefined, zkML, work claim)
     /// makes the entry unsupported ([`Self::first_unsupported`]), not invalid.
     /// The rule must not depend on the binary, or an older and a newer node
     /// would disagree on the block that writes the entry: a fork at the vote
@@ -174,12 +321,9 @@ impl UpgradeSchedule {
     /// [`NodeError::Decode`] naming the first entry that breaks a rule.
     pub fn new(mut upgrades: Vec<ProtocolUpgrade>) -> Result<Self> {
         upgrades.sort_by_key(|u| u.activation_height);
-        let mut last = ProtocolUpgrade {
-            version: 1,
-            activation_height: 0,
-            features: FeatureSet::default(),
-        };
+        let mut last = ProtocolUpgrade::new(1, 0, [0; 32]);
         for u in &upgrades {
+            u.check_format()?;
             if u.version <= last.version || u.activation_height <= last.activation_height {
                 return Err(NodeError::Decode(format!(
                     "protocol upgrade to version {} at height {} does not follow version {} at height {}",
@@ -219,7 +363,7 @@ impl UpgradeSchedule {
     /// height instead ([`Self::first_unsupported`]).
     #[must_use]
     pub fn features(&self) -> FeatureActivations {
-        let at = |bit: u64, default: u64| {
+        let at = |bit: u128, default: u64| {
             self.upgrades
                 .iter()
                 .find(|u| u.is_supported_by(SUPPORTED_PROTOCOL_VERSION) && u.features.contains(bit))
@@ -258,8 +402,8 @@ impl UpgradeSchedule {
     }
 
     /// Refuses `height` if the first entry this binary does not support
-    /// ([`Self::first_unsupported`]: a newer version, or a bit outside
-    /// [`FeatureSet::IMPLEMENTED`]) is in force there.
+    /// ([`Self::first_unsupported`]: a newer version, a bit outside
+    /// [`FeatureSet::IMPLEMENTED`], or a shadow run) is in force there.
     ///
     /// # Errors
     ///
@@ -283,6 +427,7 @@ pub fn refuse_unsupported(unsupported: Option<ProtocolUpgrade>, height: u64) -> 
             height: u.activation_height,
             supported: SUPPORTED_PROTOCOL_VERSION,
             unimplemented_features: u.features.unimplemented(),
+            shadow_blocks: u.shadow_blocks,
         }),
         _ => Ok(()),
     }
@@ -294,20 +439,101 @@ mod tests {
 
     use super::*;
 
+    const RULES: [u8; 32] = [0x72; 32];
+
     fn up(version: u32, activation_height: u64) -> ProtocolUpgrade {
+        ProtocolUpgrade::new(version, activation_height, RULES)
+    }
+
+    fn with(version: u32, activation_height: u64, features: u128) -> ProtocolUpgrade {
         ProtocolUpgrade {
-            version,
-            activation_height,
-            features: FeatureSet::default(),
+            features: FeatureSet(features),
+            ..up(version, activation_height)
         }
     }
 
-    fn with(version: u32, activation_height: u64, features: u64) -> ProtocolUpgrade {
-        ProtocolUpgrade {
-            version,
-            activation_height,
-            features: FeatureSet(features),
-        }
+    #[test]
+    fn a_version_without_a_rules_digest_is_refused() {
+        let unnamed = ProtocolUpgrade::new(2, 10, [0; 32]);
+        let err = UpgradeSchedule::new(vec![unnamed]).unwrap_err();
+        assert!(err.to_string().contains("no rules digest"), "{err}");
+        assert!(UpgradeSchedule::new(vec![up(2, 10)]).is_ok());
+    }
+
+    #[test]
+    fn a_vector_root_and_length_must_come_together() {
+        let root_only = ProtocolUpgrade {
+            vectors_root: [1; 32],
+            ..up(2, 10)
+        };
+        let len_only = ProtocolUpgrade {
+            vectors_len: 5,
+            ..up(2, 10)
+        };
+        let both = ProtocolUpgrade {
+            vectors_root: [1; 32],
+            vectors_len: 5,
+            ..up(2, 10)
+        };
+        assert!(UpgradeSchedule::new(vec![root_only]).is_err());
+        assert!(UpgradeSchedule::new(vec![len_only]).is_err());
+        assert!(UpgradeSchedule::new(vec![both]).is_ok());
+    }
+
+    #[test]
+    fn a_shadow_run_is_valid_but_unsupported_by_this_binary() {
+        let shadow = ProtocolUpgrade {
+            shadow_blocks: 64,
+            ..up(2, 10)
+        };
+        let s = UpgradeSchedule::new(vec![shadow]).unwrap();
+        assert_eq!(s.first_unsupported(), Some(shadow));
+        assert!(s.check(9).is_ok());
+        let halt = s.check(10).unwrap_err();
+        assert!(
+            matches!(
+                halt,
+                NodeError::UpgradeRequired {
+                    shadow_blocks: 64,
+                    ..
+                }
+            ),
+            "{halt:?}"
+        );
+        // The version is supported and every bit implemented: the message
+        // must blame the shadow run, never the version.
+        assert_eq!(
+            halt.to_string(),
+            "upgrade required before height 10: protocol version 2 activates there and asks for \
+             a shadow run of 64 blocks, which this binary does not define"
+        );
+    }
+
+    #[test]
+    fn the_lineage_starts_at_the_genesis_id_and_folds_in_height_order() {
+        let genesis = [9; 32];
+        assert_eq!(rules_lineage(&genesis, &[]), genesis);
+        let a = up(2, 10);
+        let b = ProtocolUpgrade {
+            rules_digest: [0x73; 32],
+            ..up(3, 20)
+        };
+        let forward = rules_lineage(&genesis, &[a, b]);
+        assert_eq!(
+            forward,
+            rules_lineage(&genesis, &[b, a]),
+            "file order is irrelevant"
+        );
+        assert_ne!(
+            forward,
+            rules_lineage(&[8; 32], &[a, b]),
+            "bound to the chain"
+        );
+        let moved = ProtocolUpgrade {
+            activation_height: 21,
+            ..b
+        };
+        assert_ne!(forward, rules_lineage(&genesis, &[a, moved]));
     }
 
     #[test]

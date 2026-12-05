@@ -37,8 +37,9 @@ use tempfile::TempDir;
 
 mod common;
 
-/// A bit no binary defines: the top one, clear of bits claimed in flight.
-const UNKNOWN_BIT: u64 = 1 << 63;
+/// A bit no binary defines: the top of the 128-bit set, above the 64 bits a
+/// `u64` record could carry, and clear of bits claimed in flight.
+const UNKNOWN_BIT: u128 = 1 << 127;
 /// The height the chain's copy of the entry activates at.
 const H: u64 = 6;
 
@@ -75,6 +76,10 @@ fn governance_written_entry() -> ProtocolUpgrade {
     let dir = TempDir::new().unwrap();
     let db = StateDB::open(dir.path()).unwrap();
     common::bind(&db);
+    // A chain that carries no value keeps the halt model for an unknown bit;
+    // a value-bearing one refuses it at the proposal (ADR-082 amendment
+    // 2026-12-05, pinned in `upgrade_schedule_tests.rs`).
+    db.bind_value_bearing(false).unwrap();
     let holders: Vec<HybridSigningKey> = (0..2).map(|_| generate_signing_key().unwrap()).collect();
     for holder in &holders {
         db.put_account(
@@ -105,6 +110,11 @@ fn governance_written_entry() -> ProtocolUpgrade {
             version: SUPPORTED_PROTOCOL_VERSION,
             activation_height: FIRST_LEGAL_ACTIVATION,
             features: FeatureSet(FeatureSet::DVP | UNKNOWN_BIT),
+            binary_hash: [0; 32],
+            rules_digest: [0x72; 32],
+            vectors_root: [0; 32],
+            vectors_len: 0,
+            shadow_blocks: 0,
             sunsets: Vec::new(),
         }),
     };

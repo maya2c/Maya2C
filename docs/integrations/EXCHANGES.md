@@ -195,6 +195,11 @@ activates there and this binary supports up to version S" for a newer version,
 "protocol version V activates there with feature bits 0xB this binary does
 not implement" for an entry carrying a feature this binary cannot execute, and
 "protocol version V activates there with feature bits 0xB; this binary supports
-up to version S and does not implement those bits" when both apply. Match on
-the prefix. Upgrade the binary and restart, and it catches up.
+up to version S and does not implement those bits" when both apply. An entry
+that asks for a shadow run, which no released binary defines, reads "protocol
+version V activates there and asks for a shadow run of N blocks, which this
+binary does not define"; when the version or the bits are also missing, the
+same clause follows theirs as "; the entry also asks for a shadow run of N
+blocks, which this binary does not define". Match on the prefix. Install a
+binary that implements what the line names and restart, and it catches up.
 Pause withdrawals while your node's `get_chain_info.height` is not advancing.

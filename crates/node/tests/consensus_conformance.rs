@@ -8,11 +8,16 @@
 
 use std::path::PathBuf;
 
+use custom_l1_node::consensus::bft::attest::attestation_bytes;
+use custom_l1_node::consensus::bft::auth::MlDsaAuthenticator;
 use custom_l1_node::consensus::chain::{below_prune_horizon, median_of, timestamp_after_median};
 use custom_l1_node::consensus::{cumulative_work, dag_bft_target, retarget, work_from_target};
+use custom_l1_node::core::ChainTag;
 use custom_l1_node::core::multisig_tx::MultisigAuth;
 use custom_l1_node::core::transaction::{Transaction, TxOutput};
 use custom_l1_node::crypto::pow::meets_target;
+use custom_l1_node::state::upgrades::{decode_version, encode_version};
+use custom_l1_node::upgrade::{FeatureSet, ProtocolUpgrade, rules_lineage};
 use maya_crypto_pq::agility::{Network, SuitePolicy};
 use maya_crypto_pq::multisig::{Approval, MultisigPolicy, PolicyKey};
 use maya_crypto_pq::suite::{MasterSeed, MlDsa87, SignatureSuite, SuiteId};
@@ -263,7 +268,78 @@ fn check(case: &Value) {
                 "{id}"
             );
         }
+        "vote_signed_bytes" => {
+            let auth = MlDsaAuthenticator::observer(
+                Vec::new().into(),
+                ChainTag(bytes32(&case["chain_tag"])),
+            );
+            let bytes = auth.signed_bytes(
+                num(&case["epoch"]),
+                num(&case["round"]),
+                u16::try_from(num(&case["author"])).unwrap(),
+                &bytes32(&case["vertex_digest"]),
+            );
+            assert_eq!(
+                hex::encode(bytes),
+                expect["bytes"].as_str().unwrap(),
+                "{id}"
+            );
+        }
+        "attestation_signed_bytes" => {
+            let bytes = attestation_bytes(
+                &ChainTag(bytes32(&case["chain_tag"])),
+                num(&case["epoch"]),
+                num(&case["height"]),
+                u16::try_from(num(&case["validator"])).unwrap(),
+                &bytes32(&case["block"]),
+            );
+            assert_eq!(
+                hex::encode(bytes),
+                expect["bytes"].as_str().unwrap(),
+                "{id}"
+            );
+        }
+        "upgrade_version_record" => {
+            let bytes = hex::decode(case["bytes"].as_str().unwrap()).unwrap();
+            let read = decode_version(&bytes).and_then(|e| e.check_format().map(|()| e));
+            match (read, expect["result"].as_str().unwrap()) {
+                (Ok(entry), "ok") => {
+                    assert_eq!(entry, upgrade_entry(&expect["entry"]), "{id}");
+                    assert_eq!(encode_version(&entry), bytes, "{id}: not canonical");
+                }
+                (Err(_), "error") => {}
+                (other, want) => panic!("{id}: expected {want}, node gave {other:?}"),
+            }
+        }
+        "rules_lineage" => {
+            let entries: Vec<ProtocolUpgrade> = case["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(upgrade_entry)
+                .collect();
+            assert_eq!(
+                hex::encode(rules_lineage(&bytes32(&case["genesis_id"]), &entries)),
+                expect["lineage"].as_str().unwrap(),
+                "{id}"
+            );
+        }
         other => panic!("{id}: unknown fn {other}"),
+    }
+}
+
+/// A CON-14 version entry as the vectors write one: numbers as decimal
+/// strings, hashes as hex.
+fn upgrade_entry(v: &Value) -> ProtocolUpgrade {
+    ProtocolUpgrade {
+        version: u32::try_from(num(&v["version"])).unwrap(),
+        activation_height: num(&v["activation_height"]),
+        features: FeatureSet(v["features"].as_str().unwrap().parse().unwrap()),
+        binary_hash: bytes32(&v["binary_hash"]),
+        rules_digest: bytes32(&v["rules_digest"]),
+        vectors_root: bytes32(&v["vectors_root"]),
+        vectors_len: num(&v["vectors_len"]),
+        shadow_blocks: num(&v["shadow_blocks"]),
     }
 }
 
