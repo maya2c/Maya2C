@@ -10,8 +10,9 @@
 //!
 //! A PR that makes a value live flips its row in the same commit; one that
 //! takes a number without touching the registry fails here. Spaces whose
-//! decoder is not on master yet (authorization kinds, evidence kinds, hash
-//! ids) are checked for coverage only, and the PR that lands each decoder
+//! decoder is not on master yet (authorization kinds, evidence kinds,
+//! single-voice key kinds, hash ids) are checked for coverage only, and the
+//! PR that lands each decoder
 //! adds its check below.
 //!
 //! The refusal checks match on error text, because every decoder here returns
@@ -147,6 +148,7 @@ fn every_numeric_table_covers_its_space_once() {
         ("txid", 255),
         ("auth", 255),
         ("evidence", 255),
+        ("voicekey", 255),
         ("hashid", 15),
         ("annex", 255),
     ] {
