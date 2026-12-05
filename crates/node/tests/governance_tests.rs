@@ -633,7 +633,7 @@ fn turnout_floor() -> U256 {
 }
 
 #[test]
-fn governance_low_turnout_capture_the_floor_here_is_the_compiled_one() {
+fn governance_turnout_floor_the_floor_here_is_the_compiled_one() {
     assert_eq!(
         turnout_floor(),
         U256::from_little_endian(&maya_governance::limits::MIN_QUORUM_WEIGHT.to_le_bytes())
@@ -641,12 +641,14 @@ fn governance_low_turnout_capture_the_floor_here_is_the_compiled_one() {
 }
 
 #[test]
-fn governance_low_turnout_capture_a_sole_locker_below_the_floor_cannot_pass_anything() {
-    // The capture this closes: at genesis nothing is locked, so the first
-    // address to lock anything is the whole electorate, meets the relative
-    // quorum alone and votes itself any parameter in eight minutes. Here the
-    // sole locker holds one base unit less than the floor and votes for, with
-    // 100% turnout and 100% approval. It must still be rejected.
+fn governance_turnout_floor_a_sole_locker_below_the_floor_cannot_pass_anything() {
+    // The dust-lock capture this narrows (it does not close low-turnout
+    // capture; a holder of the full floor still passes alone, ADR-180): at
+    // genesis nothing is locked, so the first address to lock anything is the
+    // whole electorate, meets the relative quorum alone and votes itself any
+    // parameter in eight minutes. Here the sole locker holds one base unit less
+    // than the floor and votes for, with 100% turnout and 100% approval. It
+    // must still be rejected.
     let fixture = fixture();
     fixture.lock_base_units(0, turnout_floor() - U256::one(), 200_000, 1);
 
@@ -659,7 +661,7 @@ fn governance_low_turnout_capture_a_sole_locker_below_the_floor_cannot_pass_anyt
 }
 
 #[test]
-fn governance_low_turnout_capture_turnout_at_the_floor_passes() {
+fn governance_turnout_floor_turnout_at_the_floor_passes() {
     // The boundary, from the other side: the floor is "at least", so a vote
     // whose turnout is exactly the floor counts. Without this the floor could
     // be off by one in the direction that makes governance unusable.
@@ -675,7 +677,7 @@ fn governance_low_turnout_capture_turnout_at_the_floor_passes() {
 }
 
 #[test]
-fn governance_low_turnout_capture_the_floor_counts_turnout_across_voters() {
+fn governance_turnout_floor_the_floor_counts_turnout_across_voters() {
     // Participating weight, not one voter's: two holders who each hold half the
     // floor reach it together, and one of them alone does not.
     let half = turnout_floor() / U256::from(2u8);

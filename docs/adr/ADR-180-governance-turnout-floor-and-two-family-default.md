@@ -1,8 +1,24 @@
 # ADR-180: An absolute turnout floor for governance, and a two-family rule for the default suite
 
-- **Status:** accepted, 2026-12-06. Lands before genesis with the re-freeze.
-- **Decision owner:** Eric, 2026-12-06 (pre-genesis security fixes).
+- **Status:** proposed, 2026-12-06. Not accepted until the owner confirms it as a defence under the governance activation-height gate (see Scope).
+- **Decision owner:** Eric, confirmation pending. The pre-genesis direction for this gap is the activation-height gate described under Scope, not this floor; this ADR does not record a choice of the floor over that gate.
 - **Related:** invariant 12 (governance cannot make governance unsafe), invariant 34 (schedule entries), ADR-082 (upgrade levers), ADR-028 (staking), ADR-068 (emission), spec CON-26 and CON-27. Nearby open work: PR #733 (governance windows at one block a second) and PR #691 (default-suite allow-list, CRY-6).
+
+## Scope: a partial measure
+
+This ADR does **not** close low-turnout governance capture. The pre-genesis review of that gap reached this verdict: *"different fix; rate catastrophic"*. Its fix reads: *"governance off until a height written in the genesis document, enforced by genesis-check (the shielded-pool pattern, `genesis_check.rs:387-388`). Gate Propose, CastVote and settlement on that height, not on a `Module::Governance` pause. In the same change: an empty admissible-feature set in the launch binary, a narrower deposit range, and windows in days bounded by certified time. The turnout floor (a share of circulating supply plus a minimum) lands before the activation height, not before genesis."* All three review lenses chose off-until-height over a coin floor. Their reason: a coin floor is either unreachable, which leaves governance off for an unstated time, or it is reached first by the biggest miner, who receives 70% of issuance.
+
+What this change contributes is the "minimum" half of that turnout floor, plus the two-family bound on the default suite. Both are meant to sit **under** the activation-height gate as defence in depth.
+
+Still open, and needed before the gap can be called closed:
+
+1. **Governance off until a written height.** Add a governance activation height to the genesis document, have `genesis-check` refuse a document without it, and gate Propose, CastVote and `settle_governance` on it. Its test must be seen failing first. This is the change that closes the gap.
+2. **A narrower proposal-deposit range**, so a captured vote cannot raise the deposit until nobody can propose again.
+3. **An empty admissible-feature set in the launch binary**, so no vote can schedule a research bit.
+4. **Voting and timelock windows in days, bounded by certified time** (PR #733 and PR #500 cover parts of this).
+5. **The share-of-circulating-supply half of the floor.** Today the floor is a fixed figure only (see Alternatives).
+
+Until item 1 merges, `governance-low-turnout-capture` stays open. Merging this PR must not mark it closed.
 
 ## Context
 
@@ -36,10 +52,17 @@ Rejected, not held open. A proposal kept in `Voting` until the floor is met woul
 - It is about 0.51% of the halving-phase issuance. It does not stay a barrier forever: once locked weight passes 1,000,000 coins, the 10% relative quorum is the higher bar and the floor stops binding.
 - At 299.45 coins an hour (about 7,187 a day, all recipients together), total issuance reaches 100,000 coins about 13.9 days after genesis. Until then **no proposal can pass**, because the coins do not exist yet. After that, a capture has to lock at least that much until execution. That stake is exposed to the exit window, and while it is locked it cannot be spent, delegated or bonded elsewhere.
 
+**Limitations.** These figures are derived from `deploy/genesis/mainnet/mining.json` (`initial_epoch_reward` 299.45 coins per one-hour epoch, `miner_share_bps` 7000, `halving_epochs` 35,064). They are not measured.
+
+- **The largest miner reaches the floor first.** There is no premine, and miners take 70% of issuance, about 209.6 coins an hour. A single miner who wins all of that holds 100,000 coins after about 477 hours, roughly 20 days after genesis. An outsider who rents more hashpower than a single-machine launch has is exactly that miner. Once they hold the floor, they can lock it, propose and vote alone, with 100% turnout of an electorate nobody else joined, and the vote passes 1,440 blocks later. The permanent outcomes stay reachable: raising the proposal deposit so nobody else can propose, scheduling research bits, closing the schedule with `u32::MAX`, and halting nodes through the version bit.
+- **The floor gets weaker relative to supply.** It is fixed, so its share of issued supply falls: about 10% at day 140 (about 1.0 million coins issued) and about 3.8% after one year (about 2.62 million coins), before the first halving at 35,064 epochs. The 10% relative quorum takes over only if others voluntarily lock more than 1,000,000 coins.
+
+The activation-height gate (Scope, item 1) is what addresses both limitations: no vote counts before a height written in the genesis document, however much one party holds.
+
 **Alternatives considered.**
 
-- *A percentage of circulating supply.* Governance would have to read supply inside `settle_governance`. Supply is an emission figure with its own accounting and burn paths, so a bug there would move the quorum. A fixed figure is deterministic, cheap and easy to check.
-- *Governance dark until a written height.* This also closes the window, but somebody has to pick a date. A date set too early reopens the window, and one set too late keeps governance off after the stake exists. The floor switches governance on by itself once enough stake takes part.
+- *A percentage of circulating supply.* Governance would have to read supply inside `settle_governance`. Supply is an emission figure with its own accounting and burn paths, so a bug there would move the quorum. It is left out of *this* change for that reason, not rejected. The review asks for a share of circulating supply plus a minimum before the activation height, and this change supplies only the minimum.
+- *Governance off until a written height.* This is the review's chosen fix, and it is still to come (Scope, item 1). It is not an alternative to this floor. The two work together: the height keeps governance off while the electorate is whoever mines most, and the floor raises the minimum turnout once governance turns on.
 - *A denominator floor* (`eligible = max(eligible, 1,000,000 coins)` at 10%). For a single voter this works out the same, but it is harder to state. "Turnout of at least 100,000 coins" is a sentence an operator can check against an explorer.
 
 ### 2. Governance may set the default suite only to a two-family suite
@@ -55,8 +78,9 @@ The bounds in `params.rs` stay `0x10..=0x30`. Raising their minimum to `0x30` wo
 ## Consequences
 
 - **Consensus change.** It changes which proposals are admitted, and which closed votes queue rather than reject. Nodes before and after this change disagree on both, so it must land before genesis. No genesis document field changes and no genesis id changes. Spec: CON-26 (turnout floor) and CON-27 (two-family default), with external vectors in `crates/node/tests/governance_tests.rs`.
-- **Early governance is effectively off.** For about the first two weeks no proposal can pass. This is intended, and it is the alternative above without having to pick a date.
+- **Early governance is off only by accident of supply.** For about the first two weeks no proposal can pass, because 100,000 coins do not exist yet. That is not a replacement for the activation-height gate: after day 13.9 the floor is reachable, and the largest miner reaches it first (Limitations).
 - **Changing the floor is a release.** If the coin's value moves far from what makes 100,000 coins meaningful, the remedy is a hard fork every operator chooses to run, not a vote. That is the same property invariant 12 gives the other floors.
 - **Interaction with PR #691 (CRY-6, not merged at the time of writing).** #691 lets the default be only a suite with at least 192 claimed post-quantum bits. The registry records `0x30` at 128 bits, the weaker half. With both rules in force, no suite is admissible as a governance change to the default today, and the default stays `0x11` until a release registers a two-family suite of at least 192 bits (for example a `0x31` ML-DSA-87 + SLH-DSA-SHAKE-256f hybrid). That matches the plan to raise the floor to `0x31` later. It does mean the default cannot be moved by governance at all until then. The emergency paths (suite sunsets and freezes) do not go through this parameter.
 - **Work credit.** Work claims are refused at launch (`WorkClaimInactive`). Work credit is measured in hash units, far below a coin-denominated floor. If work claims are activated, the floor counts their weight 1:1 with base units. That conversion has to be revisited in the activation ADR. One node test (`work_credit_held_by_those_who_stay_home_counts_in_the_quorum_denominator`) is now also rejected by the floor. At hash-unit scale it no longer separates the denominator rule from the floor.
-- **Not solved here.** A single holder who really owns 100,000 coins can still pass anything with no other voters. The floor raises the price of capture, and the timelock leaves room to react. Neither replaces turnout. The window lengths at one block a second are PR #733's subject and are independent of this change.
+- **Not solved here.** A single holder who really owns 100,000 coins can still pass anything with no other voters. The floor raises the price of capture, and the timelock leaves room to react. Neither replaces turnout. Low-turnout capture stays open until the activation-height gate and the rest of the Scope list merge. The window lengths at one block a second are PR #733's subject and are independent of this change.
+- **Test names.** The floor's tests are named `governance_turnout_floor_*`, not after the capture finding, so that no name-based coverage check counts them as closing it.

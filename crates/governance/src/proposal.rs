@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn governance_low_turnout_capture_a_sole_voter_below_the_floor_is_rejected() {
+    fn governance_turnout_floor_a_sole_voter_below_the_floor_is_rejected() {
         // The genesis capture: the voter is the whole electorate, so turnout
         // is 100% of eligible and approval is unanimous. One base unit short
         // of the compiled floor, it is still rejected; at the floor it queues.

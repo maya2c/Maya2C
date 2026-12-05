@@ -76,10 +76,17 @@ pub const MIN_QUORUM_BPS: u32 = 1_000;
 /// a capture has to lock as much as the whole committee's minimum bonds, past
 /// the execution height.
 ///
+/// A defence in depth, not the fix for low-turnout capture. It is a fixed
+/// figure that never scales with supply: one holder of 100,000 coins still
+/// passes anything alone, and a dominant miner (70% of issuance) can hold that
+/// much about 20 days after genesis. Keeping governance off until a height
+/// written in the genesis document is the change that closes the hole
+/// (ADR-180, "Scope").
+///
 /// It stops binding once locked weight passes 1,000,000 coins, where ten
 /// percent of the denominator is the higher bar. Until about 100,000 coins
 /// have been issued (about two weeks after genesis at the first era's rate) no
-/// proposal can pass, which is intended.
+/// proposal can pass.
 pub const MIN_QUORUM_COINS: u128 = 100_000;
 
 /// [`MIN_QUORUM_COINS`] in base units, 10^29: what turnout is compared with.

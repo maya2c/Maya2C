@@ -50,7 +50,7 @@ layer's records, pinned by `crates/node/tests/governance_tests.rs` (the
 activation boundary, a replacement at `E + MIN_UPGRADE_LEAD_BLOCKS - 1`, a
 mixed proposal, a dropped out-of-range value, and the record being under the
 state root). CON-26 and CON-27 are the same kind of rule and are pinned there
-too (`governance_low_turnout_capture_*` at one base unit below the floor, at the
+too (`governance_turnout_floor_*` at one base unit below the floor, at the
 floor, and summed across voters; `governance_suite_downgrade_*` for every
 single-family suite and the hybrid).
 
