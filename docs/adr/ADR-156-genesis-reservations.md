@@ -46,7 +46,9 @@ master to accept exactly the `live` values and refuse every other one.**
    any live or claimed one (REG-4).
 5. Spaces whose decoder is not on master yet (account authorization kinds,
    evidence kinds, single-voice key kinds, the header hash id) are listed now. The PR that brings
-   each decoder adds its check to `reservation_table_tests.rs`.
+   each decoder adds its check to `reservation_table_tests.rs`. ADR-155
+   (#696) brought the authorization-kind and evidence-kind decoders and added
+   their checks.
 6. The promise list of hook X9 is written as five planned mechanical
    admission checks, CNS-1 to CNS-5, and four written promises that no
    admission check can test. The five are a plain list, not rule lines: they

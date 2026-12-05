@@ -344,7 +344,8 @@ function mining(): number {
 
 // --------------------------------------------------------------- consensus
 // CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
-// digest`, recomputed from the spec text, and CON-18's evidence kind byte.
+// digest`, recomputed from the spec text; CON-18's vertex digest, signed
+// header layout and evidence kind byte; ROOT-1's account record.
 // Only these cases are replayed here;
 // the rest of consensus.json (retargeting, fork choice, block sizes) is
 // checked against the node by crates/node/tests/consensus_conformance.rs.
@@ -353,11 +354,46 @@ function slotMessage(domain: string, epoch: bigint, round: bigint, author: bigin
   return concat(text(domain), le64(epoch), le64(round), le32(author), digest);
 }
 
+// CON-18: the vertex digest over its parents and batch roots.
+type VertexCase = { epoch: string; round: string; author: string; timestamp_ms: string; parents: string[]; batch: string[] };
+function vertexRoots(v: VertexCase): { parents: Uint8Array; batch: Uint8Array } {
+  const parents = deriveKey("maya2c dag-bft vertex parents v1", concat(le64(BigInt(v.parents.length)), ...v.parents.map(fromHex)));
+  const batch = deriveKey("maya2c dag-bft vertex batch v1", concat(le64(BigInt(v.batch.length)), ...v.batch.map((tx) => blake3(fromHex(tx)))));
+  return { parents, batch };
+}
+function vertexFields(v: VertexCase): Uint8Array {
+  return concat(le64(bigOf(v.epoch)), le64(bigOf(v.round)), le32(bigOf(v.author)), le64(bigOf(v.timestamp_ms)));
+}
+
 function consensus(): number {
   const doc = load("consensus.json");
   let replayed = 0;
   for (const c of doc.cases) {
-    if (c.fn === "vote_signed_bytes") {
+    if (c.fn === "vertex_digest") {
+      const r = vertexRoots(c.vertex);
+      check(toHex(r.parents) === c.expect.parents_root, `${c.id}: parents root`);
+      check(toHex(r.batch) === c.expect.batch_root, `${c.id}: batch root`);
+      const digest = blake3(concat(text("maya2c/dag-bft/vertex/v3"), vertexFields(c.vertex), r.parents, r.batch));
+      check(toHex(digest) === c.expect.digest, `${c.id}: vertex digest`);
+      replayed++;
+    } else if (c.fn === "signed_header" && c.expect.result === "ok") {
+      // `0x01 ‖ epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ parents_root ‖ batch_root ‖ sig_len ‖ sig`
+      const r = vertexRoots(c.vertex);
+      const sig = fromHex(c.signature);
+      const got = concat(Uint8Array.of(1), vertexFields(c.vertex), r.parents, r.batch, le64(BigInt(sig.length)), sig);
+      check(toHex(got) === c.bytes, `${c.id}: signed header layout`);
+      replayed++;
+    } else if (c.fn === "account_record") {
+      // ROOT-1: `balance_u256 ‖ nonce_u64 ‖ auth_kind_u8`, 41 bytes; only kind 0 decodes.
+      const b = fromHex(c.bytes);
+      const ok = b.length === 41 && b[40] === 0;
+      check(ok === (c.expect.result === "ok"), `${c.id}: account record decode`);
+      if (ok && c.balance !== undefined) {
+        const want = concat(le256(bigOf(c.balance)), le64(bigOf(c.nonce)), Uint8Array.of(0));
+        check(toHex(want) === c.bytes, `${c.id}: account record layout`);
+      }
+      replayed++;
+    } else if (c.fn === "vote_signed_bytes") {
       const bound = deriveKey("maya2c dag-bft vote chain v1", concat(fromHex(c.chain_tag), fromHex(c.vertex_digest)));
       const got = slotMessage("maya2c/dag-bft/vote/v1", bigOf(c.epoch), bigOf(c.round), bigOf(c.author), bound);
       check(toHex(got) === c.expect.bytes, `${c.id}: vote signed bytes`);

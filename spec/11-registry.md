@@ -243,10 +243,10 @@ Every other byte is unassigned.
 
 ## R8. Account authorization kinds
 
-The authorization-kind byte in the account record. On master the record has
-no such byte and every account is authorized by its key, which is kind 0, so
-kind 0 is `live`. The byte and its decoder land with ADR-155 (#696), which
-accepts 0, refuses the rest, and adds its row check to the test.
+The authorization-kind byte in the account record, byte 40 of the 41-byte
+record (ADR-155). Every account is authorized by its key, which is kind 0, so
+kind 0 is `live`; `Account::decode` accepts 0 and refuses every other kind,
+and the test checks that against this table.
 
 <!-- registry:auth -->
 | Kind | Meaning | Status | Owner |
@@ -261,9 +261,10 @@ accepts 0, refuses the rest, and adds its row check to the test.
 ## R9. Evidence kinds
 
 A leading kind byte in the consensus evidence frame, cut in the same format
-round as the four-byte validator index. On master the frame has no kind byte
-and equivocation is the only evidence it carries, which is kind 0, so kind 0
-is `live`; the byte and its decoder land with ADR-155.
+round as the four-byte validator index (ADR-155). Equivocation is the only
+evidence the frame carries, which is kind 0, so kind 0 is `live`;
+`StakingAction::decode` accepts 0 and refuses every other kind, and the test
+checks that against this table.
 
 <!-- registry:evidence -->
 | Kind | Meaning | Status | Owner |
@@ -364,7 +365,10 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c block attestation digest v1` | block attestation digest | live | `node/consensus/bft/attest.rs` |
 | `maya2c dag-bft vote chain v1` | BFT vote chain | live | `node/consensus/bft/auth.rs` |
 | `maya2c/dag-bft/vote/v1` | BFT vote signing | live | `dag-bft/auth.rs` |
-| `maya2c/dag-bft/vertex/v2` | BFT vertex id | live | `dag-bft/vertex.rs` |
+| `maya2c/dag-bft/vertex/v2` | BFT vertex id, parents and batch inline | retired | replaced by v3 (ADR-155) |
+| `maya2c/dag-bft/vertex/v3` | BFT vertex id over the parents and batch roots | live | `dag-bft/vertex.rs` |
+| `maya2c dag-bft vertex parents v1` | BFT vertex parents root | live | `dag-bft/vertex.rs` |
+| `maya2c dag-bft vertex batch v1` | BFT vertex batch root | live | `dag-bft/vertex.rs` |
 | `maya2c/work-block/v1` | work block id | live | `dag-bft/nakamoto.rs` |
 | `maya2c signer handshake v1` | remote signer channel | live | `signer/channel.rs` |
 | `maya2c/security-council/v2` | council action signing | live | `node/core/council_payload.rs` |

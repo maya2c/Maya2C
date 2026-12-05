@@ -48,9 +48,12 @@ pub fn to_text(evidence: &Equivocation) -> String {
     }
 }
 
-/// Reads what [`to_text`] wrote, as evidence kind 0. The file holds only the
-/// two headers: its kind is fixed by what wrote it, so files kept from before
-/// the kind byte existed still file the same report.
+/// Reads what [`to_text`] wrote, as evidence kind 0. The file holds two
+/// signed vertex headers (CON-18) and no kind byte: the kind is fixed by the
+/// writer, and this writer only ever writes equivocation. Files written before
+/// ADR-155 hold whole wire-v1 `Propose` frames instead; this reads them as
+/// hex, but the chain refuses them as signed headers, so evidence from before
+/// the re-genesis cannot be filed.
 ///
 /// # Errors
 ///
