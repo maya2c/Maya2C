@@ -195,7 +195,7 @@ phase that did it.
     block-level `InvariantViolation`, refused like a wrong state root, with no
     breaker written because there is no committed state to protect; an anomaly
     is a *judgement*, so the block commits and only the module halts, for
-    `BREAKER_BLOCKS` = 100. `Module::of(TxKind::Transfer)` is `None` and the
+    `BREAKER_BLOCKS` = 3,600 (one hour at one block per second, ADR-190). `Module::of(TxKind::Transfer)` is `None` and the
     match has no wildcard arm, so peer-to-peer payments are ungated by
     construction and adding a `TxKind` is a compile error until somebody
     assigns it. The guard reads only committed state and the block — no clock,

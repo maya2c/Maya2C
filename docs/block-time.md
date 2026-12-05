@@ -171,3 +171,24 @@ constants and stay 30,000), `BLOCKS_PER_DAY` 86,400,
 it is node-local and the byte cap is the binding bound. Items 1, 2
 and 4 are in PR #500 (open). The section 2 tables describe the tree
 before both PRs.
+
+## 5. Safety windows outside governance (ADR-190, 2026-12-06)
+
+Three more windows were sized for 15-second blocks, or never sized for
+mainnet at all. Each is now stated in wall time and converted at one block
+per second:
+
+| Constant | Was | Now | At 1 block/s | Where |
+|---|---|---|---|---|
+| `BREAKER_BLOCKS` | 100 ("twenty-five minutes") | 3,600 | 1 h | `crates/node/src/state/invariant_guard/limits.rs` |
+| `MAINNET_UNBONDING_BLOCKS` | 7 epochs (devnet value, 7 h at 3,600-block epochs) | 1,814,400 = 504 epochs of 3,600 | 21 d | `crates/staking/src/params.rs` |
+| `MAINNET_JAIL_BLOCKS` | 2 epochs (devnet value, 2 h) | 86,400 = 24 epochs of 3,600 | 1 d | `crates/staking/src/params.rs` |
+
+The breaker value is compiled and live on every network. The staking
+windows are what `Params::with_mainnet_windows(epoch_blocks)` returns; a
+genesis must still name them in its written staking rules, which this
+branch does not have (the genesis staking-rules work carries them).
+`Params::DEVNET` keeps 7 and 2 epochs so test networks with short epochs can
+finish an unbond. Pinned by
+`one_second_windows_undersized_breaker_holds_one_hour` (`limits.rs`) and the
+three `one_second_windows_undersized_*` tests in `crates/staking/src/params.rs`.
