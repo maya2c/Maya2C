@@ -690,7 +690,9 @@ impl GenesisConfig {
         // The upgrade schedule and suite sunsets are seeded into state
         // (`seeded_records`), not carried here: every reader takes them from
         // the committed records (ADR-082).
-        Ok(base.with_shielded_activation(self.shielded_activation()))
+        Ok(base
+            .with_shielded_activation(self.shielded_activation())
+            .with_value_bearing(crate::state::constitution::is_value_bearing(&self.chain_id)))
     }
 
     /// Validates the configuration.

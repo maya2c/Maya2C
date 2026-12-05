@@ -71,7 +71,9 @@ the suite policy, the mempool, and the RPC.
   entry is admitted and halts this binary at its height, and a genesis that
   names the bit is refused at boot (ADR-044 amendment 2026-11-15).
 - **Feature bits** a binary does not define make the entry unsupported, not
-  invalid (amendment, 2026-11-12).
+  invalid (amendment, 2026-11-12), on a chain that carries no value. On a
+  value-bearing chain a bit outside the compiled allow-list is refused at
+  scheduling (amendment 2026-12-05).
 - **Nothing is cancelled or moved.** A record is written once. There is no
   removal path.
 - **No funds, no minting.** An entry switches a dark feature on or retires a
@@ -154,6 +156,61 @@ stay strict: a later binary may accept a new tag or suite only once its own
 version has activated, by which height an older binary has already halted at
 that version's entry. Accepting either earlier would stop older nodes at the
 block carrying the proposal; that rule binds every future binary.
+
+### Amendment (2026-12-05): a value-bearing chain refuses at scheduling
+
+Owner decision 2026-11-30 #14 (with #13 for the list itself). Under the
+2026-11-12 amendment a passed vote on a bit this binary does not implement is
+written and halts every node of this binary at its height. On a chain that
+carries value, that is a vote that can stop the network on a date it chooses.
+Decision 14 replaces the halt with a refusal at scheduling, for value-bearing
+chains only.
+
+- **The list.** `crates/node/src/state/constitution.rs` holds
+  `MAINNET_ALLOWED`: `FeatureSet::IMPLEMENTED` less DVP, STATELESS,
+  HTLC_LATTICE, IOT, THREAT_INTEL, WORK_CLAIM and ZKML. Today that leaves
+  `RWA_STRICT`. Turning any excluded bit on needs a new binary.
+- **The rule.** `EffectiveSchedule::admit` calls `constitution::admit_entry`
+  before every other check. On a value-bearing chain an entry with any bit
+  outside the list is refused, at the proposal (the block carrying it is
+  refused) and again at execution (the proposal expires). It is never
+  written, so it never reaches the halt. A version entry with no new bit is
+  admitted as before and still halts an older binary at its height.
+- **Which chains carry value.** A genesis chain id that contains `mainnet`,
+  case and surrounding spaces ignored: the rule `genesis-ceremony` already
+  applies. The chain id is committed in the genesis, so every node computes
+  the same answer. `GenesisConfig::chain_config` sets
+  `ChainConfig::value_bearing`, and `Chain::open` binds it to the state
+  database (`StateDB::bind_value_bearing`, refused if a second, different
+  answer is bound). A hand-built `ChainConfig` and an unbound database read
+  as value-bearing, so a path that forgets the binding refuses more, never
+  less.
+- **Why this does not reopen the fork at the vote.** The 2026-11-12
+  amendment removed binary-dependent refusals because a later binary would
+  admit what an older one refuses. That stays true here only if the list
+  never differs between binaries running at the same height. So, binding on
+  every later binary: **a binary that widens `MAINNET_ALLOWED` applies the
+  wider list only from the activation height of the version entry that
+  introduced it.** Before that height every binary refuses the same entries.
+  At it, every older binary halts (CON-15). After it, only binaries with the
+  wider list are running. Replaying history, the new binary uses the list in
+  force at each height, so it refuses exactly what was refused.
+- **Chains that carry no value** (devnets, testnets) keep the 2026-11-12
+  halt model for every bit. That is how a later binary's feature is tried
+  before mainnet.
+- **Not changed.** Parameter tags and sunset suite bytes stay strict. The
+  council's `SunsetSuites` carries no feature bits, so its lever is unchanged.
+  A genesis naming a bit outside `IMPLEMENTED` is still refused at boot.
+  Refusing an allow-list bit (such as DVP) in a value-bearing genesis belongs
+  to the upgrade-record and constitution changes that follow.
+
+Spec: CON-14 (`spec/05-consensus.md`). Pinned by
+`crates/node/tests/upgrade_schedule_tests.rs`
+(`work_claim_is_refused_at_scheduling_on_a_value_bearing_chain_not_at_activation`,
+`a_value_bearing_chain_refuses_every_bit_outside_the_allow_list_at_the_proposal`,
+`a_value_bearing_chain_still_schedules_the_allow_list_and_a_later_version`,
+`a_mainnet_named_genesis_binds_its_state_as_value_bearing`) and the unit tests
+in `state/constitution.rs` and `state/upgrades.rs`.
 
 ### What an old validator does at the halt (DAG-BFT)
 

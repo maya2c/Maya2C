@@ -8,6 +8,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
+use custom_l1_node::consensus::chain::Chain;
 use custom_l1_node::core::governance_payload::{ProposalSubmission, ScheduleUpgrade};
 use custom_l1_node::core::{Block, BlockHeader, Transaction, TxKind};
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, generate_signing_key};
@@ -62,10 +65,25 @@ fn block_of(transactions: Vec<Transaction>) -> Block {
     )
 }
 
+/// A chain that carries no value: the halt-at-activation model for every bit
+/// (ADR-082 amendment 2026-11-12). Most tests here pin that model.
 fn fixture() -> Fixture {
+    fixture_on(false)
+}
+
+/// A chain that carries value: a bit outside the compiled allow-list is
+/// refused when it is scheduled (owner decision 14, ADR-082 amendment
+/// 2026-12-05).
+fn value_bearing_fixture() -> Fixture {
+    fixture_on(true)
+}
+
+fn fixture_on(value_bearing: bool) -> Fixture {
     let dir = TempDir::new().expect("temp dir");
     let db = StateDB::open(dir.path()).expect("open");
     common::bind(&db);
+    db.bind_value_bearing(value_bearing)
+        .expect("bind the admission rule");
     let holders: Vec<HybridSigningKey> = (0..HOLDERS)
         .map(|_| generate_signing_key().expect("key"))
         .collect();
@@ -324,9 +342,11 @@ fn a_schedule_entry_that_schedules_nothing_or_a_feature_on_a_sunset_is_refused()
 fn work_claim_halts_this_binary_at_activation_until_its_adr_is_accepted() {
     // The compiled guard (`WORK_CLAIM_ADR_ACCEPTED` is false): bit 4 is
     // outside `FeatureSet::IMPLEMENTED`, so this binary never switches credit
-    // on. Following the zkML model (ADR-082 amendment), a governance entry is
-    // admitted by every binary and halts this one at its activation, so a
-    // later binary with an Accepted ADR does not fork the chain at the vote.
+    // on. On a chain that carries no value, following the zkML model (ADR-082
+    // amendment 2026-11-12), a governance entry is admitted by every binary
+    // and halts this one at its activation, so a later binary with an
+    // Accepted ADR does not fork the chain at the vote. A value-bearing chain
+    // refuses it at the proposal instead (the test after this one).
     let f = fixture();
     let id = f
         .propose(upgrade(
@@ -361,23 +381,12 @@ fn work_claim_halts_this_binary_at_activation_until_its_adr_is_accepted() {
     );
 
     let genesis = GenesisConfig {
-        chain_id: "work-claim-guard".to_string(),
-        timestamp: 1_000_000,
-        difficulty_bits: 0,
-        pow_limit_bits: 0,
-        allocations: Vec::new(),
-        oracle: None,
-        sealed: None,
-        treasury: None,
         protocol_upgrades: vec![ProtocolUpgrade {
             version: SUPPORTED_PROTOCOL_VERSION,
             activation_height: FIRST_LEGAL_ACTIVATION,
             features: FeatureSet(FeatureSet::WORK_CLAIM),
         }],
-        suite_deprecations: Vec::new(),
-        security_council: None,
-        shielded_activation_height: None,
-        bft: None,
+        ..genesis_named("work-claim-guard")
     };
     let refused = genesis
         .upgrade_schedule()
@@ -388,6 +397,158 @@ fn work_claim_halts_this_binary_at_activation_until_its_adr_is_accepted() {
             .contains(&format!("{:#x}", FeatureSet::WORK_CLAIM)),
         "{refused}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// the compiled allow-list on a value-bearing chain (owner decision 14,
+// ADR-082 amendment 2026-12-05, CON-14)
+// ---------------------------------------------------------------------------
+
+/// A genesis with no allocations, upgrades or council, named `chain_id`.
+fn genesis_named(chain_id: &str) -> GenesisConfig {
+    GenesisConfig {
+        chain_id: chain_id.to_string(),
+        timestamp: 1_000_000,
+        difficulty_bits: 0,
+        pow_limit_bits: 0,
+        allocations: Vec::new(),
+        oracle: None,
+        sealed: None,
+        treasury: None,
+        protocol_upgrades: Vec::new(),
+        suite_deprecations: Vec::new(),
+        security_council: None,
+        shielded_activation_height: None,
+        bft: None,
+    }
+}
+
+#[test]
+fn work_claim_is_refused_at_scheduling_on_a_value_bearing_chain_not_at_activation() {
+    // The same entry the test above lets through to a halt is refused at the
+    // proposal: one rule for every node at the vote, so a passed vote can
+    // never stop a value-bearing chain.
+    let f = value_bearing_fixture();
+    let refused = f
+        .propose(upgrade(
+            SUPPORTED_PROTOCOL_VERSION,
+            FIRST_LEGAL_ACTIVATION,
+            FeatureSet::WORK_CLAIM,
+        ))
+        .expect_err("refused when it is scheduled");
+    assert!(
+        refused
+            .to_string()
+            .contains(&format!("{:#x}", FeatureSet::WORK_CLAIM)),
+        "the refusal names the work-claim bit: {refused}"
+    );
+    let schedule = f.db.effective_schedule().expect("schedule");
+    assert!(
+        schedule.upgrades.entries().is_empty(),
+        "a refused proposal writes nothing"
+    );
+    schedule
+        .check_halt(u64::MAX)
+        .expect("there is no entry left to halt at, at any height");
+    assert_eq!(schedule.features().work_claim, u64::MAX);
+}
+
+#[test]
+fn a_value_bearing_chain_refuses_every_bit_outside_the_allow_list_at_the_proposal() {
+    // DVP and the RESEARCH bits are implemented but excluded (decision 13);
+    // zkML and work claims are not implemented; the top bit is undefined.
+    for bit in [
+        FeatureSet::DVP,
+        FeatureSet::IOT,
+        FeatureSet::THREAT_INTEL,
+        FeatureSet::STATELESS,
+        FeatureSet::HTLC_LATTICE,
+        FeatureSet::ZKML,
+        FeatureSet::RWA_STRICT | FeatureSet::DVP,
+        UNKNOWN_BIT,
+    ] {
+        let f = value_bearing_fixture();
+        assert!(
+            f.propose(upgrade(
+                SUPPORTED_PROTOCOL_VERSION,
+                FIRST_LEGAL_ACTIVATION,
+                bit
+            ))
+            .is_err(),
+            "bits {bit:#x} on a value-bearing chain"
+        );
+        let devnet = fixture();
+        devnet
+            .propose(upgrade(
+                SUPPORTED_PROTOCOL_VERSION,
+                FIRST_LEGAL_ACTIVATION,
+                bit,
+            ))
+            .unwrap_or_else(|e| panic!("bits {bit:#x} on a devnet are admitted: {e}"));
+    }
+}
+
+#[test]
+fn a_value_bearing_chain_still_schedules_the_allow_list_and_a_later_version() {
+    // Widening the list takes a new binary first: a version entry with no
+    // new bit is admitted, and halts this binary at its height as before.
+    let allowed = custom_l1_node::state::constitution::MAINNET_ALLOWED;
+    assert_ne!(allowed, 0);
+    let f = value_bearing_fixture();
+    let id = f
+        .propose(upgrade(
+            SUPPORTED_PROTOCOL_VERSION,
+            FIRST_LEGAL_ACTIVATION,
+            allowed,
+        ))
+        .expect("the allow-list itself is admitted");
+    f.pass(id);
+    let schedule = f.db.effective_schedule().expect("schedule");
+    assert_eq!(schedule.upgrades.entries().len(), 1);
+    assert_eq!(schedule.features().rwa_strict, FIRST_LEGAL_ACTIVATION);
+    schedule
+        .check_halt(u64::MAX)
+        .expect("an allowed entry never halts this binary");
+
+    let g = value_bearing_fixture();
+    g.propose(upgrade(
+        SUPPORTED_PROTOCOL_VERSION + 1,
+        FIRST_LEGAL_ACTIVATION,
+        0,
+    ))
+    .expect("a later version with no new bit is admitted");
+}
+
+#[test]
+fn a_mainnet_named_genesis_binds_its_state_as_value_bearing() {
+    for (chain_id, value_bearing) in [
+        ("maya-mainnet", true),
+        ("Maya2C-Mainnet", true),
+        ("work-claim-guard", false),
+        ("maya-testnet-2", false),
+    ] {
+        let genesis = genesis_named(chain_id);
+        let config = genesis.chain_config().expect("config");
+        assert_eq!(config.value_bearing, value_bearing, "{chain_id}");
+
+        let dir = TempDir::new().expect("temp dir");
+        {
+            let state = StateDB::open(dir.path()).expect("open");
+            genesis.seed_state(&state).expect("seed");
+        }
+        let state = Arc::new(StateDB::open(dir.path()).expect("reopen"));
+        let _chain = Chain::open(
+            Arc::clone(&state),
+            genesis.genesis_block().expect("genesis block"),
+            config,
+        )
+        .expect("open");
+        assert_eq!(state.chain_is_value_bearing(), value_bearing, "{chain_id}");
+        assert!(
+            state.bind_value_bearing(!value_bearing).is_err(),
+            "one database never runs two admission rules"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

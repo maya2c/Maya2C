@@ -298,6 +298,22 @@ phase that did it.
     and `crates/node/tests/bft_node_tests.rs`; the work-claim case by
     `crates/node/tests/upgrade_schedule_tests.rs`
     (`work_claim_halts_this_binary_at_activation_until_its_adr_is_accepted`).
+    **A chain that carries value refuses at scheduling (ADR-082 amendment
+    2026-12-05, CON-14).** When the genesis chain id names a value-bearing
+    network (it contains `mainnet`, case ignored), a version entry with any bit
+    outside the compiled `constitution::MAINNET_ALLOWED` (`IMPLEMENTED` less
+    DVP, the RESEARCH bits, work claims and zkML) is refused at the proposal
+    and again at execution, so such an entry is never written and never halts
+    the chain. The list is compiled, so every node of the binary at the vote
+    applies the same rule. A binary that widens it applies the wider list only
+    from the activation of the version entry that introduced it, by which
+    height every older binary has halted; that rule binds every later binary.
+    The halt model above stays for chains that carry no value. Pinned by
+    `crates/node/tests/upgrade_schedule_tests.rs`
+    (`work_claim_is_refused_at_scheduling_on_a_value_bearing_chain_not_at_activation`,
+    `a_value_bearing_chain_refuses_every_bit_outside_the_allow_list_at_the_proposal`,
+    `a_value_bearing_chain_still_schedules_the_allow_list_and_a_later_version`,
+    `a_mainnet_named_genesis_binds_its_state_as_value_bearing`).
     A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
     tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
     (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block

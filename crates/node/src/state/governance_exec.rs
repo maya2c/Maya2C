@@ -451,6 +451,7 @@ impl StateDB {
                 proposal.schedule.expires_after,
                 maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS,
                 self.default_after(overlay, &submission.changes)?,
+                self.chain_is_value_bearing(),
             )?;
         }
 
@@ -621,6 +622,7 @@ impl StateDB {
                                 context.height,
                                 maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS,
                                 default,
+                                self.chain_is_value_bearing(),
                             )
                             .is_ok()
                     }

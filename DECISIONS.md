@@ -1138,3 +1138,20 @@ on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
 ## 2026-11-30 — curve25519-dalek is built with its serial backend, everywhere (RUSTSEC-2026-0620)
 
 curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for some points (upstream #934, fixed in 5.1.0 only). 4.1.3, which maya-vrf, maya-mev, maya-custody-mpc, the node, snow 0.10 and ed25519-dalek 2 require and which has no fixed release, picks that backend *at run time* when compiled on nightly, which this tree always is, on any CPU with avx512ifma + avx512vl. For maya-vrf that is a consensus divergence between validators on different hardware, not a red check. Decision: `.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` in a `[target.'cfg(all())']` table (joined with the per-target mold and getrandom flags instead of replaced by them, which a `[build] rustflags` would have been); 5.0.0 → 5.1.0 in every lockfile that had it; `RUSTSEC-2026-0620` ignored in `deny.toml` and `deny.tauri.toml` because 4.1.3 stays. Serial rather than AVX2 because the AVX2 path still lives inside the same `simd` backend that does the runtime AVX-512 selection, and serial is the one value both 4.x and 5.x build scripts accept unconditionally. It fails closed: maya-vrf, maya-mev and maya-custody-mpc `compile_error!` without the cfg, and their shared build script (`crates/build-guard/dalek_backend_build.rs`) refuses any `CARGO_CFG_CURVE25519_DALEK_BACKEND` but exactly `serial`, because dalek ignores the override once a second value is present. What anyone overriding flags must know: an environment `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replaces every config rustflag, so it must carry the cfg itself; cargo-fuzz, OSS-Fuzz, the Dockerfiles and `cargo xtask pgo` now do (docs/build.md). The cost of serial against AVX2 for VRF and ed25519 is not measured.
+
+## 2026-12-05 — A value-bearing chain refuses a feature bit outside the compiled allow-list when it is scheduled (owner decision 2026-11-30 #14, ADR-082 amendment 2026-12-05)
+
+The work-claim change (PR #570) followed the halt model: a governance entry
+naming a bit this binary does not implement is written and halts the node at
+its height. On mainnet that lets a passed vote stop the network on a date it
+chooses. Decision 14 refuses such an entry at scheduling instead, on a
+value-bearing chain only (chain id contains `mainnet`): any bit outside
+`constitution::MAINNET_ALLOWED` (`IMPLEMENTED` less DVP, the RESEARCH bits,
+work claims and zkML; RWA_STRICT today) is refused at the proposal and at
+execution, so it is never written. It does not reopen the fork at the vote
+that the 2026-11-12 amendment closed, because a binary that widens the list
+must apply the wider list only from its own version entry's activation, when
+every older binary has already halted. Devnets and testnets keep the halt
+model, which is how a later feature is tried before mainnet. The
+constitution module carries only this check; the rest of the promise list
+(invariant 35, CNS-1..5) lands with the constitution change.
