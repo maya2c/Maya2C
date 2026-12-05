@@ -228,8 +228,8 @@ fn run_stf_case(keys: &BTreeMap<String, HybridSigningKey>, case: &Value) {
     }
 }
 
-/// STF-9 against `core::expiry::check`, the one comparison the transaction and
-/// council paths call.
+/// STF-9 against `core::expiry::check`, the comparison the transaction (L2.1)
+/// and council (L6.4) paths will call. Nothing in the node calls it yet.
 fn run_expiry_case(case: &Value) {
     let id = case["id"].as_str().unwrap();
     let require = match case["require"].as_str().unwrap() {

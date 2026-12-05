@@ -26,8 +26,25 @@
 //!   height 0 except through genesis, which carries no signed actions.
 //! - A council action must carry an expiry ([`Require::NonZero`]): zero is
 //!   refused, and so is an expiry more than `max_ahead` blocks past the height
-//!   the action applies at. An emergency power that can be pre-signed for an
-//!   arbitrary future date is a power that outlives the people who held it.
+//!   the action applies at.
+//!
+//! # What the horizon does not bound
+//!
+//! `max_ahead` limits the *remaining* window, measured from the applying
+//! height. It does not limit the time since signing, because nothing in this
+//! function knows when the action was signed. An action signed today with
+//! `valid_until = H + 1_000_000` is `ExpiryTooFar` only until the chain
+//! reaches `valid_until - max_ahead`; from there to `valid_until` it is
+//! accepted. Pre-signing for a far-future date therefore still works, just
+//! inside a delayed window of at most `max_ahead + 1` blocks. The vector
+//! `expiry-required-presigned-far-future-lands-in-window` pins exactly that.
+//!
+//! Bounding the age of a signature needs an input this pure check cannot
+//! supply: a recent-block anchor (height and hash) inside the signed bytes,
+//! which the caller verifies is canonical before comparing
+//! `valid_until - anchor_height` with its horizon. That is a signed-format
+//! decision for the council path, not a property of this helper, and this
+//! module does not claim it.
 //!
 //! The function is pure: integers in, a verdict out, no clock and no state.
 //! It is consensus code (invariant 24 depends on every node agreeing), so it
@@ -217,5 +234,27 @@ mod tests {
             Ok(())
         );
         assert_eq!(check(u64::MAX, u64::MAX - 50, TTL), Ok(()));
+    }
+
+    #[test]
+    fn zero_horizon_admits_only_the_applying_height() {
+        let now = Require::NonZero { max_ahead: 0 };
+        assert_eq!(check(H, H, now), Ok(()));
+        assert_eq!(check(H + 1, H, now).unwrap_err().name(), "ExpiryTooFar");
+    }
+
+    /// The horizon bounds the remaining window, not the age of the signature
+    /// (module doc, "What the horizon does not bound"): a far-future expiry is
+    /// refused early and accepted once the chain is within `max_ahead` of it.
+    #[test]
+    fn far_future_presigned_action_lands_inside_its_window() {
+        let far = H + 1_000_000;
+        assert_eq!(check(far, H, TTL).unwrap_err().name(), "ExpiryTooFar");
+        assert_eq!(
+            check(far, far - 51, TTL).unwrap_err().name(),
+            "ExpiryTooFar"
+        );
+        assert_eq!(check(far, far - 50, TTL), Ok(()));
+        assert_eq!(check(far, far, TTL), Ok(()));
     }
 }

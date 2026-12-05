@@ -298,14 +298,26 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
 
 /// STF-9: the expiry comparison alone, `"fn": "expiry"`. No frame carries the
 /// field yet, so these pin the rule the transaction and council paths will
-/// call, at its boundaries: the last valid height, one past it, zero, and the
-/// required-expiry horizon.
+/// call, at its boundaries: the last valid height, one past it, zero, the
+/// required-expiry horizon, and the horizon's extremes (`max_ahead` of 0 and
+/// `u64::MAX`, where a plain-u64 `h + max_ahead` would diverge from the
+/// subtracting and widening forms).
+///
+/// The two `presigned-far-future` cases pin what the horizon does *not* do: it
+/// is measured from the applying height, so an action pre-signed with a far
+/// expiry is refused early and accepted once the chain is within `max_ahead`
+/// of it. Bounding a signature's age needs a signed anchor (spec/03 STF-9).
 fn expiry_cases() -> Vec<Value> {
     const H: u64 = 1_000;
     const TTL: u64 = 50;
+    const FAR: u64 = H + 1_000_000;
     let optional = ExpiryRule::Optional;
     let required = ExpiryRule::Required { max_ahead: TTL };
-    let table: [(&str, u64, u64, ExpiryRule); 11] = [
+    let unbounded = ExpiryRule::Required {
+        max_ahead: u64::MAX,
+    };
+    let same_block = ExpiryRule::Required { max_ahead: 0 };
+    let table: [(&str, u64, u64, ExpiryRule); 16] = [
         ("expiry-at-last-height-valid", H, H, optional),
         ("expiry-one-past-refused", H, H + 1, optional),
         ("expiry-zero-means-never", 0, H, optional),
@@ -325,6 +337,36 @@ fn expiry_cases() -> Vec<Value> {
             "expiry-required-max-past-horizon",
             u64::MAX,
             u64::MAX - TTL - 1,
+            required,
+        ),
+        (
+            "expiry-required-unbounded-max-valid",
+            u64::MAX,
+            0,
+            unbounded,
+        ),
+        (
+            "expiry-required-zero-horizon-same-height-valid",
+            H,
+            H,
+            same_block,
+        ),
+        (
+            "expiry-required-zero-horizon-next-height-refused",
+            H + 1,
+            H,
+            same_block,
+        ),
+        (
+            "expiry-required-presigned-far-future-refused-early",
+            FAR,
+            H,
+            required,
+        ),
+        (
+            "expiry-required-presigned-far-future-lands-in-window",
+            FAR,
+            FAR - TTL,
             required,
         ),
     ];

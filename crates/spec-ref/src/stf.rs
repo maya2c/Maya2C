@@ -150,15 +150,17 @@ pub fn check_expiry(
 ) -> Result<(), ExpiryRejection> {
     let required = matches!(rule, ExpiryRule::Required { .. });
     if valid_until == 0 && required {
-        return Err(ExpiryRejection::ExpiryMissing); // STF-9 (b)
+        return Err(ExpiryRejection::ExpiryMissing); // STF-9 (1)
     }
     if valid_until != 0 && height > valid_until {
-        return Err(ExpiryRejection::Expired); // STF-9 (a)
+        return Err(ExpiryRejection::Expired); // STF-9 (2)
     }
     if let ExpiryRule::Required { max_ahead } = rule {
         // Compared as `height + max_ahead`, widened so neither side wraps.
+        // Measured from the applying height, so it bounds the remaining
+        // window, not the age of the signature (spec/03 STF-9 note).
         if u128::from(valid_until) > u128::from(height) + u128::from(max_ahead) {
-            return Err(ExpiryRejection::ExpiryTooFar); // STF-9 (b)
+            return Err(ExpiryRejection::ExpiryTooFar); // STF-9 (3)
         }
     }
     Ok(())
