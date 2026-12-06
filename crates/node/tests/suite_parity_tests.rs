@@ -212,16 +212,14 @@ fn governance_default_suite_is_the_hybrid_and_is_checked_by_the_node() {
         suites::default_suite(&table).expect("default"),
         SuiteId::HybridMlDsa65SlhDsa128s
     );
-    // A registered, permitted one-family suite below category 3 is refused
-    // as the default (CRY-9).
-    let small = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(0x20));
-    assert!(suites::default_suite(&small).is_err());
-    let slh = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(0x21));
-    assert_eq!(
-        suites::default_suite(&slh).expect("0x21"),
-        SuiteId::SlhDsaShake256f
-    );
-    // Inside the governance range, but no suite: refused by the node.
+    // CRY-9 is a family floor, not a strength floor: a one-family suite is
+    // refused when the table is read, at category 1 (0x20) and at category 5
+    // (0x21) alike.
+    for one_family in [0x10u64, 0x11, 0x20, 0x21] {
+        let moved = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(one_family));
+        assert!(suites::default_suite(&moved).is_err(), "{one_family:#04x}");
+    }
+    // A byte that names no suite: refused by the node.
     let hole = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(0x12));
     assert!(suites::default_suite(&hole).is_err());
     assert!(suites::policy(&table, &custom_l1_node::crypto::suites::SuiteSunsets::EMPTY).is_ok());
@@ -260,12 +258,16 @@ fn governance_default_suite_is_the_hybrid_and_is_checked_by_the_node() {
         )
         .is_ok()
     );
-    // The governance range itself excludes Ed25519.
-    assert!(
-        ParameterKey::DefaultSignatureSuite
-            .check(Amount::from_u64(0x01))
-            .is_err()
-    );
+    // Governance refuses every value for the pinned key before the node
+    // looks: Ed25519, a one-family suite, and the hybrid itself (ADR-180).
+    for byte in [0x01u64, 0x11, 0x30] {
+        assert!(
+            ParameterKey::DefaultSignatureSuite
+                .check(Amount::from_u64(byte))
+                .is_err(),
+            "{byte:#04x}"
+        );
+    }
 }
 
 #[test]

@@ -1194,3 +1194,11 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Numbering:** CRY-5 stays with the VRF encodings (#596); #691's rules are CRY-8 and CRY-9 (ADR-153 lines updated).
 - **Not in this change:** the decision-18 council rotation floor. It needs `CouncilKind::Rotate`, which exists only on #544, and the genesis threshold kept in state; see the PR body.
 - **Genesis id:** unchanged (the parameter table is written only when a vote changes it; the genesis schedule is empty). Evidence: `a_bft_genesis_with_empty_levers_has_its_pinned_id` in CI.
+
+## 2026-12-07 — The default suite is a family floor, pinned to 0x30 (#691 rewritten; ADR-180's open item)
+
+- **Pin:** `DefaultSignatureSuite` bounds are `min = max = 0x30`, and `ParameterKey::is_pinned` refuses every proposal naming tag 10, `0x30` included (an executed no-op would store a copy that outlives the release that moves the floor). New error `GovernanceError::ParameterPinned`.
+- **Family floor, not strength floor:** the node reads the default only if it has two signature families (`suite_for_default`). The 192-bit rule of the 2026-11-24 and 2026-12-06 entries (`MIN_DEFAULT_PQ_SECURITY_BITS`, `SuitePolicy::may_be_default`) is removed: it admitted one-family defaults. ADR-180's family check moves into `suite_for_default`, so a table read and a vote meet one rule.
+- **Never sunset:** `verification_policy` judges under the compiled default again, so no schedule (genesis, vote, council, ordinary or emergency) retires `0x30`. The 2026-11-24 placeholder and the duplicate genesis check are removed.
+- **Not done:** no validity-rule lead for tag 10, because no change can pass. Moving the floor to a later two-family suite (`0x31` stays reserved) is a release.
+- ADR-082 amendment 2026-12-07; spec CON-27 and CRY-9 rewritten, CRY-8's last sentence updated.

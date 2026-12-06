@@ -406,8 +406,9 @@ fn an_unused_schedule_has_the_genesis_suite_policy_and_no_sunsets() {
 
 #[test]
 fn after_a_lattice_break_an_emergency_retires_both_ml_dsa_suites_and_a_schedule_cannot() {
-    // G13 through admission: governance has moved the default to SLH-DSA, and
-    // only an emergency entry may take the last lattice suite with it.
+    // G13 through admission: with the pinned hybrid default, only an
+    // emergency entry may take the last pure lattice suite. The hybrid keeps
+    // demanding SLH-DSA, so accounts under it are not exposed by the break.
     let schedule = fixture().db.effective_schedule().expect("schedule");
     let retire_ml_dsa = |emergency| ScheduleRequest {
         activation: FIRST_LEGAL_ACTIVATION,
@@ -424,8 +425,17 @@ fn after_a_lattice_break_an_emergency_retires_both_ml_dsa_suites_and_a_schedule_
     let admit = |request: &ScheduleRequest, default| {
         schedule.admit(request, 1, MIN_UPGRADE_LEAD_BLOCKS, default)
     };
-    assert!(admit(&retire_ml_dsa(true), SuiteId::SlhDsaShake256f).is_ok());
-    assert!(admit(&retire_ml_dsa(false), SuiteId::SlhDsaShake256f).is_err());
-    // While ML-DSA-87 is still the default, nobody can retire it.
-    assert!(admit(&retire_ml_dsa(true), SuiteId::MlDsa87).is_err());
+    let hybrid = SuiteId::HybridMlDsa65SlhDsa128s;
+    assert!(admit(&retire_ml_dsa(true), hybrid).is_ok());
+    assert!(admit(&retire_ml_dsa(false), hybrid).is_err());
+    // The default itself is never retired, even by an emergency (CRY-8, CRY-9).
+    let retire_hybrid = ScheduleRequest {
+        sunsets: vec![SunsetSpec {
+            suite: hybrid.to_byte(),
+            sunset_height: FIRST_LEGAL_ACTIVATION + MIN_MIGRATION_WINDOW,
+            emergency: true,
+        }],
+        ..retire_ml_dsa(true)
+    };
+    assert!(admit(&retire_hybrid, hybrid).is_err());
 }

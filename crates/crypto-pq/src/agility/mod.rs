@@ -25,13 +25,6 @@ use crate::suite::{SuiteFamily, SuiteId};
 /// The floor below which the audit flags a suite: NIST category 1.
 pub const MIN_PQ_SECURITY_BITS: u16 = 128;
 
-/// The floor for a *single-family* default suite, the one new accounts are
-/// created under: NIST category 3 (ADR-082 amendment, G23; CRY-9). Above
-/// [`MIN_PQ_SECURITY_BITS`] on purpose: a one-family suite at the category-1
-/// floor may still sign, but governance can never make it what every new
-/// account gets. A hybrid is not held to it: see [`SuitePolicy::may_be_default`].
-pub const MIN_DEFAULT_PQ_SECURITY_BITS: u16 = 192;
-
 /// The shortest ordinary migration window: 30 days at one block per second
 /// (`round_interval_ms` 500, an anchor every two rounds; `docs/block-time.md`).
 /// It was 172,800, which was 30 days only at 15-second blocks and 2 days at the
@@ -214,24 +207,6 @@ impl SuitePolicy {
         )
     }
 
-    /// Whether `suite` may be the default here (CRY-9): permitted, and off
-    /// devnet either a one-family suite of at least
-    /// [`MIN_DEFAULT_PQ_SECURITY_BITS`] or a hybrid. With the registry this is
-    /// the allow-list: on mainnet today ML-DSA-65, ML-DSA-87,
-    /// SLH-DSA-SHAKE-256f and the hybrid `0x30`.
-    ///
-    /// The hybrid is admitted at its recorded 128 bits (owner decision 2):
-    /// the registry records a hybrid at its weaker half, but a forger must
-    /// break both halves, each at category 1 or above. A one-family suite at
-    /// 128 bits has no second lock, which is what the 192-bit floor answers.
-    #[must_use]
-    pub fn may_be_default(&self, suite: SuiteId) -> bool {
-        self.permitted(suite)
-            && (self.network == Network::Devnet
-                || suite.family() == SuiteFamily::Hybrid
-                || suite.info().pq_security_bits >= MIN_DEFAULT_PQ_SECURITY_BITS)
-    }
-
     /// Whether some permitted suite that holds `family`'s floor has no
     /// deprecation at all, so it outlives every scheduled sunset.
     fn family_survives(&self, family: SuiteFamily) -> bool {
@@ -242,11 +217,17 @@ impl SuitePolicy {
 
     /// A policy with `suite` as the default.
     ///
+    /// Any permitted suite: this type describes what a network permits and
+    /// how a suite is retired. The chain's own rule for its default is
+    /// stricter, a family floor (CRY-9): the node reads only a two-family
+    /// suite (`crypto::suites::suite_for_default`), and governance pins the
+    /// value to the compiled default so no vote can move it.
+    ///
     /// # Errors
     ///
     /// [`PolicyError::DefaultNotPermitted`] or [`PolicyError::DefaultDeprecated`].
     pub fn with_default(&self, suite: SuiteId) -> Result<Self, PolicyError> {
-        if !self.may_be_default(suite) {
+        if !self.permitted(suite) {
             return Err(PolicyError::DefaultNotPermitted(suite));
         }
         if self.deprecations.contains_key(&suite) {

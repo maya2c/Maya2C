@@ -127,6 +127,43 @@ the suite policy, the mempool, and the RPC.
     `0x30` cannot be retired on chain without a release that registers another
     two-family suite. It needs no such exit for a break of one family, since
     either half alone still holds.
+- **The default is a family floor, pinned** (amendment 2026-12-07, ADR-180's
+  open item; spec CRY-9 and CON-27). Supersedes the G23 allow-list above and
+  the 2026-12-06 allow-list `{0x10, 0x11, 0x21, 0x30}`.
+  - *Pin.* `DefaultSignatureSuite` is bounded to `min = max = 0x30`, its
+    compiled default, and `ParameterKey::is_pinned` makes the governance crate
+    refuse every proposal naming tag 10, `0x30` included. An executed no-op is
+    refused too, because it would write `0x30` into the parameter table, and a
+    stored copy would outlive the release that later moves the floor.
+  - *Family floor.* The node reads the default only if it is a permitted suite
+    with at least two signature families (`crypto::suites::suite_for_default`,
+    `MIN_GOVERNED_DEFAULT_FAMILIES`). A one-family suite is refused whatever its
+    strength: the 192-bit rule (`MIN_DEFAULT_PQ_SECURITY_BITS`,
+    `SuitePolicy::may_be_default`) is removed, since it admitted single-family
+    defaults (`0x10`, `0x11`, `0x21`) that a captured vote could have used as a
+    downgrade. `SuitePolicy::with_default` is back to "any permitted suite": it
+    describes what a network permits, and the chain's own rule is the node's.
+  - *Never sunset.* `verification_policy` again judges under the genesis
+    policy with the compiled default, so `SuiteSunsets::new` refuses any entry
+    for `0x30`, ordinary or emergency, at genesis and on every later path; the
+    governance default (always `0x30`) is refused in `admit` as before. The
+    2026-11-24 placeholder that let a schedule retire the compiled default is
+    gone, and so is the separate check in `GenesisConfig::suite_sunsets` that
+    duplicated it.
+  - *A break.* The 2026-11-24 revision expected governance to move the default
+    to the surviving family after a break. With the default on the hybrid that
+    move is not needed: a break of ML-DSA leaves SLH-DSA demanded by every
+    `0x30` signature, and the reverse. An emergency still retires the broken
+    family's pure suites (`0x10`/`0x11` or `0x20`/`0x21`). Only a break of both
+    families at once needs the default moved, and that is a release.
+  - *Moving the floor.* A later two-family suite (a new suite byte; `0x31` stays
+    reserved) becomes the default by a release that changes the pin with an
+    activation height, never by a vote or the council.
+  - *Not done.* Tag 10 is not made a validity-rule key: with every change
+    refused there is nothing for the `VALIDITY_RULE_LEAD_BLOCKS` lead to delay,
+    and a validity key costs a per-block point read in `activate_parameters`.
+    The genesis id does not move: the parameter table is still unwritten at
+    genesis, and the compiled default was already `0x30`.
 - **zkML** cannot be scheduled until `zkml::verdict` is a real verifier (M3).
   The refusal is in `UpgradeSchedule::new`, so admission and genesis both apply it.
 - **Feature bits** must be defined (`FeatureSet::is_known`).

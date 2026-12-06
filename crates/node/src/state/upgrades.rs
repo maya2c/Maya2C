@@ -389,7 +389,9 @@ mod tests {
     use maya_governance::params::ParameterKey;
 
     const NOW: u64 = 1_000;
-    const DEFAULT: SuiteId = SuiteId::MlDsa87;
+    // The pinned default (CRY-9). `admit` takes the default as an argument,
+    // so a test may still pass another suite to pin a rule for any default.
+    const DEFAULT: SuiteId = SuiteId::HybridMlDsa65SlhDsa128s;
     const WINDOW: u64 = maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 
     fn empty() -> EffectiveSchedule {
@@ -509,8 +511,8 @@ mod tests {
     fn the_governance_default_suite_cannot_be_sunset() {
         // H2: sunsetting the default would make every block refuse its frames.
         // `admit` takes the default as an argument, so this pins the rule for
-        // any default. Since ADR-180 no vote can make ML-DSA-65 (one family)
-        // the default; ML-DSA-65 stands in for a default reached any other way.
+        // any default. No vote can make ML-DSA-65 the default (the key is
+        // pinned, CRY-9); it stands in for a default a later release chose.
         // ML-DSA-65 sunset while it is the governance default: refused.
         let sunset = council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65);
         assert!(
@@ -518,38 +520,42 @@ mod tests {
                 .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65)
                 .is_err()
         );
-        // With the compiled default ML-DSA-87 in force, it is admitted.
+        // With the pinned hybrid default in force, it is admitted.
         assert!(
             empty()
                 .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT)
                 .is_ok()
         );
+        // And the hybrid itself is never retired by a vote or the council.
+        let hybrid = council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT);
+        assert!(
+            empty()
+                .admit(&hybrid, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT)
+                .is_err()
+        );
     }
 
     #[test]
-    fn a_default_suite_with_a_schedule_entry_cannot_be_chosen_by_governance() {
-        // H2: the governance default may not name a suite already scheduled.
-        // The hybrid, because since ADR-180 it is the only suite a vote may
-        // make the default at all; with no schedule entry it is admitted.
+    fn the_default_suite_never_has_a_schedule_entry() {
+        // H2: the default may not name a scheduled suite. With the default
+        // pinned to the hybrid (CRY-9), no schedule can hold the hybrid at all,
+        // ordinary or emergency, so the registry half of the check admits it
+        // against every schedule the chain can build.
         let suite = SuiteId::HybridMlDsa65SlhDsa128s;
+        for emergency in [false, true] {
+            let entry = SuiteSunset {
+                suite,
+                announced_at: NOW + COUNCIL_SUNSET_LEAD_BLOCKS,
+                sunset_height: NOW + COUNCIL_SUNSET_LEAD_BLOCKS + WINDOW,
+                emergency,
+            };
+            assert!(SuiteSunsets::new(&[entry]).is_err(), "emergency {emergency}");
+        }
         let value = maya_dex::Amount::from_u64(u64::from(suite.to_byte()));
-        let scheduled = with_sunset(suite, NOW + COUNCIL_SUNSET_LEAD_BLOCKS);
-        assert!(
-            check_parameter(
-                ParameterKey::DefaultSignatureSuite,
-                value,
-                &scheduled.sunsets
-            )
-            .is_err()
-        );
-        assert!(
-            check_parameter(
-                ParameterKey::DefaultSignatureSuite,
-                value,
-                &SuiteSunsets::EMPTY
-            )
-            .is_ok()
-        );
+        let other = with_sunset(SuiteId::MlDsa65, NOW + COUNCIL_SUNSET_LEAD_BLOCKS);
+        for sunsets in [&SuiteSunsets::EMPTY, &other.sunsets] {
+            assert!(check_parameter(ParameterKey::DefaultSignatureSuite, value, sunsets).is_ok());
+        }
     }
 
     #[test]

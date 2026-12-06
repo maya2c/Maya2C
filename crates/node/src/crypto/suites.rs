@@ -41,33 +41,46 @@ pub fn default_suite(parameters: &ParameterTable) -> Result<SuiteId> {
     suite_for_default(parameters.get(ParameterKey::DefaultSignatureSuite))
 }
 
-/// The suite a `DefaultSignatureSuite` value names, if mainnet permits it.
+/// The suite a `DefaultSignatureSuite` value names, if it meets the family
+/// floor (CRY-9).
 ///
-/// The governance crate can only range-check the byte (it has no
-/// dependencies, invariant 12), and the range `0x10..=0x30` contains bytes
-/// that name no suite. This is the registry half of the check, run at both
-/// moments invariant 12 checks — proposal and execution — by
-/// [`check_parameter`], and again whenever the table is read.
+/// Governance pins the key to the compiled default (min = max = `0x30`, ADR-180)
+/// and refuses every proposal naming it, but it has no dependencies
+/// (invariant 12) and cannot know the registry. This is the registry half: a
+/// suite permitted on mainnet that a forger must break in
+/// [`MIN_GOVERNED_DEFAULT_FAMILIES`] independent families. It runs at both
+/// moments invariant 12 checks, proposal and execution, through
+/// [`check_parameter`], and again whenever the table is read, so a table that
+/// somehow held a one-family byte would refuse to be read rather than hand
+/// every new account one lock.
 ///
 /// # Errors
 ///
-/// [`NodeError::SignatureSuite`] for a value naming no suite, or a suite
-/// mainnet does not permit.
+/// [`NodeError::SignatureSuite`] for a value naming no suite, a suite mainnet
+/// does not permit, or a suite with fewer than
+/// [`MIN_GOVERNED_DEFAULT_FAMILIES`] signature families.
 pub fn suite_for_default(raw: maya_dex::Amount) -> Result<SuiteId> {
     let byte = raw
         .to_u64()
         .and_then(|v| u8::try_from(v).ok())
         .ok_or_else(|| NodeError::SignatureSuite(format!("default suite {raw} is not a byte")))?;
     let suite = SuiteId::try_from(byte).map_err(|e| NodeError::SignatureSuite(e.to_string()))?;
-    // The default rule, not just "permitted": a one-family suite at category
-    // 3 or above, or the two-family hybrid (CRY-9).
-    if SuitePolicy::genesis(Network::Mainnet).may_be_default(suite) {
-        Ok(suite)
-    } else {
-        Err(NodeError::SignatureSuite(format!(
-            "{suite:?} may not be the mainnet default"
-        )))
+    if !SuitePolicy::genesis(Network::Mainnet).permitted(suite) {
+        return Err(NodeError::SignatureSuite(format!(
+            "{suite:?} is not permitted on mainnet and may not be the default"
+        )));
     }
+    // A captured majority's cheapest downgrade is the suite every new account
+    // is created under. Moving it onto one hardness assumption is a negotiated
+    // downgrade (FREAK, Logjam), so the default is always a suite a forger
+    // must break twice: a family floor, not a strength floor (ADR-180).
+    if signature_families(suite) < MIN_GOVERNED_DEFAULT_FAMILIES {
+        return Err(NodeError::SignatureSuite(format!(
+            "{suite:?} has one signature family; the default must have at least \
+             {MIN_GOVERNED_DEFAULT_FAMILIES}"
+        )));
+    }
+    Ok(suite)
 }
 
 /// How many independent signature families a forger of `suite` must break.
@@ -89,21 +102,22 @@ pub const fn signature_families(suite: SuiteId) -> u8 {
     }
 }
 
-/// Fewest signature families a suite needs before governance may make it the
-/// default (ADR-180). The rule is about what a vote may change the default
-/// *to*; the compiled default, the hybrid since decision 2, meets it anyway.
+/// Fewest signature families the default suite must have (ADR-180, CRY-9):
+/// the family floor. The compiled default, the hybrid `0x30` since owner
+/// decision 2, meets it; governance cannot move the default at all (the key is
+/// pinned), and [`suite_for_default`] refuses to read a one-family value.
 pub const MIN_GOVERNED_DEFAULT_FAMILIES: u8 = 2;
 
 /// The node-side half of a parameter change's validation: governance's own
-/// range check first, then this for the keys whose meaning the governance
-/// crate cannot know.
+/// check first (which refuses every `DefaultSignatureSuite` value, the key
+/// being pinned), then this for the keys whose meaning the governance crate
+/// cannot know. It stays for the default suite as the registry half, so the
+/// floor holds even if a later release unpins the key.
 ///
 /// # Errors
 ///
 /// [`NodeError::SignatureSuite`] for a `DefaultSignatureSuite` value that
-/// names no permitted suite, a suite with fewer than
-/// [`MIN_GOVERNED_DEFAULT_FAMILIES`] signature families, or a suite scheduled
-/// for sunset.
+/// [`suite_for_default`] refuses, or a suite scheduled for sunset.
 pub fn check_parameter(
     key: ParameterKey,
     value: maya_dex::Amount,
@@ -111,20 +125,9 @@ pub fn check_parameter(
 ) -> Result<()> {
     match key {
         ParameterKey::DefaultSignatureSuite => {
+            // The family floor lives in `suite_for_default`, so a read of the
+            // table and a vote are held to one rule.
             let suite = suite_for_default(value)?;
-            // A captured majority's cheapest downgrade is the suite every new
-            // account is created under. Moving it onto one hardness assumption
-            // is a negotiated downgrade (FREAK, Logjam), so a vote may move it
-            // only to a suite a forger must break twice (ADR-180). This narrows
-            // the downgrade, it does not close it: the compiled default is one
-            // family, and a sunset of the two-family suite is a schedule entry
-            // this check never sees.
-            if signature_families(suite) < MIN_GOVERNED_DEFAULT_FAMILIES {
-                return Err(NodeError::SignatureSuite(format!(
-                    "{suite:?} has one signature family; a vote may set the default only to a \
-                     suite with at least {MIN_GOVERNED_DEFAULT_FAMILIES}"
-                )));
-            }
             // A default that a schedule entry retires would make every block
             // refuse its transactions, and no later vote could recover it (H2).
             if sunsets.entries().any(|s| s.suite == suite) {
@@ -168,28 +171,12 @@ pub fn check_parameter(
 ///
 /// [`NodeError::SignatureSuite`] if the schedule does not apply to the policy.
 pub fn verification_policy(sunsets: &SuiteSunsets) -> Result<SuitePolicy> {
-    let genesis = SuitePolicy::genesis(Network::Mainnet);
-    // `may_sign` never reads the default, so here it is a placeholder. It must
-    // not be a suite the schedule retires, or no schedule could ever retire
-    // the compiled default (the hybrid, decision 2) whatever broke (G13). The
-    // live default is governance's, checked against the schedule in `admit`
-    // and in [`policy`].
-    let retired = |s: SuiteId| sunsets.entries().any(|e| e.suite == s);
-    let mut policy = if retired(genesis.default_suite()) {
-        let placeholder = SuiteId::ALL
-            .into_iter()
-            .find(|s| genesis.may_be_default(*s) && !retired(*s))
-            .ok_or_else(|| {
-                NodeError::SignatureSuite(
-                    "the schedule retires every suite that may be the default".to_string(),
-                )
-            })?;
-        genesis
-            .with_default(placeholder)
-            .map_err(|e| NodeError::SignatureSuite(e.to_string()))?
-    } else {
-        genesis
-    };
+    // Its default is the compiled one, the hybrid `0x30`, and
+    // `with_deprecation` refuses to retire the default: so no schedule,
+    // genesis, vote or council, can sunset `0x30` (CRY-8, CRY-9). Governance
+    // pins the default to the same suite, so the two never differ; moving it
+    // is a release.
+    let mut policy = SuitePolicy::genesis(Network::Mainnet);
     for sunset in sunsets.entries() {
         if !policy.permitted(sunset.suite) {
             return Err(NodeError::SignatureSuite(format!(
@@ -342,10 +329,18 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_cannot_sunset_before_announcement() {
-        // The governance default is refused by `admit`, the genesis default by
-        // `GenesisConfig::suite_sunsets`; the schedule itself only needs ML-DSA-65
-        // to outlive a sunset of ML-DSA-87.
+    fn a_schedule_cannot_sunset_the_default_or_sunset_before_announcement() {
+        // The default is pinned to the hybrid (CRY-9), and no schedule retires
+        // it: not genesis, not a vote, not the council (CRY-8).
+        assert!(SuiteSunsets::new(&[sunset(SuiteId::HybridMlDsa65SlhDsa128s)]).is_err());
+        for emergency in [false, true] {
+            let hurried = SuiteSunset {
+                emergency,
+                ..sunset(SuiteId::HybridMlDsa65SlhDsa128s)
+            };
+            assert!(SuiteSunsets::new(&[hurried]).is_err(), "emergency {emergency}");
+        }
+        // ML-DSA-87 is an ordinary suite: ML-DSA-65 outlives its sunset.
         assert!(SuiteSunsets::new(&[sunset(SuiteId::MlDsa87)]).is_ok());
         let backwards = SuiteSunset {
             sunset_height: ANNOUNCED - 1,
@@ -391,19 +386,18 @@ mod tests {
     }
 
     #[test]
-    fn a_one_family_category_1_suite_may_not_be_the_default() {
-        // CRY-9: the default is an allow-list, not the 0x10..=0x30 range. The
-        // hybrid is on it at its recorded 128 bits because a forger must break
-        // both of its families (decision 2).
+    fn the_default_is_held_to_the_family_floor_when_read() {
+        // CRY-9: a family floor, not a strength floor. Every one-family suite
+        // is refused as the default, ML-DSA-87 and SLH-DSA-SHAKE-256f at
+        // category 5 included; the two-family hybrid is the one admitted.
         let byte = |s: SuiteId| maya_dex::Amount::from_u64(u64::from(s.to_byte()));
-        assert!(suite_for_default(byte(SuiteId::SlhDsaSha2_128s)).is_err());
-        for suite in [
-            SuiteId::MlDsa65,
-            SuiteId::MlDsa87,
-            SuiteId::SlhDsaShake256f,
-            SuiteId::HybridMlDsa65SlhDsa128s,
-        ] {
-            assert_eq!(suite_for_default(byte(suite)).unwrap(), suite);
+        for suite in SuiteId::ALL {
+            let read = suite_for_default(byte(suite));
+            if suite == SuiteId::HybridMlDsa65SlhDsa128s {
+                assert_eq!(read.unwrap(), suite);
+            } else {
+                assert!(read.is_err(), "{suite:?} may not be the default");
+            }
         }
     }
 

@@ -718,14 +718,17 @@ fn governance_turnout_floor_the_floor_counts_turnout_across_voters() {
 }
 
 #[test]
-fn governance_default_suite_a_single_family_default_cannot_be_proposed() {
+fn governance_default_suite_no_vote_can_move_the_pinned_default() {
     // A captured majority's cheapest crypto downgrade is the default suite
-    // every new account is created under. Only a suite that needs two
-    // independent signature families to forge may be voted in (ADR-180). The
-    // compiled default is already that suite, the hybrid (decision 2).
+    // every new account is created under. The key is pinned to the
+    // two-family hybrid (min = max = 0x30; ADR-180, CRY-9), so a proposal
+    // naming it is refused whatever it carries: a one-family suite, a
+    // category-5 suite, the reserved 0x31, and 0x30 itself, because an
+    // executed no-op would store a copy that outlives the release that moves
+    // the floor.
     let fixture = fixture();
     fixture.lock(0, 4_000_000, 200_000, 1);
-    for (height, suite) in (2u64..).zip([0x10u64, 0x11, 0x20, 0x21]) {
+    for (height, suite) in (2u64..).zip([0x10u64, 0x11, 0x20, 0x21, 0x30, 0x31]) {
         let refused = fixture.act(
             0,
             TxKind::Propose(Box::new(ProposalSubmission {
@@ -740,16 +743,11 @@ fn governance_default_suite_a_single_family_default_cannot_be_proposed() {
             height,
         );
         assert!(
-            matches!(refused, Err(NodeError::SignatureSuite(_))),
+            matches!(&refused, Err(NodeError::Governance { reason }) if reason.contains("pinned")),
             "suite {suite:#04x} must not be proposable as the default: {refused:?}"
         );
     }
-
-    // The two-family hybrid is admitted, and once passed it is the default.
-    let (id, executable) = fixture.propose(ParameterKey::DefaultSignatureSuite, 0x30, 10);
-    fixture.vote(0, id, Choice::For, 11).expect("vote");
-    fixture.apply(vec![], executable).expect("settle");
-    assert_eq!(fixture.state_of(&id), ProposalState::Executed);
+    // The default never left the hybrid.
     assert_eq!(fixture.parameter(ParameterKey::DefaultSignatureSuite), 0x30);
 }
 

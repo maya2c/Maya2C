@@ -374,37 +374,6 @@ fn an_emergency_sunset_of_the_hybrid_does_not_open_the_hash_based_family() {
     );
 }
 
-// G23 as amended by decision 2: the default is an allow-list, the one-family
-// suites at category 3 or above, plus the two-family hybrid.
-#[test]
-fn the_default_is_a_category_3_suite_or_the_hybrid_off_devnet() {
-    for network in [Network::Mainnet, Network::Testnet] {
-        let policy = SuitePolicy::genesis(network);
-        let allowed: Vec<SuiteId> = SuiteId::ALL
-            .into_iter()
-            .filter(|s| policy.with_default(*s).is_ok())
-            .collect();
-        assert_eq!(
-            allowed,
-            [
-                SuiteId::MlDsa65,
-                SuiteId::MlDsa87,
-                SuiteId::SlhDsaShake256f,
-                SuiteId::HybridMlDsa65SlhDsa128s
-            ],
-            "{network:?}"
-        );
-    }
-    // A one-family category-1 suite may still sign; it just cannot be what
-    // every new account is created under.
-    let mainnet = SuitePolicy::genesis(Network::Mainnet);
-    assert!(mainnet.may_sign(SuiteId::SlhDsaSha2_128s, H));
-    assert_eq!(
-        mainnet.with_default(SuiteId::SlhDsaSha2_128s),
-        Err(PolicyError::DefaultNotPermitted(SuiteId::SlhDsaSha2_128s))
-    );
-}
-
 // G13 and a real break: the floor must not stand in the way of the response.
 #[test]
 fn an_emergency_may_retire_a_broken_lattice_family_but_a_schedule_may_not() {

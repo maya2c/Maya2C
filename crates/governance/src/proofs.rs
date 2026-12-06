@@ -340,9 +340,11 @@ fn a_parameter_is_accepted_exactly_within_its_range() {
     let bounds = key.bounds();
 
     if key.check(value).is_ok() {
+        assert!(!key.is_pinned());
         assert!(value >= bounds.min && value <= bounds.max);
     } else {
-        assert!(value < bounds.min || value > bounds.max);
+        // A pinned key refuses every value, its own included (ADR-180).
+        assert!(key.is_pinned() || value < bounds.min || value > bounds.max);
     }
 }
 
@@ -358,7 +360,12 @@ fn every_default_is_reachable_by_proposal() {
 
     let bounds = key.bounds();
     assert!(bounds.min <= bounds.max);
-    assert!(key.check(bounds.default).is_ok());
+    if key.is_pinned() {
+        // No proposal reaches a pinned key, and it never leaves its default.
+        assert!(bounds.min == bounds.default && bounds.max == bounds.default);
+    } else {
+        assert!(key.check(bounds.default).is_ok());
+    }
 }
 
 /// A parameter tag round-trips, and an unknown one is always refused.
