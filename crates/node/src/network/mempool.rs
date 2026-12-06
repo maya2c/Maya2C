@@ -206,8 +206,8 @@ impl Mempool {
     /// Refuses `tx` when one more entry from its sender would pass
     /// [`MAX_PER_SENDER`], or its outputs plus the sender's pooled ones would
     /// pass `balance`, or when it is a mining share whose work the sender
-    /// already has pooled under another transaction nonce. A share moves
-    /// nothing, so it has no balance test.
+    /// already has pooled under another transaction nonce. A free share moves
+    /// nothing, so it has no balance test; a paid one does (FEE-8).
     fn check_sender_room(&self, tx: &Transaction, balance: U256) -> Result<()> {
         let sender = tx.sender();
         let work = share_work(tx);
@@ -230,7 +230,7 @@ impl Mempool {
                 "this share's work is already pooled under another nonce".into(),
             ));
         }
-        if work.is_some() {
+        if is_share(tx) {
             return Ok(());
         }
         let total = outputs.saturating_add(total_out(tx)?);
@@ -416,17 +416,38 @@ impl Mempool {
         // the empty-sender rule below applies. It is admitted only if it would
         // pay right now: right epoch, not yet spent, work meeting the target.
         // Those run first because they are cheaper than the signature.
-        if let crate::core::TxKind::MiningShare(share) = &tx.kind
-            && tx.outputs.is_empty()
-        {
-            return self.validate_share(tx, share, gaps);
-        }
+        // A share that is not free (FEE-8) pays the fee and takes the general
+        // path, but it is still only worth pooling if it would pay: without the
+        // share rules here, one with a collector output and junk work was
+        // admitted, re-proposed every round, and never executed (#584 review).
+        let paid_share = match &tx.kind {
+            crate::core::TxKind::MiningShare(share) if is_share(tx) => {
+                return self.validate_share(tx, share, gaps);
+            }
+            crate::core::TxKind::MiningShare(share) => Some(share),
+            _ => None,
+        };
         let sender_address = self.check_against_state(tx, gaps)?;
+        if let Some(share) = paid_share {
+            self.state.check_mining_share(&sender_address, share)?;
+        }
 
         // A contract call over the gas cap, or a deployment whose length alone
         // no block could hold, can never be included (ADR-142, GAS-1). Refused
         // before the signature: constant work, far below a signature's.
         self.state.admit_vm_gas(&tx.kind)?;
+
+        let height = self.admission_height()?;
+        // A dark RWA eligibility record could only fail its block (ADR-144
+        // §5). Compiled height, so no state read; before the signature.
+        if matches!(tx.kind, crate::core::TxKind::RecordEligibility(_))
+            && height < crate::state::rwa_exec::RWA_ELIGIBILITY_ACTIVATION_HEIGHT
+        {
+            return Err(NodeError::RwaEligibilityInactive {
+                height,
+                activation: crate::state::rwa_exec::RWA_ELIGIBILITY_ACTIVATION_HEIGHT,
+            });
+        }
 
         // Then the signature, with the same rule block execution applies, at
         // the first height this transaction could execute at, under the policy
@@ -445,7 +466,6 @@ impl Mempool {
         //   suite that blocks still accept would strand valid transactions
         //   without changing any block's validity, so the admissibility test
         //   here is the one consensus applies.
-        let height = self.admission_height()?;
         let sunsets = self.state.effective_schedule()?.sunsets;
         let policy = crate::crypto::suites::policy(&self.state.parameters()?, &sunsets)?;
         self.state.verify_cached(tx, height, &policy)?;
@@ -533,17 +553,30 @@ impl Mempool {
         Ok(sender_address)
     }
 
-    /// Admission for a fee-free mining share (ADR-044). Cheapest first: a
-    /// stale nonce, then the share rules against committed state (epoch, spent
-    /// set, the 2 ms proof of work), and only then the signature. A flood of
-    /// shares that do not pay is refused before any of it reaches a block
-    /// template, and getting one admitted costs real work.
+    /// Admission for a fee-free mining share (ADR-044). Cheapest first: its
+    /// size, a stale nonce, then the share rules against committed state
+    /// (epoch, spent set, the 2 ms proof of work), and only then the
+    /// signature. A flood of shares that do not pay is refused before any of
+    /// it reaches a block template, and getting one admitted costs real work.
+    ///
+    /// The size bound is admission only (ADR-144 §4): a free share larger
+    /// than the largest single-signature frame pays nothing for bytes it
+    /// makes every peer relay and every validator verify, so the pool refuses
+    /// it before reading state. Blocks are not judged by it here.
     fn validate_share(
         &self,
         tx: &Transaction,
         share: &crate::core::mining_payload::MiningShare,
         gaps: Gaps,
     ) -> Result<()> {
+        let size = tx.to_bytes().len();
+        let bound = crate::state::fee_exec::max_free_share_bytes();
+        if size > bound {
+            return Err(NodeError::MempoolRejected(format!(
+                "a fee-free mining share of {size} bytes exceeds the largest \
+                 single-signature frame, {bound} bytes"
+            )));
+        }
         let miner = self.check_share_nonce(tx, gaps)?;
         self.state.check_mining_share(&miner, share)?;
         let height = self.admission_height()?;
@@ -583,10 +616,14 @@ impl Mempool {
     /// evicted. Upgrade if sunsets become frequent: re-check suite
     /// admissibility, which is cheap.
     fn still_executable(&self, tx: &Transaction, gaps: Gaps) -> Result<()> {
-        if let crate::core::TxKind::MiningShare(share) = &tx.kind
-            && tx.outputs.is_empty()
-        {
-            let miner = self.check_share_nonce(tx, gaps)?;
+        // One predicate with admission and the executor (FEE-8). A share that
+        // is not free must also still pay its way, so it takes both checks.
+        if let crate::core::TxKind::MiningShare(share) = &tx.kind {
+            let miner = if is_share(tx) {
+                self.check_share_nonce(tx, gaps)?
+            } else {
+                self.check_against_state(tx, gaps)?
+            };
             self.state.check_mining_share_state(&miner, share)?;
         } else {
             self.check_against_state(tx, gaps)?;
@@ -973,18 +1010,19 @@ fn fee_of(tx: &Transaction) -> U256 {
         .fold(U256::zero(), |sum, o| sum.saturating_add(o.amount))
 }
 
-/// The piece of work a fee-free mining share pays for, `(epoch, work nonce)`.
+/// The piece of work a mining share pays for, `(epoch, work nonce)`, free or
+/// not: only one copy of a piece of work can ever be paid.
 /// The spent-share key also binds the miner, which is the pool's sender key.
 fn share_work(tx: &Transaction) -> Option<(u64, u64)> {
     match &tx.kind {
-        crate::core::TxKind::MiningShare(share) if is_share(tx) => Some((share.epoch, share.nonce)),
+        crate::core::TxKind::MiningShare(share) => Some((share.epoch, share.nonce)),
         _ => None,
     }
 }
 
 /// A fee-free mining share (ADR-044), which moves nothing.
 fn is_share(tx: &Transaction) -> bool {
-    matches!(tx.kind, crate::core::TxKind::MiningShare(_)) && tx.outputs.is_empty()
+    crate::state::fee_exec::is_free_share(tx)
 }
 
 /// The sum of `tx`'s outputs.

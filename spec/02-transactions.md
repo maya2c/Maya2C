@@ -1,4 +1,4 @@
-# 2. Transactions — v0.1.0
+# 2. Transactions — v0.2.0
 
 Reference: `crates/spec-ref/src/{wire,stf}.rs`. Node: `Transaction::verify`,
 `Transaction::sender`, `StateDB::stage_transaction`.
@@ -9,7 +9,18 @@ Reference: `crates/spec-ref/src/{wire,stf}.rs`. Node: `Transaction::verify`,
 - **TX-5** `chain_tag` is the 32-byte id (CON-2) of the genesis block of the one chain a signature is valid on. It is signed, never sent: the wire format (ENC-2) carries no tag, and a node verifies with its own genesis id, so a frame signed for any other chain — another network, or an earlier genesis of the same one — fails TX-1. A node that has not bound its genesis verifies nothing. (ADR-036.)
 - **TX-4** Suite-tagged (v7) and multisig (v8) transactions verify only through the height-aware `verify_at`, at or past `SUITE_ENVELOPE_ACTIVATION_HEIGHT` — `0` since ADR-013, so from genesis — under the suite registry's policy; `Transaction::verify`, which has no height, refuses them.
 
+## Real-world-asset payloads
+
+- **RWA-1** A `RecordEligibility` transaction (payload tag in R1 of `spec/11-registry.md`) in a block below `RWA_ELIGIBILITY_ACTIVATION_HEIGHT` makes the block invalid (`RwaEligibilityInactive`) and writes no `r:elg:` record. The height is compiled, `u64::MAX`, and no feature bit in the upgrade schedule changes it: the payload carries no disclosure proof, so a record would be the sender's own claim, and only a change that carries and checks the proof sets a height (ADR-144 §5). *(external vectors: crates/node/tests/rwa_tests.rs)*
+
 ## Gaps
 
 - TX-4's vectors (`consensus.json`) state the path, not the frame bytes: the reference does not re-implement signatures, so the node builds real v7 (ML-DSA-87) and v8 (2-of-3) frames and checks which call accepts them.
+- v0.2.0 adds RWA-1 (ADR-144 §5). Its evidence is the node's own test; the reference implementation has no RWA payloads, so there is no vector in `spec/tests/`.
 - Typed payloads (channels, DEX, governance) are specified only by the node's code today.
+  For DEX this includes the ADR-144 settlement rules: a batch on a pool that
+  cannot carry the governed `DexProtocolFeeBps` is refunded, a route through
+  it is a no-op, and a book fill pays the governed protocol rate on the
+  taker's output (the LP rate never applies to a book trade). These are pinned
+  by `crates/node/tests/dex_tests.rs` and `docs/dex.md`, with no rule ID or
+  vector yet.

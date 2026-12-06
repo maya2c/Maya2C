@@ -24,9 +24,12 @@
 //! A disclosure proof is a STARK (ADR-008); the joinsplit, the nearest measured
 //! one, is ~383 KB. On a block with ten thousand transfers, one per transfer
 //! would be gigabytes every node downloads and verifies, forever, for a check
-//! whose answer changes rarely. So the proof is
-//! verified once in its own transaction and cached in `r:elg:`; the transfer
-//! reads a record and a height.
+//! whose answer changes rarely. So the design verifies the proof once in its
+//! own transaction and caches the result in `r:elg:`; the transfer reads a
+//! record and a height. Today `RecordEligibility` carries no proof, so the
+//! record would be the holder's own claim. It is therefore dark: refused at
+//! every height below [`RWA_ELIGIBILITY_ACTIVATION_HEIGHT`], which is
+//! `u64::MAX` (ADR-144 §5).
 //!
 //! The cache expires, in **block height** rather than time (invariant 9): a
 //! miner may write any `header.timestamp`, so a freshness rule measured in
@@ -63,6 +66,22 @@ pub const MAX_DISTRIBUTION_PAGES: u32 = 40;
 
 /// The most holders one distribution may pay.
 pub const MAX_DISTRIBUTION_HOLDERS: usize = MAX_DISTRIBUTION_PAGES as usize * HOLDERS_PER_PAGE;
+
+/// First height at which `RecordEligibility` writes a record: none.
+///
+/// The payload carries no disclosure proof, so a record it wrote would be the
+/// sender's own claim that it cleared the asset's rule, and a gated asset's
+/// rule would gate nothing. The gate is on `RecordEligibility` itself, not
+/// only on the swaps that read the record: a record written while it was open
+/// would still be there when swaps activate, and with
+/// `eligibility_blocks = u64::MAX` its expiry saturates, so it would never
+/// lapse (ADR-144 §5).
+///
+/// Compiled, not a feature bit in the upgrade schedule: the schedule can only
+/// switch on code the binary already has, and what this waits for is new
+/// code, a payload that carries the proof and an executor that checks it
+/// against the chain's roots. That change sets the height.
+pub const RWA_ELIGIBILITY_ACTIVATION_HEIGHT: u64 = u64::MAX;
 
 /// Why a `DvP` did not settle.
 ///
@@ -162,9 +181,11 @@ impl StateDB {
 
     /// Records that a holder cleared an asset's rule.
     ///
-    /// The caller has already verified the disclosure proof against the roots
-    /// the chain holds; this writes down that it happened and when it stops
-    /// counting.
+    /// Writes the eligibility record. It does not verify a disclosure proof:
+    /// the payload carries none, so the record is a claim, not a proof. The
+    /// executor reaches this only at or past
+    /// [`RWA_ELIGIBILITY_ACTIVATION_HEIGHT`], which stays `u64::MAX` until the
+    /// proof is carried and checked against the chain's roots.
     ///
     /// # Errors
     ///
