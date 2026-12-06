@@ -45,8 +45,10 @@ master to accept exactly the `live` values and refuse every other one.**
    still be in the code. A reserved state-key prefix is not prefix-related to
    any live or claimed one (REG-4).
 5. Spaces whose decoder is not on master yet (account authorization kinds,
-   evidence kinds, the header hash id) are listed now. The PR that brings
-   each decoder adds its check to `reservation_table_tests.rs`.
+   evidence kinds, single-voice key kinds, the header hash id) are listed now. The PR that brings
+   each decoder adds its check to `reservation_table_tests.rs`. ADR-155
+   (#696) brought the authorization-kind and evidence-kind decoders and added
+   their checks.
 6. The promise list of hook X9 is written as five planned mechanical
    admission checks, CNS-1 to CNS-5, and four written promises that no
    admission check can test. The five are a plain list, not rule lines: they
@@ -65,6 +67,7 @@ The hook reservations, after every existing claim:
 | `up:` kinds | `e` erratum (X13), `x` successor (X17) |
 | Auth kinds | 1 smart policy (ADR-107), 2 leased agent (X4), 3 delegated (X19), 4 island-capped (X10) |
 | Evidence kinds | 1 invalid transition, 2 single voice (X15) |
+| Single-voice key kinds | 0 the account's own key, 1 hash-based single-voice root (X15; paper, nothing reads the byte) |
 | Hash ids | 1 SHA3-256 (X2) |
 | Signing domains | successor claim (X17), kill ticket (X4), island batch (X10), beacon checkpoint (X8, X21) |
 | Annex items | 1 `valid_until`, 2 claim flag, 3 `display_digest`, 4 `effects_digest`, 5 mandate reference |

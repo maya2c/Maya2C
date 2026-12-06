@@ -243,10 +243,10 @@ Every other byte is unassigned.
 
 ## R8. Account authorization kinds
 
-The authorization-kind byte in the account record. On master the record has
-no such byte and every account is authorized by its key, which is kind 0, so
-kind 0 is `live`. The byte and its decoder land with ADR-155 (#696), which
-accepts 0, refuses the rest, and adds its row check to the test.
+The authorization-kind byte in the account record, byte 40 of the 41-byte
+record (ADR-155). Every account is authorized by its key, which is kind 0, so
+kind 0 is `live`; `Account::decode` accepts 0 and refuses every other kind,
+and the test checks that against this table.
 
 <!-- registry:auth -->
 | Kind | Meaning | Status | Owner |
@@ -261,9 +261,10 @@ accepts 0, refuses the rest, and adds its row check to the test.
 ## R9. Evidence kinds
 
 A leading kind byte in the consensus evidence frame, cut in the same format
-round as the four-byte validator index. On master the frame has no kind byte
-and equivocation is the only evidence it carries, which is kind 0, so kind 0
-is `live`; the byte and its decoder land with ADR-155.
+round as the four-byte validator index (ADR-155). Equivocation is the only
+evidence the frame carries, which is kind 0, so kind 0 is `live`;
+`StakingAction::decode` accepts 0 and refuses every other kind, and the test
+checks that against this table.
 
 <!-- registry:evidence -->
 | Kind | Meaning | Status | Owner |
@@ -272,6 +273,28 @@ is `live`; the byte and its decoder land with ADR-155.
 | 1 | invalid state transition | reserved | hook X15 |
 | 2 | account single voice | reserved | hook X15 |
 | 3-255 | — | unassigned | — |
+
+Kind 1 activates under feature bit 55 (`EVIDENCE_TRANSITION`) and kind 2
+under bit 56 (`SINGLE_VOICE`), both in R4. Until a binary defines a kind's
+body, its decoder refuses it whatever the feature set says.
+
+### Single-voice key kinds
+
+The kind of key a single-voice bond (`VoiceBond`, payload tag 73) commits
+to, and so the kind of signature an evidence kind 2 body is checked against.
+Nothing on master reads this byte: no bond record, frame or decoder exists,
+and the whole space is paper until the activation that defines `VoiceBond`
+flips a row. It is fixed now so that a hash-based voice key, whose fault is
+signing two statements under one one-time leaf and which needs no key
+extraction from the signature, has a number before any other use takes the
+space.
+
+<!-- registry:voicekey -->
+| Kind | Key | Status | Owner |
+|---|---|---|---|
+| 0 | the account's own signing key (a live suite, R14) | reserved | hook X15 |
+| 1 | hash-based single-voice root: a Merkle root over one-time hash-based keys | reserved | hook X15 |
+| 2-255 | — | unassigned | — |
 
 ## R10. Hash ids
 
@@ -345,7 +368,10 @@ TypeScript SDK, the light client) are not scanned and are not listed.
 | `maya2c block attestation digest v1` | block attestation digest | live | `node/consensus/bft/attest.rs` |
 | `maya2c dag-bft vote chain v1` | BFT vote chain | live | `node/consensus/bft/auth.rs` |
 | `maya2c/dag-bft/vote/v1` | BFT vote signing | live | `dag-bft/auth.rs` |
-| `maya2c/dag-bft/vertex/v2` | BFT vertex id | live | `dag-bft/vertex.rs` |
+| `maya2c/dag-bft/vertex/v2` | BFT vertex id, parents and batch inline | retired | replaced by v3 (ADR-155) |
+| `maya2c/dag-bft/vertex/v3` | BFT vertex id over the parents and batch roots | live | `dag-bft/vertex.rs` |
+| `maya2c dag-bft vertex parents v1` | BFT vertex parents root | live | `dag-bft/vertex.rs` |
+| `maya2c dag-bft vertex batch v1` | BFT vertex batch root | live | `dag-bft/vertex.rs` |
 | `maya2c/work-block/v1` | work block id | live | `dag-bft/nakamoto.rs` |
 | `maya2c signer handshake v1` | remote signer channel | live | `signer/channel.rs` |
 | `maya2c/security-council/v2` | council action signing | live | `node/core/council_payload.rs` |

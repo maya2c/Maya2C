@@ -10,9 +10,9 @@
 //!
 //! A PR that makes a value live flips its row in the same commit; one that
 //! takes a number without touching the registry fails here. Spaces whose
-//! decoder is not on master yet (authorization kinds, evidence kinds, hash
-//! ids) are checked for coverage only, and the PR that lands each decoder
-//! adds its check below.
+//! decoder is not on master yet (single-voice key kinds, hash ids) are
+//! checked for coverage only, and the PR that lands each decoder adds its
+//! check below.
 //!
 //! The refusal checks match on error text, because every decoder here returns
 //! `NodeError::Decode(String)`: an unknown value and a truncated frame are the
@@ -24,11 +24,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use custom_l1_node::core::codec::ByteReader;
+use custom_l1_node::core::staking_payload::StakingAction;
 use custom_l1_node::core::{Transaction, TxKind};
-use custom_l1_node::state::StateDB;
 use custom_l1_node::state::commitments::{LOCAL_ONLY_PREFIXES, committed_prefixes};
 use custom_l1_node::state::proof::{LAYER_ORDER, StateLayer};
 use custom_l1_node::state::upgrades::UPGRADE_PREFIX;
+use custom_l1_node::state::{ACCOUNT_LEN, Account, StateDB};
 use custom_l1_node::upgrade::FeatureSet;
 use maya_crypto_pq::kem_suite::KemId;
 use maya_crypto_pq::suite::SuiteId;
@@ -153,6 +154,7 @@ fn every_numeric_table_covers_its_space_once() {
         ("txid", 255),
         ("auth", 255),
         ("evidence", 255),
+        ("voicekey", 255),
         ("hashid", 15),
         ("annex", 255),
         ("suite", 255),
@@ -242,6 +244,54 @@ fn wire_versions_decode_exactly_when_live() {
         if status == "retired" {
             assert!(message.contains("predates"), "v{version}: {message}");
         }
+    }
+}
+
+/// Staking sub-tag of an evidence action (`core::staking_payload`).
+const EVIDENCE_ACTION: u8 = 5;
+
+#[test]
+fn evidence_kinds_decode_exactly_when_live() {
+    // Every kind gets the body kind 0 takes, two empty length-prefixed
+    // frames, so a refusal can only come from the kind byte.
+    for (kind, status, _) in statuses("evidence", 255) {
+        let mut frame = vec![EVIDENCE_ACTION, u8::try_from(kind).unwrap()];
+        frame.extend_from_slice(&[0; 16]);
+        let mut r = ByteReader::new(&frame);
+        let message = match StakingAction::decode(&mut r) {
+            Ok(_) => {
+                r.finish().unwrap();
+                String::new()
+            }
+            Err(e) => format!("{e}"),
+        };
+        let refused = message.contains("evidence kind");
+        assert_eq!(
+            refused,
+            status != "live",
+            "evidence kind {kind} is `{status}`; decoder said {message:?}"
+        );
+        assert!(refused || message.is_empty(), "kind {kind}: {message}");
+    }
+}
+
+#[test]
+fn auth_kinds_decode_exactly_when_live() {
+    for (kind, status, _) in statuses("auth", 255) {
+        let mut record = Account::default().encode();
+        assert_eq!(record.len(), ACCOUNT_LEN);
+        record[ACCOUNT_LEN - 1] = u8::try_from(kind).unwrap();
+        let message = match Account::decode(&record) {
+            Ok(_) => String::new(),
+            Err(e) => format!("{e}"),
+        };
+        let refused = message.contains("auth kind");
+        assert_eq!(
+            refused,
+            status != "live",
+            "auth kind {kind} is `{status}`; decoder said {message:?}"
+        );
+        assert!(refused || message.is_empty(), "kind {kind}: {message}");
     }
 }
 

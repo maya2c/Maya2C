@@ -130,6 +130,12 @@ jobs:
       - name: Nightly-only toolchain
         run: cargo xtask toolchain-check
 
+      # MCP servers and hooks run with the developer's full rights; a floating
+      # `npx -y pkg` / `uvx pkg` runs whatever the registry serves today.
+      # Fails on `@latest` or an unversioned launcher package in agent config.
+      - name: Agent tooling pinned
+        run: cargo xtask agent-pins
+
   # The protocol spec's conformance suite (spec/README.md). The node side,
   # crates/node/tests/conformance.rs, runs in the `test` job with the rest of
   # the workspace; this job checks the vectors are what the reference
