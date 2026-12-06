@@ -61,11 +61,14 @@ const FLOOR_FAMILIES: [(SuiteFamily, SuiteFamily); 2] = [
 /// live (a 3,309- or 4,627-byte signature rather than the hybrid's 11,165, and
 /// `0x10` is the only suite a hardware wallet signs today).
 const fn holds_floor(suite: SuiteId, family: SuiteFamily) -> bool {
-    match (suite.family(), family) {
+    matches!(
+        (suite.family(), family),
         (SuiteFamily::Lattice, SuiteFamily::Lattice)
-        | (SuiteFamily::HashBased | SuiteFamily::Hybrid, SuiteFamily::HashBased) => true,
-        _ => false,
-    }
+            | (
+                SuiteFamily::HashBased | SuiteFamily::Hybrid,
+                SuiteFamily::HashBased
+            )
+    )
 }
 
 /// Which network a policy governs. Only devnet admits Ed25519.
@@ -319,9 +322,9 @@ impl SuitePolicy {
                 .deprecations
                 .iter()
                 .any(|(s, d)| s.family() == family && d.emergency);
-            if !next.family_survives(family)
-                && !(emergency_in_family && next.family_survives(other))
-            {
+            let floor_holds = next.family_survives(family)
+                || (emergency_in_family && next.family_survives(other));
+            if !floor_holds {
                 return Err(PolicyError::LastOfFamily { suite, family });
             }
         }
