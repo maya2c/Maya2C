@@ -1240,6 +1240,9 @@ fn share_header_and_target_cases(cases: &mut Vec<Value>) {
     }
 }
 
+/// An account under its address, with the auth kind byte of its record.
+type KindedAccount = (Address, (Account, u8));
+
 /// ROOT-6: the sparse accounts root over fixed account sets. The `four-*` and
 /// `last-bit-pair` cases are the ones `maya-stateless-core`'s
 /// `the_blake3_sparse_root_has_its_pinned_values` pins (`blake3(index_le)` as
@@ -1308,7 +1311,7 @@ fn sparse_vectors() -> Value {
     // Every case above is auth kind 0. The kind byte is in every leaf
     // (ADR-155), so one case carries others: a node that dropped, moved or
     // re-encoded it would pass the kind-0 cases alone (PR #764 review).
-    let mut sets: Vec<(&str, Vec<(Address, (Account, u8))>)> = sets
+    let mut sets: Vec<(&str, Vec<KindedAccount>)> = sets
         .into_iter()
         .map(|(id, set)| (id, set.into_iter().map(|(a, acc)| (a, (acc, 0))).collect()))
         .collect();
