@@ -1174,11 +1174,18 @@ from one commit's git tree (so line-ending conversion and uncommitted edits
 cannot move it), and the constants digest is over `spec/constants.toml`, 213
 consensus constants that a node test holds equal to the compiled values.
 `cargo xtask rules-digest` computes both and the digest without building the
-node; `release-check` refuses a production build whose pinned digest differs.
-The conformance vectors get a mountain-range root and count (X13) over a
+node. The conformance vectors get a mountain-range root and count (X13) over a
 canonical JSON form two languages agree on, and a TypeScript implementation
 written from the spec recomputes all of it on Linux and Windows in CI. The
 height-literal lint was run before it was made blocking, as the hook asked:
-it found no bare height literal in the consensus trees, so CI runs it with
-`--check`. Every spec edit moves the digest, which is
-why a node pins the digest of the commit its release was cut from.
+it reports literals in listed syntactic forms (comparisons, `%`, and
+`match`/`matches!` arms on a height operand, through casts, parentheses and the
+usual height names) and found none of them in the consensus trees it lists, so
+CI runs it with `--check`. Every spec edit moves the digest, which is why the
+node pins the digest of the **genesis commit**, recorded in
+`chain/rules-genesis.toml` when the genesis release is tagged, and never the
+digest of a later release's commit: `release-check` compares the pin with that
+commit (with HEAD only before genesis), so a `spec/` edit after genesis needs
+no new pin and every release signs the same digest for the same height. A
+review of the first version caught that it compared with HEAD, which would have
+split the signatures of two releases once attestations carry the digest.

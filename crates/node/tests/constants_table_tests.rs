@@ -36,13 +36,30 @@ struct Row {
 /// `(path, type, value)` as the compiler sees them.
 type Compiled = (String, String, String);
 
+/// The table's type names, from the type itself rather than from
+/// `std::any::type_name`, whose output std does not promise. A constant of
+/// any other type does not compile here, which is the right failure: the
+/// table holds unsigned integers only (spec/12 RID-2).
+trait TableType {
+    const NAME: &'static str;
+}
+
+macro_rules! table_types {
+    ($($t:ty),*) => { $(impl TableType for $t { const NAME: &'static str = stringify!($t); })* };
+}
+table_types!(u8, u16, u32, u64, usize, u128);
+
+fn type_of<T: TableType>(_: &T) -> &'static str {
+    T::NAME
+}
+
 macro_rules! compiled {
     ($($c:path),* $(,)?) => {
         vec![$({
             let value = $c;
             (
                 stringify!($c).replace(' ', ""),
-                std::any::type_name_of_val(&value).to_string(),
+                type_of(&value).to_string(),
                 value.to_string(),
             )
         }),*]
@@ -284,7 +301,14 @@ fn mismatches(rows: &[Row], compiled: &[Compiled]) -> Vec<String> {
             problems.push(format!("{} has two rows", row.path));
         }
     }
-    let listed: BTreeMap<&str, &Compiled> = compiled.iter().map(|c| (c.0.as_str(), c)).collect();
+    // A path listed twice in compiled() would collapse in the map below and
+    // hide a copy-paste slip; it is a problem of its own.
+    let mut listed: BTreeMap<&str, &Compiled> = BTreeMap::new();
+    for c in compiled {
+        if listed.insert(c.0.as_str(), c).is_some() {
+            problems.push(format!("{} is listed twice in compiled()", c.0));
+        }
+    }
     for (path, (_, ty, value)) in &listed {
         match by_path.get(path) {
             None => problems.push(format!(
@@ -378,4 +402,12 @@ fn drift_in_either_direction_is_caught() {
     let mut twice = honest.clone();
     twice.push(honest[0].clone());
     assert_eq!(mismatches(&twice, &compiled).len(), 1, "duplicate row");
+
+    let mut listed_twice = compiled.clone();
+    listed_twice.push(compiled[0].clone());
+    assert_eq!(
+        mismatches(&honest, &listed_twice).len(),
+        1,
+        "duplicate compiled() entry"
+    );
 }

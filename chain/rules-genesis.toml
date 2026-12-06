@@ -1,0 +1,19 @@
+# The genesis rules (spec/12 RID-3, ADR-174).
+#
+# `commit` is the commit the genesis release is cut from, and `rules_digest`
+# is `cargo xtask rules-digest --rev <commit>` for it: the value the node's
+# `RULES_DIGEST_GENESIS` pins, signed for every height before the first
+# upgrade entry that names another digest (CON-14).
+#
+# Both stay empty until the genesis release is tagged. While they are empty,
+# `cargo xtask release-check` compares the pin with HEAD (the genesis
+# candidate). Once they are set, it compares the pin with this commit and
+# never with HEAD, so a `spec/` edit after genesis needs no new pin and every
+# release signs the same genesis digest.
+#
+# This file is outside `spec/` on purpose: writing it changes no bundle.
+# Set once, at genesis; never edited afterwards.
+
+format = 1
+commit = ""
+rules_digest = ""

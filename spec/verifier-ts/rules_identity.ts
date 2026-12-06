@@ -21,7 +21,10 @@ type Row = { path: string; type: string; value: string };
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const enc = new TextEncoder();
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+// ignoreBOM keeps a byte-order mark in the text, so the readers below refuse
+// it (RID-2, RID-4) instead of the decoder silently dropping it.
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const BOM = String.fromCharCode(0xfeff);
 
 const le64 = (n: number | bigint) => {
   const out = new Uint8Array(8);
@@ -59,15 +62,17 @@ const MAX: Record<string, bigint> = {
   u128: (1n << 128n) - 1n,
 };
 
-// The table is TOML; this reads the subset spec/12 RID-2 allows: comments,
-// `format = 1`, `[[constant]]` headers and `key = "string"` lines with no
-// escapes. Anything else is refused, never guessed at.
+// The table is TOML; this reads the subset spec/12 RID-2 allows: no
+// byte-order mark, lines split on LF and trimmed of spaces, tabs and CR,
+// comments, `format = 1`, `[[constant]]` headers and `key = "string"` lines
+// with no escapes. Anything else is refused, never guessed at.
 export function parseConstants(text: string): Row[] {
+  if (text.startsWith(BOM)) throw new Error("constants.toml: starts with a byte-order mark");
   const rows: Row[] = [];
   let format: string | undefined;
   let cur: Record<string, string> | undefined;
   for (const raw of text.split("\n")) {
-    const line = raw.trim();
+    const line = raw.replace(/^[ \t\r]+|[ \t\r]+$/g, "");
     if (line === "" || line.startsWith("#")) continue;
     if (line === "[[constant]]") {
       rows.push((cur = {}) as unknown as Row);
@@ -117,8 +122,18 @@ export const rulesDigest = (constants: Uint8Array, bundle: Uint8Array) =>
 // RID-4: canonical JSON. Keys sorted by UTF-8 bytes; JSON.stringify string
 // escaping; integers only, within ±(2^53 − 1), written without fraction or
 // exponent (checked on the source text, which JSON.parse otherwise forgets).
+// A byte-order mark, a lone surrogate (in a key or a string) and nesting
+// deeper than MAX_DEPTH make the log undefined; JSON.parse would accept the
+// last two, so they are refused here, as serde_json refuses them in xtask.
+const MAX_DEPTH = 64;
+const depth = (v: unknown): number =>
+  v !== null && typeof v === "object" ? 1 + Math.max(0, ...Object.values(v as object).map(depth)) : 0;
+
 function parseVector(text: string, path: string): unknown {
-  return JSON.parse(text, function (_key, value, context?: { source?: string }) {
+  if (text.startsWith(BOM)) throw new Error(`${path}: starts with a byte-order mark`);
+  const root = JSON.parse(text, function (key, value, context?: { source?: string }) {
+    if (!key.isWellFormed() || (typeof value === "string" && !value.isWellFormed()))
+      throw new Error(`${path}: a string holds a lone surrogate`);
     if (typeof value === "number") {
       const source = context?.source;
       if (source === undefined) throw new Error("this Node has no JSON.parse source access (need >= 22)");
@@ -127,6 +142,8 @@ function parseVector(text: string, path: string): unknown {
     }
     return value;
   });
+  if (depth(root) > MAX_DEPTH) throw new Error(`${path}: nested deeper than ${MAX_DEPTH} levels`);
+  return root;
 }
 
 function canonical(v: unknown): string {
@@ -180,7 +197,11 @@ function treeBlobs(rev: string): Blob[] {
     .split("\0")
     .filter((e) => e !== "")
     .map((entry) => {
-      const [meta, path] = entry.split("\t");
+      // The path is everything after the first tab, tabs included.
+      const tab = entry.indexOf("\t");
+      if (tab < 0) throw new Error(`unexpected ls-tree entry ${JSON.stringify(entry)}`);
+      const meta = entry.slice(0, tab);
+      const path = entry.slice(tab + 1);
       const [, kind, oid] = meta.split(" ");
       if (kind !== "blob") throw new Error(`${path} is a ${kind} entry, not a file`);
       return { path, bytes: new Uint8Array(git(["cat-file", "blob", oid])) };
@@ -216,6 +237,34 @@ function selftest(): void {
   console.log(JSON.stringify(got, null, 2));
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error("selftest: a golden value differs");
   console.log("selftest: all golden values match");
+
+  // Inputs RID-2 and RID-4 leave undefined: refused here as xtask refuses them
+  // (rules_digest.rs a_malformed_table_is_refused_not_normalised,
+  // vectors_root.rs a_bom_a_lone_surrogate_and_deep_nesting_are_refused).
+  const row = (v: string) => `format = 1\n[[constant]]\npath = "a::X"\ntype = "u8"\nvalue = ${v}\n`;
+  const nest = (n: number) => `{"a":${"[".repeat(n)}1${"]".repeat(n)}}`;
+  const refused: [string, () => unknown][] = [
+    ["table BOM", () => parseConstants(BOM + row('"1"'))],
+    ["inline comment", () => parseConstants(row('"1" # one'))],
+    ["escape", () => parseConstants(row('"\\u0031"'))],
+    ["literal string", () => parseConstants(row("'1'"))],
+    ["hex format", () => parseConstants(row('"1"').replace("format = 1", "format = 0x1"))],
+    ["vector BOM", () => vectorLog([b("spec/tests/a.json", BOM + '{"a":1}')])],
+    ["lone surrogate", () => vectorLog([b("spec/tests/a.json", '{"a":"\\ud800"}')])],
+    ["lone surrogate key", () => vectorLog([b("spec/tests/a.json", '{"\\udc00":1}')])],
+    ["too deep", () => vectorLog([b("spec/tests/a.json", nest(MAX_DEPTH))])],
+  ];
+  for (const [name, f] of refused) {
+    let threw = false;
+    try {
+      f();
+    } catch {
+      threw = true;
+    }
+    if (!threw) throw new Error(`selftest: ${name} was accepted`);
+  }
+  vectorLog([b("spec/tests/a.json", nest(MAX_DEPTH - 1))]);
+  console.log(`selftest: all ${refused.length} undefined inputs refused`);
 }
 
 function main(): void {

@@ -25,6 +25,9 @@ on:
       - crates/staking/src/**
       - crates/ledger-math/src/**
       - crates/amount/src/**
+      - crates/light-client/src/**
+      - bins/maya2c-node/src/bft.rs
+      - chain/rules-genesis.toml
       - .github/workflows/rules-digest.yml
   push:
     branches: [master]

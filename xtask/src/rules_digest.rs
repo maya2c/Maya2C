@@ -131,6 +131,7 @@ const UNSIGNED: [(&str, u128); 6] = [
 /// known type, and a canonical value inside that type's range. Returned in
 /// path order, the order the digest folds them.
 pub fn parse_constants(text: &str) -> Result<Vec<Constant>, String> {
+    check_subset(text)?;
     let table: Table = toml::from_str(text).map_err(|e| format!("{CONSTANTS_PATH}: {e}"))?;
     if table.format != 1 {
         return Err(format!(
@@ -150,6 +151,46 @@ pub fn parse_constants(text: &str) -> Result<Vec<Constant>, String> {
         check_value(row)?;
     }
     Ok(rows)
+}
+
+/// RID-2's line grammar, which is a subset of TOML: no byte-order mark;
+/// lines split on LF with spaces, tabs and CR trimmed at both ends; each
+/// line empty, a `#` comment, `[[constant]]`, `format = <digits>` before the
+/// first row, or `key = "<no quote, no backslash>"` inside one. TOML allows
+/// more (escapes, literal strings, inline comments, `0x1`, other spacing);
+/// the TypeScript reader does not, so neither does this one, and a table
+/// both accept is read the same way by both.
+fn check_subset(text: &str) -> Result<(), String> {
+    if text.starts_with('\u{feff}') {
+        return Err(format!("{CONSTANTS_PATH}: starts with a byte-order mark"));
+    }
+    let mut in_row = false;
+    for raw in text.split('\n') {
+        let line = raw.trim_matches([' ', '\t', '\r']);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "[[constant]]" {
+            in_row = true;
+            continue;
+        }
+        let bad = || format!("{CONSTANTS_PATH}: cannot read {line:?}");
+        let (key, rhs) = line.split_once(" = ").ok_or_else(bad)?;
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_lowercase()) {
+            return Err(bad());
+        }
+        let string = rhs
+            .strip_prefix('"')
+            .and_then(|r| r.strip_suffix('"'))
+            .filter(|s| !s.contains(['"', '\\']));
+        let digits = !rhs.is_empty() && rhs.bytes().all(|b| b.is_ascii_digit());
+        match (in_row, string, digits) {
+            (false, None, true) if key == "format" => {}
+            (true, Some(_), _) => {}
+            _ => return Err(bad()),
+        }
+    }
+    Ok(())
 }
 
 fn check_path(path: &str) -> Result<(), String> {
@@ -309,30 +350,158 @@ pub fn pinned_digest(source: &str) -> Result<Digest, String> {
         .ok_or_else(|| format!("{RULES_SOURCE} does not pin 32 bytes: {rest}"))
 }
 
-/// The `release-check` step (build map L1.8(f)): the digest computed from
-/// HEAD's spec equals the one the node compiles. Fails closed while the
-/// node declares none (hook X12 not merged) or `spec/` has uncommitted
-/// changes, since the digest is of HEAD and the build is of the tree.
-pub fn release_step(root: &Path) -> Result<String, String> {
-    let dirty = git(root, &["status", "--porcelain", "--", SPEC_DIR])?;
-    if !dirty.is_empty() {
-        return Err(format!(
-            "{SPEC_DIR}/ has uncommitted changes; the rules digest is of HEAD"
+/// The record of the genesis commit (spec/12 RID-3), outside `spec/` so that
+/// writing it changes no bundle.
+pub const GENESIS_RECORD: &str = "chain/rules-genesis.toml";
+
+/// `chain/rules-genesis.toml`: the commit the genesis release was cut from
+/// and the rules digest it gives. Both empty until that release is tagged.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GenesisRecord {
+    format: u32,
+    /// The full 40-hex commit id, or empty before genesis.
+    pub commit: String,
+    /// `rules_digest` of that commit as 64 lowercase hex digits, or empty.
+    pub rules_digest: String,
+}
+
+/// The genesis commit and digest `text` records, or `None` before genesis.
+/// Half a record, a short or uppercase id, or a digest that is not 32 bytes
+/// is refused: the record is read by people as well as by this check.
+pub fn parse_genesis_record(text: &str) -> Result<Option<(String, Digest)>, String> {
+    let rec: GenesisRecord = toml::from_str(text).map_err(|e| format!("{GENESIS_RECORD}: {e}"))?;
+    if rec.format != 1 {
+        return Err(format!("{GENESIS_RECORD}: format {} is not 1", rec.format));
+    }
+    let lower_hex = |s: &str, n: usize| {
+        s.len() == n
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    match (rec.commit.as_str(), rec.rules_digest.as_str()) {
+        ("", "") => Ok(None),
+        (c, d) if lower_hex(c, 40) && lower_hex(d, 64) => {
+            let mut digest = [0u8; 32];
+            hex::decode_to_slice(d, &mut digest).map_err(|e| format!("{GENESIS_RECORD}: {e}"))?;
+            Ok(Some((c.to_string(), digest)))
+        }
+        _ => Err(format!(
+            "{GENESIS_RECORD}: `commit` must be a full 40-hex commit id and `rules_digest` \
+             64 lowercase hex digits, or both empty before genesis"
+        )),
+    }
+}
+
+/// Why the release step refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Waiting on work that is not merged yet (the node's pin, hook X12):
+    /// still a refusal, printed as pending so the rest of a report reads.
+    Pending(String),
+    /// The pin, the record or the tree is wrong.
+    Failed(String),
+}
+
+/// The `release-check` step (build map L1.8(f), spec/12 RID-3).
+///
+/// `RULES_DIGEST_GENESIS` names the rules of the **genesis commit**, for
+/// ever: every binary signs it for every height before the first upgrade
+/// that names another digest, so v1.0.0 and v1.0.1 sign the same bytes for
+/// the same height. The step therefore compares the pin with:
+///
+/// - after genesis (`chain/rules-genesis.toml` names a commit): the rules
+///   digest of that commit, which must also be the digest the record states
+///   and an ancestor of HEAD. HEAD's own digest is reported, never compared:
+///   a `spec/` edit after genesis is allowed, and its rules come into force
+///   only through an upgrade entry that names their digest (CON-14);
+/// - before genesis (the record is empty): HEAD's digest, since the release
+///   being checked is the genesis candidate. `spec/` must then be clean.
+///
+/// It refuses while the node declares no digest or declares all zeros.
+pub fn release_step(root: &Path) -> Result<String, Refusal> {
+    let source = std::fs::read_to_string(root.join(RULES_SOURCE)).map_err(|e| {
+        Refusal::Pending(format!(
+            "the node declares no rules digest yet ({RULES_SOURCE}: {e}; hook X12)"
+        ))
+    })?;
+    let pinned = pinned_digest(&source).map_err(Refusal::Failed)?;
+    if pinned == [0; 32] {
+        return Err(Refusal::Pending(
+            "RULES_DIGEST_GENESIS is unset (all zero); pin it at the format freeze \
+             with `cargo xtask rules-digest --pin-line`"
+                .to_string(),
         ));
     }
-    let id = identity(root, "HEAD")?;
-    let source = std::fs::read_to_string(root.join(RULES_SOURCE))
-        .map_err(|e| format!("the node declares no rules digest ({RULES_SOURCE}: {e})"))?;
-    let pinned = pinned_digest(&source)?;
-    if pinned == id.rules {
-        Ok(hex::encode(id.rules))
-    } else {
-        Err(format!(
-            "RULES_DIGEST_GENESIS is {} but HEAD's spec and constants give {}; \
-             pin it with `cargo xtask rules-digest --pin-line`",
-            hex::encode(pinned),
-            hex::encode(id.rules)
-        ))
+    let record = std::fs::read_to_string(root.join(GENESIS_RECORD))
+        .map_err(|e| Refusal::Failed(format!("{GENESIS_RECORD}: {e}")))?;
+    let fail = Refusal::Failed;
+    match parse_genesis_record(&record).map_err(fail)? {
+        None => {
+            let dirty = git(root, &["status", "--porcelain", "--", SPEC_DIR]).map_err(fail)?;
+            if !dirty.is_empty() {
+                return Err(fail(format!(
+                    "{SPEC_DIR}/ has uncommitted changes; before genesis the pin is HEAD's digest"
+                )));
+            }
+            let head = identity(root, "HEAD").map_err(fail)?;
+            if pinned != head.rules {
+                return Err(fail(format!(
+                    "RULES_DIGEST_GENESIS is {} but HEAD's spec and constants give {} \
+                     (before genesis: {GENESIS_RECORD} is empty, so HEAD is the genesis \
+                     candidate); pin it with `cargo xtask rules-digest --pin-line`",
+                    hex::encode(pinned),
+                    hex::encode(head.rules)
+                )));
+            }
+            Ok(format!(
+                "{} matches HEAD (before genesis: HEAD is the genesis candidate)",
+                hex::encode(pinned)
+            ))
+        }
+        Some((commit, recorded)) => {
+            let genesis = identity(root, &commit).map_err(fail)?;
+            if genesis.rules != recorded {
+                return Err(fail(format!(
+                    "{GENESIS_RECORD} says {commit} gives {} but it gives {}",
+                    hex::encode(recorded),
+                    hex::encode(genesis.rules)
+                )));
+            }
+            if pinned != genesis.rules {
+                return Err(fail(format!(
+                    "RULES_DIGEST_GENESIS is {} but the genesis commit {commit} gives {}; \
+                     the genesis pin is never edited after genesis (a later digest enters \
+                     through an upgrade entry, CON-14)",
+                    hex::encode(pinned),
+                    hex::encode(genesis.rules)
+                )));
+            }
+            let ancestor = Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(["merge-base", "--is-ancestor", &commit, "HEAD"])
+                .status()
+                .map_err(|e| fail(format!("cannot run git: {e}")))?;
+            if !ancestor.success() {
+                return Err(fail(format!(
+                    "the genesis commit {commit} is not an ancestor of HEAD"
+                )));
+            }
+            let head = identity(root, "HEAD").map_err(fail)?;
+            let note = if head.rules == genesis.rules {
+                "HEAD's rules are the genesis rules".to_string()
+            } else {
+                format!(
+                    "HEAD's spec gives {}, in force only from an upgrade entry that names it",
+                    hex::encode(head.rules)
+                )
+            };
+            Ok(format!(
+                "{} matches the genesis commit {commit}; {note}",
+                hex::encode(pinned)
+            ))
+        }
     }
 }
 
@@ -544,11 +713,188 @@ mod tests {
             parse_constants(&format!("{}extra = 1\n", row("u8", "1"))).is_err(),
             "unknown field"
         );
+        // TOML the RID-2 subset (and the TypeScript reader) does not allow.
+        let good = row("u8", "1");
+        assert!(parse_constants(&good).is_ok());
+        assert!(
+            parse_constants(&good.replace('\n', "\r\n")).is_ok(),
+            "CRLF is trimmed"
+        );
+        for (what, bad) in [
+            ("BOM", format!("\u{feff}{good}")),
+            ("inline comment", good.replace("\"1\"", "\"1\" # one")),
+            ("escape", good.replace("\"1\"", "\"\\u0031\"")),
+            ("literal string", good.replace("\"1\"", "'1'")),
+            ("hex format", good.replace("format = 1", "format = 0x1")),
+            ("spacing", good.replace("value = ", "value= ")),
+            ("number value", good.replace("\"1\"", "1")),
+        ] {
+            assert!(parse_constants(&bad).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn the_genesis_record_is_empty_or_complete() {
+        let rec =
+            |c: &str, d: &str| format!("format = 1\ncommit = \"{c}\"\nrules_digest = \"{d}\"\n");
+        let (c, d) = ("a".repeat(40), "b".repeat(64));
+        let upper = c.to_uppercase();
+        assert_eq!(parse_genesis_record(&rec("", "")), Ok(None));
+        assert_eq!(
+            parse_genesis_record(&rec(&c, &d)),
+            Ok(Some((c.clone(), [0xbb; 32])))
+        );
+        for (c, d) in [
+            (c.as_str(), ""),
+            ("", d.as_str()),
+            (&c[..7], d.as_str()),
+            (upper.as_str(), d.as_str()),
+            (c.as_str(), &d[..62]),
+        ] {
+            assert!(parse_genesis_record(&rec(c, d)).is_err(), "{c} {d}");
+        }
+        let text = std::fs::read_to_string(crate::workspace_root().join(GENESIS_RECORD)).unwrap();
+        assert!(
+            parse_genesis_record(&text).is_ok(),
+            "the committed record parses"
+        );
+    }
+
+    /// A scratch repository: `spec/` with a table, the node's pin and the
+    /// genesis record, so the release step runs on real git trees.
+    struct Repo(std::path::PathBuf);
+
+    impl Repo {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("xtask-rules-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let repo = Repo(dir);
+            repo.git(&["init", "-q"]);
+            repo.write(CONSTANTS_PATH, TABLE);
+            repo.write("spec/a.md", "rule v1\n");
+            repo.write(
+                GENESIS_RECORD,
+                "format = 1\ncommit = \"\"\nrules_digest = \"\"\n",
+            );
+            repo
+        }
+        fn write(&self, rel: &str, text: &str) {
+            let path = self.0.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        fn git(&self, args: &[&str]) -> String {
+            let mut all = vec![
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.autocrlf=false",
+            ];
+            all.extend_from_slice(args);
+            String::from_utf8(git(&self.0, &all).unwrap())
+                .unwrap()
+                .trim()
+                .to_string()
+        }
+        fn commit(&self, msg: &str) -> String {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", msg]);
+            self.git(&["rev-parse", "HEAD"])
+        }
+        fn pin(&self, digest: &Digest) {
+            self.write(RULES_SOURCE, &format!("{}\n", pin_line(digest)));
+        }
+        fn record(&self, commit: &str, digest: &Digest) {
+            self.write(
+                GENESIS_RECORD,
+                &format!(
+                    "format = 1\ncommit = \"{commit}\"\nrules_digest = \"{}\"\n",
+                    hex::encode(digest)
+                ),
+            );
+        }
+    }
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn failed(r: Result<String, Refusal>) -> String {
+        match r {
+            Err(Refusal::Failed(why)) => why,
+            other => panic!("expected a failure, got {other:?}"),
+        }
+    }
+
+    /// The finding this guards against: the pin names the genesis commit's
+    /// rules, so a `spec/` edit after genesis (a typo fix, a new vector) must
+    /// pass release-check with the pin unchanged. Comparing with HEAD would
+    /// force a new pin, and two releases would sign different digests for
+    /// the same genesis-rules heights.
+    #[test]
+    fn after_genesis_the_pin_is_checked_against_the_genesis_commit_not_head() {
+        let repo = Repo::new("genesis");
+        // Hook X12 not merged, then merged with the all-zero placeholder.
+        assert!(matches!(release_step(&repo.0), Err(Refusal::Pending(_))));
+        repo.pin(&[0; 32]);
+        assert!(matches!(release_step(&repo.0), Err(Refusal::Pending(_))));
+
+        // The format freeze: pin the digest of the candidate commit.
+        let candidate = repo.commit("candidate");
+        let genesis_digest = identity(&repo.0, &candidate).unwrap().rules;
+        repo.pin(&genesis_digest);
+        let genesis = repo.commit("pin the genesis rules");
+        assert_eq!(identity(&repo.0, &genesis).unwrap().rules, genesis_digest);
+        assert!(release_step(&repo.0).unwrap().contains("before genesis"));
+
+        // After genesis: record it, then edit the spec.
+        repo.record(&genesis, &genesis_digest);
+        repo.commit("record the genesis commit");
+        repo.write("spec/a.md", "rule v1, typo fixed\n");
+        repo.commit("spec typo");
+        let head = identity(&repo.0, "HEAD").unwrap().rules;
+        assert_ne!(head, genesis_digest);
+        let ok = release_step(&repo.0).unwrap();
+        assert!(
+            ok.contains(&genesis) && ok.contains(&hex::encode(head)),
+            "{ok}"
+        );
+
+        // Re-pinning to HEAD is the mistake the record exists to refuse.
+        repo.pin(&head);
+        assert!(failed(release_step(&repo.0)).contains("never edited after genesis"));
+        repo.pin(&genesis_digest);
+
+        // A record whose digest is not the commit's own is refused.
+        repo.record(&genesis, &head);
+        assert!(failed(release_step(&repo.0)).contains("says"));
+
+        // So is a genesis commit HEAD does not descend from: same tree, no parent.
+        let tree = repo.git(&["rev-parse", &format!("{genesis}^{{tree}}")]);
+        let orphan = repo.git(&["commit-tree", &tree, "-m", "orphan"]);
+        repo.record(&orphan, &genesis_digest);
+        assert!(failed(release_step(&repo.0)).contains("not an ancestor"));
+
+        // Without a record, the same edited HEAD fails: before genesis the
+        // pin must be HEAD's digest.
+        repo.write(
+            GENESIS_RECORD,
+            "format = 1\ncommit = \"\"\nrules_digest = \"\"\n",
+        );
+        assert!(failed(release_step(&repo.0)).contains("genesis candidate"));
     }
 
     #[test]
     fn the_pinned_declaration_reads_in_every_form_the_node_may_write() {
-        let d: Digest = core::array::from_fn(|i| i as u8);
+        let d: Digest = core::array::from_fn(|i| u8::try_from(i).unwrap());
         assert_eq!(pinned_digest(&pin_line(&d)).unwrap(), d);
         assert_eq!(
             pinned_digest(&format!("x\n    {RULES_DECL} [0; 32];\n")).unwrap(),

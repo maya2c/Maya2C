@@ -7,13 +7,26 @@
 //! to start with none.
 //!
 //! The lint reads the consensus source trees below with a small lexer
-//! (comments, strings and `#[cfg(test)]` items skipped) and reports:
+//! (comments, strings and `#[cfg(test)]` items skipped). A **height operand**
+//! is an identifier containing `height` (not an all-caps constant), one of
+//! the names heights go by here (`h`, `tip`, `number`, `block_number`,
+//! `tip_number`), a `let` binding whose whole right-hand side is a height
+//! operand, a call of a function so named, any of these cast with
+//! `as <integer type>`, and parentheses with one at their top level. It
+//! reports these syntactic forms, with an integer literal other than 0 and 1:
 //!
-//! - **compare**: an identifier containing `height` (not an all-caps
-//!   constant), or such a method call, compared with `==`, `!=`, `<`, `<=`,
-//!   `>`, `>=` against an integer literal other than 0 and 1;
-//! - **periodic**: such an identifier taken `%` an integer literal (a branch
-//!   every N heights).
+//! - **compare**: a height operand compared with `==`, `!=`, `<`, `<=`, `>`,
+//!   `>=` against the literal, on either side;
+//! - **periodic**: a height operand taken `%` the literal (a branch every N
+//!   heights);
+//! - **match**: an arm of `match <height operand> { … }`, or the pattern of
+//!   `matches!(<height operand>, …)`, whose pattern holds the literal
+//!   (`450_000.. =>`, `5 | 6 =>`, `1..=99 =>`).
+//!
+//! It is a lexer, not a type checker: a height under another name, or
+//! compared after arithmetic it does not follow (`epoch_of(height) > 5`), is
+//! not seen. Review still reads for those; the lint holds the common forms
+//! at zero.
 //!
 //! 0 and 1 are left out: `height == 0` is the genesis block and `height - 1`
 //! style edges are structure, not schedule. A named constant on either side
@@ -21,21 +34,26 @@
 //! table's business.
 //!
 //! **Report-only by default**; `--check` fails on any finding and `--max N`
-//! above N. The first run over the tree (2026-12-06) found none, so CI
-//! (`rules-digest.yml`) runs it with `--check`.
+//! above N. Its runs over the tree (2026-12-06, and again with the match,
+//! cast and name forms) found none, so CI (`rules-digest.yml`) runs it with
+//! `--check`.
 
 use std::path::{Path, PathBuf};
 
 /// Consensus source trees, relative to the workspace root. A path that does
 /// not exist is an error, so a rename cannot make the lint scan nothing.
-pub const CONSENSUS_PATHS: [&str; 13] = [
+pub const CONSENSUS_PATHS: [&str; 17] = [
     "crates/node/src/state",
     "crates/node/src/core",
     "crates/node/src/consensus",
     "crates/node/src/governance",
     "crates/node/src/crypto",
+    "crates/node/src/oracle",
+    "crates/node/src/sealed",
     "crates/node/src/genesis.rs",
     "crates/node/src/upgrade.rs",
+    "bins/maya2c-node/src/bft.rs",
+    "crates/light-client/src",
     "crates/governance/src",
     "crates/fee-market/src",
     "crates/staking/src",
@@ -61,9 +79,10 @@ pub struct Finding {
     pub text: String,
 }
 
-const PUNCTS: [&str; 25] = [
+/// Longest first: the lexer takes the first that matches.
+const PUNCTS: [&str; 28] = [
     "<<=", ">>=", "..=", "==", "!=", "<=", ">=", "=>", "->", "<<", ">>", "::", "..", "%", "<", ">",
-    "(", ")", "{", "}", "[", "]", ";", "#", ".",
+    "(", ")", "{", "}", "[", "]", ";", "#", ".", ",", "=", ":",
 ];
 const COMPARE: [&str; 6] = ["==", "!=", "<", "<=", ">", ">="];
 
@@ -224,8 +243,99 @@ fn without_tests(toks: &[(Tok, usize)]) -> Vec<(Tok, usize)> {
     out
 }
 
-fn is_height(t: &Tok) -> bool {
-    matches!(t, Tok::Ident(s) if s.to_ascii_lowercase().contains("height") && s.chars().any(|c| c.is_ascii_lowercase()))
+/// Names a height goes by in these trees without the word: a block number,
+/// the chain tip, the usual one-letter binding.
+const HEIGHT_NAMES: [&str; 5] = ["h", "tip", "number", "block_number", "tip_number"];
+/// Integer types a height is cast to before a comparison.
+const INT_TYPES: [&str; 12] = [
+    "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+];
+/// Keywords that can stand before a parenthesised operand; a `(` after any
+/// other identifier is a call.
+const KEYWORDS: [&str; 9] = [
+    "if", "while", "match", "return", "in", "else", "let", "break", "mut",
+];
+
+/// The identifiers that name a height in one file: anything containing
+/// `height` (not an all-caps constant), [`HEIGHT_NAMES`], and every `let`
+/// binding whose whole right-hand side is a height (`let at = b.height as
+/// u64;`). Bindings are file-wide: a name that holds a height in one function
+/// is read as one everywhere in the file, which can only add findings.
+struct Heights(std::collections::BTreeSet<String>);
+
+impl Heights {
+    fn of(toks: &[(Tok, usize)]) -> Self {
+        let mut hs = Heights(std::collections::BTreeSet::new());
+        for i in 0..toks.len() {
+            if !is_word(&toks[i].0, "let") {
+                continue;
+            }
+            let mut n = i + 1;
+            if toks.get(n).is_some_and(|t| is_word(&t.0, "mut")) {
+                n += 1;
+            }
+            let Some((Tok::Ident(name), _)) = toks.get(n) else {
+                continue;
+            };
+            // `let x: T = …;`; a `let x;` with no initialiser binds nothing.
+            let Some(eq) = (n..toks.len())
+                .find(|&k| matches!(toks[k].0, Tok::Punct("=" | ";")))
+                .filter(|&k| toks[k].0 == Tok::Punct("="))
+            else {
+                continue;
+            };
+            let Some(semi) = end_of_statement(toks, eq) else {
+                continue;
+            };
+            if height_after(toks, eq, &hs) && height_before(toks, semi, &hs) {
+                hs.0.insert(name.clone());
+            }
+        }
+        hs
+    }
+
+    fn is(&self, t: &Tok) -> bool {
+        let Tok::Ident(s) = t else { return false };
+        (s.to_ascii_lowercase().contains("height") && s.chars().any(|c| c.is_ascii_lowercase()))
+            || HEIGHT_NAMES.contains(&s.as_str())
+            || self.0.contains(s)
+    }
+}
+
+fn is_word(t: &Tok, word: &str) -> bool {
+    matches!(t, Tok::Ident(w) if w == word)
+}
+
+/// The `;` that ends the statement whose `=` is at `eq`, at bracket depth 0.
+fn end_of_statement(toks: &[(Tok, usize)], eq: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (k, (t, _)) in toks.iter().enumerate().skip(eq + 1) {
+        match t {
+            Tok::Punct("(" | "[" | "{") => depth += 1,
+            Tok::Punct(")" | "]" | "}") => depth = depth.checked_sub(1)?,
+            Tok::Punct(";") if depth == 0 => return Some(k),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The `(` matching the `)` at `close`.
+fn matching_open(toks: &[(Tok, usize)], close: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for k in (0..=close).rev() {
+        match toks[k].0 {
+            Tok::Punct(")") => depth += 1,
+            Tok::Punct("(") => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// An integer literal other than 0 and 1.
@@ -246,59 +356,212 @@ fn is_bare(t: &Tok) -> bool {
     !matches!(value, Some(0 | 1))
 }
 
-/// Whether the operand ending just before `i` is a height (`height`,
-/// `self.height`, `block.height()`).
-fn height_before(toks: &[(Tok, usize)], i: usize) -> bool {
-    match i.checked_sub(1).map(|k| &toks[k].0) {
-        Some(Tok::Punct(")")) => {
-            i >= 3 && toks[i - 2].0 == Tok::Punct("(") && is_height(&toks[i - 3].0)
+/// Whether the operand ending just before `i` is a height: `height`,
+/// `self.height`, `block.height()`, `height as u64`, `(height)`,
+/// `(height + 1)`.
+fn height_before(toks: &[(Tok, usize)], i: usize, hs: &Heights) -> bool {
+    let Some(k) = i.checked_sub(1) else {
+        return false;
+    };
+    if k >= 2
+        && is_word(&toks[k - 1].0, "as")
+        && matches!(&toks[k].0, Tok::Ident(t) if INT_TYPES.contains(&t.as_str()))
+    {
+        return height_before(toks, k - 1, hs);
+    }
+    if toks[k].0 != Tok::Punct(")") {
+        return hs.is(&toks[k].0);
+    }
+    let Some(open) = matching_open(toks, k) else {
+        return false;
+    };
+    match open.checked_sub(1).map(|p| &toks[p].0) {
+        // A call: `height()`, `block_height(x)`; `epoch_of(height)` is not.
+        Some(t @ Tok::Ident(name)) if !KEYWORDS.contains(&name.as_str()) => hs.is(t),
+        // Parentheses: a height anywhere at their top level.
+        _ => {
+            let mut depth = 0usize;
+            (open + 1..k).any(|j| match toks[j].0 {
+                Tok::Punct("(" | "[" | "{") => {
+                    depth += 1;
+                    false
+                }
+                Tok::Punct(")" | "]" | "}") => {
+                    depth = depth.saturating_sub(1);
+                    false
+                }
+                ref t => depth == 0 && hs.is(t),
+            })
         }
-        Some(t) => is_height(t),
-        None => false,
     }
 }
 
 /// Whether the operand starting just after `i` is a height (`height`,
-/// `b.height`, `self.tip.height()`).
-fn height_after(toks: &[(Tok, usize)], i: usize) -> bool {
+/// `b.height`, `self.tip.height()`, `(height as u64)`).
+fn height_after(toks: &[(Tok, usize)], i: usize, hs: &Heights) -> bool {
     let mut j = i + 1;
+    while toks.get(j).map(|t| &t.0) == Some(&Tok::Punct("(")) {
+        j += 1;
+    }
     while matches!(toks.get(j), Some((Tok::Ident(_), _)))
         && toks.get(j + 1).map(|t| &t.0) == Some(&Tok::Punct("."))
     {
         j += 2;
     }
-    toks.get(j).is_some_and(|t| is_height(&t.0))
+    toks.get(j).is_some_and(|t| hs.is(&t.0))
+}
+
+/// Whether the token after `i`, past any `(`, is a bare literal.
+fn bare_after(toks: &[(Tok, usize)], i: usize) -> bool {
+    let mut j = i + 1;
+    while toks.get(j).map(|t| &t.0) == Some(&Tok::Punct("(")) {
+        j += 1;
+    }
+    toks.get(j).is_some_and(|t| is_bare(&t.0))
+}
+
+/// Lines of the arms of a `match` on a height whose pattern holds a bare
+/// literal (`match height { 450_000.. => … }`), one per arm; `start` is the
+/// `match` keyword. Guards are left to the comparison rule.
+fn match_arms(toks: &[(Tok, usize)], start: usize, hs: &Heights) -> Vec<usize> {
+    let mut depth = 0usize;
+    let Some(brace) = (start + 1..toks.len()).find(|&k| match toks[k].0 {
+        Tok::Punct("(" | "[") => {
+            depth += 1;
+            false
+        }
+        Tok::Punct(")" | "]") => {
+            depth = depth.saturating_sub(1);
+            false
+        }
+        Tok::Punct("{") => depth == 0,
+        _ => false,
+    }) else {
+        return Vec::new();
+    };
+    if !height_before(toks, brace, hs) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut k = brace + 1;
+    'arms: loop {
+        // The pattern, up to `=>`.
+        let (mut depth, mut guard, mut hit) = (0usize, false, None);
+        loop {
+            let Some((t, line)) = toks.get(k) else {
+                break 'arms;
+            };
+            match t {
+                Tok::Punct("(" | "[" | "{") => depth += 1,
+                Tok::Punct("}") if depth == 0 => break 'arms,
+                Tok::Punct(")" | "]" | "}") => depth = depth.saturating_sub(1),
+                Tok::Punct("=>") if depth == 0 => break,
+                Tok::Ident(w) if depth == 0 && w == "if" => guard = true,
+                t if !guard && hit.is_none() && is_bare(t) => hit = Some(*line),
+                _ => {}
+            }
+            k += 1;
+        }
+        out.extend(hit);
+        // The body: a block, or an expression up to `,` or the closing `}`.
+        k += 1;
+        let block = toks.get(k).map(|t| &t.0) == Some(&Tok::Punct("{"));
+        let mut depth = 0usize;
+        while let Some((t, _)) = toks.get(k) {
+            match t {
+                Tok::Punct("(" | "[" | "{") => depth += 1,
+                Tok::Punct("}") if depth == 0 => break 'arms,
+                Tok::Punct(")" | "]" | "}") => {
+                    depth = depth.saturating_sub(1);
+                    if block && depth == 0 {
+                        k += 1;
+                        if toks.get(k).map(|t| &t.0) == Some(&Tok::Punct(",")) {
+                            k += 1;
+                        }
+                        continue 'arms;
+                    }
+                }
+                Tok::Punct(",") if depth == 0 => {
+                    k += 1;
+                    continue 'arms;
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        break;
+    }
+    out
+}
+
+/// Lines of `matches!(<height>, <pattern with a bare literal>)`; `start` is
+/// the `matches` identifier.
+fn matches_macro(toks: &[(Tok, usize)], start: usize, hs: &Heights) -> Option<usize> {
+    let open = start + 2;
+    if toks.get(open).map(|t| &t.0) != Some(&Tok::Punct("(")) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut comma = None;
+    for k in open + 1..toks.len() {
+        match &toks[k].0 {
+            Tok::Punct("(" | "[" | "{") => depth += 1,
+            Tok::Punct(")" | "]" | "}") if depth == 0 => {
+                let comma = comma?;
+                if !height_before(toks, comma, hs) {
+                    return None;
+                }
+                return toks[comma + 1..k]
+                    .iter()
+                    .take_while(|(t, _)| !is_word(t, "if"))
+                    .find(|(t, _)| is_bare(t))
+                    .map(|(_, line)| *line);
+            }
+            Tok::Punct(")" | "]" | "}") => depth -= 1,
+            Tok::Punct(",") if depth == 0 && comma.is_none() => comma = Some(k),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Findings in one file's source.
 pub fn scan(file: &str, src: &str) -> Vec<Finding> {
     let toks = without_tests(&lex(src));
+    let hs = Heights::of(&toks);
     let lines: Vec<&str> = src.lines().collect();
-    let mut out = Vec::new();
+    let mut hits: Vec<(usize, &'static str)> = Vec::new();
     for (i, (tok, line)) in toks.iter().enumerate() {
-        let Tok::Punct(op) = *tok else { continue };
-        let next = toks.get(i + 1).map(|t| &t.0);
-        let prev = i.checked_sub(1).map(|k| &toks[k].0);
-        let kind = if COMPARE.contains(&op) {
-            let forward = height_before(&toks, i) && next.is_some_and(is_bare);
-            let backward = prev.is_some_and(is_bare) && height_after(&toks, i);
-            (forward || backward).then_some("compare")
-        } else if op == "%" {
-            (height_before(&toks, i) && next.is_some_and(is_bare)).then_some("periodic")
-        } else {
-            None
-        };
-        if let Some(kind) = kind {
-            let line = *line;
-            out.push(Finding {
-                file: file.to_string(),
-                line,
-                kind,
-                text: lines.get(line - 1).map_or("", |l| l.trim()).to_string(),
-            });
+        match tok {
+            Tok::Ident(w) if w == "match" => {
+                hits.extend(match_arms(&toks, i, &hs).into_iter().map(|l| (l, "match")));
+            }
+            Tok::Ident(w) if w == "matches" => {
+                hits.extend(matches_macro(&toks, i, &hs).map(|l| (l, "match")));
+            }
+            Tok::Punct(op) if COMPARE.contains(op) => {
+                let prev = i.checked_sub(1).map(|k| &toks[k].0);
+                let forward = height_before(&toks, i, &hs) && bare_after(&toks, i);
+                let backward = prev.is_some_and(is_bare) && height_after(&toks, i, &hs);
+                if forward || backward {
+                    hits.push((*line, "compare"));
+                }
+            }
+            Tok::Punct("%") if height_before(&toks, i, &hs) && bare_after(&toks, i) => {
+                hits.push((*line, "periodic"));
+            }
+            _ => {}
         }
     }
-    out
+    hits.sort_by_key(|&(line, _)| line);
+    hits.into_iter()
+        .map(|(line, kind)| Finding {
+            file: file.to_string(),
+            line,
+            kind,
+            text: lines.get(line - 1).map_or("", |l| l.trim()).to_string(),
+        })
+        .collect()
 }
 
 fn rust_files(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -425,8 +688,63 @@ mod tests {
 
     #[test]
     fn shifts_arrows_and_generics_are_not_comparisons() {
-        let src = "fn f(height: u64) -> Vec<u64> { let x = height << 3; let y = height >> 2; match height { 5 => {}, _ => {} } vec![] }\n";
+        let src =
+            "fn f(height: u64) -> Vec<u64> { let x = height << 3; let y = height >> 2; vec![] }\n";
         assert!(kinds(src).is_empty());
+    }
+
+    /// A `match` on a height is a branch on it: every arm whose pattern holds
+    /// a literal other than 0 and 1 is one finding, wherever the arm sits.
+    #[test]
+    fn a_match_arm_on_a_height_is_a_branch() {
+        let src = "fn f(height: u64, b: &Block, kind: u8) -> u8 {\n\
+            match height { 450_000.. => 2, 5 | 6 => 1, _ => 0 }\n\
+            match b.height() {\n\
+            0 => { 0 }\n\
+            1..=99 => { 1 }\n\
+            n if n > 3 => 3,\n\
+            _ => 2,\n\
+            }\n\
+            if matches!(height as u64, 7..) { }\n\
+            match kind { 5 => 1, _ => 0 }\n\
+            match height.checked_sub(1) { Some(5) => 1, _ => 0 }\n\
+            if matches!(kind, 9) { }\n\
+            }\n";
+        assert_eq!(
+            kinds(src),
+            vec![(2, "match"), (2, "match"), (5, "match"), (9, "match")]
+        );
+    }
+
+    /// Casts, parentheses and the names heights go by here (`h`, `tip`,
+    /// `number`, and a `let` that copies a height) are the same operand.
+    #[test]
+    fn casts_parentheses_and_other_height_names_are_the_same_operand() {
+        let src = "fn f(height: u32, h: u64, tip: u64, number: u64, b: &Block) {\n\
+            if height as u64 >= 500_000 { }\n\
+            if (height) >= 500_000 { }\n\
+            if (height + 1) > 500_000 { }\n\
+            if 500_000 <= (height as u64) { }\n\
+            if h > 450_000 { }\n\
+            if tip >= 9 || number == 12 { }\n\
+            let at = b.header.height as u64;\n\
+            if at % 100 == 0 { }\n\
+            let span = height - start;\n\
+            if span > 100 || epoch_of(height) > 5 { }\n\
+            }\n";
+        assert_eq!(
+            kinds(src),
+            vec![
+                (2, "compare"),
+                (3, "compare"),
+                (4, "compare"),
+                (5, "compare"),
+                (6, "compare"),
+                (7, "compare"),
+                (7, "compare"),
+                (9, "periodic"),
+            ]
+        );
     }
 
     #[test]

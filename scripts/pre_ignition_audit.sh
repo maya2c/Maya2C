@@ -86,6 +86,7 @@ skip() { printf '| %s | SKIPPED | %s |\n' "$1" "$2"; }
     echo "5. Threshold Raccoon's dealerless keygen is this project's own construction, not peer reviewed (ADR-014)."
     echo "6. No external security audit, no public testnet, no measured SLO."
     echo "7. Lean/Z3 proofs are over hand-written models; only the fee split is tied to the Rust by differential vectors."
+    echo "8. release-check fails until the node pins its genesis rules digest (hook X12, then the freeze-time pin; spec/12 RID-3). Its log marks that step [pending]; the other steps are in the same log."
 } > "$OUT"
 echo "wrote $OUT"
 grep -c "| PASS |" "$OUT" | xargs echo "PASS:"

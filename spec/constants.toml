@@ -16,11 +16,14 @@
 #
 # What is not here, and why: constants a node may choose for itself (caches,
 # sync windows, retention, log sizes); constants computed by a function or a
-# loop (`MAX_VALIDATOR_SIGNATURE_LEN`, `MAX_COLD_CALL_FUEL`); the feature bits,
-# payload tags, wire versions and domains, which spec/11 already pins with its
-# own test; and the agility windows and council lead that item T1 is changing
-# (they join this table when T1 lands). Genesis values (supply, emission,
-# committee) are in the genesis document and its id, not in the code.
+# loop (`MAX_VALIDATOR_SIGNATURE_LEN`, `MAX_COLD_CALL_FUEL`); most of what
+# spec/11 already pins with its own test (feature bits, payload tags, domains);
+# and the agility windows and council lead that item T1 is changing (they join
+# this table when T1 lands). A few registry values the node declares as plain
+# constants are pinned in both places and must agree: the BFT, suite and
+# multisig wire versions, the evidence kinds 0 to 2 and the account auth kind.
+# Genesis values (supply, emission, committee) are in the genesis document and
+# its id, not in the code.
 
 format = 1
 

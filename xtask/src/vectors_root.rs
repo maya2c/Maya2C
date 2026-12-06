@@ -38,6 +38,19 @@ pub const VECTORS_DIR: &str = "spec/tests/";
 const LEAF_DOMAIN: &[u8] = b"maya2c conformance vector v1";
 /// 2^53 − 1: the largest integer both an IEEE double and an i64 hold exactly.
 const MAX_SAFE: i64 = (1 << 53) - 1;
+/// RID-4's nesting bound: arrays and objects, the root object being level 1.
+/// Below `serde_json`'s own recursion limit (127), so both readers refuse the
+/// same files for the same reason.
+pub const MAX_DEPTH: usize = 64;
+
+/// Levels of arrays and objects in `v`; a scalar is 0.
+fn depth(v: &Value) -> usize {
+    match v {
+        Value::Array(items) => 1 + items.iter().map(depth).max().unwrap_or(0),
+        Value::Object(map) => 1 + map.values().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
 
 /// The committed log: leaf count and root. Zero vectors give a zero root,
 /// the "no log" value CON-14 accepts.
@@ -64,8 +77,17 @@ pub fn leaves(blobs: &[Blob]) -> Result<Vec<Leaf>, String> {
         .iter()
         .filter(|b| b.path.starts_with(VECTORS_DIR) && b.path.ends_with(".json"))
     {
+        // serde_json refuses a byte-order mark, a lone surrogate escape and
+        // nesting past its own limit; RID-4 makes all three undefined, and the
+        // depth bound below sits under that limit so it is the one that binds.
         let root: Value =
             serde_json::from_slice(&blob.bytes).map_err(|e| format!("{}: {e}", blob.path))?;
+        if depth(&root) > MAX_DEPTH {
+            return Err(format!(
+                "{}: nested deeper than {MAX_DEPTH} levels",
+                blob.path
+            ));
+        }
         let Value::Object(map) = &root else {
             return Err(format!("{}: the root is not an object", blob.path));
         };
@@ -342,5 +364,21 @@ mod tests {
         assert!(vector_log(&[blob("spec/tests/a.json", "[1,2]")]).is_err());
         assert!(vector_log(&[blob("spec/tests/a.json", "{")]).is_err());
         assert!(vector_log(&[blob("spec/tests/a.json", r#"{"cases":[1.5]}"#)]).is_err());
+    }
+
+    /// RID-4's undefined inputs, which a `TextDecoder` and `JSON.parse` would
+    /// otherwise accept: both readers refuse each one.
+    #[test]
+    fn a_bom_a_lone_surrogate_and_deep_nesting_are_refused() {
+        let one = |t: &str| vector_log(&[blob("spec/tests/a.json", t)]);
+        assert!(one("\u{feff}{\"a\":1}").is_err(), "byte-order mark");
+        assert!(one(r#"{"a":"\ud800"}"#).is_err(), "lone surrogate");
+        assert!(
+            one(r#"{"a":"\udc00x"}"#).is_err(),
+            "lone trailing surrogate"
+        );
+        let nest = |n: usize| format!("{{\"a\":{}1{}}}", "[".repeat(n), "]".repeat(n));
+        assert!(one(&nest(MAX_DEPTH - 1)).is_ok(), "at the bound");
+        assert!(one(&nest(MAX_DEPTH)).is_err(), "one past the bound");
     }
 }
