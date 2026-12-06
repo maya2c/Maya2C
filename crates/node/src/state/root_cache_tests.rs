@@ -20,7 +20,7 @@ use super::{
     Change, MARKER, MARKER_LEN, NODES_END, ROOT_CACHE_PREFIX, RootCacheStats, UNCHECKED, Walk,
     marker, node_key, root_after, touches_accounts,
 };
-use crate::state::account::{Account, Address};
+use crate::state::account::{ACCOUNT_LEN, Account, Address};
 use crate::state::commitments::{LOCAL_ONLY_PREFIXES, is_committed};
 use crate::state::db::{Overlay, RootSource, StateDB};
 use crate::state::merkle::HASH_LEN;
@@ -33,7 +33,7 @@ fn sparse_db(dir: &TempDir) -> StateDB {
     db
 }
 
-fn leaves(db: &StateDB) -> Vec<(Address, [u8; 40])> {
+fn leaves(db: &StateDB) -> Vec<(Address, [u8; ACCOUNT_LEN])> {
     db.all_accounts()
         .expect("accounts")
         .iter()

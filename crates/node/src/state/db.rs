@@ -1831,7 +1831,10 @@ impl StateDB {
 
     /// Commits a staged `overlay` with its undo journal under `block_id`: the
     /// write half of [`StateDB::apply_journaled_with`], which the root-cache
-    /// tests drive with overlays no signed block needs to produce.
+    /// tests drive with overlays no signed block needs to produce. Test-only:
+    /// production commits go through `apply_journaled_with`, which always
+    /// records the declared root.
+    #[cfg(test)]
     pub(crate) fn commit_journaled(
         &self,
         overlay: &Overlay,
