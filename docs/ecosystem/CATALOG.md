@@ -144,7 +144,7 @@ named chains are only those in
 | 256-bit amounts at 24 decimals: no ceiling to outgrow | ADR-046, ADR-068 |
 | Every state prefix under the state root; an uncovered key is caught | invariant 25, `uncovered_keys` (#395) |
 | Network-prefixed, checksummed addresses | ADR-081 |
-| A security council bounded by compiled rules: it can pause one module other than Governance for at most `max_pause_blocks` (the pause expires by itself, and the council cannot renew it within a day, `COUNCIL_RENEWAL_COOLDOWN_BLOCKS`), rotate its own keys, while a quorum holds, to a new strict-majority set whose every member signed an acceptance, no sooner than a day after it lands (`COUNCIL_ROTATION_LEAD_BLOCKS`), or schedule a suite sunset no sooner than `COUNCIL_SUNSET_LEAD_BLOCKS` (1,172,800 blocks, about 13.6 days); it cannot move funds, mint, or schedule a version. It has no term limit | `crates/node/src/state/council.rs`, `CouncilGenesis` in `crates/node/src/genesis.rs`, invariant 34 (ADR-082) |
+| A security council bounded by compiled rules: it can pause one module other than Governance for at most `max_pause_blocks` (the pause expires by itself, and the council cannot renew it within a day, `COUNCIL_RENEWAL_COOLDOWN_BLOCKS`), rotate its own keys, while a quorum holds, to a new strict-majority set whose every member signed an acceptance, no sooner than a day after it lands (`COUNCIL_ROTATION_LEAD_BLOCKS`), or schedule a suite sunset no sooner than `COUNCIL_SUNSET_LEAD_BLOCKS` (3,592,000 blocks, about 41.6 days at 1 block/s); it cannot move funds, mint, or schedule a version. Its powers end at a term height genesis fixes, at least 5,184,000 blocks (60 days at 1 block/s) after genesis, and only a governance vote renews it; every action it signs carries an expiry height | `crates/node/src/state/council.rs`, `CouncilGenesis` in `crates/node/src/genesis.rs`, invariant 34 (ADR-082) |
 
 **Gaps, stated plainly.** These are the places where another chain is ahead
 today:
@@ -292,8 +292,8 @@ with no hash suite; no Kani harness in `crates/crypto-pq` or `crates/node/src`.
 
 Doc drift found and fixed in the same change: `docs/invariants.md:259` said
 `MIN_COUNCIL_SUNSET_LEAD_BLOCKS` is "7 days"; code `crates/node/src/state/upgrades.rs:39` has `COUNCIL_SUNSET_LEAD_BLOCKS = MAX_DELAY_BLOCKS +
-MIN_MIGRATION_WINDOW` = 1,172,800 blocks (~13.6 days), matching ADR-082:86. `MIN_MIGRATION_WINDOW`
-is 172,800 blocks = 2 days (`agility/mod.rs:29`); ADR-082:94-96 leaves it open before mainnet
+MIN_MIGRATION_WINDOW` = 3,592,000 blocks (~41.6 days at 1 block/s) since the migration window moved to 30 days (DECISIONS 2026-12-05).
+`MIN_MIGRATION_WINDOW` is 2,592,000 blocks = 30 days at 1 block/s (`agility/mod.rs:29`; was 172,800, which was 30 days only at 15 s; decided before genesis, DECISIONS 2026-12-05)
 (BIP-361 gives years).
 
 | id | Need | Mechanism (repo paths) | Prior art | Maya2C difference (repo fact) | Rung | Wave | Effort | Consensus | Risks |
@@ -325,7 +325,7 @@ were documentation only and are corrected in the same change as this section.
 |---|---|---|
 | F1 | `crates/node/src/rpc/market.rs:48` | `NON_CIRCULATING` lists only `FEE_SINK`. The keyless mining reserve (`MINING_RESERVE`, `crates/node/src/state/mining.rs:41`) holds ~1.23×10^17 coins at genesis (`deploy/genesis/mainnet/README.md`, `--mining-reserve 122753829695359067419575633036805965021648` base units). `get_supply`, `/api/v1/supply` and aggregator endpoints would report it as circulating on day one, while first-era issuance is 19.69M. Not consensus, but in the frozen node binary. |
 | F2 | `crates/node/src/core/describe.rs:336-343` | `TxKind::Propose` is described by parameter count only and ignores `ProposalSubmission.upgrade` (`core/governance_payload.rs:156`): an upgrade-only proposal shows "Propose changing 0 parameters…" — blind signing on the most powerful tx kind. The no-wildcard match does not catch a field inside an existing variant. |
-| F3 | `docs/invariants.md:254-262` | Invariant 34 says the council lead is 7 days, names `MIN_COUNCIL_SUNSET_LEAD_BLOCKS` and places it in `crates/governance/src/limits.rs`; code is `COUNCIL_SUNSET_LEAD_BLOCKS` in `crates/node/src/state/upgrades.rs:39` = 1,172,800 blocks (~13.6 days, DECISIONS 2026-11-07, ADR-082). Corrected in `docs/invariants.md`. |
+| F3 | `docs/invariants.md:254-262` | Invariant 34 says the council lead is 7 days, names `MIN_COUNCIL_SUNSET_LEAD_BLOCKS` and places it in `crates/governance/src/limits.rs`; code is `COUNCIL_SUNSET_LEAD_BLOCKS` in `crates/node/src/state/upgrades.rs:39` = 1,172,800 blocks (~13.6 days, DECISIONS 2026-11-07, ADR-082; superseded 2026-12-05: 3,592,000). Corrected in `docs/invariants.md`. |
 | F4 | `docs/ecosystem/CATALOG.md` §G | "A council that sunsets by itself" — `CouncilGenesis` (`crates/node/src/genesis.rs:154-161`) has members, threshold, `max_pause_blocks`; pauses expire, the council has no term. The "sunset" under ADR-082 is the council's power to schedule *suite* sunsets (`CouncilKind::SunsetSuites`), not a sunset of the council. Row reworded in §G. |
 
 Smaller: supply sum uses `saturating_add` (`market.rs:95,97,108`) — overflow would understate silently.
