@@ -2,6 +2,7 @@
 
 use crate::core::rwa_payload::RWA_STRICT_ISSUERS_ACTIVATION_HEIGHT;
 use crate::crypto::suites::SuiteSunsets;
+use crate::state::rwa_exec::RWA_ELIGIBILITY_ACTIVATION_HEIGHT;
 use crate::upgrade::FeatureActivations;
 
 /// Chain facts a transaction may depend on while executing.
@@ -73,6 +74,13 @@ pub struct BlockContext {
     /// [`RWA_STRICT_ISSUERS_ACTIVATION_HEIGHT`] everywhere the node builds a
     /// context. Set from the upgrade schedule by [`Self::with_features`].
     pub rwa_strict_activation: u64,
+    /// First height at which RWA eligibility records are written.
+    ///
+    /// [`RWA_ELIGIBILITY_ACTIVATION_HEIGHT`] everywhere the node builds a
+    /// context, which is never. Not set by [`Self::with_features`]: no
+    /// feature bit schedules it (see the constant). Tests set it with
+    /// [`Self::with_rwa_eligibility_activation`].
+    pub rwa_eligibility_activation: u64,
     /// Suite deprecations the chain's genesis committed (ADR-082). Empty
     /// everywhere the node builds a context unless the chain names some.
     pub suite_sunsets: SuiteSunsets,
@@ -202,6 +210,7 @@ impl BlockContext {
             work_claim_activation: WORK_CLAIM_ACTIVATION_HEIGHT,
             dvp_activation: DVP_ACTIVATION_HEIGHT,
             rwa_strict_activation: RWA_STRICT_ISSUERS_ACTIVATION_HEIGHT,
+            rwa_eligibility_activation: RWA_ELIGIBILITY_ACTIVATION_HEIGHT,
             suite_sunsets: SuiteSunsets::EMPTY,
         }
     }
@@ -246,6 +255,21 @@ impl BlockContext {
     #[must_use]
     pub const fn dvp_active(self) -> bool {
         self.height >= self.dvp_activation
+    }
+
+    /// The same context with RWA eligibility records written from `height` on.
+    #[must_use]
+    pub const fn with_rwa_eligibility_activation(self, height: u64) -> Self {
+        Self {
+            rwa_eligibility_activation: height,
+            ..self
+        }
+    }
+
+    /// Whether `RecordEligibility` writes a record in this block.
+    #[must_use]
+    pub const fn rwa_eligibility_active(self) -> bool {
+        self.height >= self.rwa_eligibility_activation
     }
 
     /// The same context with shielded join-splits active from `height` on.

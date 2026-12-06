@@ -85,7 +85,7 @@ fn apply(db: &StateDB, kinds: Vec<(TxKind, u64)>, key: &HybridSigningKey, height
     );
     db.apply_block(
         &block,
-        BlockContext::at_height(height).with_dvp_activation(0),
+        open(height),
     )
     .expect("apply");
 }
@@ -99,9 +99,17 @@ fn try_apply(
 ) -> Result<(), NodeError> {
     db.apply_block(
         &block_of(vec![signed(kind, nonce, key)]),
-        BlockContext::at_height(height).with_dvp_activation(0),
+        open(height),
     )
     .map(|_| ())
+}
+
+/// A context with the dark RWA paths open: swaps (ADR-061) and eligibility
+/// records (ADR-144 §5). The node builds neither at any height today.
+fn open(height: u64) -> BlockContext {
+    BlockContext::at_height(height)
+        .with_dvp_activation(0)
+        .with_rwa_eligibility_activation(0)
 }
 
 const LABEL: &str = "Building A";
@@ -406,6 +414,75 @@ fn an_eligible_buyer_settles_and_the_record_expires() {
         50,
         "a stale record still settled"
     );
+}
+
+#[test]
+fn an_eligibility_record_is_refused_until_it_carries_a_proof() {
+    // Decision 25: the payload carries no disclosure proof, so a record would
+    // be the holder's own claim. The node's context refuses it at every
+    // height, swaps on or off, and writes nothing that could outlive the gate.
+    assert_eq!(
+        custom_l1_node::state::rwa_exec::RWA_ELIGIBILITY_ACTIVATION_HEIGHT,
+        u64::MAX
+    );
+    assert!(!BlockContext::at_height(u64::MAX - 1).rwa_eligibility_active());
+
+    let issuer = generate_signing_key().expect("keygen");
+    let buyer = generate_signing_key().expect("keygen");
+    let fixture = fixture(&[(issuer.address(), 1_000), (buyer.address(), 10_000)]);
+    apply(
+        &fixture.db,
+        vec![(issue(Some(gated_rule(issuer.address())), 1_000), 0)],
+        &issuer,
+        1,
+    );
+    let asset = asset_of(&issuer.address());
+
+    let block = block_of(vec![signed(
+        TxKind::RecordEligibility(RecordEligibility { asset }),
+        0,
+        &buyer,
+    )]);
+    for context in [
+        BlockContext::at_height(10),
+        BlockContext::at_height(10).with_dvp_activation(0),
+    ] {
+        let err = fixture
+            .db
+            .apply_block(&block, context)
+            .expect_err("an unproved eligibility record was written");
+        assert!(
+            matches!(
+                err,
+                NodeError::RwaEligibilityInactive {
+                    height: 10,
+                    activation: u64::MAX
+                }
+            ),
+            "{err:?}"
+        );
+    }
+    assert!(
+        fixture
+            .db
+            .stored_eligibility(&asset, &buyer.address())
+            .expect("read")
+            .is_none(),
+        "a refused block left a record"
+    );
+    assert_eq!(balance(&fixture.db, &buyer.address()), 10_000);
+
+    // So a gated asset stays closed to the buyer even once swaps run.
+    try_apply(
+        &fixture.db,
+        dvp(asset, issuer.address(), 50, 1_000),
+        0,
+        &buyer,
+        20,
+    )
+    .expect("an ineligible buyer voided the block");
+    let page = fixture.db.stored_cap_table_page(&asset, 0).expect("page");
+    assert_eq!(page.units_of(&buyer.address()), 0);
 }
 
 #[test]

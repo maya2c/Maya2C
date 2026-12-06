@@ -1,8 +1,13 @@
 //! Charging fees per transaction and settling them per block (ADR-029).
 //! The rules and the record are in [`crate::state::fees`].
 
+use std::sync::LazyLock;
+
+use maya_crypto_pq::suite as pq_suite;
 use primitive_types::U256;
 
+use crate::core::mining_payload::MiningShare;
+use crate::core::suite_tx::SuiteAuth;
 use crate::core::{Transaction, TxKind};
 use crate::error::{NodeError, Result};
 use crate::state::db::{Overlay, StateDB};
@@ -31,6 +36,41 @@ pub fn required_fee(fees: &FeeRecord, tx: &Transaction, size: usize) -> U256 {
     } else {
         maya_stateless_core::amount::to_u256(fees.required(size))
     }
+}
+
+/// The largest encoded size the mempool admits for a fee-free share: the
+/// largest single-signature frame a share can be (ADR-144 §4).
+///
+/// A free share pays nothing for its bytes, and its authorization is not
+/// bounded by the fee: a v8 share from a 16-of-16 SLH-DSA-SHAKE-256f policy
+/// carries about 800 KB of approvals. One signer's frame is what a miner needs,
+/// so that is the bound.
+///
+/// Measured by encoding an empty share under every suite in the registry
+/// (wire version 7, one key, one signature) and taking the largest, so a
+/// change to the frame layout or the registry moves the bound with it. The
+/// hybrid (v6) frame carries the hybrid suite's key and signature with less
+/// framing than its v7 form, so it is inside the bound. A v8 share counts by
+/// its bytes like any other: a small policy fits, a wide one does not.
+#[must_use]
+pub fn max_free_share_bytes() -> usize {
+    static BOUND: LazyLock<usize> = LazyLock::new(|| {
+        pq_suite::REGISTRY
+            .iter()
+            .map(|info| {
+                let mut tx =
+                    Transaction::with_kind(TxKind::MiningShare(MiningShare { epoch: 0, nonce: 0 }), 0);
+                tx.suite_auth = Some(Box::new(SuiteAuth {
+                    suite: info.id,
+                    public_key: vec![0; info.public_key_len],
+                    signature: Some(vec![0; info.signature_len]),
+                }));
+                tx.to_bytes().len()
+            })
+            .max()
+            .unwrap_or(0)
+    });
+    *BOUND
 }
 
 impl StateDB {
@@ -153,7 +193,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::core::TxInput;
-    use crate::core::mining_payload::MiningShare;
 
     fn share(inputs: Vec<TxInput>) -> Transaction {
         let mut tx = Transaction::new(inputs, vec![], 0);
