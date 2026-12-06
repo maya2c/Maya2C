@@ -178,11 +178,13 @@ the quorum's checkpoints (`consensus/bft/attest.rs`), which would catch the wind
    therefore means activating the sparse tree at or near genesis (the `STATELESS` feature bit in
    a genesis schedule entry, which `crates/node/tests/root_cache_chain_tests.rs` does on a test
    chain), and that also retires the dense `account_proof` the light client's SPV path verifies
-   today, and needs a `spec/03-state.md` rule and vectors for the sparse root. **Decision for
-   Eric, not taken here:** (a) activate at genesis, with those changes, or (b) keep ADR-062a dark
-   and accept that mainnet's per-block accounts cost is unchanged by it. Until then the brief's
-   goal (per-block root cost that follows the touched keys) is **not delivered on the genesis
-   chain**, and the parts that run there are bookkeeping only: one `sl:` read and one `smt:`
+   today, and needs a `spec/03-state.md` rule and vectors for the sparse root. The choice was
+   (a) activate at genesis, with those changes, or (b) keep ADR-062a dark and accept that
+   mainnet's per-block accounts cost is unchanged by it. **Decided 2026-12-06 (owner): (a), the
+   sparse accounts tree from genesis.** The activation and everything it needs land in the PR
+   stacked on this one (#703), not here: this change, merged on its own, is still dark. Until
+   that activation merges, the brief's goal (per-block root cost that follows the touched keys)
+   is **not delivered on the genesis chain**, and the parts that run there are bookkeeping only: one `sl:` read and one `smt:`
    marker delete per commit and per revert (the account change list for the cache is built only
    when the post-state is sparse), `put_account` taking the write guard, a probe over every
    `write_batch`, the declared root compared through `check_declared_root`, a second generation
