@@ -425,6 +425,104 @@ function consensus(): number {
   return replayed;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
+// ------------------------------------------------------------ beacon frame
+// spec/07 BCN-1 .. BCN-8 (ADR-173): the hash-only checkpoint beacon, every
+// hash `derive(role ‖ ...)` under one domain. Off-chain; recomputed in full.
+const BEACON_DOMAIN = "maya2c.beacon-checkpoint.v1";
+const bDerive = (role: number, ...parts: Uint8Array[]) => deriveKey(BEACON_DOMAIN, concat(Uint8Array.of(role), ...parts));
+const readLe32 = (b: Uint8Array, at: number) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] * 0x1000000);
+type BeaconEntry = { validator: number; tag: Uint8Array; key: Uint8Array };
+type BeaconFrame = { header: Uint8Array; slot: number; lag: number; entries: BeaconEntry[] };
+function beaconDecode(b: Uint8Array): BeaconFrame | string {
+  if (b.length < 87) return "Truncated";
+  if (b[0] !== 1) return "Version";
+  const slot = readLe32(b, 81), lag = b[85], n = b[86];
+  if (slot === 0) return "ZeroSlot";
+  if (lag === 0) return "ZeroLag";
+  if (n === 0) return "Empty";
+  if (b.length < 87 + 52 * n) return "Truncated";
+  if (b.length > 87 + 52 * n) return "Trailing";
+  const entries: BeaconEntry[] = [];
+  for (let i = 0; i < n; i++) {
+    const at = 87 + 52 * i;
+    entries.push({ validator: readLe32(b, at), tag: b.subarray(at + 4, at + 20), key: b.subarray(at + 20, at + 52) });
+    if (i > 0 && entries[i - 1].validator >= entries[i].validator) return "Order";
+  }
+  return { header: b.subarray(0, 86), slot, lag, entries };
+}
+const beaconStep = (k: Uint8Array) => bDerive(1, k);
+const beaconTag = (k: Uint8Array, statement: Uint8Array, v: number) => bDerive(2, k, statement, le32(BigInt(v))).subarray(0, 16);
+type BeaconMember = { validator: string; weight: string; length: string; lag: string; tip: string; few_time_root: string; commit: string };
+function beaconAdmits(m: BeaconMember, slot: number, key: Uint8Array): boolean {
+  if (slot > Number(m.length)) return false;
+  let k = key;
+  for (let i = 0; i < slot; i++) k = beaconStep(k);
+  return toHex(k) === m.tip;
+}
+
+function beacon(): number {
+  const doc = load("beacon.json");
+  for (const c of doc.cases) {
+    if (c.fn === "frame_layout") {
+      const f = c.frame;
+      const header = concat(Uint8Array.of(1), le64(bigOf(f.epoch)), le64(bigOf(f.height)), fromHex(f.block_id), fromHex(f.rules_digest), le32(bigOf(f.slot)), Uint8Array.of(Number(f.lag)));
+      const statement = bDerive(3, fromHex(c.chain_tag), header);
+      check(toHex(statement) === c.expect.statement, `${c.id}: statement`);
+      const entries = c.slot_keys.map((k: string, v: number) => concat(le32(BigInt(v)), beaconTag(fromHex(k), statement, v), fromHex(c.disclosed_keys[v])));
+      const bytes = concat(header, Uint8Array.of(entries.length), ...entries);
+      check(toHex(bytes) === c.expect.bytes && String(bytes.length) === c.expect.len, `${c.id}: frame bytes`);
+    } else if (c.fn === "chain_commit") {
+      let k = fromHex(c.top_key);
+      const chain = [toHex(k)];
+      for (let i = 0; i < Number(c.length); i++) chain.unshift(toHex((k = beaconStep(k))));
+      check(JSON.stringify(chain) === JSON.stringify(c.expect.chain), `${c.id}: hash chain`);
+      for (const m of c.members as BeaconMember[]) {
+        const commit = bDerive(4, le32(bigOf(m.length)), Uint8Array.of(Number(m.lag)), fromHex(m.tip), fromHex(m.few_time_root));
+        check(toHex(commit) === m.commit, `${c.id}: commit of ${m.validator}`);
+      }
+    } else if (c.fn === "decode") {
+      const got = beaconDecode(fromHex(c.bytes));
+      check(got === c.expect.error, `${c.id}: decode refusal ${String(typeof got === "string" ? got : "ok")}`);
+    } else if (c.fn === "finality") {
+      const f = beaconDecode(fromHex(c.bytes));
+      if (typeof f === "string") { check(false, `${c.id}: decode ${f}`); continue; }
+      const statement = bDerive(3, fromHex(c.chain_tag), f.header);
+      const members = c.members as BeaconMember[];
+      let weight = 0n;
+      const statuses = f.entries.map((e) => {
+        const m = members.find((x) => Number(x.validator) === e.validator);
+        if (!m) return "UnknownValidator";
+        if (Number(m.lag) !== f.lag) return "LagMismatch";
+        if (f.slot > Number(m.length)) return "BeyondChain";
+        let offered = false;
+        for (const d of c.disclosed) {
+          if (Number(d.validator) !== e.validator || Number(d.slot) < f.slot) continue;
+          offered = true;
+          if (!beaconAdmits(m, Number(d.slot), fromHex(d.key))) continue;
+          let k = fromHex(d.key);
+          for (let s = f.slot; s < Number(d.slot); s++) k = beaconStep(k);
+          if (toHex(beaconTag(k, statement, e.validator)) !== toHex(e.tag)) return "BadTag";
+          weight += bigOf(m.weight);
+          return "Verified";
+        }
+        return offered ? "BadKey" : "Pending";
+      });
+      const total = members.reduce((n, m) => n + bigOf(m.weight), 0n);
+      const faults = total > 0n ? (total - 1n) / 3n : 0n;
+      const isFinal = total > 0n && weight >= total - faults;
+      check(JSON.stringify(statuses) === JSON.stringify(c.expect.entries), `${c.id}: entry statuses`);
+      check(String(weight) === c.expect.weight && isFinal === c.expect.final, `${c.id}: weight and finality`);
+    } else if (c.fn === "conflict") {
+      const a = beaconDecode(fromHex(c.a)), b = beaconDecode(fromHex(c.b));
+      if (typeof a === "string" || typeof b === "string") { check(false, `${c.id}: decode`); continue; }
+      const tag = fromHex(c.chain_tag);
+      const conflict = a.slot === b.slot && toHex(bDerive(3, tag, a.header)) !== toHex(bDerive(3, tag, b.header));
+      check(conflict === c.expect.conflict, `${c.id}: conflict`);
+    } else check(false, `${c.id}: unknown fn ${c.fn}`);
+  }
+  return doc.cases.length;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), beacon: beacon(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);

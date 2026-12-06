@@ -12,7 +12,7 @@ so and lists the rule as a gap instead of specifying behaviour no code has.
 | 4 | [04-fees.md](04-fees.md) | economics | 0.1.0 | `tests/fees.json` |
 | 5 | [05-consensus.md](05-consensus.md) | consensus | 0.1.0 | none yet — every rule is a listed gap |
 | 6 | [06-staking.md](06-staking.md) | consensus | 0.0.0 | not built |
-| 7 | [07-networking.md](07-networking.md) | networking | 0.1.0 | none (not consensus) |
+| 7 | [07-networking.md](07-networking.md) | networking | 0.2.0 | `tests/beacon.json` (beacon frame, off-chain); handshake none (not consensus) |
 | 8 | [08-crypto.md](08-crypto.md) | cryptography | 0.1.0 | FIPS KATs in `crates/crypto-pq/tests/` |
 | 9 | [09-mining.md](09-mining.md) | economics | 0.1.0 | `tests/mining.json` |
 | 10 | [10-vm-gas.md](10-vm-gas.md) | protocol | 0.4.0 | `tests/vm_gas.json` |
