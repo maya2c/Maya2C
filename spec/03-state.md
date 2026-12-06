@@ -46,3 +46,8 @@ proposal moves them (invariant 12). Values decided 2026-12-05 (DECISIONS.md).
   invariant guard) run after the transfers; with no records they are inert,
   which is what the vectors exercise. Their own rules are specified by code.
 - The sparse accounts tree (stateless mode, dark) has no vectors.
+- The root is a function of state alone. An implementation may compute it
+  incrementally — once the sparse accounts tree is active, the node keeps a
+  local cache of its branches (ADR-062a, `state/root_cache.rs`) — but the value is the full
+  function's, and `StateDB::state_root()` stays the full rebuild it is checked
+  against. The cache is local-only and never part of a snapshot.
