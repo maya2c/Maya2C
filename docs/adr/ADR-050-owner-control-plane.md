@@ -1,6 +1,6 @@
 # ADR-050: The owner's control plane — kill switches without a backdoor
 
-**Status:** Accepted, 2026-10-18 (Eric): a 2-of-3 council at mainnet genesis.
+**Status:** Accepted, 2026-10-18 (Eric): a 2-of-3 council at mainnet genesis. **Amended 2026-12-06 (Eric): no council at mainnet** — see the amendment at the end; Layer 2 below no longer describes the mainnet genesis.
 
 ## Context
 
@@ -42,7 +42,7 @@ So the answer is: **full, strong control over layer 1, and over layer 2 only bou
 
 ### Layer 2 — protocol emergency brake (bounded, visible, multi-signature)
 
-- **Mainnet genesis includes a `security_council`** of 3 ML-DSA-65 keys with threshold 2, each held on a different device and each generated on a dedicated offline machine (amended 2026-12-06 by ADR-183; which devices hold them is not recorded in the repository).
+- *(Superseded 2026-12-06: mainnet launches with no council; see the amendment below.)* **Mainnet genesis includes a `security_council`** of 3 ML-DSA-65 keys with threshold 2, each held on a different device and each generated on a dedicated offline machine (amended 2026-12-06 by ADR-183; which devices hold them is not recorded in the repository).
 
   No single stolen device can pause anything, and losing one device locks nobody out.
 - **Bounded pause.** `max_pause_blocks` is 6 hours of blocks (value set 2026-10-19, see below; the block count is computed at the ceremony). A pause is an on-chain, public transaction; it expires on its own, and renewing it needs a fresh 2-of-3.
@@ -89,3 +89,25 @@ Still to settle before the genesis ceremony:
 
 - `max_pause_blocks`: 6 hours of blocks, as above. The recommended value; no change.
 - Offline council key location: owner-held offline hardware, location not published. The key stays offline and is never on a networked machine.
+
+## Amendment 2026-12-06 (Eric): no council at mainnet
+
+**Decision.** `maya-mainnet` launches with no `security_council`. Nobody holds a key that can pause a module, resume one, or stage a suite sunset. Layer 1 (operator control) is unchanged, and the automatic circuit breaker (`invariant_guard`) stays: it halts a module after an invariant anomaly without any person's key.
+
+**Why.**
+
+- The section "What exists today" undercounts the council's powers. Besides Pause and Resume, `CouncilKind` has `SunsetSuites` (`crates/node/src/core/council_payload.rs`), which stages suite sunsets through `stage_council_sunset` (`crates/node/src/state/council.rs`); schedule entries are permanent (`crates/node/src/state/upgrades.rs`). That is more than "one power, a bounded pause".
+- Council keys are one signature family (ML-DSA-65 only, `COUNCIL_SUITES`): a break of that one family would forge every council action, including the permanent ones. An emergency authority should not be weaker than the two-family signatures it is meant to protect (ADR-180).
+- The genesis rule accepts any strict majority, including 1 of 1.
+
+**How it is enforced.**
+
+- `genesis-ceremony` refuses `--council`, `--council-threshold` and `--council-max-pause-blocks` on a value-bearing chain id (`check_council_policy`, test `a_council_on_mainnet_is_refused_and_a_testnet_may_keep_one`). Before this amendment it refused to assemble such a chain *without* `--council`.
+- `cargo xtask genesis-check` refuses a genesis with a `security_council` section (test `a_security_council_section_is_refused`). `null` reads as absent, as the node reads it.
+- `cargo xtask ceremony-rehearsal` and `cargo xtask proving` build their genesis without a council, so they keep matching mainnet's shape.
+
+**What does not change.** The node's council code stays: a genesis without a council has no council record, and every council action is refused (`crates/node/src/state/council.rs`). Test chains may still carry a council. Node consensus rules are unchanged, so no spec change or conformance vector is needed; the mainnet genesis bytes change only in that the section is absent.
+
+**Adding a council later** takes its own ADR and a protocol upgrade at a written activation height, and should first answer the points above (two-family keys, no permanent schedule entries, a threshold floor above 1).
+
+The runbooks (`docs/runbooks/genesis-ceremony.md`, `docs/runbooks/regenesis-checklist.md`), `deploy/genesis/mainnet/README.md` and `infra/README.md` no longer tell anyone to make council keys for mainnet.
