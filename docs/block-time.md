@@ -55,10 +55,12 @@ comments and in a few derived values:
 
 | Site | Assumes | At the measured ~1 s it is | Effect |
 |---|---|---|---|
-| `crates/governance/src/limits.rs:29-33` `MIN_VOTING_BLOCKS = 480` "about two hours" | 15 s | 8 minutes | a vote can open and close in 8 min, the thing the comment says it prevents. **Consensus constant.** |
-| `crates/governance/src/limits.rs:50-51` `MIN_TIMELOCK_BLOCKS = 960` "about four hours" | 15 s | 16 minutes | the exit window before a passed proposal binds. **Consensus constant.** |
-| `crates/node/src/governance/work.rs:46-52` `WORK_HALF_LIFE_BLOCKS = 5,760` "about a day" | 15 s | 1.6 hours | miner weight decays 15× faster than the comment intends; a week of absence is reached in 11 hours. **Consensus constant.** |
-| `crates/crypto-pq/src/agility/mod.rs:28-29` `MIN_MIGRATION_WINDOW = 172,800` "about 30 days at 15 s" | 15 s | 2 days | ADR-082 §H3 and DECISIONS 2026-11-08 already treat it as 2 days (council lead 13.6 d). The 30-day intent is lost. **Consensus constant.** |
+| `crates/governance/src/limits.rs` `MIN_VOTING_BLOCKS = 480` "about two hours" | 15 s | 8 minutes | a vote can open and close in 8 min, the thing the comment says it prevents. **Consensus constant.** Fixed 2026-12-05: 7,200. |
+| `crates/governance/src/limits.rs` `MIN_TIMELOCK_BLOCKS = 960` "about four hours" | 15 s | 16 minutes | the exit window before a passed proposal binds. **Consensus constant.** Fixed 2026-12-05: 14,400. |
+| `crates/governance/src/limits.rs` `MAX_VOTING_BLOCKS = 100,000`, `MAX_TIMELOCK_BLOCKS = 200,000`, `EXECUTION_GRACE_BLOCKS = 100,000` | 15 s | 27.8 h, 55.6 h, 27.8 h | ceilings, so stricter rather than unsafe. **Consensus constants.** Fixed 2026-12-05: the voting and timelock ceilings to 1,500,000 and 3,000,000. The grace stays 100,000: the node executes or expires a queued proposal at exactly `executable_from`, so it is never waited in, and a larger one would only lengthen every governance upgrade lead (measured from `executable_from` + grace). |
+| `crates/node/src/governance/work.rs:46-52` `WORK_HALF_LIFE_BLOCKS = 5,760` "about a day" | 15 s | 1.6 hours | miner weight decays 15× faster than the comment intends; a week of absence is reached in 11 hours. **Consensus constant.** Already 86,400 on master (re-freeze bundle, 2026-11-15). |
+| `crates/crypto-pq/src/agility/mod.rs:28-29` `MIN_MIGRATION_WINDOW = 172,800` "about 30 days at 15 s" | 15 s | 2 days | ADR-082 §H3 and DECISIONS 2026-11-08 already treat it as 2 days (council lead 13.6 d). The 30-day intent is lost. **Consensus constant.** Fixed 2026-12-05: 2,592,000. |
+| `crates/crypto-pq/src/agility/mod.rs` `MIN_EMERGENCY_WINDOW = 17,280` "about 3 days" | 15 s | 4.8 hours | holders of a publicly broken suite get under five hours to move. **Consensus constant.** Fixed 2026-12-05: 259,200. |
 | `crates/node/src/crypto/dag/mod.rs:80-81` `EPOCH_LENGTH = 30,000` "5.21 days" | 15 s | 8.3 hours | every miner regenerates the 4 GiB dataset three times a day; `DAG_ACTIVATION_HEIGHT = EPOCH_LENGTH` is 8.3 h after genesis, not five days. **Consensus constant** for the mining lane. |
 | `crates/node/src/network/pq/rotation.rs:42-56` `ROTATION_INTERVAL_BLOCKS = 1,000` "a little over four hours"; `ROTATION_FALLBACK = 1,000 × 15 s` | 15 s | 17 minutes by height; the wall-clock fallback stays 4.2 h | re-handshakes 15× more often than designed; transport only, not consensus |
 | `crates/node/src/consensus/bft/catchup.rs:382` `MAX_LINKED_GAP = 50,000` "about 8.7 days at the 15 s target" | 15 s | 13.9 hours | a node offline longer than ~14 h cannot link across its gap and restores with `--bootstrap-from`; node-local sync memory bound, not consensus (`MAX_LINKED_GAP_BYTES` binds first for non-empty blocks) |
@@ -79,8 +81,8 @@ comments and in a few derived values:
 Invariant 34 (`docs/invariants.md:257`), ADR-082 (`:49,53,86-95`),
 `MIN_UPGRADE_LEAD_BLOCKS = 2,592,000` and `MAX_SCHEDULE_HORIZON_BLOCKS =
 31,536,000` (`crates/governance/src/limits.rs:84-95`),
-`COUNCIL_SUNSET_LEAD_BLOCKS` "13.6 days" (`crates/node/src/state/upgrades.rs:32-40`,
-DECISIONS 2026-11-08), `halving_epochs = 35,064` (DECISIONS 2026-10-27), the
+`COUNCIL_SUNSET_LEAD_BLOCKS` 3,592,000 blocks, about 41.6 days (`crates/node/src/state/upgrades.rs`;
+13.6 days before DECISIONS 2026-12-05), `halving_epochs = 35,064` (DECISIONS 2026-10-27), the
 ADR-068 tail rate (`:49-55`), ADR-135's `QUARTER_BLOCKS = 7,776,000` and
 `YEAR_BLOCKS = 31,536,000`, and the comment at
 `crates/node/src/consensus/chain.rs:136-139` ("on one-second blocks").
@@ -104,7 +106,37 @@ ADR-068 tail rate (`:49-55`), ADR-135's `QUARTER_BLOCKS = 7,776,000` and
 - **Operations.** `max_pause_blocks` (6 hours) is computed at the ceremony
   from the mainnet rate (ADR-050); at 1 s it is 21,600.
 
-## 4. Open for Eric (consensus constants; not changed by this PR)
+## 4. Consensus constants that were open for Eric (items 2-8 resolved; item 1 open)
+
+**Status 2026-12-05.** Eric decided the windows are fixed before genesis
+(DECISIONS.md, 2026-12-05). Items 2 and 4 are done, and the voting and
+timelock ceilings and `MIN_EMERGENCY_WINDOW` moved with them.
+`EXECUTION_GRACE_BLOCKS` was deliberately left at 100,000 (DECISIONS.md
+2026-12-05: on the node it only added to the governance upgrade lead, which
+ADR-158 now measures from `executable_from`, so it adds nothing):
+
+| Constant | Was | Now | At 1 block/s |
+|---|---|---|---|
+| `MIN_VOTING_BLOCKS` | 480 | 7,200 | 2 h |
+| `MIN_TIMELOCK_BLOCKS` | 960 | 14,400 | 4 h |
+| `MAX_VOTING_BLOCKS` | 100,000 | 1,500,000 | about 17.4 d |
+| `MAX_TIMELOCK_BLOCKS` | 200,000 | 3,000,000 | about 34.7 d |
+| `EXECUTION_GRACE_BLOCKS` | 100,000 | 100,000 (unchanged) | about 27.8 h |
+| `MIN_MIGRATION_WINDOW` | 172,800 | 2,592,000 | 30 d |
+| `MIN_EMERGENCY_WINDOW` | 17,280 | 259,200 | 3 d |
+| `COUNCIL_SUNSET_LEAD_BLOCKS` (derived) | 1,172,800 | 3,592,000 | about 41.6 d |
+
+Item 3 was already done on master (`WORK_HALF_LIFE_BLOCKS` is 86,400), as
+were items 5-8 (status 2026-11-15 below). The values are pinned by
+`the_governance_floors_are_two_and_four_hours_at_one_block_per_second`,
+`the_voting_and_timelock_ceilings_keep_their_15_second_era_durations` and
+`the_execution_grace_was_not_rescaled_because_nothing_waits_in_it`
+(`crates/governance/tests/limits_tests.rs`), the two window tests in
+`crates/crypto-pq/src/agility/tests.rs`, and
+`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window` and
+`the_shortest_governance_upgrade_from_proposal_is_pinned`
+(`crates/node/tests/upgrade_schedule_tests.rs`). Item 1, the genesis-side
+`round_interval_ms` pin, is in PR #500 (status 2026-11-13 below).
 
 **Status 2026-11-13:** items 1, 2 and 4 are done in the re-freeze bundle
 (PR #500): the floors are 7,200 / 14,400 blocks, `MIN_MIGRATION_WINDOW` is
@@ -115,7 +147,8 @@ and also done in the bundle (Eric, 2026-11-13): the governance ceilings in
 `crates/governance/src/limits.rs` were scaled x15 so they keep the wall-clock
 durations their 15 s sizes meant: `MAX_VOTING_BLOCKS` 100,000 -> 1,500,000
 (about 17.4 d), `MAX_TIMELOCK_BLOCKS` 200,000 -> 3,000,000 (about 34.7 d) and
-`EXECUTION_GRACE_BLOCKS` 100,000 -> 1,500,000 (about 17.4 d). Pinned by
+`EXECUTION_GRACE_BLOCKS` 100,000 -> 1,500,000 (about 17.4 d; the grace
+went back to 100,000 on 2026-12-05, above). Pinned by
 `the_ceilings_keep_their_15_second_era_durations_at_one_block_per_second`
 (`crates/governance/tests/limits_tests.rs`).
 

@@ -26,10 +26,11 @@
 
 /// Fewest blocks a proposal must remain open for voting.
 ///
-/// 7,200 blocks — two hours at 1 block/s (`round_interval_ms` 500, anchor every
-/// 2 rounds). Short enough that governance is
-/// usable, long enough that a vote cannot be opened and closed between two
-/// glances at a block explorer.
+/// 7,200 blocks: two hours at one block per second (`round_interval_ms` 500,
+/// an anchor every two rounds; `docs/block-time.md`). It was 480, which was two
+/// hours only at the 15-second PoW spacing and 8 minutes at the real rate. Long
+/// enough that a vote cannot be opened and closed between two glances at a
+/// block explorer (Eric, 2026-12-05: fixed before genesis).
 pub const MIN_VOTING_BLOCKS: u64 = 7_200;
 
 /// Most blocks a proposal may remain open.
@@ -38,8 +39,8 @@ pub const MIN_VOTING_BLOCKS: u64 = 7_200;
 /// proposal whose voters have long since changed their minds and whose locked
 /// stake is stranded behind it.
 ///
-/// 1,500,000 blocks, about 17.4 days at 1 block/s: the wall-clock time the
-/// original 100,000 blocks of 15 s meant (Eric, 2026-11-13).
+/// 1,500,000 blocks, about 17.4 days at one block per second: the wall-clock
+/// time the original 100,000 blocks of 15 s meant.
 pub const MAX_VOTING_BLOCKS: u64 = 1_500_000;
 
 /// Fewest blocks between a proposal passing and executing.
@@ -50,7 +51,8 @@ pub const MAX_VOTING_BLOCKS: u64 = 1_500_000;
 /// with no dissent mechanism, which is why this is a floor rather than a
 /// default.
 ///
-/// 14,400 blocks, four hours at 1 block/s (`round_interval_ms` 500, anchor every 2 rounds).
+/// 14,400 blocks: four hours at one block per second. It was 960, which was
+/// four hours only at 15-second blocks and 16 minutes at the real rate.
 pub const MIN_TIMELOCK_BLOCKS: u64 = 14_400;
 
 /// Most blocks a proposal may wait between passing and executing.
@@ -58,8 +60,8 @@ pub const MIN_TIMELOCK_BLOCKS: u64 = 14_400;
 /// Bounded so a passed proposal cannot sit indefinitely and execute into a
 /// chain that has moved on. Past this it expires unexecuted.
 ///
-/// 3,000,000 blocks, about 34.7 days at 1 block/s: the original 200,000 blocks
-/// of 15 s (Eric, 2026-11-13).
+/// 3,000,000 blocks, about 34.7 days at one block per second: the original
+/// 200,000 blocks of 15 s.
 pub const MAX_TIMELOCK_BLOCKS: u64 = 3_000_000;
 
 /// Least turnout, in basis points of eligible stake, for a vote to count.
@@ -86,9 +88,14 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// nobody executed stays executable forever, and a stale change lands years
 /// later into a chain nobody expected it in.
 ///
-/// 1,500,000 blocks, about 17.4 days at 1 block/s: the original 100,000 blocks
-/// of 15 s (Eric, 2026-11-13).
-pub const EXECUTION_GRACE_BLOCKS: u64 = 1_500_000;
+/// 100,000 blocks, about 27.8 hours at one block per second. Deliberately *not*
+/// rescaled with the 2026-12-05 windows (DECISIONS.md): the node's end-of-block
+/// pass (`settle_governance`) executes a queued proposal, or expires it, at
+/// exactly `executable_from`, so no proposal ever waits inside this window on
+/// chain. Since ADR-158 (decision 16(b)) a `ScheduleUpgrade` lead is measured
+/// from `executable_from`, not from the end of this window, so its length no
+/// longer adds to the shortest governance upgrade or governance suite sunset.
+pub const EXECUTION_GRACE_BLOCKS: u64 = 100_000;
 
 /// Seconds of certified time one block of a window stands for (decision 15,
 /// ADR-158).

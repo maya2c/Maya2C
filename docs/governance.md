@@ -291,7 +291,7 @@ format-freeze height; the blocks carrying every vote stay in history either way.
 | `MAX_PROPOSALS_DUE_PER_HEIGHT` | 64 | Proposals the end-of-block pass settles at one height |
 | `MAX_AUTHORITIES`-style ceilings | see table | Each parameter's own range |
 | `MAX_WEIGHT` | `u64::MAX` | Keeps every tally product far inside `u128` |
-| `EXECUTION_GRACE_BLOCKS` | 1,500,000 (about 17.4 d at 1 block/s) | A stale change landing into a chain that moved on |
+| `EXECUTION_GRACE_BLOCKS` | 100,000 (about 27.8 h at 1 block/s; since ADR-158 it no longer adds to a `ScheduleUpgrade` lead) | A stale change landing into a chain that moved on |
 | `NOMINAL_SECONDS_PER_BLOCK` | 1 | Each window's certified-time length, so blocks faster than one a second cannot shorten it |
 | `MAX_PRUNED_RECORDS_PER_BLOCK` | 256 | Records the prune pass deletes in one block |
 

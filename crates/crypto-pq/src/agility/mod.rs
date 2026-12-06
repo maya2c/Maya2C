@@ -25,13 +25,16 @@ use crate::suite::SuiteId;
 /// The floor below which the audit flags a suite: NIST category 1.
 pub const MIN_PQ_SECURITY_BITS: u16 = 128;
 
-/// The shortest ordinary migration window: 30 days at 1 block/s (`round_interval_ms` 500,
-/// anchor every 2 rounds).
+/// The shortest ordinary migration window: 30 days at one block per second
+/// (`round_interval_ms` 500, an anchor every two rounds; `docs/block-time.md`).
+/// It was 172,800, which was 30 days only at 15-second blocks and 2 days at the
+/// real rate (Eric, 2026-12-05: fixed before genesis).
 pub const MIN_MIGRATION_WINDOW: u64 = 2_592_000;
 
-/// The shortest *emergency* window: 3 days at 1 block/s (was 17,280, which was
-/// 3 days only at 15 s blocks; Eric 2026-11-12). For a suite that has been
-/// broken in public, a month of exposure is worse than a rushed migration.
+/// The shortest *emergency* window: 3 days at one block per second. It was
+/// 17,280, which was 3 days only at 15-second blocks and 4.8 hours at the real
+/// rate, too short for holders to react. For a suite that has been broken in
+/// public, a month of exposure is worse than a rushed migration.
 pub const MIN_EMERGENCY_WINDOW: u64 = 259_200;
 
 /// Which network a policy governs. Only devnet admits Ed25519.

@@ -38,6 +38,9 @@ use maya_governance::limits::MAX_SCHEDULE_HORIZON_BLOCKS;
 /// at once. There is no emergency window on this path and no exit-only
 /// mode: an exit a broken suite could sign would let an attacker exit a victim's
 /// funds too, so users migrate by transfer.
+///
+/// 1,000,000 + 2,592,000 = 3,592,000 blocks, about 41.6 days at one block per
+/// second (1,172,800 before the 1 block/s rescale of the migration window).
 pub const COUNCIL_SUNSET_LEAD_BLOCKS: u64 =
     MAX_DELAY_BLOCKS + maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 

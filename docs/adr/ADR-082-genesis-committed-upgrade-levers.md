@@ -93,18 +93,40 @@ announced just before a withdrawal could freeze the funds past the sunset height
 unless the lead covers the delay. The migration window is the time users have to
 move to another suite. The lead is the sum, derived from the constants. The
 reviewer's figure of about 18.6 days assumed a 7-day migration window. The code's
-`MIN_MIGRATION_WINDOW` is 2,592,000 blocks (30 days at 1 block/s), decided in
-the re-freeze bundle (DECISIONS.md, 2026-11-13), which replaces the 2-day window
-recorded on 2026-11-08.
+`MIN_MIGRATION_WINDOW` is 2,592,000 blocks (30 days at 1 block/s), decided before
+genesis (DECISIONS.md, 2026-12-05), which replaces the 2-day window recorded on
+2026-11-08.
 
-**Update 2026-11-12 (block-time fix A).** These are new value decisions at the
-canonical 1 block/s, not a unit fix: the earlier figures were already stated at
-1 block/s, so the numbers themselves changed. The floors are now
+**Amendment 2026-12-05 (windows for 1-second blocks, Eric).** These are new
+value decisions at the canonical 1 block/s, not a unit fix: the earlier figures
+were already stated at 1 block/s, so the numbers themselves changed. The floors
+are now
 `MIN_VOTING_BLOCKS` 7,200 (2 hours, was 480), `MIN_TIMELOCK_BLOCKS` 14,400
 (4 hours, was 960), `MIN_MIGRATION_WINDOW` 2,592,000 (30 days, was 172,800) and
 `MIN_EMERGENCY_WINDOW` 259,200 (3 days, was 17,280), so
 `COUNCIL_SUNSET_LEAD_BLOCKS` is 3,592,000 blocks (about 41.6 days). The lead is
-derived, so it moves with the window.
+derived, so it moves with the window. The voting and timelock ceilings moved
+x15 with them, so they keep the wall-clock time their 15 s sizes meant:
+`MAX_VOTING_BLOCKS` 1,500,000 (was 100,000) and `MAX_TIMELOCK_BLOCKS` 3,000,000
+(was 200,000). `EXECUTION_GRACE_BLOCKS` stays 100,000: the end-of-block pass
+executes or expires a queued proposal at exactly `executable_from`, so the
+grace is never waited in, but a `ScheduleUpgrade` lead is measured from
+`executable_from + EXECUTION_GRACE_BLOCKS`, so raising it would only lengthen
+every governance upgrade. A governance upgrade therefore takes at least
+2,713,600 blocks from its proposal (about 31.4 days; 7,200 + 14,400 + 100,000 +
+2,592,000), and an emergency suite sunset through governance at least 2,972,800
+(about 34.4 days, the emergency window counted from the activation that
+announces it). A chain already running when these constants change must restart
+from a new genesis: stored sunsets are re-validated against the new floors on
+every read. Pinned by
+`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window` and
+`the_shortest_governance_upgrade_from_proposal_is_pinned`
+(`crates/node/tests/upgrade_schedule_tests.rs`).
+ADR-158 (decision 16(b)) then measures the lead from `executable_from`, so the
+grace drops out of the sum: the shortest governance upgrade becomes 2,613,600
+blocks (30.25 days; 7,200 + 14,400 + 2,592,000), an emergency suite sunset
+through governance at least 2,872,800 (about 33.3 days), and the test pins the
+first figure.
 
 **No exit-only mode.** An exit a broken suite can still sign would let an attacker
 exit a victim's funds too. Users migrate by transferring to an address under

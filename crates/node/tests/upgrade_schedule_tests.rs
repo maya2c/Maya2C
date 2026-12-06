@@ -193,6 +193,41 @@ fn a_passed_schedule_upgrade_is_written_and_activates_its_feature_at_its_height(
     assert!(schedule.check_halt(FIRST_LEGAL_ACTIVATION).is_ok());
 }
 
+/// Invariant 34: the council lead is derived, not chosen, and the derivation is
+/// the vault's longest delay plus the 30-day migration window at one block per
+/// second. A change to either constant moves the lead, and this test is where a
+/// reviewer sees it move (1,172,800 before the 1 block/s rescale).
+#[test]
+fn the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window() {
+    use custom_l1_node::state::upgrades::COUNCIL_SUNSET_LEAD_BLOCKS;
+    use custom_l1_node::state::vault::MAX_DELAY_BLOCKS;
+    assert_eq!(MIN_MIGRATION_WINDOW, 2_592_000);
+    assert_eq!(
+        COUNCIL_SUNSET_LEAD_BLOCKS,
+        MAX_DELAY_BLOCKS + MIN_MIGRATION_WINDOW
+    );
+    assert_eq!(COUNCIL_SUNSET_LEAD_BLOCKS, 3_592_000);
+}
+
+/// The shortest governance upgrade, counted from the height its proposal is
+/// made: the voting floor, the timelock floor and the upgrade lead. Since
+/// ADR-158 (decision 16(b)) the lead runs from `executable_from`, so the
+/// execution grace no longer adds to it. The two tests either side of this one
+/// show `FIRST_LEGAL_ACTIVATION` is the real boundary at `propose`; this one
+/// states it as a number, so a change to any of the three constants shows up
+/// here in days. 2,613,600 blocks is 30.25 days at one block per second
+/// (2,713,600 with the grace counted, as before ADR-158). A governance sunset
+/// is announced at its activation, so an emergency suite sunset through
+/// governance adds at least `MIN_EMERGENCY_WINDOW` on top.
+#[test]
+fn the_shortest_governance_upgrade_from_proposal_is_pinned() {
+    assert_eq!(
+        FIRST_LEGAL_ACTIVATION - PROPOSED_AT,
+        MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS + MIN_UPGRADE_LEAD_BLOCKS
+    );
+    assert_eq!(FIRST_LEGAL_ACTIVATION - PROPOSED_AT, 2_613_600);
+}
+
 #[test]
 fn a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal() {
     let f = fixture();

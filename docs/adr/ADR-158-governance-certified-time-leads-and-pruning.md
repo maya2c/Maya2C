@@ -2,14 +2,14 @@
 
 - **Status:** accepted, 2026-12-01. Lands before genesis with the re-freeze, on PR #500.
 - **Decision owner:** Eric, owner decisions 2026-11-30 #15, #16(a)(b) and #17. The storage-fee amount and the prune window length below are proposed values that still need his sign-off.
-- **Related:** ADR-082 (upgrade levers, the governance and council leads, the settlement index amendment of 2026-11-13), ADR-027 (DAG-BFT), ADR-063 (median time past), invariant 34, spec/03 GOV-1..GOV-6.
+- **Related:** PR #733 (the window constants, which this ADR does not set), ADR-082 (upgrade levers, the governance and council leads, the settlement index amendment of 2026-11-13), ADR-027 (DAG-BFT), ADR-063 (median time past), invariant 34, spec/03 GOV-1..GOV-6.
 
 ## Context
 
 PR #500 sets the governance floors for the canonical 1 s block: a two-hour vote (`MIN_VOTING_BLOCKS` 7,200), a four-hour exit window (`MIN_TIMELOCK_BLOCKS` 14,400). Three problems were left:
 
 1. **Windows counted in blocks shrink when blocks come faster.** A vote is two hours only while blocks come at one a second. At the block rate a loaded network can reach, the same 7,200 blocks closed in about 80 minutes. The windows exist so that people who disagree have time to notice and to leave. A window that gets shorter under load protects them least when it matters most.
-2. **The end-to-end response was slow because of how the leads were measured.** A council suite sunset needed its *announcement* to be `COUNCIL_SUNSET_LEAD_BLOCKS` (41.6 days) away, and then the migration window (30 days) on top: 71.6 days in total, although the lead already contains the migration window. A governance upgrade had to clear `MIN_UPGRADE_LEAD_BLOCKS` from the proposal's `expires_after`, so the 17.4-day grace period was added to every activation: 47.6 days at the floors.
+2. **The end-to-end response was slow because of how the leads were measured.** A council suite sunset needed its *announcement* to be `COUNCIL_SUNSET_LEAD_BLOCKS` (41.6 days) away, and then the migration window (30 days) on top: 71.6 days in total, although the lead already contains the migration window. A governance upgrade had to clear `MIN_UPGRADE_LEAD_BLOCKS` from the proposal's `expires_after`, so the grace period was added to every activation: 47.6 days at the floors with the 17.4-day grace this ADR was written against, and 31.4 days with the 100,000-block grace PR #733 keeps (2026-12-05). Measuring from `executable_from` removes the grace from the sum whatever its length.
 3. **Settled proposals were never deleted.** Every `g:prop:` record and every ballot stayed under the state root forever, and nothing charged for the bytes.
 
 ## Decision
@@ -39,6 +39,7 @@ Each window (the vote, the timelock and the grace) has a **height bound** and a 
   - **Activation:** `GOVERNANCE_PRUNE_ACTIVATION_HEIGHT = u64::MAX`, so pruning is dark. The decision is to activate it at the format-freeze height. Wiring it to the genesis format-freeze field is one line in `Chain::context_at`, and it waits for that field to reach master. The measurement of `apply_block` at 100k and 1M governance records comes first, and it is MISSING.
   - **Why the index is written from genesis:** when pruning activates, every proposal settled since block 0 is already on the schedule, and no scan of history is needed.
   - **What pruning removes:** the records leave the state root under a rule published at genesis. The blocks that carried every proposal and vote stay in history.
+  - **The written promise it meets:** spec/11 R13, "No record leaves the state except under a rule published at genesis, or into the permanent graveyard." GOV-6 is that published rule; the graveyard (hook X22) is reserved and is not needed for it.
 
 ## Format changes (pre-genesis; nothing deployed reads the old forms)
 

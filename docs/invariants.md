@@ -265,7 +265,8 @@ phase that did it.
     `COUNCIL_SUNSET_LEAD_BLOCKS` in `crates/node/src/state/upgrades.rs`, derived
     as `vault::MAX_DELAY_BLOCKS + agility::MIN_MIGRATION_WINDOW`
     (1,000,000 + 2,592,000) so a vault withdrawal a sunset announcement starts can
-    finish before the sunset height (ADR-082).
+    finish before the sunset height (ADR-082). The figure was 1,172,800 until the
+    migration window was resized for one-second blocks (DECISIONS 2026-12-05).
     Every lead and window here is counted in blocks and sized at one block per
     second, so a `maya-mainnet` genesis must set `bft.round_interval_ms` to
     `CANONICAL_ROUND_INTERVAL_MS` (500; an anchor every two rounds). The pin
@@ -277,7 +278,8 @@ phase that did it.
     (`a_value_bearing_genesis_refuses_a_round_interval_off_the_canonical_rate`),
     and so does `cargo xtask genesis-check`.
     Pinned by `crates/node/tests/upgrade_schedule_tests.rs`
-    (`a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
+    (`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window`,
+    `a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
     `a_new_entry_must_lie_after_every_entry_already_written`) and
     `crates/node/tests/council_pause_tests.rs`
     (`a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version`)
