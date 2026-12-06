@@ -126,6 +126,10 @@ phase that did it.
     Most ONNX models are floating point, and a float in a consensus rule is a rounding
     mode two validators can disagree on. Verification checks a proof; nothing
     in a block runs a model. See `docs/zkml.md`.
+    The general rule it carried, no float and no model output in a consensus
+    rule, is invariant 36 and is checked by `cargo xtask float-check`. A
+    document, comment or standing order that names invariant 20 for that rule
+    means 36; cite 36 in new text.
 21. *[Retired 2026-09-21 with `crates/zkml` and `crates/zkml-prover` — ADR-008. Kept for the record; the number is not reused. 21 still binds `host_verify_zkml_proof`, which stays in the VM ABI and answers "no verifier".]* **A host function that does native work charges fuel for it, first.** Gas
     is wasmtime fuel and cannot see native work, so `host_verify_zkml_proof`
     charges a *measured* price (`crates/vm/src/zkml.rs`, calibrated by
@@ -296,20 +300,16 @@ phase that did it.
     fork. A model's output is the same hazard one step removed, and a model
     that decides a block, a payout or a parameter has moved a decision out of
     the rules every node can re-derive. Job outputs may be stored as data; a
-    model may not decide anything. The integer fee model in
-    `crates/fee-market/src/model/` is compiled in and dormant because the
-    node never calls it: `crates/node/src/state/fees.rs` computes the base
-    fee with the linear `next_base_fee`, and no non-test `src/` file of a
-    crate the node links, outside fee-market, names its neural path
-    (`apply_block_fees*`, `resolve_base_fee`, `is_neural_active`,
-    `next_base_fee_by_rule`, `FeeRule`, `MODEL_V1`; checked by float-check,
-    excluded crates included). Tests, benches and other binaries do name it
-    (`crates/node/tests/neural_fee_tests.rs`, `fee_market_tests.rs`,
-    `conformance.rs`, `crates/node/benches/gas_predictor.rs`,
-    `bins/neural-gas-trainer`); none of them is linked into the node. The `FeeConfig` in `crates/node/src/genesis.rs`
-    sets `neural_activation_height` to `u64::MAX` but is only validated, not
-    stored. Calling that path from the node is an amendment to this
-    invariant, not a parameter change. The rule lived under invariant 20, which retired with
+    model may not decide anything. The integer neural fee model lives in
+    `crates/neural-fee` (`maya-neural-fee`, ADR-029 amendment 2026-11-14),
+    which only the off-chain `bins/neural-gas-trainer` depends on:
+    `crates/node/src/state/fees.rs` computes the base fee with fee-market's
+    linear `next_base_fee`. float-check fails if `maya-neural-fee` enters the
+    node's dependency closure, and if a non-test `src/` file of a crate the
+    node links, excluded crates included, names the rule (`maya_neural_fee`,
+    `neural_next_base_fee`, `next_base_fee_by_rule`, `FeeRule`, `MODEL_V1`).
+    Linking it into the node is an amendment to this invariant, not a
+    parameter change. The rule lived under invariant 20, which retired with
     `crates/zkml` (ADR-008) and left it as prose nobody checked (owner
     decision, Eric 2026-11-14). `cargo xtask float-check` takes its scope from
     the node binary's link graph: `bins/maya2c-node` and every path crate it
@@ -344,9 +344,9 @@ phase that did it.
     `torch-sys`, `tensorflow`, `rten`, `wonnx`, every `tract-*`, `candle-*`,
     `burn-*`, `ort-*`, `onnxruntime-*`, `tensorflow-*`, `rten-*` and
     `wonnx-*` crate, `linfa`, `smartcore`, `dfdx`, `llama-cpp-*`,
-    `mistralrs`, `kalosm`, `luminal` and their families, and the reserved
-    names `maya-neural-fee` and `maya-zkml-prover`, which no crate uses yet;
-    a denylist, not exhaustive) is anywhere in the node's
+    `mistralrs`, `kalosm`, `luminal` and their families, `maya-neural-fee`,
+    and the reserved name `maya-zkml-prover`, which no crate uses yet; a
+    denylist, not exhaustive) is anywhere in the node's
     dependency closure, walked through `Cargo.lock`
     (transitive, renamed and target-specific dependencies included). Runs in
     CI's `reality ledger` job. Pinned by unit tests that CI's workspace
@@ -372,7 +372,7 @@ phase that did it.
     Code outside `src/` that no `#[path]` names (a `build.rs`, a `[lib] path`
     elsewhere, an `include!` of an unscanned file), or a `#[macro_use]
     extern crate` exporting a `test` macro; none occurs in linked code today. The model half is enforced only by the
-    ML-crate denylist and the fee-market entry-point check: an integer model
+    ML-crate denylist and the neural-fee name check: an integer model
     elsewhere, which a lexer cannot tell from other integer code, or a model
     run off-node whose output is stored and later read by a rule, is not
     detected. Contract code: WASM guest float opcodes

@@ -159,7 +159,6 @@ pub const MUST_SCAN: &[&str] = &[
     "crates/node/src/crypto",
     "crates/node/src/oracle",
     "crates/node/src/governance",
-    "crates/node/src/neural_gas",
     "crates/node/src/upgrade.rs",
     "crates/node/src/genesis.rs",
     "crates/ledger-math",

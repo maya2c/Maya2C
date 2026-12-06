@@ -19,9 +19,9 @@
 //! so is a `#[path]` attribute outside a test item: it loads a file other
 //! than the one this check maps the module to, possibly outside `src/`. It
 //! also fails if an ML runtime ([`ML_CRATES`], [`ML_FAMILIES`], a denylist
-//! that is not exhaustive) is anywhere in the node's dependency closure, or
-//! if a scanned or excluded non-test file outside fee-market names that
-//! crate's neural rule ([`MODEL_ENTRY`]).
+//! that is not exhaustive, `maya-neural-fee` included) is anywhere in the
+//! node's dependency closure, or if a scanned or excluded non-test file names
+//! the neural fee rule ([`MODEL_ENTRY`]).
 //!
 //! Not caught: a float with no float token in the scanned file, reached by
 //! type inference (`"0.5".parse()` into an inferred type) or through a
@@ -38,9 +38,10 @@ use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 
 use crate::float_scope::{self, ALLOW, EXCLUDE, MUST_SCAN, under};
 
-/// Crates that run a model. `maya-neural-fee` and `maya-zkml-prover` do not
-/// exist yet: they are reserved for the neural fee gain moved out of the node
-/// (PR #542) and a future zkML prover, so they fail the day they are linked.
+/// Crates that run a model. `maya-neural-fee` holds the neural fee gain #542
+/// moved out of the node (ADR-029 amendment, 2026-11-14); only the off-chain
+/// trainer depends on it. `maya-zkml-prover` is reserved for a future zkML
+/// prover. Either fails the day the node links it.
 /// A denylist is never exhaustive: a runtime missing here passes, which is
 /// why the float scan, not this list, is the main line.
 const ML_CRATES: &[&str] = &[
@@ -86,22 +87,23 @@ fn is_ml_runtime(name: &str) -> bool {
     ML_CRATES.contains(&name) || ML_FAMILIES.iter().any(|p| name.starts_with(p))
 }
 
-/// fee-market's ways into its neural rule (`is_neural_active` gates it inside
-/// `resolve_base_fee`, which `apply_block_fees*` call). The node computes its
-/// base fee with the linear `next_base_fee` only, so its neural model is
-/// dormant because nothing outside fee-market names any of these.
+/// The neural fee rule's public names, and its crate's path ident. The node
+/// computes its base fee with fee-market's linear `next_base_fee` only, and
+/// does not link `maya-neural-fee` (the [`ML_CRATES`] closure check). This
+/// second line catches the rule reached another way, such as its names in a
+/// copy of the model pasted into a linked crate.
 const MODEL_ENTRY: &[&str] = &[
-    "apply_block_fees",
-    "apply_block_fees_with_features",
-    "resolve_base_fee",
-    "is_neural_active",
+    "maya_neural_fee",
+    "neural_next_base_fee",
     "next_base_fee_by_rule",
     "FeeRule",
     "MODEL_V1",
 ];
 
-/// The crate that defines [`MODEL_ENTRY`].
-const MODEL_HOME: &str = "crates/fee-market";
+/// The crate that defines [`MODEL_ENTRY`]. The node does not link it, so no
+/// file under it is scanned today; the exemption keeps the check correct if
+/// the scope ever reaches it, where the ML closure check fails first.
+const MODEL_HOME: &str = "crates/neural-fee";
 
 /// Leading words of an item whose `,` does not end it (`fn f<A, B>()`, a
 /// `where` list). Anything else under a test attribute is a field, parameter,
@@ -602,14 +604,14 @@ fn token_failures(scanned: &Scans, allow: &[(&str, &[&str], &str)]) -> Vec<Strin
     out
 }
 
-/// Files outside fee-market that name its neural rule.
+/// Files outside `maya-neural-fee` that name its neural rule.
 fn model_failures(files: &Scans) -> Vec<String> {
     files
         .iter()
         .filter(|(f, s)| !s.model_refs.is_empty() && !under(f, MODEL_HOME))
         .map(|(f, s)| {
             format!(
-                "{f}: {} (fee-market's neural rule, reached from outside it)",
+                "{f}: {} (the neural fee rule, reached from code the node links)",
                 s.model_refs.join(", ")
             )
         })

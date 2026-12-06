@@ -256,6 +256,7 @@ fn an_ml_runtime_is_matched_by_its_family_not_only_its_facade() {
         "dfdx-core",
         "llama-cpp-2",
         "mistralrs-core",
+        "maya-neural-fee",
     ] {
         assert!(is_ml_runtime(name), "{name} not caught");
     }
@@ -280,7 +281,7 @@ fn every_kind_of_violation_in_a_tree_is_reported() {
     let node = "bins/maya2c-node";
     let manifest = "[package]\nname = \"maya2c-node\"\n[dependencies]\nburn-ndarray = \"0.1\"\n";
     let main =
-        "use outside::*;\nfn main() { let _x: f64 = 0.5; maya_fee_market::apply_block_fees(); }\n";
+        "use outside::*;\nfn main() { let _x: f64 = 0.5; maya_neural_fee::next_base_fee_by_rule(); }\n";
     for (path, text) in [
         ("Cargo.toml", "[workspace]\n"),
         ("Cargo.lock", "version = 4\n"),
@@ -290,7 +291,7 @@ fn every_kind_of_violation_in_a_tree_is_reported() {
         // An exclusion waives floats, never the model check.
         (
             &format!("{node}/src/loud.rs"),
-            "pub fn l() -> f64 { resolve_base_fee() }\n",
+            "pub fn l() -> f64 { neural_next_base_fee() }\n",
         ),
         (&format!("{node}/src/calm/a.rs"), "pub fn a() -> u8 { 1 }\n"),
     ] {
@@ -313,8 +314,8 @@ fn every_kind_of_violation_in_a_tree_is_reported() {
         failures,
         [
             "bins/maya2c-node/src/main.rs: glob `use` of an outside crate, f64, 0.5 (allowlist expects [])",
-            "bins/maya2c-node/src/main.rs: apply_block_fees (fee-market's neural rule, reached from outside it)",
-            "bins/maya2c-node/src/loud.rs: resolve_base_fee (fee-market's neural rule, reached from outside it)",
+            "bins/maya2c-node/src/main.rs: maya_neural_fee, next_base_fee_by_rule (the neural fee rule, reached from code the node links)",
+            "bins/maya2c-node/src/loud.rs: neural_next_base_fee (the neural fee rule, reached from code the node links)",
             "bins/maya2c-node/src/gone.rs: allowlisted but not scanned (stale entry)",
             "bins/maya2c-node/src/quiet.rs: excluded but holds no float (stale entry)",
             "bins/maya2c-node/src/calm: excluded but holds no float (stale entry)",

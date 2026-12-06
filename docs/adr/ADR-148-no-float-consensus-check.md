@@ -53,15 +53,15 @@ rule a number, and a number is only earned by a test that pins it.
    are matched by family prefix (`burn-*`, `ort-*`, `tract-*`, `candle-*` and
    others), because a sub-crate such as `burn-ndarray` runs a model without
    depending on its facade.
-6. **The dormant fee model is pinned by its callers.** fee-market's neural
-   rule is reached only through `apply_block_fees*`, `resolve_base_fee`,
-   `is_neural_active`, `next_base_fee_by_rule`, `FeeRule` and `MODEL_V1`; the
-   check fails if any non-test `src/` file of a linked crate outside
-   `crates/fee-market`, excluded crates included, names one (node tests,
-   benches and `bins/neural-gas-trainer` do; none is linked). The
-   node's base fee uses the linear `next_base_fee`, and the genesis
-   `FeeConfig`'s `neural_activation_height` is validated but never stored, so
-   it is not what keeps the model off.
+6. **The fee model stays outside the node, checked two ways.** The neural
+   base-fee gain lives in `crates/neural-fee` (`maya-neural-fee`, ADR-029
+   amendment 2026-11-14), which only `bins/neural-gas-trainer` depends on.
+   `maya-neural-fee` is on the ML denylist, so the node linking it fails the
+   `Cargo.lock` walk; and the check fails if any non-test `src/` file of a
+   linked crate, excluded crates included, names the rule
+   (`maya_neural_fee`, `neural_next_base_fee`, `next_base_fee_by_rule`,
+   `FeeRule`, `MODEL_V1`), which catches a copy pasted into linked code. The
+   node's base fee uses fee-market's linear `next_base_fee`.
 7. **CI:** a step in the existing `reality ledger` job; it builds only xtask.
 
 ## Consequences
