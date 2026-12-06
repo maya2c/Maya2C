@@ -969,7 +969,8 @@ mod tests {
                 .is_err()
         );
         // CNL-6: the council record keeps the pause's own end
-        // (16), not the trip's (105), and the cooldown runs from it.
+        // (16), not the trip's (5 + BREAKER_BLOCKS), and the cooldown runs
+        // from it.
         let dex = Module::Dex.tag();
         assert_eq!(
             stored_council(&db, &overlay).last_pause_end.get(&dex),
@@ -992,18 +993,21 @@ mod tests {
         .unwrap();
 
         // Longer: the later end, under the guard's name, so a council resume
-        // cannot lift it before then.
-        let (_dir, db, mut overlay, act) = rig(500);
+        // cannot lift it before then. Sized from BREAKER_BLOCKS, which moved
+        // with the block time (#743), so the pause outlasts the trip.
+        let (_dir, db, mut overlay, act) = rig(LONG_PAUSE);
         let trip =
             StateDB::trip_breaker(&mut overlay, Module::Dex, Invariant::PoolValuePerShare, 5);
         db.apply_council(
             &mut overlay,
-            &act(dex_pause(300), 0, 6),
+            &act(dex_pause(LONG_PAUSE), 0, 6),
             BlockContext::at_height(6),
         )
         .unwrap();
         let held = db.breaker(&overlay, Module::Dex).unwrap().unwrap();
-        assert_eq!((held.invariant, held.until), (trip.invariant, 306));
+        let pause_end = 6 + LONG_PAUSE;
+        assert!(pause_end > trip.until);
+        assert_eq!((held.invariant, held.until), (trip.invariant, pause_end));
         let err = db
             .apply_council(
                 &mut overlay,
@@ -1012,22 +1016,29 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("invariant guard"), "{err}");
-        assert!(db.require_module(&overlay, Module::Dex, 305).is_err());
-        assert!(db.require_module(&overlay, Module::Dex, 306).is_ok());
+        assert!(
+            db.require_module(&overlay, Module::Dex, pause_end - 1)
+                .is_err()
+        );
+        assert!(db.require_module(&overlay, Module::Dex, pause_end).is_ok());
     }
+
+    /// A council pause longer than an automatic trip, whatever
+    /// `BREAKER_BLOCKS` is.
+    const LONG_PAUSE: u64 = BREAKER_BLOCKS + 200;
 
     /// Owner decision 2026-11-30 #19 (option B) and #20, CNL-6: a resume is
     /// refused while the trip's own window runs, and once it has run the
     /// council may end what is left, which is its own pause the trip absorbed.
     #[test]
     fn a_council_resume_ends_its_absorbed_pause_only_after_the_trip_window() {
-        let (_dir, db, mut overlay, act) = rig(500);
+        let (_dir, db, mut overlay, act) = rig(LONG_PAUSE);
         let trip =
             StateDB::trip_breaker(&mut overlay, Module::Dex, Invariant::PoolValuePerShare, 5);
         let guard_end = trip.tripped_at + BREAKER_BLOCKS;
         db.apply_council(
             &mut overlay,
-            &act(dex_pause(300), 0, 6),
+            &act(dex_pause(LONG_PAUSE), 0, 6),
             BlockContext::at_height(6),
         )
         .unwrap();
@@ -1047,7 +1058,7 @@ mod tests {
                 .is_err()
         );
         // At the window's end the guard's halt is over; the council's pause
-        // still holds (to 306), and the council may end it.
+        // still holds (to 6 + LONG_PAUSE), and the council may end it.
         assert!(db.require_module(&overlay, Module::Dex, guard_end).is_err());
         db.apply_council(
             &mut overlay,
