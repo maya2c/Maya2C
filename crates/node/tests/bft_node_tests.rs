@@ -90,6 +90,9 @@ struct Mesh {
     old: Vec<usize>,
     /// Every step an old member produced, in order: its frames and notices.
     old_steps: Vec<(usize, Vec<Vec<u8>>, Vec<String>)>,
+    /// When set, every frame delivered, with its sender, for a test that
+    /// runs a node outside the mesh (ADR-182's twin).
+    tap: Option<Vec<(usize, Vec<u8>)>>,
 }
 
 fn signers() -> (Vec<Arc<SigningKey>>, Arc<[VerifyingKey]>) {
@@ -210,6 +213,7 @@ impl Mesh {
             equivocations: 0,
             old: old.to_vec(),
             old_steps: Vec::new(),
+            tap: None,
         };
         for (i, step) in opening {
             mesh.absorb(i, step);
@@ -251,6 +255,9 @@ impl Mesh {
             let Some((from, frame)) = self.queue.pop_front() else {
                 return;
             };
+            if let Some(tap) = self.tap.as_mut() {
+                tap.push((from, frame.clone()));
+            }
             for i in 0..self.members.len() {
                 if i == from {
                     continue;
@@ -1051,4 +1058,548 @@ fn a_block_that_is_neither_held_nor_an_extension_still_fails_the_import() {
     orphan.header.prev_hash = [0x55; 32];
     orphan.header.nonce = 1;
     assert!(import(&mut chain, vec![orphan]).is_err());
+}
+
+/// Frames that carry a new signature by their sender: proposals, votes and
+/// attestations. Certificates and fetches only pass on what was signed.
+fn signed_frames(frames: &[Vec<u8>]) -> usize {
+    use custom_l1_node::consensus::bft::Envelope;
+    use maya_dag_bft::Message;
+    frames
+        .iter()
+        .filter(|f| {
+            f.first() == Some(&ATTEST_FRAME)
+                || matches!(
+                    Envelope::decode(f).map(|e| e.message),
+                    Ok(Message::Propose { .. } | Message::Vote { .. })
+                )
+        })
+        .count()
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// A copy of validator `who`'s proposal with one signature byte flipped.
+fn forged(frame: &[u8], who: u16) -> Option<Vec<u8>> {
+    use custom_l1_node::consensus::bft::Envelope;
+    use maya_dag_bft::Message;
+    let mut envelope = Envelope::decode(frame).ok()?;
+    match &mut envelope.message {
+        Message::Propose { vertex, signature } if vertex.author == who => {
+            signature[0] ^= 1;
+        }
+        _ => return None,
+    }
+    Some(envelope.encode())
+}
+
+/// ADR-182, register `duplicate-instance-equivocation-self-slash`: validator
+/// 2's BFT directory is restored from a backup onto a second machine while
+/// validator 2 still runs. The restored log is honest about what it holds and
+/// stale about everything after, so without a listen the twin would sign the
+/// rounds the original already signed. With the listen it sees validator 2's
+/// key signing what its log lacks, says so once, and signs nothing.
+#[test]
+fn duplicate_instance_equivocation_self_slash_a_twin_from_a_restored_backup_never_signs() {
+    use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::error::NodeError;
+
+    let mut mesh = Mesh::new(0);
+    mesh.run_to(2);
+    let backup = mesh._root.path().join("bft-2-backup");
+    copy_dir(&mesh.members[2].bft_dir, &backup);
+    let target = mesh.members[0].chain.height() + 3;
+    mesh.run_to(target);
+
+    let mut chain = open_chain(&mesh._root.path().join("state-twin"), true);
+    let listen = Listen {
+        rounds: 8,
+        floor_ms: 2_000,
+        window_ms: 60_000,
+        jitter_ms: 0,
+    };
+    let (mut twin, opening) =
+        BftDriver::open_listening(&mesh.setups[2], &backup, &mut chain, mesh.now, listen).unwrap();
+    assert!(twin.is_listening());
+    assert_eq!(twin.validator_id(), None, "a listening driver holds no key");
+    let mut signed = signed_frames(&opening.frames);
+    let mut refusals = Vec::new();
+    let mut forgeries = 0;
+    let mut after_refusal = 0;
+    mesh.tap = Some(Vec::new());
+    for _ in 0..40 {
+        mesh.rounds(1);
+        let frames = mesh.tap.replace(Vec::new()).unwrap();
+        // A forged frame in validator 2's name must not raise the alarm:
+        // otherwise anyone could keep any validator from ever signing.
+        if refusals.is_empty() {
+            for frame in frames.iter().filter_map(|(_, f)| forged(f, 2)) {
+                forgeries += 1;
+                let step = twin
+                    .on_frame(&mut chain, mesh.now, &frame)
+                    .expect("a forged frame is not a sighting");
+                signed += signed_frames(&step.frames);
+            }
+        }
+        for (_, frame) in frames {
+            match twin.on_frame(&mut chain, mesh.now, &frame) {
+                Ok(step) => signed += signed_frames(&step.frames),
+                Err(e) => refusals.push(e),
+            }
+        }
+        match twin.on_tick(&mut chain, mesh.now) {
+            Ok(step) => signed += signed_frames(&step.frames),
+            Err(e) => refusals.push(e),
+        }
+        // Six more rounds after the refusal show it stays silent and says
+        // it once; the rest of the 40 only cost verification time.
+        if !refusals.is_empty() {
+            after_refusal += 1;
+            if after_refusal > 6 {
+                break;
+            }
+        }
+    }
+    assert!(forgeries > 0, "the test fed no forged frame");
+    assert_eq!(refusals.len(), 1, "said once: {refusals:?}");
+    assert!(
+        matches!(&refusals[0], NodeError::DuplicateInstance(m) if m.contains("validator 2")),
+        "{}",
+        refusals[0]
+    );
+    assert_eq!(signed, 0, "the twin signed {signed} frame(s)");
+    assert!(
+        twin.is_listening(),
+        "a twin that saw its key never takes it"
+    );
+    assert_eq!(mesh.equivocations, 0);
+}
+
+/// ADR-182: an ordinary restart with no twin listens, signs nothing while it
+/// does, then boots as the validator from its own log and rejoins without
+/// equivocating. Behind by three blocks, its observer engine meets
+/// certificates with missing parents; nothing it sends while listening may be
+/// a frame its peers judge forged, or they would punish and quarantine it
+/// just before it starts signing.
+#[test]
+fn a_restarted_validator_with_no_twin_listens_then_signs_without_equivocating() {
+    use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::network::FrameCheck;
+
+    let mut mesh = Mesh::new(0);
+    mesh.run_to(3);
+    mesh.members[2].driver = None;
+    let before = mesh.members[0].chain.height();
+    mesh.run_to(before + 3);
+    let m = &mut mesh.members[2];
+    m.chain = open_chain(&m.state_dir.with_extension("scratch"), false);
+    m.chain = open_chain(&m.state_dir, false);
+    let listen = Listen {
+        rounds: 4,
+        floor_ms: 1_000,
+        window_ms: 60_000,
+        jitter_ms: 0,
+    };
+    let (driver, step) =
+        BftDriver::open_listening(&mesh.setups[2], &m.bft_dir, &mut m.chain, mesh.now, listen)
+            .unwrap();
+    assert!(driver.is_listening());
+    assert_eq!(signed_frames(&step.frames), 0);
+    m.driver = Some(driver);
+    mesh.absorb(2, step);
+    mesh.tap = Some(Vec::new());
+    let mut rounds = 0;
+    while mesh.members[2].driver.as_ref().unwrap().is_listening() {
+        let frames = mesh.tap.replace(Vec::new()).unwrap();
+        let own: Vec<Vec<u8>> = frames
+            .into_iter()
+            .filter(|(from, _)| *from == 2)
+            .map(|(_, f)| f)
+            .collect();
+        assert_eq!(signed_frames(&own), 0, "signed while listening");
+        let judge = mesh.members[0].driver.as_ref().unwrap();
+        for frame in &own {
+            assert_ne!(
+                judge.check_frame(frame),
+                FrameCheck::Forged,
+                "a listening validator sent a frame its peers punish"
+            );
+        }
+        assert!(rounds < 80, "the listen never ended");
+        mesh.rounds(1);
+        rounds += 1;
+    }
+    let target = mesh.members[0].chain.height() + 4;
+    mesh.run_to(target);
+    let own: Vec<Vec<u8>> = mesh
+        .tap
+        .take()
+        .unwrap()
+        .into_iter()
+        .filter(|(from, _)| *from == 2)
+        .map(|(_, f)| f)
+        .collect();
+    assert!(signed_frames(&own) > 0, "never signed after the listen");
+    assert_eq!(
+        mesh.members[2].driver.as_ref().unwrap().validator_id(),
+        Some(2)
+    );
+    let common = mesh.live().map(|m| m.chain.height()).min().unwrap();
+    assert!(common >= before + 3, "stalled at {common}");
+    mesh.agree_at(common);
+    assert_eq!(
+        mesh.equivocations, 0,
+        "signed a slot twice after the listen"
+    );
+}
+
+/// ADR-182, register `duplicate-instance-equivocation-self-slash`: a twin
+/// whose listen overlapped the original's, or ended while the original was
+/// silent, finishes its listen having seen nothing and starts signing. The
+/// watch stays on: at the first authentic frame by its key that it did not
+/// sign, it boots back into an observer, says so once, and signs nothing more.
+#[test]
+fn duplicate_instance_equivocation_self_slash_a_twin_that_heard_nothing_stops_at_its_first_sighting()
+ {
+    twin_that_heard_nothing(false);
+}
+
+/// ADR-182 review: as above, but the signing driver is replaced after the
+/// listen, as the binary's follower certificate replay replaces it
+/// (`replay_certificates`). The replacement must keep the live watch, or a
+/// twin that ended its listen unheard would sign unwatched after a replay.
+#[test]
+fn duplicate_instance_equivocation_self_slash_a_driver_replaced_after_the_listen_keeps_watching() {
+    twin_that_heard_nothing(true);
+}
+
+fn twin_that_heard_nothing(replaced_by_replay: bool) {
+    use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::error::NodeError;
+
+    let mut mesh = Mesh::new(0);
+    mesh.run_to(2);
+    let backup = mesh._root.path().join("bft-2-backup");
+    copy_dir(&mesh.members[2].bft_dir, &backup);
+    let target = mesh.members[0].chain.height() + 3;
+    mesh.run_to(target);
+
+    let mut chain = open_chain(&mesh._root.path().join("state-twin"), true);
+    let listen = Listen {
+        rounds: 8,
+        floor_ms: 500,
+        window_ms: 1_000,
+        jitter_ms: 0,
+    };
+    let (mut twin, _) =
+        BftDriver::open_listening(&mesh.setups[2], &backup, &mut chain, mesh.now, listen).unwrap();
+    // Cut off while it listens: the window passes with nothing heard.
+    let booted = twin.on_tick(&mut chain, mesh.now + 1_000).unwrap();
+    assert!(!twin.is_listening(), "{:?}", booted.notices);
+    assert_eq!(twin.validator_id(), Some(2), "the listen ended unheard");
+    if replaced_by_replay {
+        let (mut replayed, mut opening) =
+            BftDriver::open(&mesh.setups[2], &backup, &mut chain, mesh.now).unwrap();
+        replayed.adopt_live_watch(&mut twin, &chain, mesh.now, &mut opening);
+        assert_eq!(replayed.validator_id(), Some(2), "the replacement signs");
+        twin = replayed;
+    }
+
+    let mut refusals = Vec::new();
+    let mut signed_after = 0;
+    mesh.tap = Some(Vec::new());
+    for _ in 0..12 {
+        mesh.rounds(1);
+        let frames = mesh.tap.replace(Vec::new()).unwrap();
+        for (_, frame) in frames {
+            match twin.on_frame(&mut chain, mesh.now, &frame) {
+                Ok(step) if !refusals.is_empty() => signed_after += signed_frames(&step.frames),
+                Ok(_) => {}
+                Err(e) => refusals.push(e),
+            }
+        }
+        match twin.on_tick(&mut chain, mesh.now) {
+            Ok(step) if !refusals.is_empty() => signed_after += signed_frames(&step.frames),
+            Ok(_) => {}
+            Err(e) => refusals.push(e),
+        }
+    }
+    assert_eq!(refusals.len(), 1, "said once: {refusals:?}");
+    assert!(
+        matches!(&refusals[0], NodeError::DuplicateInstance(m) if m.contains("validator 2")),
+        "{}",
+        refusals[0]
+    );
+    assert_eq!(
+        signed_after, 0,
+        "signed {signed_after} frame(s) after the sighting"
+    );
+    assert_eq!(
+        twin.validator_id(),
+        None,
+        "still holds the key in its engine"
+    );
+    assert!(
+        twin.is_listening(),
+        "a refusing driver reports itself listening"
+    );
+    assert_eq!(mesh.equivocations, 0);
+}
+
+/// ADR-182 review (round 2 blocker): a validator that ended its listen, built
+/// and attested blocks, and was then replaced by the follower's certificate
+/// replay (`adopt_live_watch`) must still know its own attestations. Gossip ids
+/// are author and sequence number, never the data, so any peer can re-publish
+/// an old attestation at any time; if the replacement forgot them, one replay
+/// would stop every rescued validator signing. An attestation by its key for
+/// another block at one of those heights is still a twin's.
+#[test]
+fn duplicate_instance_equivocation_self_slash_a_replayed_own_attestation_does_not_stop_a_replaced_driver()
+ {
+    use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::error::NodeError;
+
+    let mut mesh = Mesh::new(0);
+    mesh.run_to(3);
+    mesh.members[2].driver = None;
+    let before = mesh.members[0].chain.height();
+    mesh.run_to(before + 2);
+    let m = &mut mesh.members[2];
+    m.chain = open_chain(&m.state_dir.with_extension("scratch"), false);
+    m.chain = open_chain(&m.state_dir, false);
+    let listen = Listen {
+        rounds: 4,
+        floor_ms: 1_000,
+        window_ms: 60_000,
+        jitter_ms: 0,
+    };
+    let (driver, step) =
+        BftDriver::open_listening(&mesh.setups[2], &m.bft_dir, &mut m.chain, mesh.now, listen)
+            .unwrap();
+    m.driver = Some(driver);
+    mesh.absorb(2, step);
+    let mut rounds = 0;
+    while mesh.members[2].driver.as_ref().unwrap().is_listening() {
+        assert!(rounds < 80, "the listen never ended");
+        mesh.rounds(1);
+        rounds += 1;
+    }
+    // Signing now: validator 2 builds and attests blocks.
+    mesh.tap = Some(Vec::new());
+    let target = mesh.members[0].chain.height() + 3;
+    mesh.run_to(target);
+    let own: Vec<Attestation> = mesh
+        .tap
+        .take()
+        .unwrap()
+        .into_iter()
+        .filter(|(from, f)| *from == 2 && f.first() == Some(&ATTEST_FRAME))
+        .filter_map(|(_, f)| Attestation::decode(&f).ok())
+        .filter(|a| a.validator == 2)
+        .collect();
+    assert!(
+        own.len() >= 2,
+        "validator 2 attested {} block(s) after its listen",
+        own.len()
+    );
+
+    // The follower's certificate replay opens a new signing driver.
+    let m = &mut mesh.members[2];
+    let mut previous = m.driver.take().unwrap();
+    let (mut replayed, mut opening) =
+        BftDriver::open(&mesh.setups[2], &m.bft_dir, &mut m.chain, mesh.now).unwrap();
+    replayed.adopt_live_watch(&mut previous, &m.chain, mesh.now, &mut opening);
+    assert_eq!(replayed.validator_id(), Some(2), "the replacement signs");
+
+    // A peer re-publishes every attestation validator 2 made before the swap.
+    for a in &own {
+        replayed
+            .on_frame(&mut m.chain, mesh.now, &a.encode())
+            .unwrap_or_else(|e| {
+                panic!(
+                    "its own attestation of height {} read as a twin's: {e}",
+                    a.height
+                )
+            });
+    }
+    assert_eq!(
+        replayed.validator_id(),
+        Some(2),
+        "a replayed own attestation stopped the replaced driver"
+    );
+
+    // Its key on another block at one of those heights: a twin.
+    let (keys, _) = signers();
+    let tag = custom_l1_node::core::ChainTag::from_genesis(m.chain.genesis());
+    let twin =
+        Attestation::sign(&keys[2], 2, &tag, own[0].epoch, own[0].height, [0xEE; 32]).unwrap();
+    let refused = replayed.on_frame(&mut m.chain, mesh.now, &twin.encode());
+    assert!(
+        matches!(&refused, Err(NodeError::DuplicateInstance(msg)) if msg.contains("validator 2")),
+        "{:?}",
+        refused.map(|s| s.notices)
+    );
+    assert_eq!(
+        replayed.validator_id(),
+        None,
+        "still signs after a sighting"
+    );
+    assert_eq!(mesh.equivocations, 0);
+}
+
+/// ADR-182 review (blocker): a proposal or certificate is verified at its
+/// vertex's epoch, not its envelope's, and committee indices and keys often
+/// carry over between epochs. So a frame signed in another epoch, re-wrapped
+/// in this epoch's envelope, passes the relay check as authentic, yet is in
+/// no log of this epoch. Old certificates are public, so if the watch took
+/// such a frame for a twin, or counted its round, any gossip peer could stop
+/// a validator signing or cut its listen short. Here validator 2's key and a
+/// quorum sign vertices of the next epoch (a node cannot be made to sign a
+/// past one in a test, and the check is the same either way); the listening
+/// validator must neither refuse nor end its listen on them.
+#[test]
+fn duplicate_instance_equivocation_self_slash_another_epochs_frame_in_this_epochs_envelope_is_no_sighting()
+ {
+    use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::network::FrameCheck;
+
+    let mut mesh = Mesh::new(0);
+    mesh.run_to(3);
+    mesh.members[2].driver = None;
+    let before = mesh.members[0].chain.height();
+    mesh.run_to(before + 2);
+
+    let tag = custom_l1_node::core::ChainTag::from_genesis(mesh.members[0].chain.genesis());
+    let frames = signed_in_another_epoch(mesh.setups[2].epoch, tag);
+    let judge = mesh.members[0].driver.as_ref().unwrap();
+    for frame in &frames {
+        assert_eq!(
+            judge.check_frame(frame),
+            FrameCheck::Authentic,
+            "the re-wrapped frame must pass the relay check, or this test proves nothing"
+        );
+    }
+
+    let m = &mut mesh.members[2];
+    // Reopened from disk as after a restart; the scratch chain releases the
+    // state directory's lock first.
+    m.chain = open_chain(&m.state_dir.with_extension("scratch"), false);
+    m.chain = open_chain(&m.state_dir, false);
+    let listen = Listen {
+        rounds: 4,
+        floor_ms: 1_000,
+        window_ms: 60_000,
+        jitter_ms: 0,
+    };
+    let (mut driver, _) =
+        BftDriver::open_listening(&mesh.setups[2], &m.bft_dir, &mut m.chain, mesh.now, listen)
+            .unwrap();
+    for frame in &frames {
+        driver
+            .on_frame(&mut m.chain, mesh.now, frame)
+            .expect("another epoch's frame is not a sighting");
+    }
+    // Past the floor: the re-wrapped certificates counted no round.
+    driver.on_tick(&mut m.chain, mesh.now + 1_000).unwrap();
+    assert!(
+        driver.is_listening(),
+        "re-wrapped certificates ended the listen"
+    );
+    // Not refused either: the window ends the listen, and it signs.
+    driver.on_tick(&mut m.chain, mesh.now + 60_000).unwrap();
+    assert!(!driver.is_listening());
+    assert_eq!(driver.validator_id(), Some(2));
+}
+
+/// Frames signed with the test committee's real keys at epoch `epoch + 1`,
+/// each wrapped in an epoch-`epoch` envelope: validator 2's proposal, a
+/// certificate carrying validator 2's vote, then five certificates of new
+/// rounds by a quorum without it (more than a four-round listen needs).
+fn signed_in_another_epoch(epoch: u64, tag: custom_l1_node::core::ChainTag) -> Vec<Vec<u8>> {
+    use custom_l1_node::consensus::bft::{BROADCAST, Envelope, MlDsaAuthenticator};
+    use maya_dag_bft::{
+        Authenticator, Certificate, Digest, Message, SignContext, SignKind, ValidatorId, Vertex,
+    };
+
+    let other = epoch + 1;
+    let (keys, committee) = signers();
+    let sign = |who: ValidatorId, kind, round, author, digest: &Digest| {
+        MlDsaAuthenticator::validator(
+            Arc::clone(&keys[usize::from(who)]),
+            Arc::clone(&committee),
+            tag,
+        )
+        .sign(
+            SignContext {
+                kind,
+                epoch: other,
+                round,
+                author,
+            },
+            digest,
+        )
+    };
+    let vertex = |round, author| Vertex {
+        epoch: other,
+        round,
+        author,
+        timestamp_ms: round,
+        parents: vec![[1; 32], [2; 32], [3; 32]],
+        batch: Vec::new(),
+    };
+    let wrap = |from, message| {
+        Envelope {
+            epoch,
+            from,
+            to: BROADCAST,
+            message,
+        }
+        .encode()
+    };
+    let mut frames = Vec::new();
+    let own = vertex(1_000, 2);
+    let signature = sign(2, SignKind::Proposal, 1_000, 2, &own.digest());
+    frames.push(wrap(
+        2,
+        Message::Propose {
+            vertex: own,
+            signature,
+        },
+    ));
+    let quorums: [&[ValidatorId]; 6] = [
+        &[0, 1, 2],
+        &[0, 1, 3],
+        &[0, 1, 3],
+        &[0, 1, 3],
+        &[0, 1, 3],
+        &[0, 1, 3],
+    ];
+    for (round, votes) in (1_001..).zip(quorums) {
+        let v = vertex(round, 0);
+        let digest = v.digest();
+        let signatures = votes
+            .iter()
+            .map(|w| sign(*w, SignKind::Vote, round, 0, &digest))
+            .collect();
+        frames.push(wrap(
+            0,
+            Message::Cert(Certificate {
+                vertex: v,
+                votes: votes.to_vec(),
+                signatures,
+            }),
+        ));
+    }
+    frames
 }
