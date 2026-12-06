@@ -478,7 +478,7 @@ launch gate's "no consensus rule without vectors" check stays green.
 - CNS-2 (planned): No suite whose signatures are classical-only is ever added to the suites allowed for accounts or for consensus keys.
 - CNS-3 (planned): At least two signature families stay allowed for accounts at every height; an entry or sunset that would leave fewer is refused.
 - CNS-4 (planned): No governable parameter change raises issuance above the compiled emission schedule.
-- CNS-5 (planned): Every council power carries an expiry height, and an action at or after it is refused. Enforced since spec/03 0.3.1 by CNL-9 (the term) and CNL-8 (each action's own expiry), ADR-197; it takes the rule form with the constitution module.
+- CNS-5 (planned): Every council power carries an expiry height, and an action at or after it is refused. Enforced since spec/03 0.4.1 by CNL-9 (the term) and CNL-8 (each action's own expiry), ADR-197; it takes the rule form with the constitution module.
 
 The rest are written promises. No admission check can see what code does,
 only what an entry names, so these are held by pinned vectors that only grow,
