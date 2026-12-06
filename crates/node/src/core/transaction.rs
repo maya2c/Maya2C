@@ -126,6 +126,14 @@ const WIRE_VERSION_PAYLOAD: u8 = 6;
 /// else and no node reads such a frame as another version.
 pub const WIRE_VERSION_ACCESS_LIST: u8 = 14;
 
+/// Wire version reserved for the two-part annex frame (hook X20,
+/// `spec/11-registry.md` R5): a part consensus reads, of typed items (R12),
+/// and a part nodes may later drop without breaking verification. Refused at
+/// decode, by name, as 14 is, until the activation
+/// that defines its layout. 15 rather than the 9 first proposed: 9 is
+/// claimed by ADR-086's account-authority frame.
+pub const WIRE_VERSION_ANNEX: u8 = 15;
+
 /// Largest encoded transaction any node will decode.
 ///
 /// A transaction rides in a DAG-BFT batch (`MAX_BATCH_BYTES`, 4 MiB), so none

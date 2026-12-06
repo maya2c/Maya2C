@@ -94,6 +94,18 @@ version byte, so an SV2 miner builds both as zero until the messages gain the
 fields. The version byte is judged before the root (CON-10), so an old build
 meeting a later layout reports the layout, not the root.
 
+The extension record's entries are named before genesis, so no two features
+can claim the same one (`spec/11-registry.md` R12a, amended 2026-12-06). The
+first three are the roots the genesis hooks need: entry 1 the snapshot root
+(hook X12), so a state snapshot a node serves can be checked against a header
+it already trusts; entry 2 the witness-proof root (hook X11), over the
+signature parts of the transaction leaves; entry 3 the history shard root
+(hook X22). Entries 4 to 6 are the roots named above: the ADR-053 ordered-set
+root, the body chunk root and the certificate root. Naming an entry defines
+neither the record's layout nor the root's contents; the activation that
+turns the root on does both, and until then every entry is absent because
+the root must be zero.
+
 Chunked gossip and sync framing is not part of this set. Framing is
 node-local, not consensus, and item 3 asserts that a block at the highest cap
 a vote can set fits one gossip frame and one sync response, so no valid block
@@ -125,6 +137,11 @@ the whole demand in sight, and the layout byte covers the rest.
   mean anything else. A field in versions 5 to 8 was the alternative: it would
   have changed every wallet, SDK and hardware-wallet encoder for a list that
   is empty until then.
+- Transaction wire version 15 is reserved for the two-part annex frame
+  (hook X20, amended 2026-12-06): a part consensus reads, of typed items
+  (`spec/11-registry.md` R12), and a part nodes may later drop. It is refused
+  at decode by name, as 14 is, and has no layout yet. It was first proposed
+  as 9, which ADR-086's account-authority frame already claims.
 - A STARK proof starts with a version byte (1). A later circuit, field or hash
   is a new version a verifier can tell apart from the bytes alone; an unknown
   one is refused before decoding.
@@ -159,7 +176,7 @@ the whole demand in sight, and the layout byte covers the rest.
 
 - 24 (execution reproduces the declared root): roots change, the rule does not.
 - 25 (state under the root): the auth kind is inside the account leaf.
-- 31 (transaction wire): version 14 is reserved; versions 5 to 8 are unchanged.
+- 31 (transaction wire): versions 14 and 15 are reserved; versions 5 to 8 are unchanged.
 - 33 (block byte cap): the cap becomes a governed value under a compiled
   ceiling; `block_bytes_tests.rs` pins both.
 - 34 (upgrade schedule): the upgrade record layout widens.

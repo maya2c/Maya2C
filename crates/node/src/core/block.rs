@@ -210,39 +210,9 @@ pub const HEADER_VERSION: u8 = 0;
 /// [`HashId`] (CON-16, ADR-143).
 const HEADER_LAYOUT_MASK: u8 = 0x0F;
 
-/// The hash a header's block id, proof-of-work seed, `tx_root` and
-/// `state_root` are computed under: the high nibble of its version byte.
-///
-/// Closed, like `SuiteId` (invariant 29): an unknown id is a decode error,
-/// never a fallback, because a hash some nodes know and others do not is a
-/// fork. A migration off BLAKE3 (`docs/CRYPTO_WATCH.md` §4) defines a new id
-/// and schedules it; it never changes what 0 means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum HashId {
-    /// BLAKE3, the only hash this build computes.
-    Blake3 = 0,
-}
-
-impl HashId {
-    /// The id named by `byte`.
-    ///
-    /// # Errors
-    ///
-    /// The byte itself, when it names no hash this build computes.
-    pub const fn from_byte(byte: u8) -> std::result::Result<Self, u8> {
-        match byte {
-            0 => Ok(Self::Blake3),
-            other => Err(other),
-        }
-    }
-
-    /// The id's byte value.
-    #[must_use]
-    pub const fn to_byte(self) -> u8 {
-        self as u8
-    }
-}
+// Re-exported so `core::block::HashId` keeps resolving for every caller; the
+// type lives in its own module so a second hash (hook X2) never edits this file.
+pub use crate::core::hash_id::HashId;
 
 /// Byte the header version occupies in a serialized header.
 ///

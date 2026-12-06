@@ -66,6 +66,26 @@ fn the_access_list_wire_version_is_reserved_and_refused_by_name() {
     assert!(refused.contains("access-list"), "{refused}");
 }
 
+/// Wire 15 is held for the two-part annex frame (`spec/11-registry.md` R5,
+/// hook X20). Refused by name, like 14, so the error says the number is taken
+/// rather than unknown, and no later frame can claim it by accident.
+#[test]
+fn the_annex_wire_version_is_reserved_and_refused_by_name() {
+    use custom_l1_node::core::transaction::{WIRE_VERSION_ACCESS_LIST, WIRE_VERSION_ANNEX};
+    assert_eq!(WIRE_VERSION_ANNEX, 15);
+    assert_ne!(WIRE_VERSION_ANNEX, WIRE_VERSION_ACCESS_LIST);
+    let mut frame = Transaction::new(vec![], vec![], 0).to_bytes();
+    frame[0] = WIRE_VERSION_ANNEX;
+    let refused = Transaction::from_bytes(&frame).unwrap_err().to_string();
+    assert!(refused.contains("annex"), "{refused}");
+    assert!(refused.contains("wire version 15"), "{refused}");
+    // The bare version byte is refused at the byte itself, before any body.
+    let bare = Transaction::from_bytes(&[WIRE_VERSION_ANNEX])
+        .unwrap_err()
+        .to_string();
+    assert!(bare.contains("annex"), "{bare}");
+}
+
 /// The import paths (gossip, sync, BFT catch-up, the block store) decode
 /// through `Block::from_bytes`, not `BlockHeader::from_bytes`. A non-zero root
 /// must be refused there too, or a block id hashing a zero-filled

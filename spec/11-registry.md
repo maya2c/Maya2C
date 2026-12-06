@@ -195,13 +195,15 @@ The first byte of a transaction frame (`core/transaction.rs`,
 | 11 | — | released | ADR-135 |
 | 12 | multisig v2 | claimed | ADR-117 |
 | 13 | sponsored fees | claimed | ADR-135 |
-| 14 | access list | pending | ADR-155 (#705), lands `dormant` |
-| 15 | annex frame | reserved | hook X20 |
+| 14 | access list | dormant | ADR-155 (#705) |
+| 15 | annex frame | reserved | hook X20; refused by name (`WIRE_VERSION_ANNEX`, #705) |
 | 16-255 | — | unassigned | — |
 
 #705 defines wire 14 only to refuse it by name until access lists activate,
-so it flips this row to `dormant`, not `live`. The activation that enables
-the frame flips it to `live`.
+so the row is `dormant`, not `live`; the activation that enables the frame
+flips it to `live`. Wire 15 has a name in the code (`WIRE_VERSION_ANNEX`)
+and its own refusal, but no layout, so it stays `reserved`: the annex was
+first proposed as wire 9, which ADR-086 already claims.
 
 ## R6. Transaction id kinds
 
@@ -222,7 +224,7 @@ each row follows the R5 row of the same number.
 | 11 | — | released | ADR-135 |
 | 12 | multisig v2 | claimed | ADR-117 |
 | 13 | sponsored fees | claimed | ADR-135 |
-| 14 | access list | pending | ADR-155 (#705), lands `dormant` |
+| 14 | access list | dormant | ADR-155 (#705) |
 | 15 | annex frame | reserved | hook X20 |
 | 16-255 | — | unassigned | — |
 
@@ -279,7 +281,9 @@ The high nibble of the block header's version byte (CON-16, ADR-143). On
 master the header carries no hash id and every hash is BLAKE3, which is id 0,
 so id 0 is `live`. The `HashId` type lands with ADR-143 (#573), which
 accepts 0 and refuses the rest; the test holds `HashId::from_byte` to these
-rows.
+rows. It lives in `core/hash_id.rs` (#705), with id 1 named as
+`RESERVED_SHA3_256`, so the code that defines a second hash imports it
+without editing the block layout.
 
 <!-- registry:hashid -->
 | Id | Function | Status | Owner |
@@ -449,6 +453,28 @@ place each lives.
 | 4 | `effects_digest` | reserved | hook X20 |
 | 5 | mandate reference | reserved | hook X19 |
 | 6-255 | — | unassigned | — |
+
+## R12a. Header extension record entries
+
+The roots the header's extension root (CON-1, ADR-155 §4) will commit to.
+The header carries one 32-byte root, inside the bytes the block id and the
+proof of work cover; the record behind it is versioned, and the activation
+that first defines it fixes its layout. This table fixes now which entry
+names which root, so two features cannot both claim the first entry. No row
+is `live`: the header decoder refuses every non-zero extension root
+(`ExtensionRootNotZero`), so nothing reads the record yet.
+
+<!-- registry:extension -->
+| Entry | Root | Status | Owner |
+|---|---|---|---|
+| 0 | — | never | — |
+| 1 | snapshot root | reserved | hook X12 |
+| 2 | witness-proof root | reserved | hook X11 |
+| 3 | history shard root | reserved | hook X22 |
+| 4 | ordered-set root | claimed | ADR-053, ADR-155 |
+| 5 | body chunk root | claimed | ADR-155 |
+| 6 | certificate root | claimed | ADR-155 |
+| 7-255 | — | unassigned | — |
 
 ## R13. Promises
 

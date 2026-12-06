@@ -579,6 +579,8 @@ fn encoding_vectors(k: &BTreeMap<String, Address>) -> Value {
         bad("unknown-version", &["ENC-1"], vec![9]),
         // ADR-155: reserved for access-list transactions, refused until defined.
         bad("access-list-version-reserved", &["ENC-1"], vec![14]),
+        // spec/11 R5: reserved for the two-part annex frame (hook X20).
+        bad("annex-version-reserved", &["ENC-1"], vec![15]),
         bad("signature-flag-2", &["ENC-4"], flag2),
         bad("trailing-byte", &["ENC-2", "ENC-5"], trailing),
         bad("truncated", &["ENC-5"], full[..full.len() - 1].to_vec()),
