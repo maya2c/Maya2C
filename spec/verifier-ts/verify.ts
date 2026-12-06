@@ -427,8 +427,10 @@ function consensus(): number {
 
 // ------------------------------------------------------------ beacon frame
 // spec/07 BCN-1 .. BCN-8 (ADR-173): the hash-only checkpoint beacon, every
-// hash `derive(role ‖ ...)` under one domain. Off-chain; recomputed in full.
+// hash `derive(role ‖ ...)` under one domain. Off-chain; recomputed in full,
+// written from the spec text rather than from spec-ref.
 const BEACON_DOMAIN = "maya2c.beacon-checkpoint.v1";
+const BEACON_MAX_LENGTH = 1 << 22;
 const bDerive = (role: number, ...parts: Uint8Array[]) => deriveKey(BEACON_DOMAIN, concat(Uint8Array.of(role), ...parts));
 const readLe32 = (b: Uint8Array, at: number) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] * 0x1000000);
 type BeaconEntry = { validator: number; tag: Uint8Array; key: Uint8Array };
@@ -450,15 +452,62 @@ function beaconDecode(b: Uint8Array): BeaconFrame | string {
   }
   return { header: b.subarray(0, 86), slot, lag, entries };
 }
-const beaconStep = (k: Uint8Array) => bDerive(1, k);
+const beaconStep = (chain: Uint8Array, k: Uint8Array) => bDerive(1, chain, k);
+const beaconWalk = (chain: Uint8Array, k: Uint8Array, steps: number) => { for (let i = 0; i < steps; i++) k = beaconStep(chain, k); return k; };
 const beaconTag = (k: Uint8Array, statement: Uint8Array, v: number) => bDerive(2, k, statement, le32(BigInt(v))).subarray(0, 16);
-type BeaconMember = { validator: string; weight: string; length: string; lag: string; tip: string; few_time_root: string; commit: string };
-function beaconAdmits(m: BeaconMember, slot: number, key: Uint8Array): boolean {
-  if (slot > Number(m.length)) return false;
-  let k = key;
-  for (let i = 0; i < slot; i++) k = beaconStep(k);
-  return toHex(k) === m.tip;
+type BeaconOpening = { length: string; lag: string; start: string; interval: string; tip: string; few_time_root: string };
+type BeaconMember = BeaconOpening & { validator: string; weight: string; commit: string; anchor_slot: string; anchor_key: string };
+type BeaconKey = { validator: string; slot: string; key: string };
+function beaconCheckOpening(o: BeaconOpening): string {
+  const length = Number(o.length);
+  if (length === 0 || length > BEACON_MAX_LENGTH) return "Length";
+  if (Number(o.lag) === 0) return "ZeroLag";
+  if (Number(o.interval) === 0) return "ZeroInterval";
+  return "ok";
 }
+// BCN-6: when k[slot] may first be public — the window of slot + lag opens.
+const beaconDisclosureTime = (o: BeaconOpening, slot: number) => bigOf(o.start) + (BigInt(slot) + bigOf(o.lag)) * bigOf(o.interval);
+// BCN-3, from the receiver's anchor: above it walk the key down, below it walk the anchor down.
+function beaconReaches(chain: Uint8Array, m: BeaconMember, slot: number, key: Uint8Array): boolean {
+  const a = Number(m.anchor_slot);
+  return slot >= a ? toHex(beaconWalk(chain, key, slot - a)) === m.anchor_key : toHex(beaconWalk(chain, fromHex(m.anchor_key), a - slot)) === toHex(key);
+}
+type BeaconView = { chain: Uint8Array; members: BeaconMember[]; disclosed: BeaconKey[]; now: bigint; err: bigint };
+function beaconStatuses(view: BeaconView, f: BeaconFrame, at: bigint): string[] {
+  const statement = bDerive(3, view.chain, f.header);
+  return f.entries.map((e) => {
+    const m = view.members.find((x) => Number(x.validator) === e.validator);
+    if (!m) return "UnknownValidator";
+    if (beaconCheckOpening(m) !== "ok") return "BadOpening";
+    if (Number(m.lag) !== f.lag) return "LagMismatch";
+    if (f.slot > Number(m.length)) return "BeyondChain";
+    if (at + view.err >= beaconDisclosureTime(m, f.slot)) return "Late";
+    const tried = new Set<string>();
+    let offered = false;
+    for (const d of view.disclosed) {
+      const slot = Number(d.slot);
+      if (Number(d.validator) !== e.validator || slot < f.slot) continue;
+      const beyond = slot > Number(m.length);
+      if (!beyond && beaconDisclosureTime(m, slot) > view.now + view.err) continue;
+      offered = true;
+      if (beyond || tried.has(`${slot}:${d.key}`)) continue;
+      tried.add(`${slot}:${d.key}`);
+      if (!beaconReaches(view.chain, m, slot, fromHex(d.key))) continue;
+      const k = beaconWalk(view.chain, fromHex(d.key), slot - f.slot);
+      return toHex(beaconTag(k, statement, e.validator)) === toHex(e.tag) ? "Verified" : "BadTag";
+    }
+    return offered ? "BadKey" : "Pending";
+  });
+}
+const beaconConflicting = (chain: Uint8Array, a: BeaconFrame, b: BeaconFrame) => a.slot === b.slot && toHex(bDerive(3, chain, a.header)) !== toHex(bDerive(3, chain, b.header));
+// BCN-8: validators whose tags verify in both conflicting frames.
+function beaconEquivocators(view: BeaconView, a: BeaconFrame, aAt: bigint, b: BeaconFrame, bAt: bigint): number[] {
+  if (!beaconConflicting(view.chain, a, b)) return [];
+  const verified = (f: BeaconFrame, at: bigint) => new Set(beaconStatuses(view, f, at).flatMap((s, i) => (s === "Verified" ? [f.entries[i].validator] : [])));
+  const vb = verified(b, bAt);
+  return [...verified(a, aAt)].filter((v) => vb.has(v)).sort((x, y) => x - y);
+}
+const beaconView = (c: any): BeaconView => ({ chain: fromHex(c.chain_tag), members: c.members, disclosed: c.disclosed, now: bigOf(c.now), err: bigOf(c.clock_error) });
 
 function beacon(): number {
   const doc = load("beacon.json");
@@ -472,52 +521,52 @@ function beacon(): number {
       const bytes = concat(header, Uint8Array.of(entries.length), ...entries);
       check(toHex(bytes) === c.expect.bytes && String(bytes.length) === c.expect.len, `${c.id}: frame bytes`);
     } else if (c.fn === "chain_commit") {
+      const chainTag = fromHex(c.chain_tag);
       let k = fromHex(c.top_key);
       const chain = [toHex(k)];
-      for (let i = 0; i < Number(c.length); i++) chain.unshift(toHex((k = beaconStep(k))));
+      for (let i = 0; i < Number(c.length); i++) chain.unshift(toHex((k = beaconStep(chainTag, k))));
       check(JSON.stringify(chain) === JSON.stringify(c.expect.chain), `${c.id}: hash chain`);
       for (const m of c.members as BeaconMember[]) {
-        const commit = bDerive(4, le32(bigOf(m.length)), Uint8Array.of(Number(m.lag)), fromHex(m.tip), fromHex(m.few_time_root));
+        const commit = bDerive(4, chainTag, le32(bigOf(m.length)), Uint8Array.of(Number(m.lag)), le64(bigOf(m.start)), le32(bigOf(m.interval)), fromHex(m.tip), fromHex(m.few_time_root));
         check(toHex(commit) === m.commit, `${c.id}: commit of ${m.validator}`);
       }
+    } else if (c.fn === "opening_check") {
+      const got = beaconCheckOpening(c.opening);
+      check(got === (c.expect.result === "ok" ? "ok" : c.expect.error), `${c.id}: opening check ${got}`);
     } else if (c.fn === "decode") {
       const got = beaconDecode(fromHex(c.bytes));
       check(got === c.expect.error, `${c.id}: decode refusal ${String(typeof got === "string" ? got : "ok")}`);
     } else if (c.fn === "finality") {
       const f = beaconDecode(fromHex(c.bytes));
       if (typeof f === "string") { check(false, `${c.id}: decode ${f}`); continue; }
-      const statement = bDerive(3, fromHex(c.chain_tag), f.header);
-      const members = c.members as BeaconMember[];
+      const view = beaconView(c);
+      const at = bigOf(c.recorded_at);
+      const excluded = new Set<number>();
+      for (const o of c.others) {
+        const of = beaconDecode(fromHex(o.bytes));
+        if (typeof of === "string") { check(false, `${c.id}: decode other ${of}`); continue; }
+        for (const v of beaconEquivocators(view, f, at, of, bigOf(o.recorded_at))) excluded.add(v);
+      }
       let weight = 0n;
-      const statuses = f.entries.map((e) => {
-        const m = members.find((x) => Number(x.validator) === e.validator);
-        if (!m) return "UnknownValidator";
-        if (Number(m.lag) !== f.lag) return "LagMismatch";
-        if (f.slot > Number(m.length)) return "BeyondChain";
-        let offered = false;
-        for (const d of c.disclosed) {
-          if (Number(d.validator) !== e.validator || Number(d.slot) < f.slot) continue;
-          offered = true;
-          if (!beaconAdmits(m, Number(d.slot), fromHex(d.key))) continue;
-          let k = fromHex(d.key);
-          for (let s = f.slot; s < Number(d.slot); s++) k = beaconStep(k);
-          if (toHex(beaconTag(k, statement, e.validator)) !== toHex(e.tag)) return "BadTag";
-          weight += bigOf(m.weight);
-          return "Verified";
-        }
-        return offered ? "BadKey" : "Pending";
+      const statuses = beaconStatuses(view, f, at).map((s, i) => {
+        if (s !== "Verified") return s;
+        const v = f.entries[i].validator;
+        if (excluded.has(v)) return "Equivocated";
+        weight += bigOf(view.members.find((x) => Number(x.validator) === v)!.weight);
+        return s;
       });
-      const total = members.reduce((n, m) => n + bigOf(m.weight), 0n);
+      const total = view.members.reduce((n, m) => n + bigOf(m.weight), 0n);
       const faults = total > 0n ? (total - 1n) / 3n : 0n;
       const isFinal = total > 0n && weight >= total - faults;
-      check(JSON.stringify(statuses) === JSON.stringify(c.expect.entries), `${c.id}: entry statuses`);
+      check(JSON.stringify(statuses) === JSON.stringify(c.expect.entries), `${c.id}: entry statuses ${JSON.stringify(statuses)}`);
       check(String(weight) === c.expect.weight && isFinal === c.expect.final, `${c.id}: weight and finality`);
-    } else if (c.fn === "conflict") {
-      const a = beaconDecode(fromHex(c.a)), b = beaconDecode(fromHex(c.b));
+    } else if (c.fn === "equivocators") {
+      const a = beaconDecode(fromHex(c.a.bytes)), b = beaconDecode(fromHex(c.b.bytes));
       if (typeof a === "string" || typeof b === "string") { check(false, `${c.id}: decode`); continue; }
-      const tag = fromHex(c.chain_tag);
-      const conflict = a.slot === b.slot && toHex(bDerive(3, tag, a.header)) !== toHex(bDerive(3, tag, b.header));
-      check(conflict === c.expect.conflict, `${c.id}: conflict`);
+      const view = beaconView(c);
+      check(beaconConflicting(view.chain, a, b) === c.expect.conflicting, `${c.id}: conflicting`);
+      const names = beaconEquivocators(view, a, bigOf(c.a.recorded_at), b, bigOf(c.b.recorded_at)).map(String);
+      check(JSON.stringify(names) === JSON.stringify(c.expect.equivocators), `${c.id}: equivocators ${JSON.stringify(names)}`);
     } else check(false, `${c.id}: unknown fn ${c.fn}`);
   }
   return doc.cases.length;

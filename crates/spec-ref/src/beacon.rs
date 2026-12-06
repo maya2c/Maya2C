@@ -7,13 +7,26 @@
 //! inputs. Written from the spec text; the node does not emit beacon frames
 //! yet, so nothing here is compared with node code.
 //!
-//! What this verifier cannot check is time (BCN-6): a tag proves anything only
-//! if the receiver held the frame before the key under it was disclosed. The
-//! caller asserts that by what it passes to [`finality`]; a recorded frame
-//! replayed later is not a proof to anyone.
+//! Time (BCN-6) enters only as numbers the caller passes in: the receiver's
+//! clock reading when it recorded a frame, its reading now, and its bound on
+//! its own clock error. The committed schedule (BCN-2) turns those into the
+//! one question that makes a tag mean anything — did the frame arrive before
+//! the key under it could be public? A recorded frame replayed later is not a
+//! proof to anyone.
+//!
+//! Receiver work is bounded: a chain holds at most [`MAX_LENGTH`] keys, a key
+//! is checked from the receiver's nearest verified [`Anchor`], a key the
+//! schedule says cannot be public yet is ignored without hashing, and each
+//! distinct disclosure is hashed at most once per entry.
+
+use std::collections::BTreeSet;
 
 /// BCN-1: the only frame version this module decodes.
 pub const FRAME_VERSION: u8 = 1;
+/// BCN-2: the longest chain an opening may commit to, 2^22 slots. It bounds
+/// the one walk a receiver with no cached anchor makes from the tip; at a
+/// 10-second interval the chain lasts 485 days.
+pub const MAX_LENGTH: u32 = 1 << 22;
 /// BCN-1: `version ‖ epoch ‖ height ‖ block_id ‖ rules_digest ‖ slot ‖ lag ‖ count`.
 pub const HEADER_LEN: usize = 1 + 8 + 8 + 32 + 32 + 4 + 1 + 1;
 /// BCN-1: the header bytes a tag commits to — everything before the count.
@@ -200,25 +213,44 @@ fn derive(parts: &[&[u8]]) -> [u8; 32] {
     *h.finalize().as_bytes()
 }
 
-/// BCN-3: one step down the chain, `k[s−1] = derive(DOMAIN, 0x01 ‖ k[s])`.
+/// BCN-3: one step down the chain, `k[s−1] = derive(DOMAIN, 0x01 ‖ chain_tag ‖ k[s])`.
+/// The chain tag is in every step, so one secret used on two networks gives
+/// two unrelated chains, and a key disclosed on a testnet says nothing about
+/// mainnet keys.
 #[must_use]
-pub fn step(key: &[u8; 32]) -> [u8; 32] {
-    derive(&[&[ROLE_STEP], key])
+pub fn step(chain_tag: &[u8; 32], key: &[u8; 32]) -> [u8; 32] {
+    derive(&[&[ROLE_STEP], chain_tag, key])
 }
 
-/// BCN-3: `key` sits `slot − anchor_slot` steps above `anchor_key`. The tip
-/// is the anchor at slot 0; a receiver that cached a verified key anchors
-/// there instead and hashes fewer steps.
-#[must_use]
-pub fn key_reaches(anchor_slot: u32, anchor_key: &[u8; 32], slot: u32, key: &[u8; 32]) -> bool {
-    let Some(steps) = slot.checked_sub(anchor_slot) else {
-        return false;
-    };
+/// `steps` applications of [`step`] to `key`.
+fn walk(chain_tag: &[u8; 32], key: &[u8; 32], steps: u32) -> [u8; 32] {
     let mut k = *key;
     for _ in 0..steps {
-        k = step(&k);
+        k = step(chain_tag, &k);
     }
-    k == *anchor_key
+    k
+}
+
+/// BCN-3: a point of a member's chain the receiver has already verified —
+/// the tip at slot 0, or a later key it admitted. Checks start here, so the
+/// steps hashed are the distance from the anchor, not from the tip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    /// Slot of the anchored key.
+    pub slot: u32,
+    /// The key.
+    pub key: [u8; 32],
+}
+
+/// BCN-3: `key` is the chain's key for `slot`, judged from `anchor`: above
+/// it, `slot − anchor.slot` steps from `key` reach the anchor; below it,
+/// `anchor.slot − slot` steps from the anchor reach `key`.
+#[must_use]
+pub fn key_reaches(chain_tag: &[u8; 32], anchor: &Anchor, slot: u32, key: &[u8; 32]) -> bool {
+    match slot.checked_sub(anchor.slot) {
+        Some(up) => walk(chain_tag, key, up) == anchor.key,
+        None => walk(chain_tag, &anchor.key, anchor.slot - slot) == *key,
+    }
 }
 
 /// BCN-4: `derive(DOMAIN, 0x02 ‖ k[slot] ‖ statement ‖ validator (u32 LE))`,
@@ -232,10 +264,15 @@ pub fn tag(slot_key: &[u8; 32], statement: &[u8; 32], validator: u32) -> [u8; TA
 /// BCN-2: what a validator's `beacon_commit` opens to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opening {
-    /// Last usable slot; the chain holds `length + 1` keys.
+    /// Last usable slot, `1 ..= MAX_LENGTH`; the chain holds `length + 1` keys.
     pub length: u32,
-    /// The lag every frame of this chain uses.
+    /// The lag every frame of this chain uses; at least 1.
     pub lag: u8,
+    /// Unix time, in seconds, at which the window of slot 0 opens.
+    pub start: u64,
+    /// Seconds per slot; at least 1. Slot `s`'s window is
+    /// `[start + s·interval, start + (s+1)·interval)`.
+    pub interval: u32,
     /// `k[0]`.
     pub tip: [u8; 32],
     /// Root of the few-time key tree for the transferable certificate, a later
@@ -243,28 +280,64 @@ pub struct Opening {
     pub few_time_root: [u8; 32],
 }
 
+/// BCN-2: an opening a receiver refuses before using it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningError {
+    /// `length` is 0 or above [`MAX_LENGTH`].
+    Length,
+    /// `lag` is 0.
+    ZeroLag,
+    /// `interval` is 0.
+    ZeroInterval,
+}
+
 impl Opening {
-    /// BCN-2: `derive(DOMAIN, 0x04 ‖ length (u32 LE) ‖ lag ‖ tip ‖ few_time_root)`.
+    /// BCN-2: `derive(DOMAIN, 0x04 ‖ chain_tag ‖ length (u32) ‖ lag ‖ start (u64)
+    /// ‖ interval (u32) ‖ tip ‖ few_time_root)`. The validator index is not
+    /// committed: it changes with the committee, the commitment does not.
     #[must_use]
-    pub fn commit(&self) -> [u8; 32] {
+    pub fn commit(&self, chain_tag: &[u8; 32]) -> [u8; 32] {
         derive(&[
             &[ROLE_COMMIT],
+            chain_tag,
             &self.length.to_le_bytes(),
             &[self.lag],
+            &self.start.to_le_bytes(),
+            &self.interval.to_le_bytes(),
             &self.tip,
             &self.few_time_root,
         ])
     }
 
-    /// BCN-3: `key` is this chain's key for `slot`.
+    /// BCN-2: the bounds a receiver checks before using the opening.
+    ///
+    /// # Errors
+    /// The first bound the opening breaks.
+    pub fn check(&self) -> Result<(), OpeningError> {
+        if self.length == 0 || self.length > MAX_LENGTH {
+            return Err(OpeningError::Length);
+        }
+        if self.lag == 0 {
+            return Err(OpeningError::ZeroLag);
+        }
+        if self.interval == 0 {
+            return Err(OpeningError::ZeroInterval);
+        }
+        Ok(())
+    }
+
+    /// BCN-5, BCN-6: the first second at which `k[slot]` may be public — the
+    /// opening of slot `slot + lag`'s window. In `u128`, so no committed
+    /// schedule overflows.
     #[must_use]
-    pub fn admits(&self, slot: u32, key: &[u8; 32]) -> bool {
-        slot <= self.length && key_reaches(0, &self.tip, slot, key)
+    pub fn disclosure_time(&self, slot: u32) -> u128 {
+        let slots = u128::from(slot) + u128::from(self.lag);
+        u128::from(self.start) + slots * u128::from(self.interval)
     }
 }
 
-/// A committee member as a receiver knows it: index, stake, and the opening
-/// it checked against the member's `beacon_commit`.
+/// A committee member as a receiver knows it: index, stake, the opening it
+/// checked against the member's `beacon_commit`, and its verified anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Member {
     /// Committee index.
@@ -273,6 +346,24 @@ pub struct Member {
     pub weight: u64,
     /// Checked opening of the member's commitment.
     pub opening: Opening,
+    /// BCN-3: the receiver's nearest verified key of this chain.
+    pub anchor: Anchor,
+}
+
+impl Member {
+    /// A member anchored at its tip, as a receiver first knows it.
+    #[must_use]
+    pub fn new(validator: u32, weight: u64, opening: Opening) -> Self {
+        Self {
+            validator,
+            weight,
+            opening,
+            anchor: Anchor {
+                slot: 0,
+                key: opening.tip,
+            },
+        }
+    }
 }
 
 /// A key a receiver learned after it recorded the frame being judged.
@@ -286,6 +377,15 @@ pub struct Disclosed {
     pub key: [u8; 32],
 }
 
+/// A frame and the receiver's clock reading, Unix seconds, when it arrived.
+#[derive(Clone, Copy, Debug)]
+pub struct Recorded<'a> {
+    /// The frame.
+    pub frame: &'a Frame,
+    /// Clock reading on arrival.
+    pub at: u64,
+}
+
 /// How one entry fared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryStatus {
@@ -293,19 +393,27 @@ pub enum EntryStatus {
     Verified,
     /// No committee member has this index.
     UnknownValidator,
+    /// BCN-2: the member's opening breaks a bound.
+    BadOpening,
     /// BCN-2: the frame's lag is not the one the member committed to.
     LagMismatch,
     /// BCN-3: the slot is past the member's chain.
     BeyondChain,
-    /// No disclosed key at or above the slot yet; judge again later.
+    /// BCN-6: the frame arrived when, by the receiver's clock and its error
+    /// bound, the key under the tag could already be public.
+    Late,
+    /// No usable disclosed key at or above the slot yet; judge again later.
     Pending,
     /// Every key offered for this member fails BCN-3.
     BadKey,
     /// BCN-4 fails: the key is good and the tag is not its.
     BadTag,
+    /// BCN-8: the tag verifies, and so does this member's tag in another frame
+    /// for the same slot stating something else.
+    Equivocated,
 }
 
-/// What [`finality`] found.
+/// What [`Receiver::finality`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verdict {
     /// One status per entry, in frame order.
@@ -316,86 +424,148 @@ pub struct Verdict {
     pub is_final: bool,
 }
 
-/// BCN-7: judge a frame the caller recorded before any key in `disclosed`
-/// was public (BCN-6 — the one condition this function cannot see).
-///
-/// `members` must be the epoch's whole committee, so `W` is its total stake;
-/// `disclosed` may come from later frames or any other carrier. A key for a
-/// later slot also proves the earlier ones (BCN-3), so any disclosure at or
-/// above the frame's slot settles an entry.
-#[must_use]
-pub fn finality(
-    frame: &Frame,
-    chain_tag: &[u8; 32],
-    members: &[Member],
-    disclosed: &[Disclosed],
-) -> Verdict {
-    let statement = frame.statement(chain_tag);
-    let mut weight: u128 = 0;
-    let entries = frame
-        .entries
-        .iter()
-        .map(|e| {
-            let status = judge(frame, &statement, e, members, disclosed);
-            if status == EntryStatus::Verified {
-                let member_weight = members
-                    .iter()
-                    .find(|m| m.validator == e.validator)
-                    .map_or(0, |m| m.weight);
-                weight += u128::from(member_weight);
-            }
-            status
-        })
-        .collect();
-    let total: u128 = members.iter().map(|m| u128::from(m.weight)).sum();
-    let faults = total.saturating_sub(1) / 3;
-    Verdict {
-        entries,
-        weight,
-        is_final: total > 0 && weight >= total - faults,
-    }
+/// A receiver's view: its chain, the epoch's whole committee (so `W` is its
+/// total stake), the keys it learned after recording the frames it judges,
+/// and its clock. `disclosed` may come from later frames or any other carrier.
+#[derive(Clone, Copy, Debug)]
+pub struct Receiver<'a> {
+    /// The receiver's chain tag (BCN-4).
+    pub chain_tag: [u8; 32],
+    /// The epoch's committee.
+    pub members: &'a [Member],
+    /// Keys learned after the judged frames were recorded (BCN-6).
+    pub disclosed: &'a [Disclosed],
+    /// Clock reading now, Unix seconds.
+    pub now: u64,
+    /// The receiver's bound on its clock error, seconds.
+    pub clock_error: u64,
 }
 
-fn judge(
-    frame: &Frame,
-    statement: &[u8; 32],
-    entry: &Entry,
-    members: &[Member],
-    disclosed: &[Disclosed],
-) -> EntryStatus {
-    let Some(member) = members.iter().find(|m| m.validator == entry.validator) else {
-        return EntryStatus::UnknownValidator;
-    };
-    let opening = &member.opening;
-    if frame.lag != opening.lag {
-        return EntryStatus::LagMismatch;
+impl Receiver<'_> {
+    fn member(&self, validator: u32) -> Option<&Member> {
+        self.members.iter().find(|m| m.validator == validator)
     }
-    if frame.slot > opening.length {
-        return EntryStatus::BeyondChain;
-    }
-    let mut offered = false;
-    for d in disclosed
-        .iter()
-        .filter(|d| d.validator == entry.validator && d.slot >= frame.slot)
-    {
-        offered = true;
-        if !opening.admits(d.slot, &d.key) {
-            continue;
-        }
-        let mut k = d.key;
-        for _ in frame.slot..d.slot {
-            k = step(&k);
-        }
-        return if tag(&k, statement, entry.validator) == entry.tag {
-            EntryStatus::Verified
-        } else {
-            EntryStatus::BadTag
+
+    /// BCN-2 .. BCN-6 for one entry.
+    fn judge(&self, rec: &Recorded<'_>, statement: &[u8; 32], entry: &Entry) -> EntryStatus {
+        let frame = rec.frame;
+        let Some(member) = self.member(entry.validator) else {
+            return EntryStatus::UnknownValidator;
         };
+        let opening = &member.opening;
+        if opening.check().is_err() {
+            return EntryStatus::BadOpening;
+        }
+        if frame.lag != opening.lag {
+            return EntryStatus::LagMismatch;
+        }
+        if frame.slot > opening.length {
+            return EntryStatus::BeyondChain;
+        }
+        let error = u128::from(self.clock_error);
+        if u128::from(rec.at) + error >= opening.disclosure_time(frame.slot) {
+            return EntryStatus::Late;
+        }
+        let latest = u128::from(self.now) + error;
+        let mut tried: BTreeSet<(u32, [u8; 32])> = BTreeSet::new();
+        let mut offered = false;
+        for d in self
+            .disclosed
+            .iter()
+            .filter(|d| d.validator == entry.validator && d.slot >= frame.slot)
+        {
+            let beyond = d.slot > opening.length;
+            // BCN-6: a key the schedule says nobody can have yet is ignored
+            // unhashed, so a forged far-future slot costs nothing.
+            if !beyond && opening.disclosure_time(d.slot) > latest {
+                continue;
+            }
+            offered = true;
+            // BCN-3: past the chain is no key of it; a repeat is hashed once.
+            if beyond || !tried.insert((d.slot, d.key)) {
+                continue;
+            }
+            if !key_reaches(&self.chain_tag, &member.anchor, d.slot, &d.key) {
+                continue;
+            }
+            let k = walk(&self.chain_tag, &d.key, d.slot - frame.slot);
+            return if tag(&k, statement, entry.validator) == entry.tag {
+                EntryStatus::Verified
+            } else {
+                EntryStatus::BadTag
+            };
+        }
+        if offered {
+            EntryStatus::BadKey
+        } else {
+            EntryStatus::Pending
+        }
     }
-    if offered {
-        EntryStatus::BadKey
-    } else {
-        EntryStatus::Pending
+
+    /// BCN-2 .. BCN-6: one status per entry, before any BCN-8 exclusion.
+    #[must_use]
+    pub fn statuses(&self, rec: &Recorded<'_>) -> Vec<EntryStatus> {
+        let statement = rec.frame.statement(&self.chain_tag);
+        rec.frame
+            .entries
+            .iter()
+            .map(|e| self.judge(rec, &statement, e))
+            .collect()
+    }
+
+    /// BCN-8: the validators whose tags verify in both frames when the frames
+    /// share a slot and state different checkpoints. A frame copied with its
+    /// header changed names nobody: its tags fail. So does one made after the
+    /// key was out: it arrives [`EntryStatus::Late`].
+    #[must_use]
+    pub fn equivocators(&self, a: &Recorded<'_>, b: &Recorded<'_>) -> Vec<u32> {
+        if !conflicting(a.frame, b.frame, &self.chain_tag) {
+            return Vec::new();
+        }
+        let verified = |rec: &Recorded<'_>| -> BTreeSet<u32> {
+            rec.frame
+                .entries
+                .iter()
+                .zip(self.statuses(rec))
+                .filter(|(_, s)| *s == EntryStatus::Verified)
+                .map(|(e, _)| e.validator)
+                .collect()
+        };
+        verified(a).intersection(&verified(b)).copied().collect()
+    }
+
+    /// BCN-7 with BCN-8: judge `rec`, excluding every validator that
+    /// equivocated between it and any frame in `others`.
+    #[must_use]
+    pub fn finality(&self, rec: &Recorded<'_>, others: &[Recorded<'_>]) -> Verdict {
+        let excluded: BTreeSet<u32> = others
+            .iter()
+            .flat_map(|o| self.equivocators(rec, o))
+            .collect();
+        let mut weight: u128 = 0;
+        let entries = rec
+            .frame
+            .entries
+            .iter()
+            .zip(self.statuses(rec))
+            .map(|(e, status)| {
+                if status != EntryStatus::Verified {
+                    return status;
+                }
+                if excluded.contains(&e.validator) {
+                    return EntryStatus::Equivocated;
+                }
+                weight += u128::from(self.member(e.validator).map_or(0, |m| m.weight));
+                status
+            })
+            .collect();
+        let total: u128 = self.members.iter().map(|m| u128::from(m.weight)).sum();
+        let faults = total.saturating_sub(1) / 3;
+        Verdict {
+            entries,
+            weight,
+            is_final: total > 0 && weight >= total - faults,
+        }
     }
 }
 
@@ -414,254 +584,14 @@ pub fn disclosures(frame: &Frame) -> Vec<Disclosed> {
         .collect()
 }
 
-/// BCN-8: two frames for one slot that state different checkpoints. A
-/// validator whose tags verify in both has used one key twice; a receiver
-/// holding both counts that validator for neither.
+/// BCN-8, frame level only: two frames for one slot that state different
+/// checkpoints. True says nothing about any validator; a copy of a real frame
+/// with its block id changed is conflicting and names nobody. Which
+/// validators equivocated is [`Receiver::equivocators`].
 #[must_use]
 pub fn conflicting(a: &Frame, b: &Frame, chain_tag: &[u8; 32]) -> bool {
     a.slot == b.slot && a.statement(chain_tag) != b.statement(chain_tag)
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
-
-    use super::*;
-
-    const CHAIN: [u8; 32] = [0x11; 32];
-
-    /// `k[0..=length]` from a public test seed at `k[length]`. Test-only: a
-    /// real chain's top key is a secret and belongs in the signer.
-    fn chain(seed: u8, length: u32) -> Vec<[u8; 32]> {
-        let mut keys = vec![[seed; 32]];
-        for _ in 0..length {
-            keys.push(step(keys.last().unwrap()));
-        }
-        keys.reverse();
-        keys
-    }
-
-    fn opening(keys: &[[u8; 32]], lag: u8) -> Opening {
-        Opening {
-            length: u32::try_from(keys.len() - 1).unwrap(),
-            lag,
-            tip: keys[0],
-            few_time_root: [0; 32],
-        }
-    }
-
-    /// Seven equal members, chains of 8, lag 2; frame at `slot` signed by
-    /// `signers`, which tag with `k[slot]` and disclose `k[slot − 2]`.
-    fn setup(slot: u32, signers: &[u32]) -> (Frame, Vec<Member>, Vec<Vec<[u8; 32]>>) {
-        let chains: Vec<_> = (0..7u8).map(|i| chain(0xA0 + i, 8)).collect();
-        let members = chains
-            .iter()
-            .enumerate()
-            .map(|(i, c)| Member {
-                validator: u32::try_from(i).unwrap(),
-                weight: 10,
-                opening: opening(c, 2),
-            })
-            .collect();
-        let mut frame = Frame {
-            epoch: 3,
-            height: 1_000,
-            block_id: [0x22; 32],
-            rules_digest: [0x33; 32],
-            slot,
-            lag: 2,
-            entries: Vec::new(),
-        };
-        let statement = frame.statement(&CHAIN);
-        let s = usize::try_from(slot).unwrap();
-        let d = usize::try_from(frame.disclosed_slot()).unwrap();
-        frame.entries = signers
-            .iter()
-            .map(|&v| {
-                let c = &chains[usize::try_from(v).unwrap()];
-                Entry {
-                    validator: v,
-                    tag: tag(&c[s], &statement, v),
-                    disclosed_key: c[d],
-                }
-            })
-            .collect();
-        (frame, members, chains)
-    }
-
-    fn later(chains: &[Vec<[u8; 32]>], slot: u32) -> Vec<Disclosed> {
-        let s = usize::try_from(slot).unwrap();
-        chains
-            .iter()
-            .enumerate()
-            .map(|(i, c)| Disclosed {
-                validator: u32::try_from(i).unwrap(),
-                slot,
-                key: c[s],
-            })
-            .collect()
-    }
-
-    #[test]
-    fn header_and_entry_sizes_are_the_spec_arithmetic() {
-        assert_eq!(HEADER_LEN, 87);
-        assert_eq!(ENTRY_LEN, 52);
-        let (frame, _, _) = setup(3, &[0, 1, 2, 3, 4, 5, 6]);
-        assert_eq!(frame.encode().unwrap().len(), 87 + 7 * 52);
-    }
-
-    #[test]
-    fn codec_round_trips() {
-        let (frame, _, _) = setup(3, &[0, 2, 4, 5, 6]);
-        let bytes = frame.encode().unwrap();
-        assert_eq!(Frame::decode(&bytes), Ok(frame));
-    }
-
-    #[test]
-    fn decode_refuses_every_malformed_frame() {
-        let (frame, _, _) = setup(3, &[0, 1]);
-        let good = frame.encode().unwrap();
-        let mutate = |f: &dyn Fn(&mut Vec<u8>)| {
-            let mut b = good.clone();
-            f(&mut b);
-            Frame::decode(&b)
-        };
-        assert_eq!(mutate(&|b| b[0] = 2), Err(DecodeError::Version(2)));
-        assert_eq!(mutate(&|b| b[81..85].fill(0)), Err(DecodeError::ZeroSlot));
-        assert_eq!(mutate(&|b| b[85] = 0), Err(DecodeError::ZeroLag));
-        assert_eq!(mutate(&|b| b[86] = 0), Err(DecodeError::Empty));
-        assert_eq!(mutate(&|b| b[86] = 3), Err(DecodeError::Truncated));
-        assert_eq!(mutate(&|b| b.push(0)), Err(DecodeError::Trailing));
-        assert_eq!(
-            mutate(&|b| b.truncate(HEADER_LEN - 1)),
-            Err(DecodeError::Truncated)
-        );
-        // Second entry's validator equal to the first's.
-        assert_eq!(
-            mutate(&|b| b[HEADER_LEN + ENTRY_LEN..HEADER_LEN + ENTRY_LEN + 4].fill(0)),
-            Err(DecodeError::Order)
-        );
-    }
-
-    #[test]
-    fn encode_refuses_what_decode_refuses() {
-        let (mut frame, _, _) = setup(3, &[1, 0]);
-        assert_eq!(frame.encode(), None, "out of order");
-        frame.entries.clear();
-        assert_eq!(frame.encode(), None, "empty");
-    }
-
-    #[test]
-    fn five_of_seven_is_final_four_is_not() {
-        let (frame, members, chains) = setup(3, &[0, 1, 2, 3, 4]);
-        let v = finality(&frame, &CHAIN, &members, &later(&chains, 5));
-        assert_eq!(v.weight, 50);
-        assert!(v.is_final, "W = 70, f = 23, quorum 47");
-        let (frame, members, chains) = setup(3, &[0, 1, 2, 3]);
-        let v = finality(&frame, &CHAIN, &members, &later(&chains, 5));
-        assert!(!v.is_final, "40 < 47");
-    }
-
-    #[test]
-    fn a_later_key_settles_an_earlier_slot() {
-        let (frame, members, chains) = setup(3, &[0, 1, 2, 3, 4]);
-        assert!(finality(&frame, &CHAIN, &members, &later(&chains, 8)).is_final);
-    }
-
-    #[test]
-    fn nothing_counts_before_disclosure() {
-        let (frame, members, _) = setup(3, &[0, 1, 2, 3, 4, 5, 6]);
-        let v = finality(&frame, &CHAIN, &members, &disclosures(&frame));
-        assert!(v.entries.iter().all(|s| *s == EntryStatus::Pending));
-        assert!(!v.is_final);
-    }
-
-    #[test]
-    fn another_chain_tag_or_rules_digest_fails_the_tag() {
-        let (frame, members, chains) = setup(3, &[0, 1, 2, 3, 4]);
-        let v = finality(&frame, &[0x12; 32], &members, &later(&chains, 5));
-        assert!(v.entries.iter().all(|s| *s == EntryStatus::BadTag));
-        let mut other_rules = frame;
-        other_rules.rules_digest[0] ^= 1;
-        let v = finality(&other_rules, &CHAIN, &members, &later(&chains, 5));
-        assert!(!v.is_final);
-    }
-
-    #[test]
-    fn a_forged_key_or_lag_does_not_count() {
-        let (mut frame, members, chains) = setup(3, &[0, 1, 2, 3, 4]);
-        let mut keys = later(&chains, 5);
-        keys[0].key[0] ^= 1;
-        let v = finality(&frame, &CHAIN, &members, &keys);
-        assert_eq!(v.entries[0], EntryStatus::BadKey);
-        frame.lag = 3;
-        let v = finality(&frame, &CHAIN, &members, &later(&chains, 5));
-        assert!(v.entries.iter().all(|s| *s == EntryStatus::LagMismatch));
-    }
-
-    #[test]
-    fn slot_past_the_chain_and_unknown_validators_do_not_count() {
-        let (mut frame, members, chains) = setup(3, &[0, 1, 2, 3, 4]);
-        frame.entries[4].validator = 99;
-        let v = finality(&frame, &CHAIN, &members, &later(&chains, 5));
-        assert_eq!(v.entries[4], EntryStatus::UnknownValidator);
-        frame.slot = 9;
-        let v = finality(&frame, &CHAIN, &members, &later(&chains, 8));
-        assert!(
-            v.entries[..4]
-                .iter()
-                .all(|s| *s == EntryStatus::BeyondChain)
-        );
-    }
-
-    #[test]
-    fn disclosed_keys_check_against_the_opening() {
-        let (frame, members, _) = setup(5, &[0, 1, 2]);
-        for d in disclosures(&frame) {
-            assert_eq!(d.slot, 3);
-            let m = &members[usize::try_from(d.validator).unwrap()];
-            assert!(m.opening.admits(d.slot, &d.key));
-            assert!(!m.opening.admits(d.slot + 1, &d.key));
-        }
-        let (early, members, _) = setup(1, &[0]);
-        assert_eq!(early.disclosed_slot(), 0, "slot <= lag discloses the tip");
-        assert_eq!(early.entries[0].disclosed_key, members[0].opening.tip);
-    }
-
-    #[test]
-    fn commit_binds_every_field() {
-        let keys = chain(0xA0, 8);
-        let base = opening(&keys, 2);
-        let mut variants = vec![base];
-        variants.push(Opening { length: 9, ..base });
-        variants.push(Opening { lag: 3, ..base });
-        variants.push(Opening {
-            tip: [0; 32],
-            ..base
-        });
-        variants.push(Opening {
-            few_time_root: [1; 32],
-            ..base
-        });
-        let commits: std::collections::BTreeSet<_> = variants.iter().map(Opening::commit).collect();
-        assert_eq!(commits.len(), variants.len());
-    }
-
-    #[test]
-    fn same_slot_different_checkpoint_is_a_conflict() {
-        let (a, _, _) = setup(3, &[0]);
-        let mut b = a.clone();
-        assert!(!conflicting(&a, &b, &CHAIN));
-        b.block_id[0] ^= 1;
-        assert!(conflicting(&a, &b, &CHAIN));
-        b.slot = 4;
-        assert!(!conflicting(&a, &b, &CHAIN));
-    }
-
-    #[test]
-    fn key_reaches_refuses_a_lower_slot() {
-        let keys = chain(0xA0, 4);
-        assert!(key_reaches(1, &keys[1], 4, &keys[4]));
-        assert!(!key_reaches(4, &keys[4], 1, &keys[1]));
-    }
-}
+mod tests;

@@ -39,13 +39,28 @@ commitment needs a format that says what it opens to.
    (R11), and REG-3 forbids a domain that prefixes another; a role byte keeps
    the uses apart without new domain rows. Derive-key mode only, no keyed
    mode, so a receiver and the TypeScript verifier need one BLAKE3 entry point.
-3. **Commitment (BCN-2).** `derive(4 ‖ length ‖ lag ‖ k[0] ‖ few_time_root)`.
-   The lag lives in the commitment, not in a receiver setting: what makes a
-   tag safe is that the validator never discloses `k[s]` before frame
-   `s + lag`, so the lag is the validator's promise and a frame with another
-   lag does not count. `few_time_root` holds a place for the transferable,
+3. **Commitment (BCN-2).** `derive(4 ‖ chain_tag ‖ length ‖ lag ‖ start ‖
+   interval ‖ k[0] ‖ few_time_root)`. The lag and the slot schedule live in
+   the commitment, not in a receiver setting: what makes a tag safe is that
+   the validator never discloses `k[s]` before slot `s + lag`'s window opens,
+   so lag and schedule are the validator's promise, a frame with another lag
+   does not count, and a receiver can turn its own clock reading into the
+   BCN-6 test. This is the schedule TESLA (RFC 4082) commits next to its chain
+   anchor as `T0` and `T_int`; here it is `start` and `interval`, per
+   validator, so no protocol-wide slot length has to be decided before
+   genesis. The validator index is not committed, because it changes with the
+   committee. `few_time_root` holds a place for the transferable,
    few-time-signature certificate X21 also describes; it is zero until that
    frame version is written.
+
+   X21 described the commitment as a Merkle root over the chain tip and the
+   few-time key tree. A flat derive over the fixed fields replaces it: every
+   receiver needs all of `length`, `lag`, the schedule and the tip together,
+   so a tree's ability to open one leaf alone buys nothing, and the few-time
+   tree is already one 32-byte root inside the derive. `length` and `lag` are
+   committed because the receiver bounds (`length`) and the disclosure
+   promise (`lag`) are part of what the validator binds itself to; neither
+   field was in X21's sketch.
 4. **Tag length 16 bytes (BCN-4).** A tag only has to resist forgery while
    its key is still secret (BCN-6). In that window a forger cannot test a
    guess offline, so each attempt succeeds with probability 2^-128. Recovering
@@ -59,7 +74,26 @@ commitment needs a format that says what it opens to.
    knows it.
 6. **Reuse of a slot key (BCN-8)** for two statements is detectable by any
    receiver holding both frames once the key is out; that validator counts
-   toward neither.
+   toward neither. The evidence is a tag that verifies in both frames, each
+   recorded in time (BCN-6). Two frames that merely state different things for
+   one slot name nobody: otherwise one copied frame with a changed block id
+   would remove every honest validator from a receiver's count.
+7. **Chain binding (BCN-3).** Every step hashes the chain tag, so a validator
+   that reuses one secret on a testnet or a successor chain gets unrelated
+   keys there, and a key disclosed on one network makes no tag on another
+   forgeable. The cost is a 65-byte step input, two BLAKE3 compressions
+   instead of one.
+8. **Bounded receiver work (BCN-2, BCN-3, BCN-6).** `length ≤ 2^22`
+   (4,194,304 slots; at a 10-second interval, 485 days before the validator
+   must commit a new chain). A receiver checks a key from its nearest
+   verified anchor, ignores without hashing a key the committed schedule says
+   cannot be public yet, refuses unhashed a slot past the chain, and hashes
+   each distinct `(slot, key)` once per entry. A forged far-future
+   disclosure therefore costs no walk, and an honest one costs the slots
+   elapsed since the receiver's last admitted key. The cap of `2^22` is a
+   technical default chosen here; it bounds a cold receiver's one walk per
+   member to `2^22` steps and can be revised before item L8.7 commits
+   openings in the genesis bond.
 
 ## Size, by arithmetic
 
@@ -79,8 +113,12 @@ later frame version can split disclosures from tags if that matters.
 
 ## Not decided here
 
-- When validators emit frames, which heights are beacon checkpoints, and how
-  a slot maps to a height. The frame carries both, so either policy fits.
+- Which heights are beacon checkpoints, and how a slot maps to a height. The
+  frame carries both, so either policy fits. How a slot maps to time is
+  decided: each validator commits `start` and `interval` (decision 3).
+- Which `interval` validators choose. Nothing in the frame or the receiver
+  assumes one value, and a frame may carry validators with different
+  schedules, since BCN-6 is checked per entry.
 - Which carriers relay frames. Nothing here assumes one.
 - The few-time certificate (a later frame version) and how validators set a
   commitment after genesis (key rotation, gap G47).
@@ -89,10 +127,13 @@ later frame version can split disclosures from tags if that matters.
 
 ## Consequences
 
-- `crates/spec-ref/src/beacon.rs` is the reference: codec, chain check,
-  commitment, tag and finality, depending on `blake3` alone, with no new
-  workspace member. `spec/tests/beacon.json` pins it (17 cases), and
-  `spec/verifier-ts` recomputes every case.
+- `crates/spec-ref/src/beacon.rs` is the reference: codec, chain check from
+  an anchor, opening bounds, commitment, tag, the BCN-6 clock test (clock
+  readings passed in as integers, never read), equivocator detection and
+  finality, depending on `blake3` alone, with no new workspace member.
+  `spec/tests/beacon.json` pins it (37 cases: one finality case per entry
+  status, the opening bounds, the clock and work bounds, and BCN-8 with its
+  negatives), and `spec/verifier-ts` recomputes every case.
 - The node gains nothing. Item L8.7 adds the commitment field to the genesis
   bond, zero allowed, and is the part that touches genesis.
 - The live path is for live listeners. Wording about it says that a receiver
@@ -109,3 +150,10 @@ later frame version can split disclosures from tags if that matters.
   later version if the bytes matter on a real carrier.
 - **Lag as a receiver parameter.** A receiver cannot know when a validator
   will disclose unless the validator committed to it.
+- **One protocol-wide slot length.** Simpler for an aggregator, but it is a
+  protocol decision nobody has made, and a per-validator schedule in the
+  commitment serves the same BCN-6 test.
+- **A Merkle root as the commitment (X21's sketch).** See decision 3.
+- **Chain tag in the commitment only.** It would change the commitment but
+  not the keys: one secret reused on two networks would still disclose the
+  same keys on both. Hence the tag in every step (decision 7).
