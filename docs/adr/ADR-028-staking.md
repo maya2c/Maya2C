@@ -54,7 +54,9 @@ but not from the leader schedule the engine is running.
 ### Evidence is the gossip it came from
 
 `StakingAction::ReportEquivocation` carries two `Propose` frames exactly as
-gossiped. The state machine decodes them, loads the named epoch's committee and
+gossiped. *(Superseded by ADR-155 item 1: it now carries two signed vertex
+headers, spec CON-18; whole frames are refused at decode. See the amendment
+below.)* The state machine decodes them, loads the named epoch's committee and
 keys, and re-verifies both ML-DSA signatures. Anyone may submit. Committees are
 kept for the unbonding window, which is exactly how long evidence can still
 reach an offender's funds.
@@ -173,3 +175,20 @@ be beyond reach about eight hours later, and a checkpoint older than that has no
 stake behind it. Cosmos Hub unbonds over 21 days; Ethereum's withdrawal delay is about 27
 hours or more. Changing it is one line each in `LAUNCH_STAKING_RULES`, the `genesis-check`
 copy and `xtask/src/proving.rs`, before genesis.
+
+## Amendment 2026-11-30: evidence is two signed headers (ADR-155)
+
+`ReportEquivocation` no longer carries two gossiped `Propose` frames. Two
+full-batch proposals made a report larger than the transaction cap, so the
+offence could not be filed. Each half is now a signed vertex header, `0x01 ‖
+epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ parents_root ‖ batch_root ‖
+sig_len ‖ sig`, at most 101 bytes plus the largest validator signature; the
+vertex digest the signature covers is computed from the header alone. The
+state machine still loads the named epoch's committee and keys and re-verifies
+both signatures. Layout and bounds: spec CON-18; decision: ADR-155 item 1.
+
+The CON-05 attestation pair of the 2026-11-24 amendment is unchanged by this:
+an attestation frame starts with `0xA7`, a signed header with its version byte
+`0x01`, so `verify_equivocation` still tells the two kinds apart by the first
+byte; only the proposal half moved from `Propose` frames to signed headers.
+Since CON-19 the attestation frame's committee index is four bytes.

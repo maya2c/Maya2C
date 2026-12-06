@@ -10,12 +10,13 @@
 use maya_stateless_core::amount::{to_amount, to_u256};
 use std::sync::Arc;
 
-use maya_dag_bft::{Equivocation, Message};
+use maya_dag_bft::Equivocation;
 use maya_staking::{Effect, Participation};
 
 use crate::consensus::bft::attest::{ATTEST_FRAME, Attestation};
 use crate::consensus::bft::auth::MlDsaAuthenticator;
-use crate::consensus::bft::{Envelope, unseal};
+use crate::consensus::bft::unseal;
+use crate::consensus::bft::wire::decode_signed_header;
 use crate::core::block::BlockHeader;
 use crate::core::codec::MAX_RECORD_BYTES;
 use crate::core::staking_payload::StakingAction;
@@ -228,29 +229,25 @@ impl StateDB {
         Ok(())
     }
 
-    /// Checks two `Propose` frames, or two attestation frames (CON-05), are a
-    /// real equivocation by a member of the
-    /// committee of the epoch they name, and returns its id.
+    /// Checks two signed vertex headers (CON-18), or two attestation frames
+    /// (CON-05), are a real equivocation by a member of the committee of the
+    /// epoch they name, and returns its id.
     fn verify_equivocation(
         &self,
         overlay: &Overlay,
         first: &[u8],
         second: &[u8],
     ) -> Result<[u8; 32]> {
-        // An attestation frame's first byte is never an engine frame's
-        // (`attest::ATTEST_FRAME`), so the evidence names its own kind and no
-        // pair can be read as the other kind.
+        // An attestation frame's first byte (`attest::ATTEST_FRAME`) is never
+        // a signed header's (`wire::HEADER_VERSION`), so the evidence names its
+        // own kind and no pair can be read as the other kind.
         if first.first() == Some(&ATTEST_FRAME) || second.first() == Some(&ATTEST_FRAME) {
             return self.verify_attestation_equivocation(overlay, first, second);
         }
-        let proposal = |frame: &[u8]| -> Result<(maya_dag_bft::Vertex, Vec<u8>)> {
-            match Envelope::decode(frame)?.message {
-                Message::Propose { vertex, signature } => Ok((vertex, signature)),
-                _ => Err(NodeError::Decode("evidence is not a proposal".to_string())),
-            }
-        };
-        let (a, sa) = proposal(first)?;
-        let (b, sb) = proposal(second)?;
+        // Signed headers (NEW-1): the signature covers the header's digest,
+        // so the batch is never needed to prove the offence.
+        let (a, sa) = decode_signed_header(first)?;
+        let (b, sb) = decode_signed_header(second)?;
         let committee = self.evidence_committee(overlay, a.epoch)?;
         let keys: Arc<[VerifyingKey]> = self.validator_keys(&committee)?.into();
         let evidence = Equivocation {
