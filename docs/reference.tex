@@ -2095,7 +2095,7 @@ JSON-RPC interface.
 | `get_mining_candidate` | `[]` | [`types::MiningCandidate`] |
 | `submit_block` | `[block_hex]` | [`types::SubmitBlockResult`] |
 | `get_supply` | `[]` | [`market::SupplyReport`] |
-| `threat_indicators` | `[]` | `Vec<`[`types::ThreatIndicatorInfo`]`>` |
+| `threat_indicators` | `[after?, limit?]` | `Vec<`[`types::ThreatIndicatorInfo`]`>`, one page of at most 256 (`[]` is the first page, not the whole set) |
 | `threat_peer_addresses` | `[]` | `Vec<`[`types::PeerAddressInfo`]`>` — only with [`RpcContext::with_peers`] |
 \end{verbatim}
 

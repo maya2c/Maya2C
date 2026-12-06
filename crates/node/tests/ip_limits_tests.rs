@@ -117,3 +117,36 @@ async fn one_source_over_its_handshake_cap_is_refused_and_the_slots_drain() {
         "the slots of timed-out handshakes were never freed"
     );
 }
+
+/// The shipped AWS seed Services must hand the node the client's address.
+///
+/// Why: with IP targets over TCP, AWS's balancer keeps the source address
+/// only when `preserve_client_ip.enabled=true` is set, and
+/// `externalTrafficPolicy: Local` does not change that. Without it every peer
+/// arrives from one of the balancer's private addresses, so the per-source
+/// caps would hold the whole internet to about 24 inbound links per seed
+/// (review of #655). GKE has no such attribute, so its component strips it.
+#[test]
+fn shipped_aws_seed_services_preserve_the_client_address() {
+    const SERVICES: &str = include_str!("../../../infra/k8s/base/seed-p2p-service.yaml");
+    const GCP: &str = include_str!("../../../infra/k8s/components/gcp-p2p/kustomization.yaml");
+    const PRESERVE: &str = "service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: \
+                            preserve_client_ip.enabled=true";
+    let services: Vec<&str> = SERVICES
+        .split("\n---")
+        .filter(|doc| doc.contains("kind: Service"))
+        .collect();
+    assert!(!services.is_empty(), "no seed Service found");
+    for service in services {
+        if service.contains("aws-load-balancer-nlb-target-type: ip") {
+            assert!(
+                service.contains(PRESERVE),
+                "an AWS IP-target seed Service hides the client address:\n{service}"
+            );
+        }
+    }
+    assert!(
+        GCP.contains("service.beta.kubernetes.io~1aws-load-balancer-target-group-attributes"),
+        "the GKE component must strip the AWS-only attribute"
+    );
+}

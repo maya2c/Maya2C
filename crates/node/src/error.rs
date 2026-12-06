@@ -445,6 +445,17 @@ pub enum NodeError {
         activation: u64,
     },
 
+    /// An RWA eligibility record before its activation height. The payload
+    /// carries no disclosure proof, so the record would be the sender's own
+    /// claim; it is refused rather than written (ADR-144 §5).
+    #[error("rwa eligibility records are not active at height {height} (from {activation})")]
+    RwaEligibilityInactive {
+        /// Height of the block that carried it.
+        height: u64,
+        /// First height at which records are written; `u64::MAX` means never.
+        activation: u64,
+    },
+
     /// The shielded circuit is unaudited and the network claims to hold value.
     #[error(
         "the shielded pool's circuit has not been independently audited, so it \

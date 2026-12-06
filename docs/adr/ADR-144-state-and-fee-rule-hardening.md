@@ -2,6 +2,8 @@
 
 **Status:** Accepted, 2026-11-17. Eric pre-approved this item into re-freeze
 bundle 3 on 2026-11-17 (DECISIONS.md, same date). Lands through PR #584.
+Amended 2026-12-07 with §4 and §5, Eric's genesis decisions 24(c) and 25
+(2026-11-30).
 **Date:** 2026-11-17
 **Related:** [ADR-029](ADR-029-fee-market-live.md) (base fee),
 [ADR-044](ADR-044-mining-rewards-lane.md) (fee-free mining shares),
@@ -46,10 +48,11 @@ carry an authorization (`multisig`, up to `MAX_SIGNERS` = 16 keys and
 approvals of any mainnet-allowed suite, SLH-DSA-SHAKE-256f's 49,856-byte
 signatures included, or a `suite_auth` signature), so its auth bytes are bounded by
 `MAX_SIGNERS`, the block byte cap (invariant 33) and the per-block share cap
-(`max_shares_per_block`), not by the base fee. Requiring `multisig.is_none()`
-for the exemption, or capping a free share's encoded size, would be a further
-consensus rule; it is not part of this change and is an open decision for Eric
-before genesis (BACKLOG, "Fee-free share authorization size").
+(`max_shares_per_block`), not by the base fee. Eric decided this on
+2026-11-30 (decision 24): cap a free share's encoded size at the largest
+single-signature frame as a consensus rule, with a mempool refusal now as the
+stopgap. The stopgap is §4 below; the consensus cap lands with the mining
+rebuild (#695).
 
 The base fee itself, its floor and its price are unchanged: this narrows who
 is exempt and moves no economic parameter.
@@ -94,6 +97,55 @@ masked input per instance. The guard is per instance, not per round: fresh
 entropy per round remains a caller requirement and is now stated on
 `Participant::new`. Nothing in consensus calls this crate.
 
+### 4. The mempool refuses an oversize fee-free share (decision 24(c), amendment 2026-12-07)
+
+A fee-free share's authorization is not bounded by the fee (§1). A v8 share
+from a 16-of-16 SLH-DSA-SHAKE-256f policy carries about 800 KB of approvals,
+that is 16 × 49,856 bytes from the registry's lengths, not a measurement.
+Every peer relays it and every validator verifies it, and its sender pays
+nothing.
+
+Share admission (`Mempool::validate_share`) now refuses a free share whose
+encoding is larger than `fee_exec::max_free_share_bytes()`, before it reads
+state or checks a signature. The bound is the largest single-signature frame
+a share can be: the encoded size of an empty share under one key and one
+signature (wire version 7), maximised over every suite in the registry. It is
+computed by encoding that template, so a change to the frame layout or the
+registry moves the bound with it. Today the largest is SLH-DSA-SHAKE-256f.
+The hybrid (v6) frame carries the hybrid suite's key and signature with less
+framing than its v7 form, so it is inside the bound. A v8 share counts by its
+bytes like any other frame: a small policy fits, and two SLH-DSA-SHAKE-256f
+approvals already do not.
+
+This is admission only. A block that carries an oversize free share is still
+valid under this binary; the consensus cap (decision 24(b)) is a block
+validity rule with its own spec rule, and it lands with #695, which reworks
+the share payload. A share that pays its fee is not bounded here: it pays for
+its bytes like any other transaction.
+
+### 5. `RecordEligibility` is dark until it carries a proof (decision 25, amendment 2026-12-07)
+
+`RecordEligibility` carries no disclosure proof, so the `r:elg:` record it
+wrote was the sender's own claim that it cleared an asset's rule. Swaps that
+read the record are off (`DVP_ACTIVATION_HEIGHT = u64::MAX`), but that was not
+enough: a record written before swaps activate would still be read after,
+and with `eligibility_blocks = u64::MAX` its expiry saturates, so it would
+never lapse.
+
+From this change a `RecordEligibility` in a block below
+`RWA_ELIGIBILITY_ACTIVATION_HEIGHT` fails its transaction, so the block is
+invalid (`NodeError::RwaEligibilityInactive`) and no record is written. The
+mempool refuses it at admission for the same reason. It is refused rather than
+made a no-op, as a work claim is: a no-op would still advance the nonce and
+spend the fee on a transaction that can never do anything.
+
+The height is a compiled constant, `u64::MAX`, in `state/rwa_exec.rs`, and
+`BlockContext::with_features` does not set it. The upgrade schedule can only
+switch on code a binary already has, and what this waits for is new code: a
+payload that carries the proof and an executor that checks it against the
+chain's roots. That change writes the height. Spec: RWA-1 in
+`spec/02-transactions.md`.
+
 ### Moved to other PRs
 
 - **Settlement range recheck** (a queued value out of range at execution
@@ -108,6 +160,8 @@ entropy per round remains a caller requirement and is now stated on
   here.
 
 ## Invariant analysis
+
+- **9:** the eligibility gate (§5) is a block height, never a timestamp.
 
 - **7** strengthened: the governed-rate case now refunds a batch and makes a
   route a no-op rather than erroring, and never pauses a book at a governed
@@ -127,6 +181,9 @@ entropy per round remains a caller requirement and is now stated on
   with an input) is refused by this one, and a block that a previous binary
   refused (a batch on a pool that cannot carry the governed rate) is accepted.
   Both land before genesis in the re-freeze, so no live chain is affected.
+  §5 adds a third: a block carrying a `RecordEligibility` is refused at every
+  height. It lands before genesis with the rest. §4 changes no block's
+  validity.
 - Spec: FEE-8 in `spec/04-fees.md`, reference `maya_spec_ref::fees::share_fee_exempt`,
   vectors in `spec/tests/fees.json`, replayed by `crates/node/tests/conformance.rs`
   and `spec/verifier-ts/verify.ts`: `share_exempt` cases replay the node's

@@ -1,4 +1,4 @@
-# 2. Transactions — v0.1.0
+# 2. Transactions — v0.2.0
 
 Reference: `crates/spec-ref/src/{wire,stf}.rs`. Node: `Transaction::verify`,
 `Transaction::sender`, `StateDB::stage_transaction`.
@@ -16,9 +16,14 @@ Reference: `crates/spec-ref/src/{wire,stf}.rs`. Node: `Transaction::verify`,
 - **DEX-3** A pair's batch holds at most 256 plain swaps and a block at most 64 routes. When either is full, a new intent whose weight — the fee its transaction paid the collector, then the reverse of its identifier; a sealed reveal above every plaintext intent (vector: `crates/node/tests/sealed_tests.rs`) — exceeds the lowest staged weight evicts that intent and its input is refunded in its input asset; otherwise the new intent is a no-op. *(external vectors: crates/node/tests/dex_fairness_tests.rs)*
 - **DEX-4** One sender holds at most 16 of a pair's plain swaps and 4 of a block's routes; a transaction past either cap is an error (`TooManySwaps` for swaps). *(external vectors: crates/node/tests/dex_fairness_tests.rs)*
 
+## Real-world-asset payloads
+
+- **RWA-1** A `RecordEligibility` transaction (payload tag in R1 of `spec/11-registry.md`) in a block below `RWA_ELIGIBILITY_ACTIVATION_HEIGHT` makes the block invalid (`RwaEligibilityInactive`) and writes no `r:elg:` record. The height is compiled, `u64::MAX`, and no feature bit in the upgrade schedule changes it: the payload carries no disclosure proof, so a record would be the sender's own claim, and only a change that carries and checks the proof sets a height (ADR-144 §5). *(external vectors: crates/node/tests/rwa_tests.rs)*
+
 ## Gaps
 
 - TX-4's vectors (`consensus.json`) state the path, not the frame bytes: the reference does not re-implement signatures, so the node builds real v7 (ML-DSA-87) and v8 (2-of-3) frames and checks which call accepts them.
+- v0.2.0 adds RWA-1 (ADR-144 §5). Its evidence is the node's own test; the reference implementation has no RWA payloads, so there is no vector in `spec/tests/`.
 - Typed payloads (channels, DEX, governance) are specified only by the node's code today.
   For DEX this includes the ADR-144 settlement rules: a batch on a pool that
   cannot carry the governed `DexProtocolFeeBps` is refunded, a route through
