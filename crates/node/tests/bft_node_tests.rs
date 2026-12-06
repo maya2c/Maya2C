@@ -1357,6 +1357,107 @@ fn twin_that_heard_nothing(replaced_by_replay: bool) {
     assert_eq!(mesh.equivocations, 0);
 }
 
+/// ADR-182 review (round 2 blocker): a validator that ended its listen, built
+/// and attested blocks, and was then replaced by the follower's certificate
+/// replay (`adopt_live_watch`) must still know its own attestations. Gossip ids
+/// are author and sequence number, never the data, so any peer can re-publish
+/// an old attestation at any time; if the replacement forgot them, one replay
+/// would stop every rescued validator signing. An attestation by its key for
+/// another block at one of those heights is still a twin's.
+#[test]
+fn duplicate_instance_equivocation_self_slash_a_replayed_own_attestation_does_not_stop_a_replaced_driver()
+ {
+    use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::error::NodeError;
+
+    let mut mesh = Mesh::new(0);
+    mesh.run_to(3);
+    mesh.members[2].driver = None;
+    let before = mesh.members[0].chain.height();
+    mesh.run_to(before + 2);
+    let m = &mut mesh.members[2];
+    m.chain = open_chain(&m.state_dir.with_extension("scratch"), false);
+    m.chain = open_chain(&m.state_dir, false);
+    let listen = Listen {
+        rounds: 4,
+        floor_ms: 1_000,
+        window_ms: 60_000,
+        jitter_ms: 0,
+    };
+    let (driver, step) =
+        BftDriver::open_listening(&mesh.setups[2], &m.bft_dir, &mut m.chain, mesh.now, listen)
+            .unwrap();
+    m.driver = Some(driver);
+    mesh.absorb(2, step);
+    let mut rounds = 0;
+    while mesh.members[2].driver.as_ref().unwrap().is_listening() {
+        assert!(rounds < 80, "the listen never ended");
+        mesh.rounds(1);
+        rounds += 1;
+    }
+    // Signing now: validator 2 builds and attests blocks.
+    mesh.tap = Some(Vec::new());
+    let target = mesh.members[0].chain.height() + 3;
+    mesh.run_to(target);
+    let own: Vec<Attestation> = mesh
+        .tap
+        .take()
+        .unwrap()
+        .into_iter()
+        .filter(|(from, f)| *from == 2 && f.first() == Some(&ATTEST_FRAME))
+        .filter_map(|(_, f)| Attestation::decode(&f).ok())
+        .filter(|a| a.validator == 2)
+        .collect();
+    assert!(
+        own.len() >= 2,
+        "validator 2 attested {} block(s) after its listen",
+        own.len()
+    );
+
+    // The follower's certificate replay opens a new signing driver.
+    let m = &mut mesh.members[2];
+    let mut previous = m.driver.take().unwrap();
+    let (mut replayed, mut opening) =
+        BftDriver::open(&mesh.setups[2], &m.bft_dir, &mut m.chain, mesh.now).unwrap();
+    replayed.adopt_live_watch(&mut previous, &m.chain, mesh.now, &mut opening);
+    assert_eq!(replayed.validator_id(), Some(2), "the replacement signs");
+
+    // A peer re-publishes every attestation validator 2 made before the swap.
+    for a in &own {
+        replayed
+            .on_frame(&mut m.chain, mesh.now, &a.encode())
+            .unwrap_or_else(|e| {
+                panic!(
+                    "its own attestation of height {} read as a twin's: {e}",
+                    a.height
+                )
+            });
+    }
+    assert_eq!(
+        replayed.validator_id(),
+        Some(2),
+        "a replayed own attestation stopped the replaced driver"
+    );
+
+    // Its key on another block at one of those heights: a twin.
+    let (keys, _) = signers();
+    let tag = custom_l1_node::core::ChainTag::from_genesis(m.chain.genesis());
+    let twin =
+        Attestation::sign(&keys[2], 2, &tag, own[0].epoch, own[0].height, [0xEE; 32]).unwrap();
+    let refused = replayed.on_frame(&mut m.chain, mesh.now, &twin.encode());
+    assert!(
+        matches!(&refused, Err(NodeError::DuplicateInstance(msg)) if msg.contains("validator 2")),
+        "{:?}",
+        refused.map(|s| s.notices)
+    );
+    assert_eq!(
+        replayed.validator_id(),
+        None,
+        "still signs after a sighting"
+    );
+    assert_eq!(mesh.equivocations, 0);
+}
+
 /// ADR-182 review (blocker): a proposal or certificate is verified at its
 /// vertex's epoch, not its envelope's, and committee indices and keys often
 /// carry over between epochs. So a frame signed in another epoch, re-wrapped

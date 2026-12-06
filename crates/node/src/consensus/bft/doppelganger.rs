@@ -185,7 +185,11 @@ pub struct Watch {
     /// The chain height when the listen started. This process attested
     /// nothing above it, so an attestation from this key above it is a twin's.
     above_height: u64,
-    /// Attestations this process made since it went live, by height.
+    /// Attestations this process made since it went live, by height, in
+    /// `epoch`. Kept for as long as the epoch is: an attestation of this
+    /// epoch is public, and any peer can re-publish it at any time (gossip
+    /// ids are author and sequence number, never the data), so forgetting
+    /// one this process made would let a replay of it read as a twin's.
     attested: BTreeMap<u64, [u8; 32]>,
     /// The highest round counted, starting at the highest round this node
     /// knew when the listen started. Only a certificate above it counts.
@@ -276,12 +280,19 @@ impl Watch {
     /// stays seated: the listen is about this process, not the epoch. A key
     /// that enters the committee here starts its listen here, so a listen
     /// spent outside the committee never lets it sign unheard.
+    ///
+    /// The attestations this process made are kept while the epoch stays
+    /// the same (a driver replaced within an epoch, `adopt_live_watch`), and
+    /// dropped when it changes: an attestation names its epoch, so the old
+    /// epoch's can never match a frame this watch would act on.
     pub fn rearm(&mut self, start: Start, own: &[Envelope]) {
         let seated = self.me.is_some();
+        if start.epoch != self.epoch {
+            self.attested.clear();
+        }
         self.epoch = start.epoch;
         self.me = start.me;
         self.signed = index(own);
-        self.attested.clear();
         self.last_round = start.frontier.max(highest_round(own));
         self.counted = 0;
         self.rounds_met_ms = None;
@@ -318,11 +329,12 @@ impl Watch {
     /// Ends the listen: from here the watch checks the network against what
     /// this process signs, which is `own` (its safety log as it stands after
     /// booting with the key) plus every [`Watch::note_own`] and
-    /// [`Watch::note_attestation`] from now on.
+    /// [`Watch::note_attestation`] from now on. Attestations already noted
+    /// are kept (see [`Watch::rearm`]); a watch that was only listening has
+    /// none, because a listening driver attests nothing.
     pub fn go_live(&mut self, own: &[Envelope]) {
         self.live = true;
         self.signed = index(own);
-        self.attested.clear();
     }
 
     /// Whether the listen is over and the watch checks a signing process.

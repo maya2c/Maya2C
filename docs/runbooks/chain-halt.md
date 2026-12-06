@@ -95,6 +95,16 @@ stop that process before anything else; do not restart this one with the listen
 off. `instance.lock` in `bft/` is held by the running process and released when
 it exits; never delete it to get past the refusal.
 
+If no second process exists anywhere, check what the message names. "an
+attestation of height H by validator V (this node started at S)" with H above S
+can be this validator's own attestation from before the restart, re-published by
+a peer (any peer can re-send an old attestation at any time). That happens when
+the chain database came back behind what the validator had attested: a power
+loss, or a restored or re-synced `state` with `bft/` kept. Let the node catch up
+until its chain height is at least H, then restart it; the listen then starts
+above H. Only do this after you have ruled out a second process: the same message
+is what a real twin produces.
+
 The validator was jailed for its downtime. It rejoins the committee by
 itself after `jail_epochs` (2). Until then the committee is one seat
 smaller, so do not restart another validator in that window.

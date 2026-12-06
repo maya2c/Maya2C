@@ -121,7 +121,12 @@ rule, a message format, a state root or what any other node accepts.
    as listening so the binary's certificate replay does not open a signing engine
    in its place. When the follower's certificate replay does replace a signing
    driver after the listen, the replacement takes over the live watch
-   (`adopt_live_watch`), moved to its epoch and log.
+   (`adopt_live_watch`), moved to its epoch and log, and keeps the attestations
+   the watch already holds as this process's own while the epoch is the same. At
+   an epoch switch the watch moves to the new epoch even if that epoch's safety
+   log cannot be read, comparing with an empty log (fail closed: an echo then
+   stops it signing), instead of staying on the old epoch and ignoring every new
+   frame.
 
 4. **A keyless observer sends no fetch.** A listening validator runs as an observer
    with no committee index, so a fetch for missing parents would leave with
@@ -170,10 +175,24 @@ rule, a message format, a state root or what any other node accepts.
   once more before the engine does; signatures are verified only for the rare frame
   that names this key. The cost of that extra decode on a full block is MISSING
   (not measured).
-- An own attestation from before a crash, re-gossiped above the restarted node's
-  tip, would be read as a twin's. Gossip does not replay old messages after its
-  short cache window, so this needs a crash and restart inside that window; the cost
-  is one refused start that a second restart clears.
+- **A false alarm any peer can trigger, under one precondition.** Gossip message ids
+  are author plus sequence number, never the data
+  (`crates/node/src/network/node/guard.rs`), so any peer can re-publish an authentic
+  old attestation of this validator at any time, not only inside a cache window.
+  The watch reads such a frame as a twin's when it is an attestation of the current
+  epoch, above the chain height at which this run's listen started, that the watch
+  does not hold as this process's own. Only an earlier run of the process can have
+  made one: the precondition is a chain database behind the node's own attestations
+  when it restarts (a power loss that lost the newest blocks, or a restored or
+  re-synced state with `bft/` kept) and a catch-up that stops below those heights.
+  The cost is a validator that stops signing until an operator restarts it with its
+  chain at or above the heights it had attested (`docs/runbooks/chain-halt.md`).
+  A driver replaced within an epoch by the follower's certificate replay keeps the
+  attestations it made (`Watch::rearm` clears them only when the epoch changes), so
+  that rescue path is not exposed; pinned by
+  `duplicate_instance_equivocation_self_slash_a_replayed_own_attestation_does_not_stop_a_replaced_driver`.
+  Persisting own attestations before send (an open register item) would close the
+  precondition.
 - Tests: `doppelganger/tests.rs` unit tests (what is sighted, what is not; the floor,
   rounds and window; replayed certificates and one member's proposals not ending
   the listen; no listen outside the committee and a fresh one on being seated; the
@@ -186,6 +205,9 @@ rule, a message format, a state root or what any other node accepts.
   authentic, neither refuse a listening validator nor end its listen),
   `duplicate_instance_equivocation_self_slash_a_driver_replaced_after_the_listen_keeps_watching`
   (the replay's replacement driver keeps the live watch and stops at a sighting),
+  `duplicate_instance_equivocation_self_slash_a_replayed_own_attestation_does_not_stop_a_replaced_driver`
+  (after that replacement, replays of the attestations it made before are not
+  sightings; its key on another block at one of those heights is),
   `duplicate_instance_equivocation_self_slash_a_twin_from_a_restored_backup_never_signs`
   (a restored backup beside the live validator: forged frames ignored, one refusal,
   zero signed frames),

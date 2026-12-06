@@ -359,6 +359,44 @@ fn duplicate_instance_equivocation_self_slash_a_live_watch_sights_a_twin_but_not
     assert_eq!(w.classify(&cert_frame(50, 0)), Seen::Nothing);
 }
 
+/// ADR-182 review (round 2): the follower's certificate replay replaces the
+/// signing driver and re-arms its live watch in the same epoch. Any peer can
+/// re-publish an attestation this process made before the replay, so the
+/// watch must still know it as its own; forgetting it stopped a rescued
+/// validator at the first replay. A new epoch drops them: an attestation names
+/// its epoch, so the old ones can never match.
+#[test]
+fn duplicate_instance_equivocation_self_slash_rearming_in_the_same_epoch_keeps_own_attestations() {
+    let mut w = watch();
+    w.go_live(&logged());
+    w.note_attestation(6, [9; 32]);
+    w.rearm(start(Some(ME), 0), &logged());
+    w.go_live(&logged());
+    assert_eq!(
+        w.classify(&attestation(6, ME)),
+        Seen::Nothing,
+        "a replay of this process's own attestation read as a twin's"
+    );
+    // Still a twin's: another block at that height, or a height never attested.
+    let mut other = Attestation::decode(&attestation(6, ME)).unwrap();
+    other.block = [8; 32];
+    assert!(sighted(&w, &other.encode()));
+    assert!(sighted(&w, &attestation(7, ME)));
+
+    // A new epoch starts with none: its attestations are new.
+    w.rearm(
+        Start {
+            epoch: 1,
+            ..start(Some(ME), 0)
+        },
+        &[],
+    );
+    w.go_live(&[]);
+    let mut next = Attestation::decode(&attestation(6, ME)).unwrap();
+    next.epoch = 1;
+    assert!(sighted(&w, &next.encode()));
+}
+
 #[test]
 fn jitter_stays_within_its_bound() {
     assert_eq!(Listen::OFF.jitter_from(u64::MAX), 0);

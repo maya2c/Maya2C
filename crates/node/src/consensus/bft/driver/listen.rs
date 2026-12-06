@@ -322,13 +322,18 @@ impl BftDriver {
             return Ok(());
         };
         let start = self.listen_start(&signer, listen, chain.height(), now_ms);
-        let own = read_own(&self.dir, self.epoch)?;
+        // Unreadable, the watch still moves to the new epoch, comparing with
+        // nothing: left on the old epoch it would ignore every frame of the
+        // new one and the process would sign unwatched. An echo of this
+        // process's own frame then stops it signing, the safe way to be wrong.
+        let own = read_own(&self.dir, self.epoch);
         if let Some(watch) = self.live_watch.as_mut() {
-            watch.rearm(start, &own);
-            watch.go_live(&own);
+            let log = own.as_deref().unwrap_or(&[]);
+            watch.rearm(start, log);
+            watch.go_live(log);
         }
         self.note_attestations(frames);
-        Ok(())
+        own.map(|_| ())
     }
 
     /// Periodic work while listening: follows an epoch switch, and ends the
