@@ -5,7 +5,8 @@
 //!
 //! 1. Seven sealed ML-DSA-87 validator keys (`maya2c-node
 //!    --generate-validator-key`, production build), seven operator payout
-//!    addresses, three council keys (`genesis-ceremony council key`).
+//!    addresses. No council keys: mainnet launches with no council (ADR-050
+//!    amendment 2026-12-06), and the ceremony refuses one on `maya-mainnet`.
 //! 2. `genesis-ceremony` on `maya-mainnet` with `--supply 0`, the mining
 //!    reserve priced from `mining.json` by the rule `genesis-check` applies,
 //!    and every bond exactly `--min-self-bond`.
@@ -34,13 +35,10 @@ use crate::devnet::{self, Procs, Result};
 use crate::genesis_check;
 
 const VALIDATORS: u16 = 7;
-const COUNCIL: [&str; 3] = ["council-a", "council-b", "council-c"];
 const CHAIN_ID: &str = "maya-mainnet";
 /// The mainnet staking epoch (`genesis-ceremony`'s default, which the
 /// mining schedule's halving and tail were computed for).
 const EPOCH_BLOCKS: u64 = 3_600;
-/// ADR-050: six hours of blocks at about one block a second.
-const MAX_PAUSE_BLOCKS: &str = "21600";
 /// Clear of the live testnet ports and Windows' reserved 31249-31448.
 const P2P_BASE: u16 = 36_100;
 const RPC_BASE: u16 = 36_200;
@@ -139,7 +137,7 @@ fn path(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// Keys, addresses and council halves; returns the `validators.txt` path.
+/// Validator keys and operator addresses; returns the `validators.txt` path.
 fn keys(work: &Path, opts: &Opts) -> Result<PathBuf> {
     let pass = work.join("passphrase");
     std::fs::write(&pass, PASSPHRASE).map_err(|e| format!("passphrase: {e}"))?;
@@ -168,28 +166,6 @@ fn keys(work: &Path, opts: &Opts) -> Result<PathBuf> {
     let validators = work.join("validators.txt");
     std::fs::write(&validators, lines.join("\n") + "\n")
         .map_err(|e| format!("validators.txt: {e}"))?;
-    let (keys_dir, public) = (work.join("council-keys"), work.join("council-public"));
-    std::fs::create_dir_all(&public).map_err(|e| format!("{}: {e}", public.display()))?;
-    for label in COUNCIL {
-        devnet::output(
-            Command::new(devnet::bin("genesis-ceremony"))
-                .args([
-                    "council",
-                    "key",
-                    "--label",
-                    label,
-                    "--passphrase-file",
-                    &path(&pass),
-                ])
-                .args(["--out-dir", &path(&keys_dir)])
-                // Throwaway keys on a networked host: the rehearsal skips the
-                // offline check a real ceremony passes (ADR-183).
-                .arg("--i-am-offline-confirmed"),
-        )?;
-        let name = format!("{label}.council.public");
-        std::fs::copy(keys_dir.join(&name), public.join(&name))
-            .map_err(|e| format!("{name}: {e}"))?;
-    }
     Ok(validators)
 }
 
@@ -214,13 +190,6 @@ fn ceremony(work: &Path, validators: &Path, bond: u128) -> Result<String> {
                 &path(validators),
             ])
             .args(["--mining", &path(&mining), "--mining-reserve", &reserve])
-            .args([
-                "--council",
-                &path(&work.join("council-public")),
-                "--council-threshold",
-                "2",
-            ])
-            .args(["--council-max-pause-blocks", MAX_PAUSE_BLOCKS])
             .args(["--min-self-bond", &bond.to_string()])
             .args(["--min-delegation", &maya_amount::ONE_COIN.to_string()])
             .args([

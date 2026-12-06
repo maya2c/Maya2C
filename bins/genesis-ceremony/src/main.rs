@@ -181,7 +181,8 @@ fn print_usage() {
          --mining-reserve <UNITS>     units the keyless mining reserve starts with;\n                               \
          paid out as block rewards, never minted\n  \
          --council <DIR>              security council (ADR-050): the *.council.public\n                               \
-         files from `council key`; required on a value-bearing chain\n  \
+         files from `council key`; test chains only, refused\n                               \
+         on a value-bearing chain (no council at mainnet)\n  \
          --council-threshold <N>      approvals a pause needs, a strict majority\n  \
          --council-max-pause-blocks <N>  longest single pause, in blocks\n  \
          --min-self-bond <UNITS>      least self bond to register a validator;\n                               \
@@ -283,11 +284,12 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
         return Err("--chain-id is required".into());
     }
     check_supply_policy(&args.chain_id, args.supply)?;
-    // ADR-050: a value-bearing chain launches with its bounded emergency
-    // brake, or it has none until a hard fork adds one.
-    if is_value_bearing(&args.chain_id) && args.council_dir.is_none() {
-        return Err("a value-bearing chain needs --council <DIR> (ADR-050)".into());
-    }
+    check_council_policy(
+        &args.chain_id,
+        args.council_dir.is_some()
+            || args.council_threshold.is_some()
+            || args.council_max_pause_blocks.is_some(),
+    )?;
     // The devnet floors are 10^-21 and 10^-23 of a coin: a validator seat or a
     // delegation for dust. A value-bearing chain states its own.
     if is_value_bearing(&args.chain_id)
@@ -306,6 +308,21 @@ fn check_supply_policy(chain_id: &str, supply: primitive_types::U256) -> Result<
     if is_value_bearing(chain_id) && !supply.is_zero() {
         return Err(format!(
             "{chain_id} launches with --supply 0: a premine to root keys or a treasury is refused (ADR-044)"
+        ));
+    }
+    Ok(())
+}
+
+/// No council at mainnet (ADR-050 amendment 2026-12-06): a value-bearing chain
+/// launches with no `security_council`, so no key held by a person can pause a
+/// module or stage a suite sunset. The automatic circuit breakers stay. Any
+/// council flag on such a chain is refused rather than ignored, so a command
+/// line copied from an older runbook fails loudly. Other chains may still
+/// carry a council for testing.
+fn check_council_policy(chain_id: &str, council_given: bool) -> Result<(), String> {
+    if is_value_bearing(chain_id) && council_given {
+        return Err(format!(
+            "{chain_id} launches with no security council: drop --council, --council-threshold and --council-max-pause-blocks (ADR-050 amendment 2026-12-06)"
         ));
     }
     Ok(())
@@ -1329,6 +1346,19 @@ mod mining_tests {
         );
         assert!(check_supply_policy(" Mainnet ", some).is_err());
         assert!(check_supply_policy("maya-testnet-2", some).is_ok());
+    }
+
+    #[test]
+    fn a_council_on_mainnet_is_refused_and_a_testnet_may_keep_one() {
+        use super::check_council_policy;
+        // Mainnet launches without one, and needs none to assemble.
+        assert!(check_council_policy("maya-mainnet", false).is_ok());
+        for chain in ["maya-mainnet", " Mainnet ", "maya2c-mainnet-1"] {
+            let err = check_council_policy(chain, true).unwrap_err();
+            assert!(err.contains("no security council"), "{chain}: {err}");
+        }
+        assert!(check_council_policy("maya-testnet-2", true).is_ok());
+        assert!(check_council_policy("maya-testnet-2", false).is_ok());
     }
 
     #[test]

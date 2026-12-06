@@ -43,7 +43,13 @@ a key exists can copy it, and a root or council key cannot be reissued.
 3. `l1-wallet --keystore <path> generate`: the operator address that will hold
    the bond. Send the address.
 
-## Each council member, on an offline machine (ADR-050, ADR-183)
+## Each council member, on an offline machine (test chains only; ADR-050, ADR-183)
+
+**Mainnet has no council** (ADR-050 amendment 2026-12-06). Do not make council
+keys for `maya-mainnet`: the tool refuses every council flag on a
+value-bearing chain id, and `cargo xtask genesis-check` refuses a genesis with
+a `security_council` section. This section applies to a test chain that
+carries a council.
 
 Every council key is generated on an offline machine prepared as above, one
 member at a time, never on a computer used for daily work or for development.
@@ -66,11 +72,12 @@ another (ADR-050). Still, give each chain its own keys.
 5. ```
    genesis-ceremony assemble --chain-id <id> --supply <units> \
        --contributions <dir> --validators validators.txt \
-       --timestamp <launch unix time> --out-dir coord        --council <dir of *.council.public> --council-threshold 2        --council-max-pause-blocks <Eric's number>
+       --timestamp <launch unix time> --out-dir coord
    ```
-   A value-bearing chain id refuses to assemble without `--council`, and the
-   tool refuses a council directory that holds a `.council.sealed` file.
-   Each member checks the commitment beside their label on the sheet.
+   A value-bearing chain id refuses `--council`, `--council-threshold` and
+   `--council-max-pause-blocks`. A test chain may add them; the tool then
+   refuses a council directory that holds a `.council.sealed` file.
+   Each participant checks the commitment beside their label on the sheet.
 6. Publish `validators.txt`, the `*.public` files and the exact command line.
 
 ## Everyone checks
@@ -120,9 +127,10 @@ another (ADR-050). Still, give each chain its own keys.
 - After the fix, three simultaneous-start trials: every node at height ≥ 3 in
   4 s, 0 failed connections.
 
-## Using the brake (ADR-050)
+## Using the brake (ADR-050; test chains with a council only)
 
-A pause needs two of the three council devices. Nonce: the council's current
+Mainnet has no council, so this procedure does not apply to it. On a test
+chain with a 2-of-3 council, a pause needs two of the three council devices. Nonce: the council's current
 nonce (0 for the first action; it goes up by one after every action).
 
 1. On each of two member devices:
