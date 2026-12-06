@@ -1,0 +1,1080 @@
+# Consensus constants and their values (spec/12 RID-2, hooks X7 and X12, ADR-174).
+#
+# Every row names a constant by the Rust path the node's crate graph reaches
+# it by, its declared type, and its value as canonical decimal. Two things
+# read this file:
+#
+# - `crates/node/tests/constants_table_tests.rs` holds every row equal to the
+#   value the node compiles, and every constant it lists to a row, so a
+#   changed consensus constant fails CI until this table says so too;
+# - `cargo xtask rules-digest` folds the rows into the constants digest, one
+#   half of the rules digest a checkpoint names (CON-23) and an upgrade entry
+#   carries (CON-14).
+#
+# Changing a value here is changing the rules: the rules digest moves with it.
+# Rows are in path order; the digest sorts them anyway, so order is for review.
+#
+# What is not here, and why: constants a node may choose for itself (caches,
+# sync windows, retention, log sizes); constants computed by a function or a
+# loop (`MAX_VALIDATOR_SIGNATURE_LEN`, `MAX_COLD_CALL_FUEL`); the feature bits,
+# payload tags, wire versions and domains, which spec/11 already pins with its
+# own test; and the agility windows and council lead that item T1 is changing
+# (they join this table when T1 lands). Genesis values (supply, emission,
+# committee) are in the genesis document and its id, not in the code.
+
+format = 1
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::attest::ATTEST_FRAME"
+type = "u8"
+value = "167"
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::store::MAX_BATCH_BYTES"
+type = "usize"
+value = "4194304"
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::store::MAX_BATCH_ITEMS"
+type = "usize"
+value = "4096"
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::store::MAX_COMMITTEE"
+type = "usize"
+value = "100"
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::wire::CERT_VERSION"
+type = "u8"
+value = "1"
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::wire::HEADER_VERSION"
+type = "u8"
+value = "1"
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::wire::SIGNED_HEADER_FIXED_BYTES"
+type = "usize"
+value = "101"
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::wire::WIRE_BROADCAST"
+type = "u32"
+value = "4294967295"
+
+[[constant]]
+path = "custom_l1_node::consensus::bft::wire::WIRE_VERSION"
+type = "u8"
+value = "2"
+
+[[constant]]
+path = "custom_l1_node::consensus::chain::MEDIAN_TIME_SPAN"
+type = "usize"
+value = "11"
+
+[[constant]]
+path = "custom_l1_node::consensus::difficulty::EXPECTED_TIMESPAN"
+type = "u64"
+value = "1500"
+
+[[constant]]
+path = "custom_l1_node::consensus::difficulty::MAX_ADJUSTMENT_FACTOR"
+type = "u64"
+value = "4"
+
+[[constant]]
+path = "custom_l1_node::consensus::difficulty::RETARGET_INTERVAL"
+type = "u64"
+value = "100"
+
+[[constant]]
+path = "custom_l1_node::consensus::difficulty::TARGET_BLOCK_TIME"
+type = "u64"
+value = "15"
+
+[[constant]]
+path = "custom_l1_node::core::block::HEADER_LEN"
+type = "usize"
+value = "145"
+
+[[constant]]
+path = "custom_l1_node::core::block::HEADER_VERSION"
+type = "u8"
+value = "0"
+
+[[constant]]
+path = "custom_l1_node::core::block::VERSION_OFFSET"
+type = "usize"
+value = "144"
+
+[[constant]]
+path = "custom_l1_node::core::codec::AMOUNT_BYTES"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::core::codec::MAX_COLLECTION_LEN"
+type = "u64"
+value = "65536"
+
+[[constant]]
+path = "custom_l1_node::core::codec::MAX_RECORD_BYTES"
+type = "usize"
+value = "16777216"
+
+[[constant]]
+path = "custom_l1_node::core::council_payload::MAX_APPROVALS"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::core::dex_payload::MAX_ROUTE_LEGS"
+type = "usize"
+value = "4"
+
+[[constant]]
+path = "custom_l1_node::core::dex_payload::ROUTE_LEG_SIZE"
+type = "usize"
+value = "33"
+
+[[constant]]
+path = "custom_l1_node::core::governance_payload::CHANGE_SIZE"
+type = "usize"
+value = "34"
+
+[[constant]]
+path = "custom_l1_node::core::governance_payload::MAX_CHANGES"
+type = "usize"
+value = "8"
+
+[[constant]]
+path = "custom_l1_node::core::governance_payload::MAX_SUNSETS"
+type = "usize"
+value = "8"
+
+[[constant]]
+path = "custom_l1_node::core::identity_payload::HYBRID_PUBLIC_KEY_LEN"
+type = "usize"
+value = "1984"
+
+[[constant]]
+path = "custom_l1_node::core::identity_payload::MAX_ENDPOINTS"
+type = "usize"
+value = "8"
+
+[[constant]]
+path = "custom_l1_node::core::identity_payload::MAX_ENDPOINT_CHARS"
+type = "usize"
+value = "256"
+
+[[constant]]
+path = "custom_l1_node::core::identity_payload::MAX_ENDPOINT_TYPE_CHARS"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::core::identity_payload::MAX_SCHEMA_CHARS"
+type = "usize"
+value = "64"
+
+[[constant]]
+path = "custom_l1_node::core::identity_payload::ROOT_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::core::multisig_tx::WIRE_VERSION_MULTISIG"
+type = "u8"
+value = "8"
+
+[[constant]]
+path = "custom_l1_node::core::oracle_payload::MAX_OBSERVATIONS"
+type = "usize"
+value = "21"
+
+[[constant]]
+path = "custom_l1_node::core::oracle_payload::OBSERVATION_SIZE"
+type = "usize"
+value = "13181"
+
+[[constant]]
+path = "custom_l1_node::core::payload::CLOSURE_SIZE"
+type = "usize"
+value = "26434"
+
+[[constant]]
+path = "custom_l1_node::core::payload::MAX_BATCH_CLOSURES"
+type = "usize"
+value = "128"
+
+[[constant]]
+path = "custom_l1_node::core::payload::MAX_CALL_INPUT"
+type = "usize"
+value = "65536"
+
+[[constant]]
+path = "custom_l1_node::core::payload::MAX_CONTRACT_CODE"
+type = "usize"
+value = "524288"
+
+[[constant]]
+path = "custom_l1_node::core::rwa_payload::DIGEST_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::core::rwa_payload::MAX_LABEL_CHARS"
+type = "usize"
+value = "64"
+
+[[constant]]
+path = "custom_l1_node::core::rwa_payload::MAX_REFERENCE_CHARS"
+type = "usize"
+value = "128"
+
+[[constant]]
+path = "custom_l1_node::core::rwa_payload::MAX_TRUSTED_ISSUERS"
+type = "usize"
+value = "16"
+
+[[constant]]
+path = "custom_l1_node::core::rwa_payload::RWA_STRICT_ISSUERS_ACTIVATION_HEIGHT"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::core::sealed_payload::MAX_SEALED_CIPHERTEXT"
+type = "usize"
+value = "131072"
+
+[[constant]]
+path = "custom_l1_node::core::sealed_payload::MIN_SEALED_CIPHERTEXT"
+type = "usize"
+value = "48"
+
+[[constant]]
+path = "custom_l1_node::core::sealed_payload::SHARE_SIZE"
+type = "usize"
+value = "96"
+
+[[constant]]
+path = "custom_l1_node::core::staking_payload::EVIDENCE_KIND_EQUIVOCATION"
+type = "u8"
+value = "0"
+
+[[constant]]
+path = "custom_l1_node::core::staking_payload::EVIDENCE_KIND_INVALID_TRANSITION"
+type = "u8"
+value = "1"
+
+[[constant]]
+path = "custom_l1_node::core::staking_payload::EVIDENCE_KIND_SINGLE_VOICE"
+type = "u8"
+value = "2"
+
+[[constant]]
+path = "custom_l1_node::core::suite_tx::WIRE_VERSION_SUITE"
+type = "u8"
+value = "7"
+
+[[constant]]
+path = "custom_l1_node::core::transaction::MAX_TX_BYTES"
+type = "usize"
+value = "4194304"
+
+[[constant]]
+path = "custom_l1_node::core::vault_payload::MAX_GUARDIANS"
+type = "usize"
+value = "16"
+
+[[constant]]
+path = "custom_l1_node::core::vault_payload::RECONFIGURE_ID"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::crypto::argon_blake::ARGON_LANES"
+type = "u32"
+value = "1"
+
+[[constant]]
+path = "custom_l1_node::crypto::argon_blake::ARGON_MEMORY_KIB"
+type = "u32"
+value = "32768"
+
+[[constant]]
+path = "custom_l1_node::crypto::argon_blake::ARGON_TIME_COST"
+type = "u32"
+value = "1"
+
+[[constant]]
+path = "custom_l1_node::crypto::argon_blake::HASH_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::ACCESSES"
+type = "usize"
+value = "64"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::CACHE_BYTES"
+type = "usize"
+value = "67108864"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::CACHE_ROUNDS"
+type = "usize"
+value = "3"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::DAG_ACTIVATION_HEIGHT"
+type = "u64"
+value = "450000"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::DATASET_BYTES"
+type = "usize"
+value = "4294967296"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::DATASET_PARENTS"
+type = "u32"
+value = "256"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::EPOCH_LENGTH"
+type = "u64"
+value = "450000"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::FNV_PRIME"
+type = "u32"
+value = "16777619"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::ITEM_BYTES"
+type = "usize"
+value = "64"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::MIX_BYTES"
+type = "usize"
+value = "128"
+
+[[constant]]
+path = "custom_l1_node::crypto::dag::MIX_WORDS"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::crypto::hybrid::HYBRID_PUBLIC_KEY_LEN"
+type = "usize"
+value = "1984"
+
+[[constant]]
+path = "custom_l1_node::crypto::hybrid::HYBRID_SECRET_KEY_LEN"
+type = "usize"
+value = "4096"
+
+[[constant]]
+path = "custom_l1_node::crypto::hybrid::HYBRID_SIGNATURE_LENGTH"
+type = "usize"
+value = "11165"
+
+[[constant]]
+path = "custom_l1_node::crypto::hybrid::SLH_DSA_PUBLIC_KEY_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::crypto::hybrid::SLH_DSA_SECRET_KEY_LEN"
+type = "usize"
+value = "64"
+
+[[constant]]
+path = "custom_l1_node::crypto::hybrid::SLH_DSA_SIGNATURE_LENGTH"
+type = "usize"
+value = "7856"
+
+[[constant]]
+path = "custom_l1_node::crypto::keys::ADDRESS_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::crypto::keys::PUBLIC_KEY_LEN"
+type = "usize"
+value = "1952"
+
+[[constant]]
+path = "custom_l1_node::crypto::keys::SECRET_KEY_LEN"
+type = "usize"
+value = "4032"
+
+[[constant]]
+path = "custom_l1_node::crypto::keys::SIGNATURE_LENGTH"
+type = "usize"
+value = "3309"
+
+[[constant]]
+path = "custom_l1_node::crypto::lattice::MAX_DRAWS_PER_COEFFICIENT"
+type = "u32"
+value = "64"
+
+[[constant]]
+path = "custom_l1_node::crypto::validator_keys::PUBLIC_KEY_LEN"
+type = "usize"
+value = "2592"
+
+[[constant]]
+path = "custom_l1_node::crypto::validator_keys::SECRET_KEY_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::crypto::validator_keys::SIGNATURE_LENGTH"
+type = "usize"
+value = "4627"
+
+[[constant]]
+path = "custom_l1_node::genesis::BPS_DENOMINATOR"
+type = "u64"
+value = "10000"
+
+[[constant]]
+path = "custom_l1_node::genesis::MAX_TREASURY_SHARE_BPS"
+type = "u16"
+value = "5000"
+
+[[constant]]
+path = "custom_l1_node::genesis::MIN_ANCHOR_TIMEOUT_MS"
+type = "u64"
+value = "500"
+
+[[constant]]
+path = "custom_l1_node::governance::record::LOCK_RECORD_LEN"
+type = "usize"
+value = "40"
+
+[[constant]]
+path = "custom_l1_node::governance::record::PENDING_PARAMETER_LEN"
+type = "usize"
+value = "40"
+
+[[constant]]
+path = "custom_l1_node::governance::record::TOTALS_LEN"
+type = "usize"
+value = "56"
+
+[[constant]]
+path = "custom_l1_node::governance::work::WORK_HALF_LIFE_BLOCKS"
+type = "u64"
+value = "86400"
+
+[[constant]]
+path = "custom_l1_node::governance::work::WORK_RECORD_LEN"
+type = "usize"
+value = "24"
+
+[[constant]]
+path = "custom_l1_node::state::account::ACCOUNT_LEN"
+type = "usize"
+value = "41"
+
+[[constant]]
+path = "custom_l1_node::state::account::AUTH_KIND_KEY"
+type = "u8"
+value = "0"
+
+[[constant]]
+path = "custom_l1_node::state::asset::ASSET_RECORD_LEN"
+type = "usize"
+value = "72"
+
+[[constant]]
+path = "custom_l1_node::state::asset::BALANCE_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::state::asset::SYMBOL_LEN"
+type = "usize"
+value = "8"
+
+[[constant]]
+path = "custom_l1_node::state::channel::CHANNEL_RECORD_LEN"
+type = "usize"
+value = "249"
+
+[[constant]]
+path = "custom_l1_node::state::context::DVP_ACTIVATION_HEIGHT"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::state::context::HASH_LOCK_ACTIVATION_HEIGHT"
+type = "u64"
+value = "0"
+
+[[constant]]
+path = "custom_l1_node::state::context::HTLC_L_ACTIVATION_HEIGHT"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::state::context::IOT_ACTIVATION_HEIGHT"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::state::context::SHIELDED_ACTIVATION_HEIGHT"
+type = "u64"
+value = "0"
+
+[[constant]]
+path = "custom_l1_node::state::context::SHIELDED_NEVER"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::state::context::STATELESS_ACTIVATION_HEIGHT"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::state::context::SUITE_ENVELOPE_ACTIVATION_HEIGHT"
+type = "u64"
+value = "0"
+
+[[constant]]
+path = "custom_l1_node::state::context::THREAT_INTEL_ACTIVATION_HEIGHT"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::state::context::WORK_CLAIM_ACTIVATION_HEIGHT"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::state::context::ZKML_ACTIVATION_HEIGHT"
+type = "u64"
+value = "18446744073709551615"
+
+[[constant]]
+path = "custom_l1_node::state::dex::ORDER_RECORD_LEN"
+type = "usize"
+value = "241"
+
+[[constant]]
+path = "custom_l1_node::state::dex::POOL_RECORD_LEN"
+type = "usize"
+value = "168"
+
+[[constant]]
+path = "custom_l1_node::state::dex_exec::DEFAULT_PROTOCOL_FEE_BPS"
+type = "u32"
+value = "0"
+
+[[constant]]
+path = "custom_l1_node::state::dex_exec::MAX_FILLS_PER_BLOCK"
+type = "usize"
+value = "1024"
+
+[[constant]]
+path = "custom_l1_node::state::dex_exec::MAX_ORDERS_PER_BOOK"
+type = "u64"
+value = "4096"
+
+[[constant]]
+path = "custom_l1_node::state::governance_exec::MAX_GOVERNANCE_TX_PER_BLOCK"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::state::invariant_guard::limits::BPS_DENOMINATOR"
+type = "u64"
+value = "10000"
+
+[[constant]]
+path = "custom_l1_node::state::invariant_guard::limits::BREAKER_BLOCKS"
+type = "u64"
+value = "100"
+
+[[constant]]
+path = "custom_l1_node::state::invariant_guard::limits::POOL_VALUE_TOLERANCE_BPS"
+type = "u64"
+value = "0"
+
+[[constant]]
+path = "custom_l1_node::state::invariant_guard::limits::SHIELDED_DRAIN_BPS"
+type = "u64"
+value = "5000"
+
+[[constant]]
+path = "custom_l1_node::state::invariant_guard::limits::SHIELDED_DRAIN_FLOOR"
+type = "u64"
+value = "1000000"
+
+[[constant]]
+path = "custom_l1_node::state::merkle::HASH_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "custom_l1_node::state::mining::BPS"
+type = "u64"
+value = "10000"
+
+[[constant]]
+path = "custom_l1_node::state::mining::MAX_RETARGET_FACTOR"
+type = "u64"
+value = "4"
+
+[[constant]]
+path = "custom_l1_node::state::oracle_exec::MAX_FEED_SUBMISSIONS_PER_BLOCK"
+type = "usize"
+value = "8"
+
+[[constant]]
+path = "custom_l1_node::state::rwa_exec::MAX_DISTRIBUTION_PAGES"
+type = "u32"
+value = "40"
+
+[[constant]]
+path = "custom_l1_node::state::shielded::MAX_SHIELDED_PER_BLOCK"
+type = "usize"
+value = "16"
+
+[[constant]]
+path = "custom_l1_node::state::vault::MAX_DELAY_BLOCKS"
+type = "u64"
+value = "1000000"
+
+[[constant]]
+path = "custom_l1_node::state::vault::MAX_OPEN_REQUESTS"
+type = "u32"
+value = "64"
+
+[[constant]]
+path = "custom_l1_node::state::vm_exec::BUILDER_GAS_CAPS"
+type = "u64"
+value = "2"
+
+[[constant]]
+path = "custom_l1_node::state::vm_exec::BUILDER_GAS_SLACK"
+type = "u64"
+value = "1536000"
+
+[[constant]]
+path = "custom_l1_node::state::vm_exec::SEALED_GAS_PARTS"
+type = "u64"
+value = "4"
+
+[[constant]]
+path = "custom_l1_node::upgrade::SUPPORTED_PROTOCOL_VERSION"
+type = "u32"
+value = "2"
+
+[[constant]]
+path = "maya_amount::BYTES"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "maya_amount::COIN_DECIMALS"
+type = "usize"
+value = "24"
+
+[[constant]]
+path = "maya_amount::LIMBS"
+type = "usize"
+value = "4"
+
+[[constant]]
+path = "maya_amount::ONE_COIN"
+type = "u128"
+value = "1000000000000000000000000"
+
+[[constant]]
+path = "maya_dex::batch::MAX_BATCH_INTENTS"
+type = "usize"
+value = "256"
+
+[[constant]]
+path = "maya_dex::book::SORT_KEY_LEN"
+type = "usize"
+value = "40"
+
+[[constant]]
+path = "maya_dex::fees::DEFAULT_LP_FEE_BPS"
+type = "u32"
+value = "30"
+
+[[constant]]
+path = "maya_dex::fees::FEE_DENOMINATOR"
+type = "u32"
+value = "10000"
+
+[[constant]]
+path = "maya_dex::fees::MAX_TOTAL_FEE_BPS"
+type = "u32"
+value = "500"
+
+[[constant]]
+path = "maya_dex::matching::DEFAULT_MAX_FILLS"
+type = "u32"
+value = "256"
+
+[[constant]]
+path = "maya_fee_market::limits::BPS"
+type = "u64"
+value = "10000"
+
+[[constant]]
+path = "maya_fee_market::limits::MAX_BLOCK_BYTES"
+type = "u64"
+value = "5242880"
+
+[[constant]]
+path = "maya_fee_market::limits::MAX_CHANGE_DENOMINATOR"
+type = "u64"
+value = "1024"
+
+[[constant]]
+path = "maya_fee_market::limits::MAX_TARGET_BLOCK_BYTES"
+type = "u64"
+value = "2621440"
+
+[[constant]]
+path = "maya_fee_market::limits::MAX_TREASURY_BPS"
+type = "u64"
+value = "5000"
+
+[[constant]]
+path = "maya_fee_market::limits::MIN_CHANGE_DENOMINATOR"
+type = "u64"
+value = "8"
+
+[[constant]]
+path = "maya_fee_market::limits::MIN_TARGET_BLOCK_BYTES"
+type = "u64"
+value = "65536"
+
+[[constant]]
+path = "maya_governance::limits::BPS_DENOMINATOR"
+type = "u32"
+value = "10000"
+
+[[constant]]
+path = "maya_governance::limits::EXECUTION_GRACE_BLOCKS"
+type = "u64"
+value = "100000"
+
+[[constant]]
+path = "maya_governance::limits::MAX_SCHEDULE_HORIZON_BLOCKS"
+type = "u64"
+value = "31536000"
+
+[[constant]]
+path = "maya_governance::limits::MAX_TIMELOCK_BLOCKS"
+type = "u64"
+value = "200000"
+
+[[constant]]
+path = "maya_governance::limits::MAX_VOTING_BLOCKS"
+type = "u64"
+value = "100000"
+
+[[constant]]
+path = "maya_governance::limits::MIN_APPROVAL_BPS"
+type = "u32"
+value = "5001"
+
+[[constant]]
+path = "maya_governance::limits::MIN_QUORUM_BPS"
+type = "u32"
+value = "1000"
+
+[[constant]]
+path = "maya_governance::limits::MIN_TIMELOCK_BLOCKS"
+type = "u64"
+value = "960"
+
+[[constant]]
+path = "maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS"
+type = "u64"
+value = "2592000"
+
+[[constant]]
+path = "maya_governance::limits::MIN_VOTING_BLOCKS"
+type = "u64"
+value = "480"
+
+[[constant]]
+path = "maya_governance::params::MAX_CHANGES_PER_PROPOSAL"
+type = "usize"
+value = "8"
+
+[[constant]]
+path = "maya_governance::params::VALIDITY_RULE_LEAD_BLOCKS"
+type = "u64"
+value = "2592000"
+
+[[constant]]
+path = "maya_staking::MIN_COMMITTEE"
+type = "usize"
+value = "4"
+
+[[constant]]
+path = "maya_vm::config::MAX_MEMORY_PAGES"
+type = "usize"
+value = "256"
+
+[[constant]]
+path = "maya_vm::config::MAX_MODULE_BYTES"
+type = "usize"
+value = "524288"
+
+[[constant]]
+path = "maya_vm::config::MAX_STACK_BYTES"
+type = "usize"
+value = "524288"
+
+[[constant]]
+path = "maya_vm::config::PAGE_SIZE"
+type = "usize"
+value = "65536"
+
+[[constant]]
+path = "maya_vm::depth::BOOKKEEPING_FUEL"
+type = "u64"
+value = "12"
+
+[[constant]]
+path = "maya_vm::depth::DEPTH_LIMIT_SLOTS"
+type = "u32"
+value = "32768"
+
+[[constant]]
+path = "maya_vm::depth::FLOAT_VALUES"
+type = "u64"
+value = "4"
+
+[[constant]]
+path = "maya_vm::depth::FRAME_SLOTS"
+type = "u32"
+value = "8"
+
+[[constant]]
+path = "maya_vm::depth::INTERNAL_VALUES"
+type = "u64"
+value = "3"
+
+[[constant]]
+path = "maya_vm::depth::REWRITE_VALUES"
+type = "u64"
+value = "9"
+
+[[constant]]
+path = "maya_vm::gas::ARITY_FUEL"
+type = "u64"
+value = "2500"
+
+[[constant]]
+path = "maya_vm::gas::CALL_BASE_FUEL"
+type = "u64"
+value = "50000"
+
+[[constant]]
+path = "maya_vm::gas::CALL_OP_FUEL"
+type = "u64"
+value = "8000"
+
+[[constant]]
+path = "maya_vm::gas::CODE_BYTE_FUEL"
+type = "u64"
+value = "450"
+
+[[constant]]
+path = "maya_vm::gas::CONTROL_FUEL"
+type = "u64"
+value = "30000"
+
+[[constant]]
+path = "maya_vm::gas::EVENT_BYTE_FUEL"
+type = "u64"
+value = "1"
+
+[[constant]]
+path = "maya_vm::gas::FUNCTION_FUEL"
+type = "u64"
+value = "125000"
+
+[[constant]]
+path = "maya_vm::gas::HOST_CALL_FUEL"
+type = "u64"
+value = "600"
+
+[[constant]]
+path = "maya_vm::gas::LOCAL_FUEL"
+type = "u64"
+value = "170"
+
+[[constant]]
+path = "maya_vm::gas::LOOP_ARITY_FUEL"
+type = "u64"
+value = "30000"
+
+[[constant]]
+path = "maya_vm::gas::MEMORY_PAGE_FUEL"
+type = "u64"
+value = "6000"
+
+[[constant]]
+path = "maya_vm::gas::STORAGE_COLD_READ_FUEL"
+type = "u64"
+value = "95000"
+
+[[constant]]
+path = "maya_vm::gas::STORAGE_READ_BASE_FUEL"
+type = "u64"
+value = "5000"
+
+[[constant]]
+path = "maya_vm::gas::STORAGE_READ_BYTE_FUEL"
+type = "u64"
+value = "1"
+
+[[constant]]
+path = "maya_vm::gas::STORAGE_WRITE_BASE_FUEL"
+type = "u64"
+value = "5000"
+
+[[constant]]
+path = "maya_vm::gas::STORAGE_WRITE_BYTE_FUEL"
+type = "u64"
+value = "240"
+
+[[constant]]
+path = "maya_vm::gas::WARM_CODE_BYTE_FUEL"
+type = "u64"
+value = "1"
+
+[[constant]]
+path = "maya_vm::host::MAX_EVENTS"
+type = "usize"
+value = "64"
+
+[[constant]]
+path = "maya_vm::host::MAX_EVENT_BYTES"
+type = "usize"
+value = "4096"
+
+[[constant]]
+path = "maya_vm::host::MAX_EVENT_TOPIC_BYTES"
+type = "usize"
+value = "256"
+
+[[constant]]
+path = "maya_vm::host::MAX_KEY_BYTES"
+type = "usize"
+value = "128"
+
+[[constant]]
+path = "maya_vm::host::MAX_VALUE_BYTES"
+type = "usize"
+value = "4096"
+
+[[constant]]
+path = "maya_vm::host::RANDOMNESS_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "maya_vm::private::MAX_PRIVATE_PROOF_BYTES"
+type = "usize"
+value = "4194304"
+
+[[constant]]
+path = "maya_vm::private::PRIVATE_VERIFY_BASE_FUEL"
+type = "u64"
+value = "1000000"
+
+[[constant]]
+path = "maya_vm::private::PRIVATE_VERIFY_FUEL_PER_KIB"
+type = "u64"
+value = "2000"
+
+[[constant]]
+path = "maya_vm::resources::RESOURCE_OP_FUEL"
+type = "u64"
+value = "1000"
+
+[[constant]]
+path = "maya_vm::shape::MAX_CALLS_PER_FUNCTION"
+type = "usize"
+value = "10000"
+
+[[constant]]
+path = "maya_vm::shape::MAX_CONTROL_PER_FUNCTION"
+type = "usize"
+value = "2000"
+
+[[constant]]
+path = "maya_vm::shape::MAX_FUNCTIONS"
+type = "usize"
+value = "10000"
+
+[[constant]]
+path = "maya_vm::shape::MAX_LOCALS_PER_FUNCTION"
+type = "usize"
+value = "1024"
+
+[[constant]]
+path = "maya_vm::shape::MAX_TYPE_ARITY"
+type = "usize"
+value = "16"
+
+[[constant]]
+path = "maya_vm::zkml::MAX_ZKML_PROOF_BYTES"
+type = "usize"
+value = "16384"
+
+[[constant]]
+path = "maya_vm::zkml::MAX_ZKML_PUBLIC_INPUTS"
+type = "usize"
+value = "17"
+
+[[constant]]
+path = "maya_vm::zkml::MAX_ZKML_VK_BYTES"
+type = "usize"
+value = "16384"
+
+[[constant]]
+path = "maya_vm::zkml::ZKML_MODEL_ID_LEN"
+type = "usize"
+value = "32"
+
+[[constant]]
+path = "maya_vm::zkml::ZKML_PUBLIC_INPUT_BYTES"
+type = "usize"
+value = "4"
+
+[[constant]]
+path = "maya_vm::zkml::ZKML_VERIFY_BASE_FUEL"
+type = "u64"
+value = "150000000"
+
+[[constant]]
+path = "maya_vm::zkml::ZKML_VERIFY_FUEL_PER_BYTE"
+type = "u64"
+value = "16"
+
+[[constant]]
+path = "maya_vm::zkml::ZKML_VERIFY_FUEL_PER_PUBLIC_INPUT"
+type = "u64"
+value = "1000"

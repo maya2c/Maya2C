@@ -8,6 +8,10 @@
 //! 2. `cargo tree -e features` for that build names no forbidden feature and
 //!    no crate `features.toml` classes as **SIM**.
 //! 3. The binary's symbol table contains no symbol from those crates.
+//! 4. The rules digest computed from HEAD's `spec/` and constants table
+//!    (`cargo xtask rules-digest`, ADR-174) equals the one the node compiles
+//!    (`RULES_DIGEST_GENESIS`, hook X12). It fails closed while the node
+//!    declares none, so a mainnet build always names the rules it runs.
 //!
 //! `--force-sim` runs the negative case instead: the same production build
 //! with `maya-entropy/sim-sources` forced into the graph, which must fail at
@@ -124,6 +128,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
         }
         Err(why) => println!("  [skip] symbol table: {why}"),
+    }
+
+    match crate::rules_digest::release_step(&root) {
+        Ok(digest) => {
+            println!("  [ok]   rules digest {digest} matches the node's RULES_DIGEST_GENESIS")
+        }
+        Err(why) => failures.push(format!("rules digest: {why}")),
     }
 
     let dark: Vec<&String> = research.iter().filter(|p| linked(p)).collect();

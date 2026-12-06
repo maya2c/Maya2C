@@ -61,7 +61,16 @@ impl Compactor {
 
     /// Folds one more block in. Amortised O(1) hashes.
     pub fn append(&mut self, leaf: &BlockLeaf) {
-        let mut carry = (0u32, leaf.hash());
+        self.append_hash(leaf.hash());
+    }
+
+    /// Folds in a leaf hashed by the caller. The same range serves logs that
+    /// are not blocks (the conformance-vector log of hook X13 is one); such a
+    /// log hashes its leaves under its own domain string, so a leaf from one
+    /// log never collides with a block leaf here, whose preimage starts with
+    /// the one-byte leaf tag.
+    pub fn append_hash(&mut self, leaf_hash: Hash) {
+        let mut carry = (0u32, leaf_hash);
         while let Some(&(height, left)) = self.peaks.last() {
             if height != carry.0 {
                 break;
@@ -299,6 +308,22 @@ mod tests {
             assert!(!proof.verify(&c, &leaf(i + 1)), "leaf {i} as {}", i + 1);
         }
         assert!(archive.prove(77).is_none());
+    }
+
+    #[test]
+    fn appending_a_hash_is_appending_the_leaf_it_hashes() {
+        let mut by_leaf = Compactor::new();
+        let mut by_hash = Compactor::new();
+        for h in 0..37 {
+            by_leaf.append(&leaf(h));
+            by_hash.append_hash(leaf(h).hash());
+            assert_eq!(
+                by_leaf.commitment(),
+                by_hash.commitment(),
+                "length {}",
+                h + 1
+            );
+        }
     }
 
     #[test]

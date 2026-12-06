@@ -35,6 +35,7 @@ mod gap_register;
 mod genesis_check;
 mod go_no_go;
 mod guides_check;
+mod height_lint;
 mod hub_bundle;
 mod hybrid_genesis;
 mod kheavyhash;
@@ -54,6 +55,7 @@ mod pyfmt;
 mod readiness;
 mod reality_audit;
 mod release_check;
+mod rules_digest;
 mod sdk_e2e;
 mod site_integrity;
 mod slo_check;
@@ -65,6 +67,7 @@ mod sweep;
 mod toolchain_check;
 mod trust_facts;
 mod up;
+mod vectors_root;
 mod verify_release;
 #[cfg(test)]
 mod workflow_hardening;
@@ -85,6 +88,10 @@ fn main() -> ExitCode {
         "disk" => disk::run(rest),
         "coverage" => coverage::run(rest),
         "release-check" => release_check::run(rest),
+        "spec-digest" => rules_digest::run_spec_digest(rest),
+        "rules-digest" => rules_digest::run_rules_digest(rest),
+        "vectors-root" => vectors_root::run(rest),
+        "height-literal-lint" => height_lint::run(rest),
         "readiness" => readiness::run(rest),
         "spec-coverage" => spec_coverage::run(rest),
         "slo-check" => slo_check::run(rest),
@@ -192,6 +199,20 @@ cargo xtask <command>
                         Build maya2c-node --features production and prove no
                         SIM crate or forbidden feature is linked. --force-sim
                         forces a SIM feature in and must fail at the guard.
+  spec-digest [--rev REV]
+                        BLAKE3 of every file under spec/ in REV's git tree
+                        (default HEAD), never the working tree (spec/12 RID-1).
+  rules-digest [--rev REV] [--json | --pin-line]
+                        The rules digest of REV: constants table digest, spec
+                        bundle digest, and the conformance-vector root and count
+                        (spec/12, ADR-174). --pin-line prints the node's
+                        RULES_DIGEST_GENESIS declaration for that value.
+  vectors-root [--rev REV] [--json] [--list]
+                        Mountain-range root and count of the vectors in
+                        spec/tests (hook X13, spec/12 RID-4).
+  height-literal-lint [--check | --max N]
+                        Report bare height literals compared in consensus code
+                        (spec/12 RID-5). Report-only unless --check or --max.
   readiness [--check]   Regenerate READINESS.md from evidence on disk;
                         --check fails if it is stale.
   spec-coverage [--strict]

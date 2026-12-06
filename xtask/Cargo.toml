@@ -29,6 +29,13 @@ sha2.workspace = true
 # `netfault`: the TCP relay between validators (ADR-097). Already in the lock
 # through maya2c-node; the features are the ones the relay's sockets and timers use.
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+# Rules identity (hooks X7, X12, X13; ADR-174): the spec bundle, constants and
+# rules digests are BLAKE3, and the conformance-vector root is the history
+# compactor's mountain range. Both are already in the lock (the compactor
+# depends on blake3 alone), and neither links the node: the digest must be
+# computable before, and without, a node build.
+blake3.workspace = true
+maya-history-compactor = { path = "../crates/history-compactor" }
 # bench-finality and bench-gate stamp the run in local time (`local-offset`);
 # the other reports stamp UTC. See src/stamp.rs.
 time = { workspace = true, features = ["local-offset"] }
