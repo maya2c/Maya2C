@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-22, [prior-art/data-carrier.md](../prior-art/data-carrier.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-029](ADR-029-fee-market-live.md), ADR-092 (public indexer API, PR pending), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 28, 31, 33
+**Related:** [prior-art/data-carrier.md](../prior-art/data-carrier.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-029](ADR-029-fee-market-live.md), ADR-092 (public indexer API, PR pending), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 28, 31, 33
 
 ## Context
 

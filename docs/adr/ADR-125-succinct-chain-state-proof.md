@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Phases S1–S2 are off-chain tooling (W3/W4, no node change); phase S3 is post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-31, CATALOG row `succinct-state-proofs`, [prior-art/succinct-chain-proof.md](../prior-art/succinct-chain-proof.md), [ADR-008](ADR-008-transparent-zk.md), [ADR-038](ADR-038-attested-checkpoints.md), [ADR-040](ADR-040-stake-weighted-committee.md), ADR-089 (finality light client, branch `feat/light-client-finality`), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 22 (retired, still binds gas), 24, 26, 33
+**Related:** [prior-art/succinct-chain-proof.md](../prior-art/succinct-chain-proof.md), [ADR-008](ADR-008-transparent-zk.md), [ADR-038](ADR-038-attested-checkpoints.md), [ADR-040](ADR-040-stake-weighted-committee.md), ADR-089 (finality light client, branch `feat/light-client-finality`), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 22 (retired, still binds gas), 24, 26, 33
 
 ## Context
 

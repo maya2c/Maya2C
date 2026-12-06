@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-12 (web search; sources cited below).
 
-Feature: gap row C4 ([docs/next-evolution-gap.md](../next-evolution-gap.md)), [ADR-102](../adr/ADR-102-stealth-addresses-ml-kem.md). Not built.
+Feature: [ADR-102](../adr/ADR-102-stealth-addresses-ml-kem.md). Not built.
 
 **Queries:** "post-quantum stealth address protocol ML-KEM lattice paper 2024 2025"; "ERC-5564 stealth addresses view tag Umbra Monero CryptoNote one-time address"; "Monero CryptoNote one-time address view key scanning; Bitcoin BIP-352 silent payments".
 

@@ -1,7 +1,6 @@
-# ADR-078: Omega design: three-speed evolution, bounded controllers, a test ratchet, published moat indicators
+# ADR-078: Omega design: three-speed evolution, bounded controllers, a test ratchet
 
-- **Status:** Accepted, 2026-11-02. Eric approved O1–O4 ("I approve everything"). O3 is built now (CI only); O1, O2 and O4 come after mainnet.
-- **Full design:** [MIP-0002](../mip/MIP-0002-omega-durable-advantage.md)
+- **Status:** Accepted, 2026-11-02. O3 is built (CI only).
 - **Prior art:** [forkless-upgrades-and-adaptive-control.md](../prior-art/forkless-upgrades-and-adaptive-control.md), searched 2026-11-02
 
 ## Context
@@ -20,7 +19,6 @@ beaten by more hardware. The achievable goal is:
 | O1 | **Three-speed evolution.** Per-block controllers; bounded governance parameters; code upgrades shipped dormant in node releases and **activated by an on-chain vote**. Code is never fetched from chain state (invariant 13). | yes | after mainnet |
 | O2 | **Bounded integer controllers.** Every adaptive consensus parameter has a measured variable, a governed setpoint inside compiled bounds, an integer PI law with anti-windup and a per-block step clamp, and a Kani harness or property test for its bounds. | yes | new controllers; existing ones when touched |
 | O3 | **Test ratchet.** Kani harnesses, conformance vectors and exploit replays are never removed. CI fails if their count falls, the way `scripts/lint_debt.sh` ratchets clippy debt. | yes | now (CI only) |
-| O4 | **Moat indicators.** Days without halt or loss, replay and corpus counts, identities, harness count, Nakamoto coefficient and HHI, all measured from chain data and shown on the status page. | yes | after mainnet |
 
 ## Consequences
 
@@ -32,4 +30,4 @@ beaten by more hardware. The achievable goal is:
 - O3 means a wrong test must be fixed rather than deleted. A rename keeps the
   count.
 - Three weaknesses stay open until people, time or money fix them: the bus
-  factor of one, the single-PC launch, and no independent audit (MIP-0002 §9).
+  factor of one, the single-PC launch, and no independent audit.

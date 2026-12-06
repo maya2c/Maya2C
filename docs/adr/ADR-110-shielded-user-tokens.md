@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-20, [prior-art/shielded-tokens.md](../prior-art/shielded-tokens.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-037](ADR-037-mainnet-shielded-off.md), [ADR-067](ADR-067-shielded-and-private-amounts-256-bit.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 25, 28, 31, 32, 33; Standing Order 4; Eric's 256-bit rule (2026-11-01)
+**Related:** [prior-art/shielded-tokens.md](../prior-art/shielded-tokens.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-037](ADR-037-mainnet-shielded-off.md), [ADR-067](ADR-067-shielded-and-private-amounts-256-bit.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 25, 28, 31, 32, 33; Standing Order 4; Eric's 256-bit rule (2026-11-01)
 
 ## Context
 

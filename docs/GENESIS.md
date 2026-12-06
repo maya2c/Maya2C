@@ -1,4 +1,4 @@
-# Genesis: rehearsal, launch sequence, and the first 90 days
+# Genesis: rehearsal and launch sequence
 
 Master Prompt 20 §4-5. **Nothing here has been run for real.** The real
 ceremony, the launch and every announcement each need an explicit
@@ -54,20 +54,3 @@ validator restarted later with no confirming head needs `--trusted-block` (prefe
 | Finality not reached within 10 minutes | coordinated restart from genesis (`docs/runbooks/coordinated-restart.md`) |
 | Genesis ids disagree between validators | stop, recompute, no restart until resolved |
 | Participation below ⅔ at T+30 min | pause and call the missing validators; no public announcement |
-
-## The first 90 days
-
-- **War room**: 24/7 on-call for the first 2 weeks, a daily health report
-  (SLOs, participation, incidents), and validator calls twice a week.
-- **Conservative parameters**: the fee market's block target at its
-  testing value (1 MiB), deferred modules off (ADR-016 activation heights
-  `u64::MAX`), the validator cap of 100 (ADR-021). Governance raises limits
-  only after a measured capacity review.
-- **Hotfix process**:
-  1. a private patch to validators over the private channel;
-  2. a coordinated upgrade at an activation height (a node without the patch
-     halts cleanly: "upgrade required before height H");
-  3. public disclosure after the network is safe (`SECURITY.md`).
-- **Reviews** at days 7, 30 and 90, comparing each SLO and the economic
-  model's predictions (`reports/18-economics.md`) with what happened, and
-  publishing the deviations.

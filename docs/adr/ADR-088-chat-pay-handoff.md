@@ -2,11 +2,11 @@
 
 **Status:** Accepted for implementation, 2026-11-10. Non-consensus: the node, its RPC and every consensus structure are unchanged. The chat crate stays detached (ADR-031). Wallet-side route and OS link registration are NOT in this change (see "Not done").
 **Date:** 2026-11-10
-**Related:** [ADR-031](ADR-031-maya-chat.md) (chat, detached), [ADR-074](ADR-074-chat-outbox-receipts-envelope-v2.md) (signed receipts), [ADR-081](ADR-081-address-text-bech32m.md) (bech32m text form), [ADR-083](ADR-083-hub-wallet-and-chat-pages.md) (decision 4: OS link scheme, dependency review first); `docs/ECOSYSTEM.md` section 3; `docs/ecosystem/CATALOG.md` row `chat-pay`.
+**Related:** [ADR-031](ADR-031-maya-chat.md) (chat, detached), [ADR-074](ADR-074-chat-outbox-receipts-envelope-v2.md) (signed receipts), [ADR-081](ADR-081-address-text-bech32m.md) (bech32m text form), [ADR-083](ADR-083-hub-wallet-and-chat-pages.md) (decision 4: OS link scheme, dependency review first).
 
 ## Context
 
-ECOSYSTEM.md section 3 says chat asks, the wallet shows the full transaction
+The ecosystem rule is that chat asks, the wallet shows the full transaction
 and signs, and chat never holds funds. Nothing connects the two yet. The
 chat app has no payment message, and the wallet has no route that accepts
 a request from outside.

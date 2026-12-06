@@ -2,11 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Status | **Accepted**, 2026-11-02: Eric approved D1–D7 as recommended (§13.6). Design only so far. Build R1–R7 after mainnet. No activation height yet. |
-| Requested by | Eric, 2026-11-02 ("do the upgrade I tell you now and also document it everywhere") |
+| Status | **Accepted**, 2026-11-02: Eric approved D1–D7 as recommended (§13.6). Design only so far. No activation height yet. |
 | Decision record | [ADR-077](../adr/ADR-077-sentinel-recovery-network.md) |
 | Prior art | [docs/prior-art/chain-level-exploit-recovery.md](../prior-art/chain-level-exploit-recovery.md), searched 2026-11-02 |
-| Scope | After mainnet. Nothing here enters the launch binary (ADR-016, ADR-069). Every consensus part ships behind an activation height of `u64::MAX` until its own spec rules, vectors, tests and reviews exist. |
+| Scope | Nothing here enters the launch binary (ADR-016, ADR-069). Every consensus part ships behind an activation height of `u64::MAX` until its own spec rules, vectors, tests and reviews exist. |
 | Reality ledger | `features.toml` subsystem `sentinel-recovery-network`: RESEARCH / planned |
 
 ---
@@ -44,23 +43,6 @@ It has six layers:
    signed advisories. AI never holds a key and never triggers a consensus
    action.
 
-### 0.1 Where this design departs from the brief, and why
-
-The brief was reviewed against the chain's recorded invariants and against what
-went wrong elsewhere. These changes are deliberate, and each one is a decision
-for Eric (§13).
-
-| Brief asked for | This design does | Why |
-|---|---|---|
-| Rollback to a checkpoint | **No rewind of finalized blocks.** Recovery is a forward state transition at a future height. | Finality is what exchanges, bridges and users act on. A rewind silently reverses honest transactions made after the incident, including deposits already credited elsewhere. Flow proposed exactly this in December 2025, faced partner backlash, and switched to "isolated recovery". DAG-BFT finality (ADR-027) and invariant 24 assume committed state is final. |
-| AI anomaly detection drives safe mode | AI is **advisory only**. Only deterministic integer rules in consensus can raise a threat level automatically, and they stop at T3. | Invariant 20: no float enters a consensus rule. Two honest nodes must compute the same level from the same blocks. A model's output is not reproducible evidence. |
-| Freeze contracts, bridges, withdrawals and large transfers network-wide | **Scoped quarantine per cell** (DMZ). Plain native transfers below a threshold never freeze. Network-wide safe mode exists only at T5. | This is the invariant guard's founding rule ([invariant-guard.md](../invariant-guard.md)): an anomaly stops the module it alarmed, never a transfer. Freezing everyone to stop one drain turns every false positive into a chain halt. |
-| 80% / 90% validator approval | A **bicameral, adaptive** threshold: validators at ⅔ stake rising to 90%, plus a holder veto, plus a timelock and a challenge window. The recovery layer stays off until the validator set passes an independence floor. | The launch validator set runs on one PC (ADR-047), so any validator-vote power is, at launch, the owner's power. Calling that decentralized recovery would be false. |
-| Organizations that cause catastrophic bugs pay penalties | Penalties apply only to **posted bonds** (a Sentinel Bond that an app, bridge or exchange posts to earn "covered" status). Unbonded parties can be quarantined, not fined. | A protocol cannot charge someone who holds no stake in it. A fine without collateral is a statement, not a mechanism. |
-| Validator lockdown | During T4 and above: no unbonding, no committee change, no stake withdrawal. Emergency key rotation stays open. | An attacker holding stolen validator keys must not be able to exit before slashing. An honest operator must still be able to rotate a stolen key. |
-| A world-leading, never-before-done result | Not claimed. | Chain-level freezes, governed fund returns, per-message circuit breakers and decentralized ML detection all exist elsewhere (prior-art record). The defensible difference is that SRN is one written, bounded, on-chain rulebook rather than an emergency improvised under pressure. Standing Order 10 applies. |
-| ADR-050 says the council "cannot freeze balances" | SRN would freeze **tainted** balances under a bicameral vote, never through the council alone. | This amends ADR-050's stance and needs Eric's explicit decision (D1). The council's power (pause one module, bounded) is unchanged. |
-
 ---
 
 ## 1. Motivation
@@ -90,7 +72,7 @@ SRN is mostly a composition of parts that exist, plus four new ones.
 | Security council pause | `crates/node/src/state/council.rs`, ADR-050 | REAL | A 2-of-3 council pauses one module for a bounded time. This becomes SRN's human T3 trigger. |
 | Threat-intel registry | `crates/threat-intel`, `threat_exec.rs`, `evidence_tap.rs` | RESEARCH, activation `u64::MAX` | Verifiable, re-checked evidence of network misbehaviour; the model for SRN evidence records. |
 | Guardian recovery | ADR-056 | Accepted | Per-account recovery with delay and owner cancel. SRN handles the chain-level case; guardians handle the single-key case. |
-| Safety-window payments, duress keys | ADR-069 items 1, 2 | Proposed | Account-level protections that cut the loot available to a drain. |
+| Safety-window payments, duress keys | ADR-069 | Proposed | Account-level protections that cut the loot available to a drain. |
 | Exploit replay suite | `crates/node/tests/exploit_replays.rs` | REAL / verified | The regression home for every SRN scenario in §10. |
 | Certificates and checkpoints | ADR-052, block headers carry state roots | REAL | SRN checkpoints reuse the certified state root; nothing new is signed. |
 | Snapshots and DR drill | bootstrap snapshot v2, `reports/` DR drill | REAL | Fast restore of a node. Not a ledger rewind. |
@@ -663,7 +645,7 @@ runs of §11.4, not from this document.
 
 ---
 
-## 13. Phase 10: Consensus changes, roadmap and decisions
+## 13. Phase 10: Consensus changes, implementation steps and decisions
 
 ### 13.1 Consensus changes (all behind `SRN_ACTIVATION_HEIGHT = u64::MAX`)
 
@@ -676,7 +658,7 @@ runs of §11.4, not from this document.
 | Spec | new `SRN-*` rules with conformance vectors (`cargo xtask spec-coverage`) |
 | Invariants | candidates P1–P7; each earns a number only when a test pins it |
 
-### 13.2 Implementation roadmap (after mainnet, in order)
+### 13.2 Implementation steps
 
 | Step | Work | Done when |
 |---|---|---|
@@ -730,7 +712,7 @@ runs of §11.4, not from this document.
 | D4 | Recovery off until the independence floor (`N_min`, 20% cap) | yes |
 | D5 | Fee share for the Sentinel Fund (`x` bps) | a small share. This is an economics change, so it is your call. |
 | D6 | Sentinel Bond as the only way to penalise organizations | yes |
-| D7 | Where SRN sits in the post-mainnet order (ADR-069) | after Scam Shield (items 1–2), since it reuses their escrow and delay records |
+| D7 | Dependency on the account protections (ADR-069) | built on their escrow and delay records |
 
 ---
 

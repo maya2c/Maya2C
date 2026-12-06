@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-46, [prior-art/pull-oracle.md](../prior-art/pull-oracle.md), [ADR-024](ADR-024-oracle-choice.md), [ADR-057](ADR-057-hybrid-oracle-pc-testnet.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), `docs/oracle.md`; invariants 7, 8, 9, 11, 17, 28, 33
+**Related:** [prior-art/pull-oracle.md](../prior-art/pull-oracle.md), [ADR-024](ADR-024-oracle-choice.md), [ADR-057](ADR-057-hybrid-oracle-pc-testnet.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), `docs/oracle.md`; invariants 7, 8, 9, 11, 17, 28, 33
 
 ## Context
 

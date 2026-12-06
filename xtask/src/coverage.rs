@@ -21,8 +21,8 @@ const CLAIMS_TO_WORK: [&str; 2] = ["working", "verified"];
 
 #[derive(Deserialize)]
 struct Ledger {
-    /// The register the foundation brief asked for: prompts 1-162 plus
-    /// Benchmark and Memory. It says what the *plan* is.
+    /// An older second table. The ledger no longer carries it, but an entry
+    /// placed there is still read and held to the same checks.
     #[serde(default)]
     feature: Vec<Feature>,
     /// The reality ledger: one entry per subsystem that exists, with the
@@ -114,11 +114,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 
     if !quiet {
-        println!(
-            "
-== register: the plan =="
-        );
-        print_table(&ledger.feature);
+        if !ledger.feature.is_empty() {
+            println!(
+                "
+== [[feature]] table =="
+            );
+            print_table(&ledger.feature);
+        }
         println!(
             "
 == ledger: the tree =="
@@ -133,9 +135,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if problems.is_empty() {
         println!(
             "
-features.toml: {} register entries + {} subsystems, all claims backed{}.",
-            ledger.feature.len(),
-            ledger.subsystem.len(),
+features.toml: {} subsystems, all claims backed{}.",
+            ledger.subsystem.len() + ledger.feature.len(),
             if verify {
                 " and every named test is a target cargo-nextest can run"
             } else {

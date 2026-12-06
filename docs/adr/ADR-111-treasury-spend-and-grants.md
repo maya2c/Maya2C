@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-28, CATALOG rows `treasury-ledger` and `grants-quadratic`, [prior-art/treasury-grants.md](../prior-art/treasury-grants.md), [ADR-029 fee market via `fees.rs`], [ADR-068](ADR-068-forever-mining.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), [ADR-113](ADR-113-vote-delegation.md); invariants 7, 12, 13, 17, 25, 28, 32
+**Related:** [prior-art/treasury-grants.md](../prior-art/treasury-grants.md), [ADR-029 fee market via `fees.rs`], [ADR-068](ADR-068-forever-mining.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), [ADR-113](ADR-113-vote-delegation.md); invariants 7, 12, 13, 17, 25, 28, 32
 
 ## Context
 

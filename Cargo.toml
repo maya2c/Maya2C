@@ -165,7 +165,7 @@ members = [
     # Live watchdog (ADR-077 watcher): read-only, pages on-call by ntfy. A member
     # so its detectors are built and tested with the rest of the workspace.
     "apps/sentinel",
-    # Public invariant monitor and validator ledger (CATALOG W1): read-only,
+    # Public invariant monitor and validator ledger: read-only,
     # built only from what the public gateway serves; they reuse the sentinel.
     "apps/invariant-monitor",
     "apps/validator-ledger",
@@ -173,9 +173,9 @@ members = [
     # its SSRF and matching rules are built with the workspace; it links no
     # node crate, only the address codec.
     "apps/checkout",
-    # Trust log (CATALOG §J: release-log-anchor, signed-incidents,
-    # foundation-canary). Signs with ML-DSA-87 and reads the chain over RPC
-    # only; it links no node crate, so nothing it does can reach consensus.
+    # Trust log (release-log-anchor, signed-incidents, foundation-canary).
+    # Signs with ML-DSA-87 and reads the chain over RPC only; it links no
+    # node crate, so nothing it does can reach consensus.
     "apps/trust-log",
     # Threshold custody of a chain key. A member so its sharing arithmetic and
     # its quorum rules cannot rot, and because the one thing it must never do —

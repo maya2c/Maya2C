@@ -1,8 +1,8 @@
 //! `cargo xtask go-no-go` — the mainnet launch gates, from evidence
 //! (Master Prompt 20 §3).
 //!
-//! Every gate is computed here from something on disk, never read from the
-//! State column of `LAUNCH.md`. A gate prints **PASS** only with the path of
+//! Every gate is computed here from something on disk, never read from a
+//! hand-edited state column. A gate prints **PASS** only with the path of
 //! the evidence that passed it; **FAIL** with the reason; **NEEDS HUMAN** when
 //! only a person can confirm it (legal sign-off, a staffed rota). Exits
 //! non-zero while any gate fails: that is a NO-GO.

@@ -177,9 +177,9 @@ cargo xtask <command>
   brand-assets [--check]
                         Copy the logo pack favicons and wordmarks into each app.
   og-card [--check]     Compose the 1200x630 social card into the explorer and dashboard.
-  devlog changelog | week [--since DATE] | roadmap [--check]
+  devlog changelog | week [--since DATE] | counts [--check]
                         CHANGELOG.md and a dev-log post body from merged PRs (via gh);
-                        docs/ecosystem/ROADMAP.md from the catalog's waves.
+                        the README counts block from features.toml.
   kheavyhash [--fetch]  Regenerate the kHeavyHash reference module and fixture from upstream.
   coverage [--quiet]    Read features.toml, print the ledger, and fail if an
                         entry claims `working` or `verified` without naming a

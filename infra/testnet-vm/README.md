@@ -73,8 +73,8 @@ purpose.
 ## What this is not
 
 - **Not decentralised.** Four validators on one machine have BFT finality,
-  but a single operator. Other operators join through staking (LAUNCH.md
-  Gates 2 and 3).
+  but a single operator. Other operators join through staking
+  (mainnet-v1-plan gate 4).
 - **Not audited.** No external security audit has reported yet (`cargo xtask
   go-no-go`). Nothing on this chain carries value, and the installer refuses
   a chain id that names mainnet.

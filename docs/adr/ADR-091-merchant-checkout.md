@@ -2,7 +2,7 @@
 
 **Status:** Accepted, 2026-11-10 (non-consensus; the node is not touched)
 **Date:** 2026-11-10
-**Related:** [ADR-046](ADR-046-universe-scale-supply.md), [ADR-068](ADR-068-forever-mining.md), [ADR-081](ADR-081-address-text-bech32m.md), [ADR-083](ADR-083-hub-wallet-and-chat-pages.md); `apps/checkout`, `apps/wallet-gui/core/src/payment.rs`, [ecosystem catalog](../ecosystem/CATALOG.md) row `merchant-checkout`
+**Related:** [ADR-046](ADR-046-universe-scale-supply.md), [ADR-068](ADR-068-forever-mining.md), [ADR-081](ADR-081-address-text-bech32m.md), [ADR-083](ADR-083-hub-wallet-and-chat-pages.md); `apps/checkout`, `apps/wallet-gui/core/src/payment.rs`
 
 ## Context
 

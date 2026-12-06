@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-35, [prior-art/blobs-and-da.md](../prior-art/blobs-and-da.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-063](ADR-063-block-header-version-and-time-bound.md), [ADR-029](ADR-029-fee-market-live.md), [ADR-119](ADR-119-data-carrier.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 17, 24, 25, 27, 28, 31, 33
+**Related:** [prior-art/blobs-and-da.md](../prior-art/blobs-and-da.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-063](ADR-063-block-header-version-and-time-bound.md), [ADR-029](ADR-029-fee-market-live.md), [ADR-119](ADR-119-data-carrier.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 17, 24, 25, 27, 28, 31, 33
 
 ## Context
 

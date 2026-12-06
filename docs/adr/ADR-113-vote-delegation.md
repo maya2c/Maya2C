@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-27, [prior-art/vote-delegation.md](../prior-art/vote-delegation.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), [ADR-111](ADR-111-treasury-spend-and-grants.md), `docs/governance.md`; invariants 7, 12, 13, 17, 25, 28; Standing Order 4; Eric's 256-bit rule (2026-11-01)
+**Related:** [prior-art/vote-delegation.md](../prior-art/vote-delegation.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), [ADR-111](ADR-111-treasury-spend-and-grants.md), `docs/governance.md`; invariants 7, 12, 13, 17, 25, 28; Standing Order 4; Eric's 256-bit rule (2026-11-01)
 
 ## Context
 

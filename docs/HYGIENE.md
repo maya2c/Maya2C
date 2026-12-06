@@ -35,7 +35,7 @@ Map of what lives where: [REPO-MAP.md](REPO-MAP.md).
 | 7 worktrees removed (staking, cb, docs, hud, ci, u256, site-rebuild) | each saved first: cb's one-line DECISIONS edit applied here; hud's WIP committed on `feat/explorer-hud` (unmerged, kept); ci/u256/site-rebuild commits live on their branches; docs' only changes were generated (`health.json`, `src/content`) |
 | 10 attacknet daily reports copied to `reports/attacknet/` | were untracked in the runner worktree |
 | `skills/` (115 AWS skill symlinks) deleted; `/skills/`, `/genesis.json`, `/offsec-sandbox/target/` ignored | installer output; 1.8 GiB nested build dir |
-| monitoring configs → `infra/monitoring/`; `ATTACKNET_LAB_GUIDE.md` → `docs/runbooks/attacknet-lab-guide.md`; `deploy-production.sh` → `scripts/` (now `cd`s to the repo root) | root holds only manifests and status docs; references updated in `scripts/attacknet-lab.ps1`, `LAUNCH.md`, infra comments. `bash -n` passes; the script was **not** run (Standing Order 6) |
+| monitoring configs → `infra/monitoring/`; `ATTACKNET_LAB_GUIDE.md` → `docs/runbooks/attacknet-lab-guide.md`; `deploy-production.sh` → `scripts/` (now `cd`s to the repo root) | root holds only manifests and status docs; references updated in `scripts/attacknet-lab.ps1` and infra comments. `bash -n` passes; the script was **not** run (Standing Order 6) |
 | `docs/REPO-MAP.md`, this file; linked from README and docs/README | single crawl entry point |
 
 Historical `reports/` still mention the old paths (`./deploy-production.sh`);

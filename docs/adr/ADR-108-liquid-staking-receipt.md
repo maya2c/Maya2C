@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-6, [prior-art/liquid-staking.md](../prior-art/liquid-staking.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-044](ADR-044-mining-rewards-lane.md), [ADR-046](ADR-046-universe-scale-supply.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 25, 28, 32; Eric's 256-bit rule (2026-11-01)
+**Related:** [prior-art/liquid-staking.md](../prior-art/liquid-staking.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-044](ADR-044-mining-rewards-lane.md), [ADR-046](ADR-046-universe-scale-supply.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 25, 28, 32; Eric's 256-bit rule (2026-11-01)
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 - **Status:** accepted (design), 2026-11-24. The handshake core is built and tested, but the swarm does not use it yet (see Status).
 - **Decision owner:** Eric, 2026-11-24 ("start working on the gap items"; gap register: ML-KEM pq-peer-auth, the active-impersonation gap).
-- **Related:** ADR-022 (signer channel), ADR-033, `crates/node/src/network/pq/mod.rs` ("What it does not"), CATALOG row pq-peer-auth.
+- **Related:** ADR-022 (signer channel), ADR-033, `crates/node/src/network/pq/mod.rs` ("What it does not").
 
 ## Context
 

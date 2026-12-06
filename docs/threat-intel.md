@@ -27,7 +27,7 @@ as long as the indicator's score says.
 ## What the brief asked for, and what this is instead
 
 The brief asked for six things this chain cannot provide as stated. Each
-reconciliation is listed in [trajectory.md](trajectory.md), item 11.
+reconciliation is listed below.
 
 | Brief | Why not | Instead |
 |---|---|---|

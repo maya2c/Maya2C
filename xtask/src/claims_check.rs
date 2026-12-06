@@ -93,7 +93,6 @@ fn unauthorised(line: &str, prior_art: &Path) -> Option<String> {
 fn surfaces(root: &Path) -> Vec<PathBuf> {
     let mut out = vec![
         root.join("README.md"),
-        root.join("LAUNCH.md"),
         root.join("llms.txt"),
         root.join("docs/site/home.mdx"),
     ];

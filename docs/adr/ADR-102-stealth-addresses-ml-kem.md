@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** gap row C4 ([next-evolution-gap.md](../next-evolution-gap.md)), [prior-art/stealth-addresses.md](../prior-art/stealth-addresses.md), [ADR-007](ADR-007-signature-suites.md), [ADR-013](ADR-013-suite-envelope-activation.md), [ADR-036](ADR-036-chain-bound-signatures.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), [ADR-105](ADR-105-name-service.md); invariants 24, 28, 29, 31, 33
+**Related:** [prior-art/stealth-addresses.md](../prior-art/stealth-addresses.md), [ADR-007](ADR-007-signature-suites.md), [ADR-013](ADR-013-suite-envelope-activation.md), [ADR-036](ADR-036-chain-bound-signatures.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), [ADR-105](ADR-105-name-service.md); invariants 24, 28, 29, 31, 33
 
 ## Context
 

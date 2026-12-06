@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-39, [prior-art/contract-timers.md](../prior-art/contract-timers.md), [ADR-026](ADR-026-contract-caller-identity.md), [ADR-109](ADR-109-scheduled-payments.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 17, 21, 24, 25, 28, 33; Standing Order 4
+**Related:** [prior-art/contract-timers.md](../prior-art/contract-timers.md), [ADR-026](ADR-026-contract-caller-identity.md), [ADR-109](ADR-109-scheduled-payments.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 17, 21, 24, 25, 28, 33; Standing Order 4
 
 ## Context
 

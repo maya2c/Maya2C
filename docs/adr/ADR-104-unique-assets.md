@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-2, [prior-art/nfts.md](../prior-art/nfts.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 25, 28, 32, 33
+**Related:** [prior-art/nfts.md](../prior-art/nfts.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 25, 28, 32, 33
 
 ## Context
 

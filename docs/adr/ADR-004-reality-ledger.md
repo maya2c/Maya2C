@@ -5,14 +5,14 @@
 
 ## Context
 
-Whether a Maya2C subsystem actually works was recorded in three prose
+Whether a Maya2C subsystem actually works was recorded in prose
 documents:
 
 - the top-level rules file — a SHIPPED / RESEARCH / PLANNED status table;
 - `docs/architecture-vision.md` — the same three tags, per subsystem, with
   paths and rationale;
-- `docs/trajectory.md` — the 160-prompt plan, which is explicit that it is a
-  plan and not a statement about the tree.
+- a build plan, which was explicit that it is a plan and not a statement
+  about the tree.
 
 Three copies, maintained by hand, and nothing checked any of them against the
 code. The rules file said "32 workspace members" when `cargo metadata` reported
@@ -81,8 +81,8 @@ would duplicate the test job with worse reporting.
 ## Consequences
 
 - The ledger holds **90 entries**, not the 164 the brief asked for. There is
-  no 162-item list in this repository: `docs/trajectory.md` describes 160
-  prompts *as twelve domain ranges*, not as individually named deliverables.
+  no 162-item list in this repository: the build plan describes 160
+  items *as twelve domain ranges*, not as individually named deliverables.
   90 is what can be pointed at — the document's 83 tagged rows plus 7
   subsystems it has no row for. Padding to 164 would make the gate report on
   features nobody can find, which inverts its purpose. The file's header says

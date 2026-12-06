@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-18, [prior-art/multisig-suite-diversity.md](../prior-art/multisig-suite-diversity.md), [ADR-007](ADR-007-signature-suites.md), [ADR-011](ADR-011-threshold-custody.md), [ADR-013](ADR-013-suite-envelope-activation.md), [ADR-036](ADR-036-chain-bound-signatures.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 29, 30, 31
+**Related:** [prior-art/multisig-suite-diversity.md](../prior-art/multisig-suite-diversity.md), [ADR-007](ADR-007-signature-suites.md), [ADR-011](ADR-011-threshold-custody.md), [ADR-013](ADR-013-suite-envelope-activation.md), [ADR-036](ADR-036-chain-bound-signatures.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 29, 30, 31
 
 ## Context
 

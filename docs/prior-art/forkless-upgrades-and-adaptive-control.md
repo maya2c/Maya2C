@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-02 (web search; project documentation and papers, cited below).
 
-Feature: the Omega design's three-speed evolution and bounded integer controllers ([MIP-0002](../mip/MIP-0002-omega-durable-advantage.md), [ADR-078](../adr/ADR-078-omega-durable-advantage.md)).
+Feature: the Omega design's three-speed evolution and bounded integer controllers ([ADR-078](../adr/ADR-078-omega-durable-advantage.md)).
 
 ## Who else does something similar
 

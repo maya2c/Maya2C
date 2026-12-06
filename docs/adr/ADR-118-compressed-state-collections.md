@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-21, [prior-art/state-compression.md](../prior-art/state-compression.md), [ADR-062](ADR-062-state-layout-before-genesis.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-104](ADR-104-unique-assets.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 24, 25, 28, 33; Standing Order 4
+**Related:** [prior-art/state-compression.md](../prior-art/state-compression.md), [ADR-062](ADR-062-state-layout-before-genesis.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-104](ADR-104-unique-assets.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 24, 25, 28, 33; Standing Order 4
 
 ## Context
 

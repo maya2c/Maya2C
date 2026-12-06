@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled. **Changes the protocol's trust model (a second committee); flagged under "When to stop and ask" (docs/ENGINEERING_RULES.md).**
 **Date:** 2026-11-12
-**Related:** parity row P-41, [prior-art/threshold-decryption.md](../prior-art/threshold-decryption.md), [ADR-025](ADR-025-mev-position.md), ADR-114 (contract timers, branch `docs/adr-110-115-gaps`), [ADR-127](ADR-127-vrf-host-function.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 11, 21 (retired, binds host fuel), 24, 25, 28, 33
+**Related:** [prior-art/threshold-decryption.md](../prior-art/threshold-decryption.md), [ADR-025](ADR-025-mev-position.md), ADR-114 (contract timers, branch `docs/adr-110-115-gaps`), [ADR-127](ADR-127-vrf-host-function.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 11, 21 (retired, binds host fuel), 24, 25, 28, 33
 
 ## Context
 

@@ -1,17 +1,15 @@
 //! `cargo xtask devlog` — the repository's public record, built only from what
-//! already exists: merged pull requests and the ecosystem catalog.
+//! already exists: merged pull requests and the ledger.
 //!
 //! - `changelog` writes `CHANGELOG.md` from every pull request merged into
 //!   `master` (read through `gh`), one section per UTC merge day.
 //! - `week [--since YYYY-MM-DD]` prints a dev-log post body for the pull
 //!   requests merged since that date (default: seven days ago). It posts
 //!   nothing: a person reads it and posts it to Discussions.
-//! - `roadmap [--check]` writes `docs/ecosystem/ROADMAP.md` from the wave
-//!   column of `docs/ecosystem/CATALOG.md`; `--check` fails when they differ.
 //! - `counts [--check]` rewrites the README's status table between its
 //!   `counts:` markers from `features.toml`; `--check` fails when it drifted.
 //!
-//! Every line of output is a merged pull request, a catalog row or a ledger count. Nothing is
+//! Every line of output is a merged pull request or a ledger count. Nothing is
 //! typed in, so the record cannot claim activity that did not happen.
 
 use std::fmt::Write as _;
@@ -20,11 +18,9 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-const USAGE: &str = "usage: cargo xtask devlog changelog | week [--since YYYY-MM-DD] | roadmap [--check] | counts [--check]";
+const USAGE: &str = "usage: cargo xtask devlog changelog | week [--since YYYY-MM-DD] | counts [--check]";
 /// Above the number of merged PRs today; reaching it is an error, not a silent cut.
 const PR_LIMIT: usize = 5000;
-const CATALOG: &str = "docs/ecosystem/CATALOG.md";
-const ROADMAP: &str = "docs/ecosystem/ROADMAP.md";
 const DAYS_PER_WEEK: i64 = 7;
 const LEDGER: &str = "features.toml";
 const README: &str = "README.md";
@@ -33,27 +29,6 @@ const COUNTS_START: &str =
 const COUNTS_END: &str = "<!-- counts:end -->";
 const STATUSES: [&str; 4] = ["verified", "working", "stub", "planned"];
 const CLASSES: [&str; 3] = ["REAL", "RESEARCH", "SIM"];
-
-/// Short wave rules, restated from CATALOG.md's Waves table for a public reader.
-const WAVES: [(&str, &str); 5] = [
-    (
-        "W0",
-        "Now, before genesis. Non-consensus work only; the frozen node binary is not touched.",
-    ),
-    (
-        "W1",
-        "Mainnet to +3 months. User apps and builder tools; no consensus changes.",
-    ),
-    (
-        "W2",
-        "+3 to +6 months. Commerce, identity and operator tools; consensus items only at a written activation height.",
-    ),
-    (
-        "W3",
-        "+6 to +12 months. The AI network, bridges and the fields.",
-    ),
-    ("W4", "Later. Needs research, legal work or hardware first."),
-];
 
 #[derive(Deserialize)]
 struct Label {
@@ -93,13 +68,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let prs = merged_prs(Some(&format!("merged:>={since}")))?;
             print!("{}", render_week(&since, &prs));
             Ok(())
-        }
-        [cmd, flags @ ..] if cmd == "roadmap" => {
-            let check = check_flag(flags)?;
-            let catalog =
-                fs::read_to_string(root.join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?;
-            let text = render_roadmap(&catalog_rows(&catalog));
-            write_or_check(&root, ROADMAP, CATALOG, "roadmap", &text, check)
         }
         [cmd, flags @ ..] if cmd == "counts" => {
             let check = check_flag(flags)?;
@@ -148,14 +116,12 @@ fn write_or_check(
     Ok(())
 }
 
-/// The README status table: status and class counts for both ledger tables.
+/// The README status table: status and class counts for the ledger.
 fn render_counts(features_toml: &str) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Ledger {
         #[serde(default)]
         subsystem: Vec<Entry>,
-        #[serde(default)]
-        feature: Vec<Entry>,
     }
     #[derive(Deserialize)]
     struct Entry {
@@ -168,10 +134,8 @@ fn render_counts(features_toml: &str) -> Result<String, String> {
         STATUSES.join(" | "),
         CLASSES.join(" | ")
     );
-    for (name, rows) in [
-        ("Subsystems `[[subsystem]]`", &ledger.subsystem),
-        ("Register `[[feature]]`", &ledger.feature),
-    ] {
+    {
+        let (name, rows) = ("Subsystems `[[subsystem]]`", &ledger.subsystem);
         let by_status: Vec<usize> = STATUSES
             .iter()
             .map(|s| rows.iter().filter(|e| e.status == *s).count())
@@ -355,89 +319,6 @@ fn render_week(since: &str, prs: &[Pr]) -> String {
     out
 }
 
-struct Row {
-    section: String,
-    id: String,
-    what: String,
-    size: String,
-    wave: String,
-}
-
-/// Rows of the lettered sections (`## A. ...`) that carry a wave cell.
-fn catalog_rows(catalog: &str) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let mut section: Option<String> = None;
-    for line in catalog.lines() {
-        if let Some(h) = line.strip_prefix("## ") {
-            let lettered = h.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-                && h.get(1..3) == Some(". ");
-            section = lettered.then(|| h.to_string());
-            continue;
-        }
-        let (Some(sec), Some(body)) = (&section, line.strip_prefix('|')) else {
-            continue;
-        };
-        let cells: Vec<&str> = body
-            .trim_end_matches('|')
-            .split('|')
-            .map(str::trim)
-            .collect();
-        let Some(w) = cells
-            .iter()
-            .position(|c| c.len() == 2 && c.starts_with('W') && c.as_bytes()[1].is_ascii_digit())
-        else {
-            continue;
-        };
-        if w < 2 {
-            continue;
-        }
-        let size = cells[w - 1];
-        rows.push(Row {
-            section: sec.clone(),
-            id: cells[0].trim_matches('`').to_string(),
-            what: cells[1].to_string(),
-            size: if ["S", "M", "L"].contains(&size) {
-                size.to_string()
-            } else {
-                String::new()
-            },
-            wave: cells[w].to_string(),
-        });
-    }
-    rows
-}
-
-fn render_roadmap(rows: &[Row]) -> String {
-    let mut out = String::from(
-        "# Roadmap\n\n\
-         <!-- Generated by `cargo xtask devlog roadmap` from CATALOG.md. Do not edit by hand. -->\n\n\
-         What gets built, in which order. This is planned work, not a claim that\n\
-         anything works: what is built and tested is in\n\
-         [`features.toml`](../../features.toml). Each entry, its dependencies and its\n\
-         gate are in [CATALOG.md](CATALOG.md); CI fails when this page and the catalog\n\
-         differ. W1 onwards count from the mainnet launch date.\n\n\
-         Size: S is up to a few days, M one to three weeks, L longer.\n",
-    );
-    for (wave, rule) in WAVES {
-        let items: Vec<&Row> = rows.iter().filter(|r| r.wave == wave).collect();
-        let _ = write!(out, "\n## {wave} ({} entries)\n\n{rule}\n", items.len());
-        let mut section = "";
-        for r in items {
-            if r.section != section {
-                section = &r.section;
-                let _ = write!(out, "\n**{section}**\n\n");
-            }
-            let size = if r.size.is_empty() {
-                String::new()
-            } else {
-                format!(" ({})", r.size)
-            };
-            let _ = writeln!(out, "- `{}`{size}: {}", r.id, r.what);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -514,27 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn roadmap_reads_lettered_sections_and_skips_the_waves_table() {
-        let catalog = "# C\n\n## A. Apps\n\n| id | What | Builds on | Gate | Size | Wave |\n|---|---|---|---|---|---|\n\
-                       | wallet | A wallet | x | none | S | W0 |\n| shield | Guard | x | none | M | W1 | R0 |\n\
-                       ## H. Vision\n\n| id | Direction | Builds on | Gate |\n| os | An OS | x | y |\n\
-                       ## Waves\n\n| Wave | When | Rule |\n| W0 | Now | rule |\n";
-        let rows = catalog_rows(catalog);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(
-            (
-                rows[1].id.as_str(),
-                rows[1].size.as_str(),
-                rows[1].wave.as_str()
-            ),
-            ("shield", "M", "W1")
-        );
-        let text = render_roadmap(&rows);
-        assert!(text.contains("## W0 (1 entries)") && text.contains("- `wallet` (S): A wallet"));
-        assert!(text.contains("## W4 (0 entries)"));
-    }
-
-    #[test]
     fn counts_table_is_spliced_between_the_markers_and_refuses_unknown_values() {
         let ledger = "[[feature]]\nstatus = \"verified\"\nclass = \"REAL\"\n\
                       [[subsystem]]\nstatus = \"working\"\nclass = \"SIM\"\n\
@@ -543,7 +403,7 @@ mod tests {
         assert!(
             table.contains("| Subsystems `[[subsystem]]` | **2** | 0 | 1 | 0 | 1 | 0 | 1 | 1 |")
         );
-        assert!(table.contains("| Register `[[feature]]` | **1** | 1 | 0 | 0 | 0 | 1 | 0 | 0 |"));
+        assert!(!table.contains("[[feature]]"), "the ledger table counts subsystems only");
         let readme = format!("a\n{COUNTS_START}\nold\n{COUNTS_END}\nb\n");
         let once = splice_counts(&readme, &table).unwrap();
         assert_eq!(

@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`) for scheme 2; scheme 3 has no height until its gate is met.
 **Date:** 2026-11-12
-**Related:** parity row P-32, CATALOG row `pq-randomness`, [prior-art/post-quantum-vrf.md](../prior-art/post-quantum-vrf.md), [ADR-024](ADR-024-oracle-choice.md), [ADR-007](ADR-007-signature-suites.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), `docs/oracle.md`; invariants 8, 10, 11, 12, 25, 29, 30, 33
+**Related:** [prior-art/post-quantum-vrf.md](../prior-art/post-quantum-vrf.md), [ADR-024](ADR-024-oracle-choice.md), [ADR-007](ADR-007-signature-suites.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), `docs/oracle.md`; invariants 8, 10, 11, 12, 25, 29, 30, 33
 
 ## Context
 

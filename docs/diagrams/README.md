@@ -21,7 +21,6 @@ changes, never ahead of it.
 | Transaction lifecycle | [tx-lifecycle.svg](tx-lifecycle.svg) | `HybridVerifyingKey::verify` (`crates/node/src/crypto/hybrid.rs`), `Mempool::insert`, `StateDB::apply_block_journaled` |
 | Trust boundaries | [trust-boundaries.svg](trust-boundaries.svg) | `crates/api-gateway/src/allowlist.rs`, `crates/node/src/rpc/limit.rs`, `crates/dos-guard`, `docs/pq-transport.md`, `bins/maya2c-signer` |
 | Ecosystem map | [ecosystem.svg](ecosystem.svg) | `features.toml` subsystem entries for each app |
-| Milestone ladder | [roadmap.svg](roadmap.svg) | [docs/MISSION.md](../MISSION.md), [ADR-042](../adr/ADR-042-solo-launch-path.md) |
 
 ## System architecture
 
@@ -157,16 +156,3 @@ flowchart TB
   M --- AG["AI agents: read and draft, never sign"]:::w
   C --- SE["Sentinel · working"]:::w
 ```
-
-## Milestone ladder
-
-![Milestone ladder](roadmap.svg)
-
-```mermaid
-flowchart LR
-  M0[M0 Truth] --> M1[M1 Core solid] --> M2[M2 Fast and proven] --> M3[M3 Usable] --> M4[M4 Connected]
-  M4 --> M5[M5 Operable] --> M6[M6 Public testnet] --> M7[M7 Audited] --> M8[M8 Mainnet] --> M9[M9 Ecosystem]
-```
-
-[ADR-042](../adr/ADR-042-solo-launch-path.md) allows mainnet to launch
-labelled "external audit pending" before the M7 report lands.

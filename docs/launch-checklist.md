@@ -1,7 +1,6 @@
 # Launch checklist
 
-What was built, what was verified, and what still blocks a value-bearing
-launch.
+What was built and what was verified before a value-bearing launch.
 
 **Rejoin guard (B49).** Validators restarted after the unbonding window with no confirming
 head need `--trusted-block` or `--bootstrap-from`. `--allow-unconfirmed-start` is only for a
@@ -263,53 +262,3 @@ accepted in a commit that says why.
 The `chacha20` yanked warning and the `derivative` / `paste` /
 `proc-macro-error2` unmaintained warnings are transitive and surfaced, not
 fatal, per `deny.toml`'s `unmaintained = "workspace"`.
-
----
-
-## Outstanding before a value-bearing launch
-
-Status as of 2026-11-03, checked against `origin/master` 9cdb74e8. Labels:
-**OPEN** (no evidence of closure), **PARTLY** (some closed, remainder named),
-**HOLDS** (still true, not an action item). Nothing here is ticked without
-evidence. Owner-only steps are marked as such.
-
-1. **OPEN. Independent audit of the joinsplit AIR.** `CIRCUIT_IS_AUDITED = false`
-   (`crates/zk-stark/src/pool/mod.rs`). The shielded pool is off at proving
-   genesis, and genesis-check refuses it on (#326, `5bfcd0f4`). That is a guard,
-   not an audit. See the block above.
-2. **OPEN. Compile `docs/reference.tex`.** No workflow in `.github/workflows/`
-   builds it.
-3. **OPEN. Replace every placeholder in `infra/k8s/deploy.yaml`.** Five
-   `REPLACE_WITH_*` / `REPLACE_WITH_DIGEST` markers remain (lines 63, 64, 82,
-   119, 257).
-4. **OPEN, owner action. Move the ceremony's `*.secret` files to their
-   custodians.** No `*.secret` file is tracked in git (`git ls-files`). No record
-   of the custodian hand-off exists in the repo.
-5. **OPEN. Kotlin and Swift SDK bindings are generated but never compiled.**
-   No `kotlinc` or Swift job in `.github/workflows/`; `docs/sdk.md` still states
-   the gap.
-6. **HOLDS. The dual-KEM transport stays `off`.** `DualKemPolicy::default()` is
-   `Disabled` (`docs/pq-transport.md`, "shipped disabled"). The three rollout
-   conditions in that file are not evidenced as met.
-7. **PARTLY. The faucet must never be pointed at a value-bearing chain.** Code
-   refusal is done: `apps/faucet/src/lib.rs:314`
-   (`a_faucet_refuses_to_exist_on_a_value_bearing_chain`). The deployment-side
-   rule is not evidenced.
-8. **OPEN. `cuda-miner` has no telemetry export.** `hal/cuda-miner` contains no
-   `telemetry` symbol or metering. Unchanged.
-9. **OPEN, unreleased hard fork. Header and state-root changes.** Number
-   corrected: `HEADER_LEN` is **145** bytes (`crates/node/src/core/block.rs:174`;
-   the extra byte is the ADR-063 header version), not 144. Not released; the
-   genesis block id above predates it. See invariants 24 and 25.
-10. **HOLDS, by design. Pruning off by default; Arweave upload left open.**
-    An archive node prunes nothing by default (`docs/pruning.md`). Arweave upload
-    is refused on purpose (`crates/archive/src/arweave.rs`, test
-    `upload_is_refused_rather_than_spending_on_the_operators_behalf`). The IPFS
-    path is unchanged.
-11. **PARTLY. The Ledger app is a feasibility spike.** The Speculos suite has
-    run: 8 of 8 on Nano S Plus and 8 of 8 on Nano X, API level 27
-    (`docs/ledger-feasibility.md`, "Speculos: what ran"). Stax and Flex are built
-    but not driven. Speculos is not in CI. Still a spike, not a product.
-12. **OPEN. `wgpu-miner` has no work-distribution loop.** The meter is wired into
-    `GpuMiner::mixes` (`hal/wgpu-miner/src/gpu.rs`). No code submits work to a
-    node; the `submit` calls found are wgpu queue submissions.

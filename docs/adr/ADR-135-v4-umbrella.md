@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled. Supersedes the activation, feature-bit and wire-version sections of ADR-103, 104, 105, 106, 107 and 109 (PR #465); their designs stand except where this ADR says otherwise.
 **Date:** 2026-11-12
-**Related:** parity matrix #466, [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), [ADR-046](ADR-046-universe-scale-supply.md), [ADR-036](ADR-036-chain-bound-signatures.md), [ADR-030](ADR-030-vault-accounts.md), [ADR-072](ADR-072-max-block-bytes.md), ADR-086/PR #447 (account authority, wire v9, bit 9), ADR-102 (stealth, wire v10, bit 10, v3), ADR-114 (contract timers), ADR-117 (multisig v2, wire v12); invariants 7, 17, 24, 25, 28, 29, 31, 32, 33, 34; Standing Orders 2, 4, 9.
+**Related:** [ADR-082](ADR-082-genesis-committed-upgrade-levers.md), [ADR-046](ADR-046-universe-scale-supply.md), [ADR-036](ADR-036-chain-bound-signatures.md), [ADR-030](ADR-030-vault-accounts.md), [ADR-072](ADR-072-max-block-bytes.md), ADR-086/PR #447 (account authority, wire v9, bit 9), ADR-102 (stealth, wire v10, bit 10, v3), ADR-114 (contract timers), ADR-117 (multisig v2, wire v12); invariants 7, 17, 24, 25, 28, 29, 31, 32, 33, 34; Standing Orders 2, 4, 9.
 **Threat models:** [docs/threat-models/](../threat-models/README.md) `v4-*.md`. **Prior art:** [pq-smart-accounts](../prior-art/pq-smart-accounts.md), [pq-name-service](../prior-art/pq-name-service.md), [pq-native-ownership](../prior-art/pq-native-ownership.md), [native-scheduled-payments](../prior-art/native-scheduled-payments.md).
 
 ## Context
@@ -510,7 +510,7 @@ existing layer).
   `check_admissible` (invariant 29). Session keys are suite keys, not a new
   key type.
 
-## Cut list (recommended for v5)
+## Cut list
 
 | # | Cut | Why |
 |---|---|---|

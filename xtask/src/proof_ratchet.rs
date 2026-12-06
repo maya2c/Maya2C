@@ -1,6 +1,6 @@
 //! `cargo xtask proof-ratchet`: the chain's immune memory may grow, never shrink.
 //!
-//! ADR-078 decision O3 (MIP-0002 §5). The evidence that a property holds,
+//! ADR-078 decision O3. The evidence that a property holds,
 //! whether a Kani harness, a conformance vector, an exploit replay or a fuzz
 //! target, is counted. CI fails when any count falls below the committed
 //! baseline in `proof-ratchet.txt`. A wrong test gets fixed rather than

@@ -14,8 +14,7 @@ called by consensus**:
 | Bitcoin lock/mint (`btc-bridge` over `btc-spv`) | tested library; deposits proven by most-work header chain to a stated depth; releases need a lock key, so custody |
 | Ethereum light client (`interop::beacon`) | proves Ethereum finality; no receipt or log proof, so no asset route |
 
-The blind spot the strategy work names is bridge trust
-([BEAT_BARS](../strategy/BEAT_BARS.md): Ronin lost funds to 5 of 9 keys). A route
+The known blind spot is bridge trust (Ronin lost funds to 5 of 9 keys). A route
 that holds funds behind a few keys repeats that weakness. A route that needs no
 party to stay honest is the only one that improves on it.
 

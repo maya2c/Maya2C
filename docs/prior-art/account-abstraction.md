@@ -1,6 +1,6 @@
 # Prior art: Account abstraction (session keys and spending limits enforced by the chain)
 
-**Search status:** partially searched 2026-11-12. ERC-4337 and EIP-7702 sources from the sponsored-fees search; Starknet and Sui session-key material returned nothing in one query and is **not searched**. See also [native-smart-accounts.md](native-smart-accounts.md) (2026-09-26) and [personal-agent.md](personal-agent.md) (2026-11-10).
+**Search status:** partially searched 2026-11-12. ERC-4337 and EIP-7702 sources from the sponsored-fees search; Starknet and Sui session-key material returned nothing in one query and is **not searched**. See also [native-smart-accounts.md](native-smart-accounts.md) (2026-09-26).
 
 Feature: parity row P-5, [ADR-107](../adr/ADR-107-smart-account-promotion.md).
 

@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-24, [prior-art/blockspace-reservation.md](../prior-art/blockspace-reservation.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-029](ADR-029-fee-market-live.md), [ADR-076](ADR-076-base-fee-step-clamp-and-ceiling.md), [ADR-027](ADR-027-dag-bft-in-the-node.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 17, 24, 25, 28, 33; Standing Order 4
+**Related:** [prior-art/blockspace-reservation.md](../prior-art/blockspace-reservation.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-029](ADR-029-fee-market-live.md), [ADR-076](ADR-076-base-fee-step-clamp-and-ceiling.md), [ADR-027](ADR-027-dag-bft-in-the-node.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 17, 24, 25, 28, 33; Standing Order 4
 
 ## Context
 

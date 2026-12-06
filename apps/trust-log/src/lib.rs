@@ -1,6 +1,6 @@
 //! Trust log: statements the foundation makes, in a form anyone can check.
 //!
-//! Three tools from CATALOG §J share one shape — an ML-DSA-87 signed record
+//! Three tools share one shape — an ML-DSA-87 signed record
 //! whose digest is anchored on chain:
 //!
 //! - [`release`] (`release-log-anchor`): the SHA-256 of a release's
@@ -14,7 +14,7 @@
 //! **Anchoring** uses the existing `AnchorAttestation` transaction (schema
 //! label + 32-byte root), the only tx kind that records an arbitrary digest
 //! today. This crate does not build or submit that transaction — no
-//! notary tool exists yet (CATALOG row `notary`); it prints the schema and
+//! notary tool exists yet; it prints the schema and
 //! root to anchor and checks an anchor already on chain ([`anchor`]).
 //!
 //! It reads the chain over JSON-RPC only and links no node crate. What it

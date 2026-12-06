@@ -25,7 +25,7 @@ RPC, sync and missed-round metrics (`crates/node/src/metrics/mod.rs`).
 `cargo xtask slo-check` reported all 7 SLOs with every companion on
 2026-09-28, with 0 gaps. What no one has yet is a *measurement*: the targets
 above stay TARGETs until a staging network has run long enough to measure
-them (LAUNCH.md Gate 3).
+them.
 
 ## Error budgets
 

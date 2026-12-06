@@ -22,9 +22,8 @@ inherits the thing it describes.
 | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | From a fresh clone to a change ready for review: build, local devnet, tests, gates |
 | [ENGINEERING_RULES.md](ENGINEERING_RULES.md) | The rules every change follows: standing orders, proof discipline, build hazards |
 | [architecture-vision.md](architecture-vision.md) | The full target architecture, and which of it is shipped, which is dark, and which was never written |
-| [trajectory.md](trajectory.md) | The 160-prompt build order, where the sessions are in it, and where the plan disagrees with the tree |
 | [mainnet-readiness.md](mainnet-readiness.md) | Why mainnet is blocked, and what lifting the block would require |
-| [launch-checklist.md](launch-checklist.md) | What is verified, what is generated but unverified, and what is outstanding |
+| [launch-checklist.md](launch-checklist.md) | What is verified, and what is generated but unverified |
 | [security-audit.md](security-audit.md) | The audit surface and its findings |
 
 ## Consensus and cryptography
@@ -89,16 +88,16 @@ inherits the thing it describes.
 | [NODE_TYPES.md](NODE_TYPES.md) | Measured resource requirements per node type, and what was not measured |
 | [SECOND_CLIENT.md](SECOND_CLIENT.md), [CRYPTO_WATCH.md](CRYPTO_WATCH.md) | Why a spec with an independent verifier comes first, and what cryptanalysis would trigger a migration |
 | [ECONOMIC_SECURITY.md](ECONOMIC_SECURITY.md) | Cost-of-attack tables from the economic scenarios |
-| [SLO.md](SLO.md), [runbooks/](runbooks/README.md), [TESTNET_PROGRAM.md](TESTNET_PROGRAM.md) | Service objectives, the 20 runbooks, and the testnet phases |
+| [SLO.md](SLO.md), [runbooks/](runbooks/README.md) | Service objectives and the runbooks |
 | [BENCHMARK_METHODOLOGY.md](BENCHMARK_METHODOLOGY.md) | The rules every published figure follows |
-| [GENESIS.md](GENESIS.md), [ROADMAP.md](ROADMAP.md), [audit/](audit/README.md) | The genesis rehearsal, the first 90 days, audit packets and known issues |
+| [GENESIS.md](GENESIS.md), [audit/](audit/README.md) | The genesis rehearsal, audit packets and known issues |
 | [integrations/](integrations/EXCHANGES.md) | What exchanges and custodians need, including confirmation depth |
-| [strategy/](strategy/WEAKNESS_MAP.md), [prior-art/](prior-art/README.md) | Sourced weaknesses, beat bars, and the searches that decide what may be called "first" |
+| [prior-art/](prior-art/README.md) | The searches that decide what may be called "first" |
 | [privacy/LIMITS.md](privacy/LIMITS.md), [security/Q_DAY_PLAYBOOK.md](security/Q_DAY_PLAYBOOK.md) | What the privacy layer does not hide; what to do on Q-day |
 | [security/THREAT_MODEL_SIGNER_CHAIN.md](security/THREAT_MODEL_SIGNER_CHAIN.md) | Signer-chain threat model against Lazarus-class forged-screen attacks, with a ranked pre-mainnet gap table |
 | [migration/](migration/README.md) | Porting from Ethereum, Solana and Move, and the first thing that will not port |
-| [ecosystem/](ecosystem/METRICS.md) | Grants, hackathon kit and course drafts, and the metrics method |
-| [public/](public/BENCHMARK_REPORT.md) | Benchmark report, beat-bar status and announcement copy — drafts awaiting approval |
+| [ecosystem/](ecosystem/METRICS.md) | The metrics method and the node kits |
+| [public/](public/BENCHMARK_REPORT.md) | Benchmark report |
 
 ## Not Markdown
 

@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-40, [prior-art/contract-randomness.md](../prior-art/contract-randomness.md), ADR-115 (post-quantum VRF, branch `docs/adr-110-115-gaps`), ADR-114 (contract timers, same branch), [ADR-024](ADR-024-oracle-choice.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 10, 11, 21 (retired, still binds host fuel), 24
+**Related:** [prior-art/contract-randomness.md](../prior-art/contract-randomness.md), ADR-115 (post-quantum VRF, branch `docs/adr-110-115-gaps`), ADR-114 (contract timers, same branch), [ADR-024](ADR-024-oracle-choice.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 10, 11, 21 (retired, still binds host fuel), 24
 
 ## Context
 

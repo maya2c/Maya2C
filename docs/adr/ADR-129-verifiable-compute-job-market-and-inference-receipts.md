@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`) for the records and the claim kind, dark until scheduled; receipts and the off-chain worker are W3 tooling. Depends on ADR-079 R0/R2 and its invariant-11 decision.
 **Date:** 2026-11-12
-**Related:** parity row P-47, [prior-art/verifiable-inference.md](../prior-art/verifiable-inference.md), [ADR-079](ADR-079-verifiable-compute.md), [ADR-044](ADR-044-mining-rewards-lane.md), [ADR-077](ADR-077-sentinel-recovery-network.md), [ADR-028](ADR-028-staking.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 11, 13, 17, 20 (retired), 24, 25, 26, 28, 33
+**Related:** [prior-art/verifiable-inference.md](../prior-art/verifiable-inference.md), [ADR-079](ADR-079-verifiable-compute.md), [ADR-044](ADR-044-mining-rewards-lane.md), [ADR-077](ADR-077-sentinel-recovery-network.md), [ADR-028](ADR-028-staking.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 11, 13, 17, 20 (retired), 24, 25, 26, 28, 33
 
 ## Context
 

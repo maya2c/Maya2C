@@ -6,7 +6,7 @@
 
 ## Context
 
-The launch ladder (`docs/site/src/data/launch-gates.ts`, from LAUNCH.md)
+The launch ladder (`docs/site/src/data/launch-gates.ts`)
 assumed other people at three gates:
 
 - **5: independent validators**, meaning four operators on separate machines.

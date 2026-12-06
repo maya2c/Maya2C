@@ -9,8 +9,8 @@
 ADR-022 built `crates/signer`, a separate process that holds the validator
 key, refuses anything slashable, and talks to the node over a mutually
 authenticated post-quantum channel. ADR-027 wired DAG-BFT into the node, and
-it signs with a local key file. The signer has never been called. LAUNCH.md
-Gate 2 lists that as the one open software item.
+it signs with a local key file. The signer has never been called. The launch
+gates listed that as the one open software item.
 
 Reading both sides before wiring them together (2026-09-29) found that the
 signer's protection model does not fit the engine:

@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-3, CATALOG row `names`, [prior-art/name-service.md](../prior-art/name-service.md), [ADR-081](ADR-081-address-text-bech32m.md), [ADR-102](ADR-102-stealth-addresses-ml-kem.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 25, 28, 32; Standing Order 4
+**Related:** [prior-art/name-service.md](../prior-art/name-service.md), [ADR-081](ADR-081-address-text-bech32m.md), [ADR-102](ADR-102-stealth-addresses-ml-kem.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 25, 28, 32; Standing Order 4
 
 ## Context
 

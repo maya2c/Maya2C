@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled; depends on ADR-107 (session keys on the v9 frame) and PR #447.
 **Date:** 2026-11-12
-**Related:** parity row P-48, CATALOG rows `agent-wallets`, `personal-agent`, `mcp-server`, [prior-art/agent-registry.md](../prior-art/agent-registry.md), ADR-107 (smart-account promotion, branch `docs/adr-102-109-parity`), [ADR-086](ADR-086-wallet-v2-seedless-recovery-and-clear-signing.md) (payment requests), [ADR-030](ADR-030-vault-accounts.md), ADR-084 (MCP read-and-draft, PR #440), ADR-119 (data carrier, branch `docs/adr-117-124-gaps`), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 25, 28, 31, 32
+**Related:** [prior-art/agent-registry.md](../prior-art/agent-registry.md), ADR-107 (smart-account promotion, branch `docs/adr-102-109-parity`), [ADR-086](ADR-086-wallet-v2-seedless-recovery-and-clear-signing.md) (payment requests), [ADR-030](ADR-030-vault-accounts.md), ADR-084 (MCP read-and-draft, PR #440), ADR-119 (data carrier, branch `docs/adr-117-124-gaps`), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 25, 28, 31, 32
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled. Depends on ADR-103 and ADR-122.
 **Date:** 2026-11-12
-**Related:** parity row P-23, [prior-art/cross-chain-tokens.md](../prior-art/cross-chain-tokens.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-065](ADR-065-cross-chain-asset-routes.md), [ADR-122](ADR-122-cross-chain-messaging.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 11, 25, 28, 31, 32
+**Related:** [prior-art/cross-chain-tokens.md](../prior-art/cross-chain-tokens.md), [ADR-103](ADR-103-native-fungible-tokens.md), [ADR-065](ADR-065-cross-chain-asset-routes.md), [ADR-122](ADR-122-cross-chain-messaging.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 11, 25, 28, 31, 32
 
 ## Context
 

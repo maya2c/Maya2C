@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-7, CATALOG row `recurring-payments`, [prior-art/scheduled-payments.md](../prior-art/scheduled-payments.md), [ADR-030](ADR-030-vault-accounts.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-107](ADR-107-smart-account-promotion.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 24, 25, 28, 32; Standing Order 4
+**Related:** [prior-art/scheduled-payments.md](../prior-art/scheduled-payments.md), [ADR-030](ADR-030-vault-accounts.md), [ADR-072](ADR-072-max-block-bytes.md), [ADR-107](ADR-107-smart-account-promotion.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 24, 25, 28, 32; Standing Order 4
 
 ## Context
 

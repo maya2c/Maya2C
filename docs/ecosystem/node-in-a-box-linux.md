@@ -5,8 +5,7 @@ machine, writes the node's config, sets the key files to mode 0600, and prints
 a systemd unit for you to install. It installs nothing on its own.
 
 Status: setup and doctor are built and tested (`xtask/src/node_box/`). A
-node run from them is not yet a joined validator on the public network; see
-the open gates in `docs/ecosystem/CATALOG.md`.
+node run from them is not yet a joined validator on the public network.
 
 ## 1. Build the node
 

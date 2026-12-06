@@ -15,7 +15,7 @@
 #
 # Four validators on one machine is a single-operator testnet: it has
 # finality but not decentralisation. Other operators join through staking
-# (LAUNCH.md Gate 2/3). This is a TESTNET: the chain id is refused if it names
+# (mainnet-v1-plan gate 4). This is a TESTNET: the chain id is refused if it names
 # mainnet, and nothing here carries value.
 #
 # Keys are generated ON THIS MACHINE, readable only by `maya`, and never

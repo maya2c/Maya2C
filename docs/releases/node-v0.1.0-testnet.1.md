@@ -106,7 +106,7 @@ unknown publisher.
 
 - **One validator.** Finality works, but the network is not decentralised:
   if the seed stops, the chain stops. Tolerating a fault takes four
-  independent validators (LAUNCH.md).
+  independent validators.
 - **Registrations are reviewed.** One seat is one vote, so cheap seats
   that never come online could halt a small committee (ADR-039). The seed
   validator only proposes registrations above a bond the faucet cannot fund

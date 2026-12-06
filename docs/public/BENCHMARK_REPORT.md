@@ -36,7 +36,7 @@ space for a fat-LTO build.
 | Compression of blocks (zstd) | saves 13–16% | same |
 | RPC reads per node | ~21k req/s; host plateau 28–30k | `maya2c-rpc-load`, `reports/14-scale.md` |
 | Idle node memory | 80.3 MiB | `docs/NODE_TYPES.md` |
-| Hybrid signature vs Ed25519 | ~17× slower to verify | `benches/competitive/run.sh`, `reports/21-strategy.md` |
+| Hybrid signature vs Ed25519 | ~17× slower to verify | `benches/competitive/run.sh` |
 
 ## What this does not show
 

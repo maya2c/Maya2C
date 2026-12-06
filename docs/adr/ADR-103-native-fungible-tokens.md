@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-1, [prior-art/fungible-tokens.md](../prior-art/fungible-tokens.md), [ADR-046](ADR-046-universe-scale-supply.md), [ADR-029 fee market via `fees.rs`], [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 25, 28, 33
+**Related:** [prior-art/fungible-tokens.md](../prior-art/fungible-tokens.md), [ADR-046](ADR-046-universe-scale-supply.md), [ADR-029 fee market via `fees.rs`], [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 7, 25, 28, 33
 
 ## Context
 

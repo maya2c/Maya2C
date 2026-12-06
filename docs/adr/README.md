@@ -106,7 +106,7 @@ The observation that would make this worth reopening.
 | [066](ADR-066-every-amount-256-bit.md) | Every amount is 256-bit behind the interface | Proposed |
 | [067](ADR-067-shielded-and-private-amounts-256-bit.md) | 256-bit amounts inside the shielded pool and private state | Proposed |
 | [068](ADR-068-forever-mining.md) | Forever mining: a tail reward the genesis reserve pays to the last height | Accepted |
-| [069](ADR-069-post-mainnet-feature-program.md) | Post-mainnet feature program (eleven features) | Proposed |
+| [069](ADR-069-post-mainnet-feature-program.md) | Post-mainnet consensus features: the rules | Proposed |
 | [070](ADR-070-committee-floor.md) | Downtime jailing keeps at least four eligible validators | Accepted |
 | [071](ADR-071-site-integrity.md) | The site build cannot deploy, and the live site is checked against a signed manifest | Accepted |
 | [072](ADR-072-max-block-bytes.md) | A block has a byte cap; transactions past it wait for the next block | Proposed |
@@ -115,7 +115,7 @@ The observation that would make this worth reopening.
 | [075](ADR-075-node-update-notice.md) | Node "update available" notice, notify only | Implemented, approval not recorded |
 | [076](ADR-076-base-fee-step-clamp-and-ceiling.md) | The base fee rises at most one denominator's share per block, and has a ceiling | Accepted |
 | [077](ADR-077-sentinel-recovery-network.md) | Sentinel Recovery Network: scoped quarantine and forward-only governed recovery (MIP-0001), after mainnet | Accepted |
-| [078](ADR-078-omega-durable-advantage.md) | Omega design: three-speed evolution (vote-activated, pre-shipped code), bounded integer controllers, test ratchet, moat indicators (MIP-0002) | Accepted |
+| [078](ADR-078-omega-durable-advantage.md) | Omega design: three-speed evolution (vote-activated, pre-shipped code), bounded integer controllers, test ratchet | Accepted |
 | [079](ADR-079-verifiable-compute.md) | Verifiable compute: a job market for useful work, a verification ladder, multi-GPU hardware plan, data sovereignty, phases R0 to R6 after mainnet | Proposed |
 | [080](ADR-080-release-provenance-attestations.md) | Release provenance attestations for every file; threshold (k-of-n) release signing as a follow-up | Accepted |
 | [081](ADR-081-address-text-bech32m.md) | Addresses: Bech32m text form with a network prefix and checksum; account id unchanged | Accepted |

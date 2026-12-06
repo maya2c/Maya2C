@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled. Depends on PR #447 (`postgen/account-authority`, ADR-086 P3).
 **Date:** 2026-11-12
-**Related:** parity row P-5, [prior-art/account-abstraction.md](../prior-art/account-abstraction.md), [ADR-086](ADR-086-wallet-v2-seedless-recovery-and-clear-signing.md), [ADR-056](ADR-056-guardian-recovery-transactions.md), [ADR-030](ADR-030-vault-accounts.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 25, 28, 29, 31, 32
+**Related:** [prior-art/account-abstraction.md](../prior-art/account-abstraction.md), [ADR-086](ADR-086-wallet-v2-seedless-recovery-and-clear-signing.md), [ADR-056](ADR-056-guardian-recovery-transactions.md), [ADR-030](ADR-030-vault-accounts.md), [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 25, 28, 29, 31, 32
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-12 (WebSearch, 1 query: "AI agent registry on-chain ERC-8004 agent-to-agent payments x402 AP2 session keys spending limits"). Sources are mostly blogs and vendor pages; spec status not checked against 8004.org directly.
 
-Feature: parity row P-48, [ADR-130](../adr/ADR-130-agent-registry-and-agent-payments.md); related [personal-agent.md](personal-agent.md) (searched 2026-11-10).
+Feature: [ADR-130](../adr/ADR-130-agent-registry-and-agent-payments.md).
 
 ## Who else does something similar
 

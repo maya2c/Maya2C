@@ -296,7 +296,6 @@ something similar.
 | Verifiable gifts | The animation plays only after the recipient's own app confirms settlement. | Telegram gifts (operator ledger). |
 | Two-person vault chat | A chat whose history key is split so that both people must be present to open old messages. Sketch only; needs its own ADR. | Secret sharing in password managers' emergency access. |
 | Self-hosted relay as a one-click setting | Any user can run a relay; the app can make "use my own" one switch. | SimpleX and Matrix self-hosting. |
-| On-device translation in E2E chats | Already catalogued as `babel-chat` with its own prior-art record. | [prior-art/babel-chat.md](../prior-art/babel-chat.md). |
 
 **On the marketing line.** "The most decentralized private chat" is a
 superlative. Standing Order 10 applies in spirit even though the checker's

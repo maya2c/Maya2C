@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Off-chain tooling (W3). No node, wire or state change.
 **Date:** 2026-11-12
-**Related:** parity row P-33, [prior-art/bitcoin-anchoring.md](../prior-art/bitcoin-anchoring.md), [ADR-038](ADR-038-attested-checkpoints.md), ADR-089 (finality light client, branch `feat/light-client-finality`), ADR-094 (notary, branch `feat/notary`), [ADR-125](ADR-125-succinct-chain-state-proof.md); invariants 11, 24, 26
+**Related:** [prior-art/bitcoin-anchoring.md](../prior-art/bitcoin-anchoring.md), [ADR-038](ADR-038-attested-checkpoints.md), ADR-089 (finality light client, branch `feat/light-client-finality`), ADR-094 (notary, branch `feat/notary`), [ADR-125](ADR-125-succinct-chain-state-proof.md); invariants 11, 24, 26
 
 ## Context
 

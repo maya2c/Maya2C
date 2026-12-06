@@ -13,9 +13,9 @@ as it stands.
 | Monthly active developers | Distinct commit author emails per UTC calendar month. Agent and bot identities (`noreply@anthropic.com`, `[bot]`, `noreply@github.com`) are counted separately and never as developers | Commits are the one activity signal that cannot be bought with a click. Counting AI agents as developers would inflate the figure with no human behind it |
 | Retention at 30 / 90 days | Of human authors whose first commit is at least N days before the newest commit, the share who committed again at least N days after their first | This excludes authors too new to judge, so a burst of newcomers does not dilute the rate |
 | Contracts deployed and used | Contract crates in `contracts/` today. On a network: deployments, and contracts called by more than one account in 30 days | "Deployed" alone rewards spam deployments; "used by others" does not |
-| Time to first deploy | Measured per participant by the course's beginner protocol ([COURSE.md](COURSE.md)) | It needs people, not logs |
+| Time to first deploy | Measured per participant from a fresh clone to a first deployed contract; not run | It needs people, not logs |
 | SDK downloads | Registry download counts once published | Nothing is published: publishing needs approval |
-| Grant outcomes | From the treasury ledger ([GRANTS.md](GRANTS.md)) | The program is not approved |
+| Grant outcomes | From the treasury ledger; not run | No grant program exists |
 
 Scope: "Maya2C-related repositories" is this repository for now. Adding other
 repositories means passing their history to the same method, and none exists

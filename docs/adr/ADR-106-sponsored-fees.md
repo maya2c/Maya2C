@@ -2,7 +2,7 @@
 
 **Status:** Proposed, 2026-11-12. Post-genesis (`postgen/v4`), dark until scheduled.
 **Date:** 2026-11-12
-**Related:** parity row P-4, [prior-art/sponsored-fees.md](../prior-art/sponsored-fees.md), [ADR-036](ADR-036-chain-bound-signatures.md), [ADR-029 via `crates/node/src/state/fees.rs`], [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 24, 31, 32, 33
+**Related:** [prior-art/sponsored-fees.md](../prior-art/sponsored-fees.md), [ADR-036](ADR-036-chain-bound-signatures.md), [ADR-029 via `crates/node/src/state/fees.rs`], [ADR-082](ADR-082-genesis-committed-upgrade-levers.md); invariants 24, 31, 32, 33
 
 ## Context
 
