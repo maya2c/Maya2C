@@ -67,6 +67,12 @@ impl StakingRules {
         max_commission_bps: maya_staking::Params::DEVNET.max_commission_bps,
     };
 
+    /// The unbonding period, and so the evidence window, a value-bearing
+    /// launch writes (owner decision 2026-11-30 #23): `maya_staking`'s
+    /// constant, re-exported here so the ceremony and the light client read
+    /// the one value without a dependency of their own.
+    pub const LAUNCH_UNBONDING_EPOCHS: u64 = maya_staking::LAUNCH_UNBONDING_EPOCHS;
+
     /// `params` with these rules in place of its own.
     #[must_use]
     pub const fn apply(&self, params: maya_staking::Params) -> maya_staking::Params {

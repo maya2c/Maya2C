@@ -615,6 +615,50 @@ mod tests {
         assert_eq!(stake_weights(&staking, &[[4; 32]]), vec![5_000]);
     }
 
+    /// Owner decision 2026-11-30 #21: a held tombstone has zero weight while
+    /// held (STK-22 as shipped), so a proven double-signer never counts toward
+    /// a quorum. Built from the staking state, not from hand-written weights:
+    /// with the held seat's signature, any two of the three voters still fall
+    /// short, and only all three voters make a quorum.
+    #[test]
+    fn decision_21_a_held_double_signer_never_counts_toward_a_quorum() {
+        let mut staking = Staking::new(Params::DEVNET).unwrap();
+        for n in 1..=4u8 {
+            staking
+                .register([n; 32], [n; 32], Amount::from_u64(10_000), 0)
+                .unwrap();
+        }
+        staking
+            .end_epoch(&maya_staking::Participation::default(), Amount::ZERO)
+            .unwrap();
+        staking.slash_double_sign([4; 32]).unwrap();
+        staking
+            .end_epoch(&maya_staking::Participation::default(), Amount::ZERO)
+            .unwrap();
+        let held = u16::try_from(
+            staking
+                .active
+                .iter()
+                .position(|id| *id == [4; 32])
+                .expect("the floor holds the seat"),
+        )
+        .unwrap();
+        let committee =
+            maya_dag_bft::Committee::weighted(stake_weights(&staking, &staking.active)).unwrap();
+        let voters: Vec<u16> = (0..committee.size()).filter(|i| *i != held).collect();
+        assert_eq!(committee.voters(), 3, "the held seat is no voter");
+        for skip in &voters {
+            let two: Vec<u16> = voters.iter().copied().filter(|v| v != skip).collect();
+            assert!(!committee.is_quorum(two.clone()), "{two:?}");
+            let with_held: Vec<u16> = two.iter().copied().chain([held]).collect();
+            assert!(
+                !committee.is_quorum(with_held.clone()),
+                "the double-signer completed {with_held:?}"
+            );
+        }
+        assert!(committee.is_quorum(voters));
+    }
+
     #[test]
     fn a_validator_id_is_the_hash_of_its_key_not_the_key() {
         assert_ne!(validator_id(&[1; 1952]), validator_id(&[2; 1952]));

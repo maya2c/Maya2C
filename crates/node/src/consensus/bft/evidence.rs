@@ -4,11 +4,14 @@
 //! the report itself: that is a transaction, signed by an account that pays
 //! the fee, and a validator process holds no account key. So it writes the pair
 //! here, and an operator files it with `l1-wallet report-equivocation`.
-//! Evidence is admissible for `unbonding_epochs + 1` epochs after the offence,
-//! while the chain still holds that epoch's committee record (`staking_exec`
-//! prunes older ones), whether or not the offender is still bonded. That is
-//! the usual evidence age limit (Cosmos ties it to the unbonding period
-//! too), so file promptly. The file must outlive a restart.
+//! Evidence of an offence in epoch `e`, the epoch the two signed frames name,
+//! is admissible through the end of epoch `e + unbonding_epochs − 1` and
+//! refused from epoch `e + unbonding_epochs` on (STK-21,
+//! `Staking::report_double_sign`), whether or not the offender is still
+//! bonded. The chain keeps that epoch's committee record one epoch longer
+//! (`staking_exec` prunes older ones), so pruning never refuses evidence the
+//! window admits. That is the usual evidence age limit (Cosmos ties it to the
+//! unbonding period too), so file promptly. The file must outlive a restart.
 
 use maya_dag_bft::Equivocation;
 

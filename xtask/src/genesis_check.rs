@@ -14,7 +14,7 @@
 //! [`MIN_BASE_FEE`] (pre-audit S-007).
 
 use maya_amount::Amount;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const MAX_SHARE_BPS: u128 = 2_000;
@@ -152,8 +152,8 @@ struct Staking {
 }
 
 /// `bft.staking.rules`, the six values the genesis id hashes (STK-18).
-#[derive(Deserialize, Debug, PartialEq, Eq)]
-struct StakingRules {
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct StakingRules {
     unbonding_epochs: u64,
     double_sign_slash_bps: u16,
     downtime_slash_bps: u16,
@@ -166,9 +166,12 @@ struct StakingRules {
 /// `LAUNCH_STAKING_RULES` (xtask does not link the node, so they are restated;
 /// the ceremony test `the_launch_rules_are_the_values_the_node_has_always_run`
 /// pins its side). A hand-written genesis with a zero slash, a one-epoch
-/// evidence window or a 100% commission would otherwise pass this gate.
-const LAUNCH_STAKING_RULES: StakingRules = StakingRules {
-    unbonding_epochs: 7,
+/// evidence window or a 100% commission would otherwise pass this gate. The
+/// unbonding period is not restated: it is `maya-staking`'s
+/// `LAUNCH_UNBONDING_EPOCHS` (owner decision 2026-11-30 #23, 833 epochs), the
+/// constant the ceremony reads too.
+pub(crate) const LAUNCH_STAKING_RULES: StakingRules = StakingRules {
+    unbonding_epochs: maya_staking::LAUNCH_UNBONDING_EPOCHS,
     double_sign_slash_bps: 5_000,
     downtime_slash_bps: 100,
     downtime_threshold_bps: 5_000,
@@ -354,18 +357,30 @@ fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
     out
 }
 
-/// `Params::DEVNET.unbonding_epochs` (crates/staking) and the node's
-/// `TARGET_BLOCK_TIME`, repeated because xtask does not link the node.
-const UNBONDING_EPOCHS: u64 = 7;
+/// The node's `TARGET_BLOCK_TIME`, repeated because xtask does not link the
+/// node.
 const TARGET_BLOCK_SECS: u64 = 15;
 
-/// A genesis-only node measures its unbonding window at the target block time
-/// (`rejoin::block_interval_secs` with no history). A launch later than that
-/// window after the genesis timestamp makes every production node's tip look
-/// time-old, so it refuses to start unless its operator names the genesis
-/// (`--trusted-block 0:<genesis id>`, ADR-043 amendment 2026-11-24).
+/// A genesis-only node measures its time window at the target block time
+/// (`rejoin::block_interval_secs` with no history). The window is one epoch
+/// shorter than the unbonding period the genesis writes (`rejoin::fresh_epochs`:
+/// evidence of epoch `e` lands only through `e + unbonding_epochs − 1`,
+/// STK-21). A launch later than that window after the genesis timestamp makes
+/// every production node's tip look time-old, so it refuses to start unless
+/// its operator names the genesis (`--trusted-block 0:<genesis id>`, ADR-043
+/// amendment 2026-11-24). Unwritten rules are judged at the launch period;
+/// another rule here refuses them anyway.
 fn launch_window_rule(g: &Genesis, launch: u64) -> Option<String> {
-    let window = UNBONDING_EPOCHS
+    let unbonding = g
+        .bft
+        .staking
+        .rules
+        .as_ref()
+        .map_or(LAUNCH_STAKING_RULES.unbonding_epochs, |r| {
+            r.unbonding_epochs
+        });
+    let window = unbonding
+        .saturating_sub(1)
         .saturating_mul(g.bft.staking.epoch_blocks?)
         .saturating_mul(TARGET_BLOCK_SECS);
     (g.timestamp.saturating_add(window) < launch).then(|| {
@@ -662,7 +677,7 @@ mod tests {
     }
 
     /// The staking rules every passing fixture writes out.
-    const RULES: &str = "\"rules\":{\"unbonding_epochs\":7,\"double_sign_slash_bps\":5000,\"downtime_slash_bps\":100,\"downtime_threshold_bps\":5000,\"jail_epochs\":2,\"max_commission_bps\":2000}";
+    const RULES: &str = "\"rules\":{\"unbonding_epochs\":833,\"double_sign_slash_bps\":5000,\"downtime_slash_bps\":100,\"downtime_threshold_bps\":5000,\"jail_epochs\":2,\"max_commission_bps\":2000}";
 
     #[test]
     fn unwritten_staking_rules_fail() {
@@ -687,7 +702,12 @@ mod tests {
             ("double_sign_slash_bps\":5000", "double_sign_slash_bps\":0"),
             ("downtime_slash_bps\":100", "downtime_slash_bps\":0"),
             ("jail_epochs\":2", "jail_epochs\":0"),
-            ("unbonding_epochs\":7", "unbonding_epochs\":1"),
+            ("unbonding_epochs\":833", "unbonding_epochs\":1"),
+            // Decision 23 chose between 505 and 833: the other candidate,
+            // and the devnet period, are refused on a mainnet.
+            ("unbonding_epochs\":833", "unbonding_epochs\":505"),
+            ("unbonding_epochs\":833", "unbonding_epochs\":7"),
+            ("unbonding_epochs\":833", "unbonding_epochs\":834"),
             ("max_commission_bps\":2000", "max_commission_bps\":10000"),
         ] {
             let changed = genesis(20, true, &EVEN).replace(field, value);
@@ -1122,9 +1142,9 @@ mod tests {
 
     #[test]
     fn a_launch_past_the_unbonding_window_of_the_genesis_timestamp_is_refused() {
-        // 7 epochs of 3,600 blocks at 15 s: 378,000 s. A production node holding
-        // only this genesis would refuse to start one second past it.
-        let window = 7 * 3_600 * 15;
+        // 833 − 1 epochs of 3,600 blocks at 15 s: 44,928,000 s. A production
+        // node holding only this genesis would refuse to start one second past it.
+        let window = 832 * 3_600 * 15;
         let g = genesis(20, true, &EVEN);
         assert!(problems_at(&g, NOW, NOW + window).unwrap().is_empty());
         let late = problems_at(&g, NOW, NOW + window + 1).unwrap();

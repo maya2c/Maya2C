@@ -289,6 +289,27 @@ fn a_trusted_period_must_be_positive_and_shorter_than_unbonding() {
     assert!(TrustPolicy::new(UNBONDING - 1, UNBONDING).is_ok());
 }
 
+#[test]
+fn decision_23_the_launch_trusted_period_is_one_epoch_short_of_833() {
+    // Owner decision 2026-11-30 #23: 833-epoch unbonding at launch. Evidence
+    // of epoch e lands through e + 832 (STK-21), so a client trusts 832 epochs.
+    let launch = TrustPolicy::launch(3_600).unwrap();
+    assert_eq!(launch.trusting_period(), 832 * 3_600);
+    assert_eq!(
+        launch,
+        TrustPolicy::for_unbonding(
+            custom_l1_node::genesis::StakingRules::LAUNCH_UNBONDING_EPOCHS,
+            3_600
+        )
+        .unwrap()
+    );
+    // One epoch of unbonding leaves nothing to trust; a zero epoch or an
+    // overflowing product is refused rather than wrapped.
+    assert!(TrustPolicy::for_unbonding(1, 3_600).is_err());
+    assert!(TrustPolicy::for_unbonding(833, 0).is_err());
+    assert!(TrustPolicy::for_unbonding(u64::MAX, 2).is_err());
+}
+
 // ---------------------------------------------------------------------------
 // committee rotation against real state
 // ---------------------------------------------------------------------------
