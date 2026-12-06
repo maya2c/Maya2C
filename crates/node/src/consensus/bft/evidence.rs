@@ -10,31 +10,20 @@
 //! the usual evidence age limit (Cosmos ties it to the unbonding period
 //! too), so file promptly. The file must outlive a restart.
 
-use maya_dag_bft::{Equivocation, Message};
+use maya_dag_bft::Equivocation;
 
-use super::wire::{BROADCAST, Envelope};
+use super::wire::encode_signed_header;
 use crate::core::staking_payload::StakingAction;
 use crate::error::{NodeError, Result};
 
-fn frame(vertex: &maya_dag_bft::Vertex, signature: &[u8]) -> Vec<u8> {
-    Envelope {
-        epoch: vertex.epoch,
-        from: vertex.author,
-        to: BROADCAST,
-        message: Message::Propose {
-            vertex: vertex.clone(),
-            signature: signature.to_vec(),
-        },
-    }
-    .encode()
-}
-
-/// The two conflicting proposals as the staking module expects them.
+/// The two conflicting proposals as the staking module expects them: each a
+/// signed vertex header, so the report is a few kilobytes at any block size
+/// (NEW-1, ADR-155). The action is evidence kind 0, equivocation (CON-18).
 #[must_use]
 pub fn report(evidence: &Equivocation) -> StakingAction {
     StakingAction::ReportEquivocation {
-        first: frame(&evidence.first, &evidence.first_signature),
-        second: frame(&evidence.second, &evidence.second_signature),
+        first: encode_signed_header(&evidence.first, &evidence.first_signature),
+        second: encode_signed_header(&evidence.second, &evidence.second_signature),
     }
 }
 
@@ -48,7 +37,7 @@ pub fn file_name(evidence: &Equivocation) -> String {
     )
 }
 
-/// Two lines of hex, one frame each.
+/// Two lines of hex, one signed vertex header each (CON-18).
 #[must_use]
 pub fn to_text(evidence: &Equivocation) -> String {
     match report(evidence) {
@@ -59,7 +48,12 @@ pub fn to_text(evidence: &Equivocation) -> String {
     }
 }
 
-/// Reads what [`to_text`] wrote.
+/// Reads what [`to_text`] wrote, as evidence kind 0. The file holds two
+/// signed vertex headers (CON-18) and no kind byte: the kind is fixed by the
+/// writer, and this writer only ever writes equivocation. Files written before
+/// ADR-155 hold whole wire-v1 `Propose` frames instead; this reads them as
+/// hex, but the chain refuses them as signed headers, so evidence from before
+/// the re-genesis cannot be filed.
 ///
 /// # Errors
 ///
@@ -67,9 +61,9 @@ pub fn to_text(evidence: &Equivocation) -> String {
 pub fn from_text(text: &str) -> Result<StakingAction> {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let mut next = || -> Result<Vec<u8>> {
-        let line = lines
-            .next()
-            .ok_or_else(|| NodeError::Decode("evidence file needs two frames".to_string()))?;
+        let line = lines.next().ok_or_else(|| {
+            NodeError::Decode("evidence file needs two signed headers".to_string())
+        })?;
         hex::decode(line).map_err(|e| NodeError::Decode(format!("evidence is not hex: {e}")))
     };
     let (first, second) = (next()?, next()?);
@@ -100,9 +94,9 @@ mod tests {
 
     fn pair() -> Equivocation {
         Equivocation {
-            first: vertex(7, 1),
+            first: vertex(7, 1).header(),
             first_signature: vec![9; 4],
-            second: vertex(7, 2),
+            second: vertex(7, 2).header(),
             second_signature: vec![8; 4],
         }
     }
@@ -115,13 +109,25 @@ mod tests {
         let StakingAction::ReportEquivocation { first, second } = action else {
             panic!("wrong action");
         };
-        for (bytes, want) in [(first, &e.first), (second, &e.second)] {
-            match Envelope::decode(&bytes).unwrap().message {
-                Message::Propose { vertex, .. } => assert_eq!(&vertex, want),
-                _ => panic!("not a proposal"),
-            }
+        for (bytes, want, sig) in [
+            (first, &e.first, &e.first_signature),
+            (second, &e.second, &e.second_signature),
+        ] {
+            let (header, signature) = super::super::wire::decode_signed_header(&bytes).unwrap();
+            assert_eq!(&header, want);
+            assert_eq!(&signature, sig);
         }
         assert_eq!(file_name(&e), "equivocation-e2-r7-v3.hex");
+    }
+
+    #[test]
+    fn a_report_and_a_filed_report_are_evidence_kind_zero() {
+        let e = pair();
+        for action in [report(&e), from_text(&to_text(&e)).unwrap()] {
+            let mut bytes = Vec::new();
+            action.encode_into(&mut bytes);
+            assert_eq!(bytes[..2], [5, 0], "staking tag 5, evidence kind 0");
+        }
     }
 
     #[test]
