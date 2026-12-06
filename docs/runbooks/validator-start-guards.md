@@ -25,17 +25,20 @@ This covers validators named in the genesis. A validator that joins mainnet
 after genesis cannot yet both register and sign: `l1-wallet
 register-validator` signs its proof of possession with a node key file, and
 `maya2c-signer` neither imports that file nor signs a proof of possession.
-Until a follow-up adds one of those paths, a post-genesis mainnet validator
-has no supported route (ADR-181, Consequences).
+The chosen route is for the signer to sign the proof of possession itself, so
+the key never leaves it; until that follow-up lands, a post-genesis mainnet
+validator has no supported route (ADR-181, Consequences).
 
 Testnets, devnets and the localnet and proving harnesses keep
 `--validator-key`, release binaries included: the check reads the chain id,
 not the build. `cargo xtask ceremony-rehearsal` is written to start seven
 mainnet validators through their signers; that version has not been run yet.
 
-The signer is a separate process, not a separate account: nothing checks
-that it runs as another OS user, so a local privilege escalation after a
-node compromise still reaches it. Run it under its own account.
+On mainnet the signer runs under its own OS account, never the account that
+runs the node or any build or development tool (ADR-181). The node cannot check this over
+the channel, so it is an operator requirement: a signer under the node's own
+account is a separate process only, and a local privilege escalation after a
+node compromise reaches it.
 
 The same check refuses to serve a mainnet genesis whose contract VM can run
 (`vm_activation_height` other than `u64::MAX`). Mainnet launches with the VM

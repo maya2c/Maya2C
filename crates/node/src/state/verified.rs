@@ -16,10 +16,10 @@
 //!
 //! # What is cached
 //!
-//! Hybrid (v5/v6) frames, whose verification ignores height and policy, and
-//! suite-tagged (v7) frames, whose only height- and policy-dependent step —
-//! whether the suite is admissible — runs on every call, before the cache is
-//! consulted; what is cached for them is the signature check alone. Multisig
+//! Untagged hybrid (v5/v6) frames, which are the suite 0x30, and suite-tagged
+//! (v7) frames. For both, the only height- and policy-dependent step — whether
+//! the suite is admissible — runs on every call, before the cache is
+//! consulted; what is cached is the signature check alone. Multisig
 //! (v8) frames are verified every time: their threshold rules read policy in
 //! more than one place. Only *successes* are stored.
 //!
@@ -31,6 +31,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use maya_crypto_pq::agility::SuitePolicy;
+use maya_crypto_pq::suite::SuiteId;
 
 use crate::core::{ChainTag, Transaction};
 use crate::error::Result;
@@ -74,9 +75,17 @@ impl VerifiedCache {
             self.verifications.fetch_add(1, Ordering::Relaxed);
             return tx.verify_at(height, policy, chain);
         }
-        if let Some(auth) = &tx.suite_auth {
-            crate::crypto::suites::check_admissible(policy, auth.suite, height)?;
-        }
+        // Admissibility depends on height and policy, so it runs on every call
+        // and before the cache: a hit may stand in for the signature check,
+        // never for the rule. An untagged frame is the hybrid 0x30, exactly as
+        // `Transaction::verify_at` judges it (M1) — otherwise bytes cached
+        // before 0x30 sunsets would still pass after it on this node and fail
+        // on a node that never saw them, and the two would fork.
+        let suite = tx
+            .suite_auth
+            .as_ref()
+            .map_or(SuiteId::HybridMlDsa65SlhDsa128s, |auth| auth.suite);
+        crate::crypto::suites::check_admissible(policy, suite, height)?;
         // Cache key includes chain tag to prevent cross-chain cache hits (ADR-036).
         let mut hasher = blake3::Hasher::new_derive_key("maya.verified_cache.v1");
         hasher.update(&chain.0);
@@ -176,5 +185,40 @@ mod tests {
         forged.outputs[0].amount = primitive_types::U256::from(6);
         assert!(cache.verify(&forged, 1, &policy, &chain).is_err());
         assert_eq!(cache.len(), 1, "failures are never stored");
+    }
+
+    #[test]
+    fn verified_cache_skips_policy_an_untagged_hybrid_cached_before_a_sunset_is_refused_at_it() {
+        // An untagged v5/v6 frame is the hybrid 0x30 (M1). Verified and cached
+        // one block before 0x30 sunsets, the same bytes must still be refused at
+        // the sunset height: a cache hit may skip the signature, never the rule.
+        use maya_crypto_pq::agility::MIN_EMERGENCY_WINDOW;
+
+        let announced = 1;
+        let sunset_height = announced + MIN_EMERGENCY_WINDOW;
+        let sunsets =
+            crate::crypto::suites::SuiteSunsets::new(&[crate::crypto::suites::SuiteSunset {
+                suite: SuiteId::HybridMlDsa65SlhDsa128s,
+                announced_at: announced,
+                sunset_height,
+                emergency: true,
+            }])
+            .unwrap();
+        let policy = crate::crypto::suites::verification_policy(&sunsets).unwrap();
+        let chain = ChainTag::from_genesis([42; 32]);
+        let tx = signed(5);
+        assert!(tx.suite_auth.is_none(), "the frame under test is untagged");
+
+        let cache = VerifiedCache::default();
+        cache
+            .verify(&tx, sunset_height - 1, &policy, &chain)
+            .unwrap();
+        assert_eq!(cache.len(), 1, "cached before the sunset");
+        assert!(
+            cache.verify(&tx, sunset_height, &policy, &chain).is_err(),
+            "a cached untagged hybrid must be refused once 0x30 is sunset"
+        );
+        // The cache and the uncached rule agree.
+        assert!(tx.verify_at(sunset_height, &policy, &chain).is_err());
     }
 }

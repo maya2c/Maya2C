@@ -105,14 +105,15 @@ alone (pinned by
   mainnet refuses.
 - The remote signer moves the key out of the node process, not off the
   machine: a sandbox escape followed by a local privilege escalation still
-  reaches it. **Open:** the finding's register entry asks that a remote
-  signer count only when it runs under a separate OS account (or separate
-  hardware). Nothing enforces that: over its TCP channel the node cannot see
-  which account the signer runs as. This narrows the key-theft path, it does
-  not close it; on mainnet the sandbox half is closed by the VM being off,
-  and what remains is the network and RPC stack's own memory-disclosure
-  surface. Whether to require and check separate accounts is a security
-  decision left to the owner.
+  reaches it. The finding's register entry asks that a remote signer count
+  only when it runs under a separate OS account (or separate hardware).
+  **Decided:** a mainnet signer runs under its own OS account, and the
+  validator runbooks require it. The node does not check it: over its TCP
+  channel it cannot see which account the signer runs as, so the rule is an
+  operator requirement, not a start guard. This narrows the key-theft path, it
+  does not close it; on mainnet the sandbox half is closed by the VM being
+  off, and what remains is the network and RPC stack's own memory-disclosure
+  surface.
 - **Open: a validator added to mainnet after genesis cannot both register
   and sign.** `l1-wallet register-validator` signs its proof of possession
   with a node key file (`bins/l1-wallet/src/staking.rs`). `maya2c-signer`
@@ -122,11 +123,13 @@ alone (pinned by
   mainnet, and a key made inside the signer cannot be registered. Validators
   in the genesis are unaffected (they need no registration transaction). This
   blocks the post-genesis expansion ADR-047 plans (the four-machine layout in
-  `docs/runbooks/foundation-validators.md`, which now says so). Options for a
-  follow-up: a signer request type for the proof of possession, an `l1-wallet`
-  path that reads the signer keystore, or a signer key-import command. Which
-  one is a key-handling decision left to the owner; it must land before the
-  first post-genesis mainnet validator.
+  `docs/runbooks/foundation-validators.md`, which now says so). **Decided:**
+  the signer signs the join. A follow-up adds a signer request type for the
+  proof of possession, served by `maya2c-signer` under its own OS account, so
+  the key never leaves the signer; an `l1-wallet` path reading the signer
+  keystore and a key-import command were rejected because both move key
+  material between tools. It must land before the first post-genesis mainnet
+  validator.
 - Mempool admission does not check the gate yet. A contract transaction sent
   to a mainnet node waits in the pool and is passed over by every block, and a
   signed deployment still has its module's shape scanned at admission

@@ -50,12 +50,20 @@ against a live server on its own.
 
 ## 2. Keys (Eric present; Claude never holds a key)
 
+Every key below is generated on an **offline machine** booted for the purpose
+(`docs/runbooks/genesis-ceremony.md`, "Every key is made on an offline
+machine"; ADR-183), never on a development or agent host, and never on a
+machine that is online while the key exists.
+
 1. One validator key per validator: `maya2c-node --generate-validator-key PATH
-   --validator-passphrase-file F` on the machine that will run it. Sealed from
-   creation; the passphrase file lives off the repo drive.
-2. Three council keys on three devices: `genesis-ceremony council key --label L
-   --passphrase-file F`. Copy only `*.council.public` into the council folder;
-   the tool refuses a folder holding a `.sealed` file.
+   --validator-passphrase-file F` on the offline machine. Sealed from creation;
+   the passphrase file lives off the repo drive. The sealed file is then
+   carried to the host that will run the validator.
+2. Three council keys: `genesis-ceremony council key --label L
+   --passphrase-file F --dice-entropy -` on the offline machine; it refuses to
+   run with a network interface up. Record the dice transcript hash it prints.
+   Copy only `*.council.public` into the council folder; the tool refuses a
+   folder holding a `.sealed` file.
 3. Back up each sealed key and its passphrase in two places before genesis.
 
 ## 3. Assemble (Eric runs; output is public except `*.secret`)

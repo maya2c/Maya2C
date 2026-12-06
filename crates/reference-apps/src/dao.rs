@@ -95,9 +95,18 @@ pub fn execute(
     rules: &Rules,
     height: u64,
 ) -> Result<(), DaoError> {
+    // No absolute turnout floor: a DAO's weights are its own token, not chain
+    // stake, so the chain's 100,000-coin floor (ADR-180) has no meaning here.
+    // Its constitution is the relative quorum and approval above.
     let decided = grant
         .proposal
-        .finalize(height, rules.eligible, rules.quorum_bps, rules.approval_bps)
+        .finalize(
+            height,
+            rules.eligible,
+            Amount::ZERO,
+            rules.quorum_bps,
+            rules.approval_bps,
+        )
         .map_err(DaoError::Governance)?;
     grant.proposal = decided;
     if decided.state == ProposalState::Rejected {

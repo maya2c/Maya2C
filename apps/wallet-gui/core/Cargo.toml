@@ -45,7 +45,9 @@ bip39 = { version = "2.2", default-features = false, features = ["std"] }
 keyring = "4"
 
 argon2.workspace = true
-chacha20poly1305 = "0.11"
+# `zeroize` is opt-in from 0.11 (0.10 scrubbed unconditionally): without it the
+# cipher that seals the vault leaves its key in freed memory on drop.
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 hmac = "0.12"
 sha2.workspace = true
 pbkdf2 = { version = "0.12", default-features = false }

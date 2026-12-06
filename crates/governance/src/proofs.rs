@@ -33,7 +33,8 @@
 //!   rather than left to be inferred from the absence.
 
 use crate::limits::{
-    BPS_DENOMINATOR, MIN_APPROVAL_BPS, MIN_QUORUM_BPS, MIN_TIMELOCK_BLOCKS, MIN_VOTING_BLOCKS,
+    BPS_DENOMINATOR, MIN_APPROVAL_BPS, MIN_QUORUM_BPS, MIN_QUORUM_WEIGHT, MIN_TIMELOCK_BLOCKS,
+    MIN_VOTING_BLOCKS,
 };
 use crate::params::{ALL_KEYS, ParameterKey};
 use crate::proposal::{Proposal, ProposalState};
@@ -180,6 +181,47 @@ fn nothing_passes_against_an_empty_denominator() {
     assert!(!tally.passes(Amount::ZERO, quorum_bps, approval_bps));
 }
 
+/// Nothing passes with turnout below the absolute floor (ADR-180), whatever the
+/// denominator: the genesis capture, where the only locker is the whole
+/// electorate, stated as an unreachable state.
+///
+/// Bounded like the threshold harnesses above, so CBMC reaches a verdict: the
+/// tally and the denominator are single-limb (`any_bounded_amount`), the floor
+/// is a symbolic `u16` (so it ranges above the largest bounded turnout, 765),
+/// and the thresholds are the compiled ones the node passes. A fully symbolic
+/// 256-bit tally and denominator put two wide multiplications in the formula
+/// for a property that never needs them, because the floor is checked first.
+/// What this proves is the ordering in `finalize`: below the floor it rejects,
+/// whatever `passes` would say. That the node passes `MIN_QUORUM_WEIGHT` and
+/// that it is 10^29 is pinned by `the_turnout_floor_is_one_hundred_thousand_coins`
+/// and the node's `governance_turnout_floor_*` tests, not by this proof.
+#[kani::proof]
+fn nothing_passes_below_the_turnout_floor() {
+    let tally = any_bounded_tally();
+    let min_turnout = Amount::from_u64(u64::from(kani::any::<u16>()));
+    kani::assume(tally.turnout() < min_turnout);
+    let eligible = any_bounded_amount();
+    if let Ok(proposal) = Proposal::open(0, MIN_VOTING_BLOCKS, MIN_TIMELOCK_BLOCKS) {
+        let voted = Proposal { tally, ..proposal };
+        let closed = voted.schedule.voting_closes.saturating_add(1);
+        // Not vacuous: without the floor some of these tallies would pass.
+        kani::cover!(
+            voted
+                .tally
+                .passes(eligible, MIN_QUORUM_BPS, MIN_APPROVAL_BPS),
+            "a tally the floor alone rejects"
+        );
+        let finalized = voted.finalize(
+            closed,
+            eligible,
+            min_turnout,
+            MIN_QUORUM_BPS,
+            MIN_APPROVAL_BPS,
+        );
+        assert!(finalized.is_ok_and(|p| p.state == ProposalState::Rejected));
+    }
+}
+
 /// A proposal that opens has a schedule that runs forward.
 ///
 /// A schedule that wrapped would produce a proposal executable the moment it was
@@ -272,7 +314,13 @@ fn a_settled_proposal_never_moves_again() {
             // Finalizing is a no-op rather than an error, because the end-of-block
             // pass visits every proposal and must not fail on a settled one.
             assert!(
-                settled.finalize(at, Amount::ONE, MIN_QUORUM_BPS, MIN_APPROVAL_BPS) == Ok(settled)
+                settled.finalize(
+                    at,
+                    Amount::ONE,
+                    MIN_QUORUM_WEIGHT,
+                    MIN_QUORUM_BPS,
+                    MIN_APPROVAL_BPS
+                ) == Ok(settled)
             );
         }
     }
