@@ -77,6 +77,15 @@ pub enum GovernanceError {
         /// Earliest height it may execute.
         earliest: u64,
     },
+    /// Execution was attempted once the timelock's height had passed but
+    /// before its certified time had (decision 15, ADR-158): blocks came
+    /// faster than one a second, and the exit window is counted in time too.
+    TimelockTimeNotElapsed {
+        /// Certified time, in seconds, of the block that attempted it.
+        time: u64,
+        /// Earliest certified time it may execute at.
+        earliest: u64,
+    },
     /// A passed proposal was left unexecuted past its grace period.
     ///
     /// Distinct from being rejected. It had the votes; nobody executed it in
@@ -145,6 +154,12 @@ impl fmt::Display for GovernanceError {
             }
             Self::TimelockNotElapsed { height, earliest } => {
                 write!(f, "timelock runs to height {earliest}; this is {height}")
+            }
+            Self::TimelockTimeNotElapsed { time, earliest } => {
+                write!(
+                    f,
+                    "timelock runs to certified time {earliest} s; this block is at {time} s"
+                )
             }
             Self::Expired { height, deadline } => {
                 write!(

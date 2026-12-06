@@ -17,8 +17,8 @@ use crate::state::account::Address;
 
 /// Encoded size of a [`LockRecord`].
 ///
-/// A 256-bit amount (ADR-046) and a height.
-pub const LOCK_RECORD_LEN: usize = 32 + 8;
+/// A 256-bit amount (ADR-046), a height and a certified time (ADR-158).
+pub const LOCK_RECORD_LEN: usize = 32 + 8 + 8;
 
 /// Encoded size of a [`Totals`] record.
 ///
@@ -37,13 +37,23 @@ pub struct LockRecord {
     pub amount: U256,
     /// Earliest height any of it may be withdrawn.
     pub unlock_height: u64,
+    /// Earliest certified time any of it may be withdrawn: the latest
+    /// execution time of any proposal it voted on (decision 15, ADR-158).
+    ///
+    /// The time half of the vote-then-sell guard. `unlock_height` covers the
+    /// execution height; when blocks come faster than one a second that
+    /// height arrives before the execution's certified time, and without this
+    /// the voter could withdraw and sell before the decision binds. Raised by
+    /// every vote, never lowered; zero for a lock that never voted.
+    pub hold_until: u64,
 }
 
 impl LockRecord {
-    /// Whether the stake may be withdrawn at `height`.
+    /// Whether the stake may be withdrawn in the block at `height` whose
+    /// certified time is `time`.
     #[must_use]
-    pub const fn is_released(&self, height: u64) -> bool {
-        height >= self.unlock_height
+    pub const fn is_released(&self, height: u64, time: u64) -> bool {
+        height >= self.unlock_height && time >= self.hold_until
     }
 
     /// Encodes the record.
@@ -51,7 +61,8 @@ impl LockRecord {
     pub fn encode(&self) -> [u8; LOCK_RECORD_LEN] {
         let mut buf = [0u8; LOCK_RECORD_LEN];
         self.amount.to_little_endian(&mut buf[..32]);
-        buf[32..].copy_from_slice(&self.unlock_height.to_le_bytes());
+        buf[32..40].copy_from_slice(&self.unlock_height.to_le_bytes());
+        buf[40..].copy_from_slice(&self.hold_until.to_le_bytes());
         buf
     }
 
@@ -65,6 +76,7 @@ impl LockRecord {
         let record = Self {
             amount: reader.read_amount()?,
             unlock_height: reader.read_u64()?,
+            hold_until: reader.read_u64()?,
         };
         reader.finish()?;
         Ok(record)
@@ -285,8 +297,9 @@ impl ProposalRecord {
     /// Encodes the record.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        // Proposer, deposit, state, schedule, three 256-bit tallies, count.
-        let mut buf = Vec::with_capacity(32 + 32 + 1 + 32 + 96 + 8 + self.changes.len() * 34);
+        // Proposer, deposit, state, schedule in heights and in certified time,
+        // three 256-bit tallies, count.
+        let mut buf = Vec::with_capacity(32 + 32 + 1 + 64 + 96 + 8 + self.changes.len() * 34);
         buf.extend_from_slice(&self.proposer);
         put_amount(&mut buf, &self.deposit);
         buf.push(self.proposal.state.tag());
@@ -294,6 +307,10 @@ impl ProposalRecord {
         buf.extend_from_slice(&self.proposal.schedule.voting_closes.to_le_bytes());
         buf.extend_from_slice(&self.proposal.schedule.executable_from.to_le_bytes());
         buf.extend_from_slice(&self.proposal.schedule.expires_after.to_le_bytes());
+        buf.extend_from_slice(&self.proposal.schedule.opened_at.to_le_bytes());
+        buf.extend_from_slice(&self.proposal.schedule.voting_closes_at.to_le_bytes());
+        buf.extend_from_slice(&self.proposal.schedule.executable_at.to_le_bytes());
+        buf.extend_from_slice(&self.proposal.schedule.expires_at.to_le_bytes());
         buf.extend_from_slice(&self.proposal.tally.for_votes.to_le_bytes());
         buf.extend_from_slice(&self.proposal.tally.against_votes.to_le_bytes());
         buf.extend_from_slice(&self.proposal.tally.abstain_votes.to_le_bytes());
@@ -333,6 +350,10 @@ impl ProposalRecord {
             voting_closes: reader.read_u64()?,
             executable_from: reader.read_u64()?,
             expires_after: reader.read_u64()?,
+            opened_at: reader.read_u64()?,
+            voting_closes_at: reader.read_u64()?,
+            executable_at: reader.read_u64()?,
+            expires_at: reader.read_u64()?,
         };
         let tally = Tally {
             for_votes: read_weight(&mut reader)?,
@@ -372,7 +393,7 @@ impl ProposalRecord {
     /// Hashes the record into a Merkle leaf.
     #[must_use]
     pub fn leaf(&self, id: &[u8; 32]) -> [u8; 32] {
-        let mut hasher = blake3::Hasher::new_derive_key("maya-governance proposal leaf v2");
+        let mut hasher = blake3::Hasher::new_derive_key("maya-governance proposal leaf v3");
         hasher.update(id);
         hasher.update(&self.encode());
         *hasher.finalize().as_bytes()
@@ -457,10 +478,24 @@ mod tests {
         let lock = LockRecord {
             amount: U256::from(100u64),
             unlock_height: 50,
+            hold_until: 0,
         };
-        assert!(!lock.is_released(49));
-        assert!(lock.is_released(50));
+        assert!(!lock.is_released(49, u64::MAX));
+        assert!(lock.is_released(50, 0));
         assert_eq!(LockRecord::decode(&lock.encode()), Ok(lock));
+    }
+
+    #[test]
+    fn a_held_lock_waits_for_its_certified_time_as_well_as_its_height() {
+        let lock = LockRecord {
+            amount: U256::from(100u64),
+            unlock_height: 50,
+            hold_until: 9_000,
+        };
+        assert!(!lock.is_released(50, 8_999));
+        assert!(lock.is_released(50, 9_000));
+        assert_eq!(LockRecord::decode(&lock.encode()), Ok(lock));
+        assert!(LockRecord::decode(&lock.encode()[..40]).is_err());
     }
 
     #[test]
@@ -468,12 +503,25 @@ mod tests {
         use maya_governance::limits::{MIN_TIMELOCK_BLOCKS, MIN_VOTING_BLOCKS};
         use maya_governance::tally::Choice;
 
-        let proposal = Proposal::open(10, MIN_VOTING_BLOCKS, MIN_TIMELOCK_BLOCKS)
-            .expect("open")
-            .vote(Choice::For, Amount::MAX.shr(1), 20)
-            .expect("vote")
-            .vote(Choice::Abstain, maya_ledger_math::Amount::from_u64(7), 21)
-            .expect("vote");
+        use maya_governance::proposal::Clock;
+        let proposal = Proposal::open(
+            Clock::new(10, 1_756_252_800),
+            MIN_VOTING_BLOCKS,
+            MIN_TIMELOCK_BLOCKS,
+        )
+        .expect("open")
+        .vote(
+            Choice::For,
+            Amount::MAX.shr(1),
+            Clock::new(20, 1_756_252_810),
+        )
+        .expect("vote")
+        .vote(
+            Choice::Abstain,
+            maya_ledger_math::Amount::from_u64(7),
+            Clock::new(21, 1_756_252_811),
+        )
+        .expect("vote");
 
         let record = ProposalRecord {
             proposer: [3u8; 32],

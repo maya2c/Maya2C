@@ -51,13 +51,16 @@ struct Fixture {
     _dir: TempDir,
 }
 
-fn block_of(transactions: Vec<Transaction>) -> Block {
+/// A block at `height` whose certified time runs at one second a block from a
+/// fixed origin, so each governance window's height and time bounds coincide
+/// (decision 15, ADR-158).
+fn block_of(transactions: Vec<Transaction>, height: u64) -> Block {
     Block::new(
         BlockHeader {
             version: 0,
             prev_hash: [0u8; 32],
             state_root: [0u8; 32],
-            timestamp: 1_756_252_800,
+            timestamp: 1_756_252_800 + height,
             nonce: 0,
             // Four leading zero bits, so a work claim credits a small,
             // predictable number rather than a difficulty-dependent one.
@@ -120,8 +123,10 @@ impl Fixture {
     }
 
     fn apply(&self, transactions: Vec<Transaction>, height: u64) -> Result<[u8; 32], NodeError> {
-        self.db
-            .apply_block(&block_of(transactions), BlockContext::at_height(height))
+        self.db.apply_block(
+            &block_of(transactions, height),
+            BlockContext::at_height(height),
+        )
     }
 
     /// A block from one holder, at their next nonce.
@@ -139,7 +144,7 @@ impl Fixture {
         height: u64,
     ) -> Result<[u8; 32], NodeError> {
         self.db.apply_block(
-            &block_of(transactions),
+            &block_of(transactions, height),
             BlockContext::at_height(height).with_work_claim_activation(0),
         )
     }
@@ -369,7 +374,7 @@ fn a_work_claim_is_refused_at_every_height_at_launch_and_credits_nothing() {
 
     for height in [0, 1, 1_000_000] {
         let refused = fixture.db.apply_block(
-            &block_of(vec![claim.clone()]),
+            &block_of(vec![claim.clone()], height),
             BlockContext::at_height(height),
         );
         assert!(
@@ -674,11 +679,13 @@ fn a_proposal_voted_down_is_rejected_and_changes_nothing() {
 #[test]
 fn the_proposers_deposit_returns_when_the_proposal_settles() {
     // Anti-spam, not a barrier. Charging only for rejection would make
-    // proposing an unpopular change expensive, which is backwards.
+    // proposing an unpopular change expensive, which is backwards. The storage
+    // fee is the part that never comes back (decision 17, ADR-158).
     let fixture = fixture();
     fixture.lock(0, 3_000_000, 200_000, 1);
 
     let deposit = fixture.parameter_wide(ParameterKey::GovernanceProposalDeposit);
+    let fee = primitive_types::U256::from(maya_governance::limits::PROPOSAL_STORAGE_FEE);
     let before = fixture
         .db
         .get_account(&fixture.address(0))
@@ -692,7 +699,7 @@ fn the_proposers_deposit_returns_when_the_proposal_settles() {
             .get_account(&fixture.address(0))
             .expect("a")
             .balance,
-        before - deposit
+        before - deposit - fee
     );
 
     fixture.apply(vec![], executable).expect("settle");
@@ -703,8 +710,8 @@ fn the_proposers_deposit_returns_when_the_proposal_settles() {
             .get_account(&fixture.address(0))
             .expect("a")
             .balance,
-        before,
-        "the deposit came back"
+        before - fee,
+        "the deposit came back and the storage fee did not"
     );
 }
 
@@ -904,7 +911,7 @@ fn a_block_validity_parameter_takes_effect_only_at_its_scheduled_height() {
     let root_before = fixture.db.state_root().expect("root");
     let block_id = [78u8; 32];
     let context = BlockContext::at_height(activation - 1);
-    let mut block = block_of(vec![]);
+    let mut block = block_of(vec![], activation - 1);
     block.header.state_root = fixture.db.preview_root(&block, context).expect("preview");
     fixture
         .db
@@ -1205,7 +1212,7 @@ fn reverting_a_block_restores_the_rules_it_changed() {
     let root_before = fixture.db.state_root().expect("root");
     let block_id = [77u8; 32];
     let context = BlockContext::at_height(executable);
-    let mut block = block_of(vec![]);
+    let mut block = block_of(vec![], executable);
     block.header.state_root = fixture.db.preview_root(&block, context).expect("preview");
     fixture
         .db
@@ -1248,7 +1255,7 @@ fn a_chain_that_has_never_governed_has_the_state_root_it_always_had() {
 
     // And a block still applies: with no proposals, the end-of-block pass
     // writes nothing at all.
-    db.apply_block(&block_of(vec![]), BlockContext::at_height(1))
+    db.apply_block(&block_of(vec![], 1), BlockContext::at_height(1))
         .expect("apply");
     assert_eq!(db.state_root().expect("root"), expected);
 }
