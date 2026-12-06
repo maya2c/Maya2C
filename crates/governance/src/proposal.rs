@@ -239,10 +239,17 @@ impl Proposal {
     ///
     /// Returns [`GovernanceError::WrongState`] if called before voting closes.
     /// Finalizing early would decide a vote that is still being cast.
+    ///
+    /// `min_turnout` is the absolute turnout floor (ADR-180): below it the
+    /// proposal is rejected whatever its relative quorum and approval. The
+    /// node passes [`crate::limits::MIN_QUORUM_WEIGHT`]. Rejected rather than
+    /// held open, because an open proposal keeps its voters' stake locked and
+    /// its deposit held for as long as the floor goes unmet.
     pub fn finalize(
         &self,
         height: u64,
         eligible: Amount,
+        min_turnout: Amount,
         quorum_bps: u32,
         approval_bps: u32,
     ) -> Result<Self> {
@@ -256,7 +263,10 @@ impl Proposal {
             });
         }
 
-        let state = if self.tally.passes(eligible, quorum_bps, approval_bps) {
+        // The floor first: it is the cheaper comparison, and it decides alone.
+        let state = if self.tally.meets_turnout_floor(min_turnout)
+            && self.tally.passes(eligible, quorum_bps, approval_bps)
+        {
             ProposalState::Queued
         } else {
             ProposalState::Rejected
@@ -349,6 +359,10 @@ mod tests {
     use super::*;
     use crate::limits::{MIN_TIMELOCK_BLOCKS, MIN_VOTING_BLOCKS};
 
+    /// No absolute turnout floor: these tests are about the relative
+    /// thresholds and the lifecycle, at small weights. The floor has its own.
+    const NO_FLOOR: Amount = Amount::ZERO;
+
     fn open() -> Proposal {
         Proposal::open(100, MIN_VOTING_BLOCKS, MIN_TIMELOCK_BLOCKS).expect("open")
     }
@@ -409,6 +423,7 @@ mod tests {
             proposal.finalize(
                 proposal.schedule.voting_closes,
                 Amount::from_u64(1_000),
+                NO_FLOOR,
                 1_000,
                 5_001
             ),
@@ -423,7 +438,13 @@ mod tests {
         let proposal = open()
             .vote(Choice::For, Amount::from_u64(800), 200)
             .expect("vote")
-            .finalize(after_close(), Amount::from_u64(1_000), 1_000, 5_001)
+            .finalize(
+                after_close(),
+                Amount::from_u64(1_000),
+                NO_FLOOR,
+                1_000,
+                5_001,
+            )
             .expect("finalize");
 
         assert_eq!(proposal.state, ProposalState::Queued);
@@ -436,7 +457,13 @@ mod tests {
         let queued = open()
             .vote(Choice::For, Amount::from_u64(800), 200)
             .expect("vote")
-            .finalize(after_close(), Amount::from_u64(1_000), 1_000, 5_001)
+            .finalize(
+                after_close(),
+                Amount::from_u64(1_000),
+                NO_FLOOR,
+                1_000,
+                5_001,
+            )
             .expect("finalize");
 
         let early = queued.schedule.executable_from - 1;
@@ -457,10 +484,81 @@ mod tests {
         let proposal = open()
             .vote(Choice::For, Amount::from_u64(3), 200)
             .expect("vote")
-            .finalize(after_close(), Amount::from_u64(1_000), 1_000, 5_001)
+            .finalize(
+                after_close(),
+                Amount::from_u64(1_000),
+                NO_FLOOR,
+                1_000,
+                5_001,
+            )
             .expect("finalize");
 
         assert_eq!(proposal.state, ProposalState::Rejected);
+    }
+
+    #[test]
+    fn governance_turnout_floor_a_sole_voter_below_the_floor_is_rejected() {
+        // The genesis capture: the voter is the whole electorate, so turnout
+        // is 100% of eligible and approval is unanimous. One base unit short
+        // of the compiled floor, it is still rejected; at the floor it queues.
+        use crate::limits::{MIN_APPROVAL_BPS, MIN_QUORUM_BPS, MIN_QUORUM_WEIGHT};
+        let short = MIN_QUORUM_WEIGHT
+            .checked_sub(Amount::ONE)
+            .expect("floor > 0");
+        let finalize = |weight: Amount| {
+            open()
+                .vote(Choice::For, weight, 200)
+                .expect("vote")
+                .finalize(
+                    after_close(),
+                    weight,
+                    MIN_QUORUM_WEIGHT,
+                    MIN_QUORUM_BPS,
+                    MIN_APPROVAL_BPS,
+                )
+                .expect("finalize")
+                .state
+        };
+
+        assert_eq!(finalize(short), ProposalState::Rejected);
+        assert_eq!(finalize(MIN_QUORUM_WEIGHT), ProposalState::Queued);
+    }
+
+    #[test]
+    fn the_turnout_floor_is_one_hundred_thousand_coins() {
+        // Pinned as a figure: ADR-180 derives it from the committee size and
+        // the bond floor, and a change to it is a hard fork.
+        assert_eq!(
+            crate::limits::MIN_QUORUM_WEIGHT,
+            Amount::from_u128(100_000 * maya_amount::ONE_COIN)
+        );
+        assert_eq!(
+            crate::limits::MIN_QUORUM_WEIGHT.to_u128(),
+            Some(10u128.pow(29))
+        );
+    }
+
+    #[test]
+    fn abstentions_count_toward_the_turnout_floor() {
+        // Turnout is participation, so an abstention adds to it as it does to
+        // the relative quorum; it still cannot carry the decision.
+        use crate::limits::{MIN_APPROVAL_BPS, MIN_QUORUM_BPS, MIN_QUORUM_WEIGHT};
+        let half = MIN_QUORUM_WEIGHT.shr(1);
+        let state = open()
+            .vote(Choice::For, half, 200)
+            .expect("for")
+            .vote(Choice::Abstain, half, 200)
+            .expect("abstain")
+            .finalize(
+                after_close(),
+                MIN_QUORUM_WEIGHT,
+                MIN_QUORUM_WEIGHT,
+                MIN_QUORUM_BPS,
+                MIN_APPROVAL_BPS,
+            )
+            .expect("finalize")
+            .state;
+        assert_eq!(state, ProposalState::Queued);
     }
 
     #[test]
@@ -470,7 +568,13 @@ mod tests {
             .expect("for")
             .vote(Choice::Against, Amount::from_u64(500), 200)
             .expect("against")
-            .finalize(after_close(), Amount::from_u64(1_000), 1_000, 5_001)
+            .finalize(
+                after_close(),
+                Amount::from_u64(1_000),
+                NO_FLOOR,
+                1_000,
+                5_001,
+            )
             .expect("finalize");
 
         assert_eq!(proposal.state, ProposalState::Rejected);
@@ -483,7 +587,13 @@ mod tests {
         let queued = open()
             .vote(Choice::For, Amount::from_u64(800), 200)
             .expect("vote")
-            .finalize(after_close(), Amount::from_u64(1_000), 1_000, 5_001)
+            .finalize(
+                after_close(),
+                Amount::from_u64(1_000),
+                NO_FLOOR,
+                1_000,
+                5_001,
+            )
             .expect("finalize");
 
         let past = queued.schedule.expires_after + 1;
@@ -509,7 +619,13 @@ mod tests {
         let queued = open()
             .vote(Choice::For, Amount::from_u64(800), 200)
             .expect("vote")
-            .finalize(after_close(), Amount::from_u64(1_000), 1_000, 5_001)
+            .finalize(
+                after_close(),
+                Amount::from_u64(1_000),
+                NO_FLOOR,
+                1_000,
+                5_001,
+            )
             .expect("finalize");
 
         assert!(matches!(
@@ -522,7 +638,13 @@ mod tests {
     #[test]
     fn a_settled_proposal_admits_nothing_further() {
         let rejected = open()
-            .finalize(after_close(), Amount::from_u64(1_000), 1_000, 5_001)
+            .finalize(
+                after_close(),
+                Amount::from_u64(1_000),
+                NO_FLOOR,
+                1_000,
+                5_001,
+            )
             .expect("finalize");
         assert!(rejected.state.is_settled());
 
@@ -536,7 +658,7 @@ mod tests {
         // Finalizing again is a no-op rather than an error: the end-of-block
         // pass visits every proposal and must not fail on a settled one.
         assert_eq!(
-            rejected.finalize(2_000, Amount::from_u64(1_000), 1_000, 5_001),
+            rejected.finalize(2_000, Amount::from_u64(1_000), NO_FLOOR, 1_000, 5_001),
             Ok(rejected)
         );
     }

@@ -207,6 +207,53 @@ Turnout can still exceed 100% in one case: weights are fixed when a vote is cast
 the denominator is read at close, so work that decays in between lowers it. That only
 makes quorum easier, and approval is unaffected.
 
+### And turnout must reach 100,000 coins, whatever the denominator
+
+A relative quorum alone has a hole at the start of a chain: nothing is locked at
+genesis, so the first address to lock anything is the whole electorate and meets
+10% of it by itself. `MIN_QUORUM_WEIGHT` narrows that hole but does not close it
+(ADR-180). A closed vote whose turnout is below 100,000 coins is rejected, however
+unanimous. The figure is the minimum self-bond of every seat in a 100-seat
+committee (100 × 1,000 coins). It is compiled, like the other floors, and no
+proposal names it.
+
+Three things follow. No proposal can pass until about 100,000 coins exist, which at
+the first era's emission is about two weeks after genesis. Once locked weight
+passes 1,000,000 coins, the 10% relative quorum is the higher bar, and the floor
+stops binding. And one holder of 100,000 coins can still pass anything alone: a
+miner who wins all of the 70% miner share holds that much about 20 days after
+genesis (derived from the mainnet emission figures, not measured).
+
+The floor is a defence that sits under a governance activation height written in
+the genesis document. Below that height, proposals, votes and settlement are all
+refused. That gate is the change that closes the genesis hole, and it is not yet
+built (ADR-180, "Scope").
+
+### The default suite can only move to two signature families
+
+`crypto.default_signature_suite` may be voted only to a suite whose signatures need
+two independent families to forge, which today is `0x30` alone. The compiled
+default (`0x11`) stays in force until such a vote passes.
+
+This narrows the default-suite downgrade; it does not close it (ADR-180):
+
+- The compiled default `0x11` is itself one family. The rule limits what a vote
+  may move the default *to*, not what it starts as.
+- The one move it admits, `0x11` to `0x30`, lowers the registry's recorded
+  post-quantum strength of the default from 256 to 128 bits, and it cannot be
+  voted back, because `0x11` is one family.
+- A captured vote, or the council, can still schedule a sunset of `0x30` through
+  `ScheduleUpgrade`, which this rule does not touch, retiring the only two-family
+  suite. That entry also fixes the default at `0x11` for good: a scheduled suite
+  may not become the default, so no admissible destination is left, and a sunset
+  of the default suite is refused on every path, so `0x11` could then never be
+  sunset on chain. Before this rule the default could still have moved to `0x20`
+  or `0x21` first.
+- The remaining fix the pre-genesis review asked for (decide the launch default,
+  pin the governable range to it, and give tag 10 a validity-rule lead) is not in
+  this change. Keeping governance off until a written height is what stops a
+  captured vote from reaching any of the above at launch.
+
 ---
 
 ## Lifecycle

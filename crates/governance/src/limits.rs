@@ -24,6 +24,8 @@
 //! those two moments, and a value that was legal when proposed must not become
 //! law after it stopped being legal.
 
+use maya_amount::Amount;
+
 /// Fewest blocks a proposal must remain open for voting.
 ///
 /// 7,200 blocks: two hours at one block per second (`round_interval_ms` 500,
@@ -70,6 +72,31 @@ pub const MAX_TIMELOCK_BLOCKS: u64 = 3_000_000;
 /// legitimate — that is a social question — but the point below which a result
 /// is plainly an artefact of who happened to be awake.
 pub const MIN_QUORUM_BPS: u32 = 1_000;
+
+/// Least turnout, in whole coins, for any vote to count (ADR-180).
+///
+/// 100,000: the minimum self-bond (1,000 coins) of every seat in a 100-seat
+/// committee. [`MIN_QUORUM_BPS`] is relative to whatever is locked, and nothing
+/// is locked at genesis, so without an absolute floor the first address to
+/// lock anything is the whole electorate and meets the quorum alone. With it,
+/// a capture has to lock as much as the whole committee's minimum bonds, past
+/// the execution height.
+///
+/// A defence in depth, not the fix for low-turnout capture. It is a fixed
+/// figure that never scales with supply: one holder of 100,000 coins still
+/// passes anything alone, and a dominant miner (70% of issuance) can hold that
+/// much about 20 days after genesis. Keeping governance off until a height
+/// written in the genesis document is the change that closes the hole
+/// (ADR-180, "Scope").
+///
+/// It stops binding once locked weight passes 1,000,000 coins, where ten
+/// percent of the denominator is the higher bar. Until about 100,000 coins
+/// have been issued (about two weeks after genesis at the first era's rate) no
+/// proposal can pass.
+pub const MIN_QUORUM_COINS: u128 = 100_000;
+
+/// [`MIN_QUORUM_COINS`] in base units, 10^29: what turnout is compared with.
+pub const MIN_QUORUM_WEIGHT: Amount = Amount::from_u128(MIN_QUORUM_COINS * maya_amount::ONE_COIN);
 
 /// Least share of decisive votes, in basis points, needed to pass.
 ///
