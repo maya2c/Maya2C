@@ -3089,8 +3089,8 @@ paths = "`bins/genesis-ceremony/src/main.rs`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crates/node/tests/genesis_tests.rs"]
-note = "Multi-party genesis key ceremony, distinct from the genesis file writer."
+tests = ["crates/node/tests/genesis_tests.rs", "crate:genesis-ceremony"]
+note = "Multi-party genesis key ceremony, distinct from the genesis file writer. Keys only on an offline machine (network-interface check, fail closed off Linux) with optional dice mixed into OS randomness (ADR-183)."
 
 [[subsystem]]
 id = "benchmark-suite"
