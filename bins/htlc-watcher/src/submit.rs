@@ -41,19 +41,44 @@ pub enum Purpose {
 
 /// Signs a transaction of `kind` with `outputs`, adding the fee output a
 /// fee-charging chain requires: twice the base fee on the signed size, as
-/// `l1-wallet` computes it. The fee output's amount is fixed-width, so the
-/// probe's size is the final size.
+/// `l1-wallet` computes it, plus the random tip every launch-wallet fee
+/// carries (hook X6, `docs/wallet-fee-tip.md`). These transactions are signed
+/// with the person's own key, and an allowance is a plain transfer, so a round
+/// fee would set them apart from every wallet transfer.
+///
+/// # Errors
+///
+/// [`WatcherError::Signing`], including when the OS has no entropy for the tip.
+pub fn sign_with_fee(
+    kind: &TxKind,
+    outputs: Vec<TxOutput>,
+    nonce: u64,
+    key: &HybridSigningKey,
+    chain_tag: &ChainTag,
+    fees: Option<Fees>,
+) -> Result<Transaction> {
+    let tip = match fees {
+        Some(_) => l1_wallet::guard::fee_tip().map_err(|e| WatcherError::Signing(e.to_string()))?,
+        None => primitive_types::U256::zero(),
+    };
+    sign_with_fee_tip(kind, outputs, nonce, key, chain_tag, fees, tip)
+}
+
+/// [`sign_with_fee`] with the tip given rather than drawn: for tests, and for
+/// pricing a claim at the largest tip any wallet adds. The fee output's
+/// amount is fixed-width, so the probe's size is the final size.
 ///
 /// # Errors
 ///
 /// [`WatcherError::Signing`].
-pub fn sign_with_fee(
+pub fn sign_with_fee_tip(
     kind: &TxKind,
     mut outputs: Vec<TxOutput>,
     nonce: u64,
     key: &HybridSigningKey,
     chain_tag: &ChainTag,
     fees: Option<Fees>,
+    tip: primitive_types::U256,
 ) -> Result<Transaction> {
     let sign = |outputs: Vec<TxOutput>| {
         let mut tx = Transaction::with_kind(kind.clone(), nonce);
@@ -76,7 +101,8 @@ pub fn sign_with_fee(
         fee.amount = fees
             .base_fee
             .saturating_mul(primitive_types::U256::from(size))
-            .saturating_mul(primitive_types::U256::from(2u8));
+            .saturating_mul(primitive_types::U256::from(2u8))
+            .saturating_add(tip);
     }
     sign(outputs)
 }

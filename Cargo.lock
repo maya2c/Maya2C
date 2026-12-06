@@ -7132,6 +7132,7 @@ dependencies = [
  "maya-address",
  "maya-amount",
  "maya-clear-sign",
+ "maya-entropy",
  "maya2c-cli",
  "primitive-types",
  "serde_json",

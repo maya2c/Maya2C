@@ -67,8 +67,12 @@ pub const DEV_PASSWORD: &str = "maya2c-dev";
 /// The throwaway validator key's passphrase. The node refuses one shorter than
 /// 12 bytes, which `DEV_PASSWORD` is.
 const DEV_VALIDATOR_PASSPHRASE: &str = "maya2c-dev-validator";
-/// Balance of each pre-funded account, base units.
-pub const DEV_BALANCE: u64 = 1_000_000_000;
+/// Balance of each pre-funded account, base units: 10^18, a millionth of a
+/// MAYA at 24 decimals (ADR-068). A wallet-chosen fee on a fee-charging devnet
+/// carries a random tip of up to 2^32 base units (hook X6,
+/// `docs/wallet-fee-tip.md`), so the balance must pay many such fees; the
+/// earlier 10^9 could not pay one tip on average. Still fits `u64`.
+pub const DEV_BALANCE: u64 = 1_000_000_000_000_000_000;
 /// The default `chain_id`.
 pub const CHAIN_ID: &str = "maya2c-dev";
 const POLL: Duration = Duration::from_millis(50);

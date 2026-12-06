@@ -172,8 +172,9 @@ struct TxOptions {
     #[arg(long)]
     nonce: Option<u64>,
 
-    /// Fee paid to the collector. Defaults to twice the base fee on the
-    /// transaction's size, the excess being the validators' tip, where
+    /// Fee paid to the collector, exactly as given. Defaults to twice the
+    /// base fee on the transaction's size plus a random tip below 2^32 base
+    /// units (`guard::fee_tip`), the excess being the validators' tip, where
     /// the chain charges fees; nothing where it does not.
     #[arg(long, value_parser = parse_amount)]
     fee: Option<U256>,

@@ -32,6 +32,7 @@
 //! failing closed with a typed error (ADR-137 HW-5).
 
 pub mod drbg;
+pub mod fee_tip;
 pub mod health;
 pub mod keygen;
 pub mod pool;
