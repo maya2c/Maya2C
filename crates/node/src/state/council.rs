@@ -295,7 +295,8 @@ pub fn check_term(from: u64, expires_at_height: u64) -> std::result::Result<(), 
     let latest = from.saturating_add(MAX_COUNCIL_TERM_BLOCKS);
     if expires_at_height < earliest || expires_at_height > latest {
         return Err(format!(
-            "a council term ending at {expires_at_height} is not from {earliest} to {latest}:              {MIN_COUNCIL_TERM_BLOCKS} to {MAX_COUNCIL_TERM_BLOCKS} blocks after height {from}"
+            "a council term ending at {expires_at_height} is not from {earliest} to {latest}: \
+             {MIN_COUNCIL_TERM_BLOCKS} to {MAX_COUNCIL_TERM_BLOCKS} blocks after height {from}"
         ));
     }
     Ok(())
@@ -309,21 +310,26 @@ impl StateDB {
     /// powers a governance lever, which ADR-082 keeps apart. Only the term
     /// moves; the nonce, the members and any pending rotation are untouched.
     ///
+    /// The outer `Result` and the inner one mean different things, and the
+    /// difference is consensus-critical. The inner `Err` is a governance
+    /// refusal: every honest node computes it identically from state, so the
+    /// executing proposal expires. The outer `Err` is a storage read or decode
+    /// failure local to one node: it must fail the block apply (and be
+    /// retried), never be recorded as an expiry, or that node's state diverges
+    /// from every node that read the record successfully.
+    ///
     /// # Errors
     ///
-    /// No council on this chain, a term [`check_term`] refuses, or one
-    /// before the term in force.
+    /// Outer: storage failure or a damaged council record. Inner: no council
+    /// on this chain, a term [`check_term`] refuses, or one before the term in
+    /// force, as the refusal text.
     pub(crate) fn renewed_council(
         &self,
         overlay: &Overlay,
         from: u64,
         expires_at_height: u64,
-    ) -> Result<CouncilRecord> {
-        let refuse = |why: String| {
-            Err(NodeError::Governance {
-                reason: format!("council renewal refused: {why}"),
-            })
-        };
+    ) -> Result<std::result::Result<CouncilRecord, String>> {
+        let refuse = |why: String| Ok(Err(format!("council renewal refused: {why}")));
         let Some(bytes) = self.record(overlay, COUNCIL_KEY)? else {
             return refuse("this chain has no security council".into());
         };
@@ -338,7 +344,7 @@ impl StateDB {
             ));
         }
         council.expires_at_height = expires_at_height;
-        Ok(council)
+        Ok(Ok(council))
     }
 
     /// The committed council as it is in force at `height`, for operator
@@ -482,11 +488,12 @@ impl StateDB {
             // Ending a pause writes one that has already expired, so the
             // record still says who last acted and when.
             CouncilKind::Resume { .. } => {
-                // Only a halt in force can be ended. A signed action has no
-                // expiry and a refused one stays pooled, so without this a
-                // resume refused during a trip lands by itself when the trip
-                // ends: it ends nothing, spends the nonce and starts the
-                // cooldown (review of PR #627, 2026-11-30).
+                // Only a halt in force can be ended. A refused action stays
+                // pooled until its `expires_at` (CNL-8), and that window can
+                // outlast a trip, so without this a resume refused during a
+                // trip lands by itself when the trip ends: it ends nothing,
+                // spends the nonce and starts the cooldown (review of PR
+                // #627, 2026-11-30).
                 let in_force = self
                     .breaker(overlay, module)?
                     .is_some_and(|b| b.holds_at(context.height));

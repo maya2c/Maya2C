@@ -17,6 +17,7 @@
 pub mod balance;
 pub mod bft;
 pub mod consensus;
+pub mod council;
 pub mod fees;
 pub mod header;
 pub mod mining;

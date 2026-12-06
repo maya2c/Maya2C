@@ -228,8 +228,9 @@ fn run_stf_case(keys: &BTreeMap<String, HybridSigningKey>, case: &Value) {
     }
 }
 
-/// STF-9 against `core::expiry::check`, the comparison the transaction (L2.1)
-/// and council (L6.4) paths will call. Nothing in the node calls it yet.
+/// STF-9 against `core::expiry::check`, the comparison the council apply path
+/// (`apply_council`, CNL-8) calls with `Require::NonZero`; the transaction
+/// path (L2.1) is to call it too.
 fn run_expiry_case(case: &Value) {
     let id = case["id"].as_str().unwrap();
     let require = match case["require"].as_str().unwrap() {
@@ -598,4 +599,95 @@ fn to_amount(v: primitive_types::U256) -> maya_ledger_math::Amount {
     let mut bytes = [0u8; 32];
     v.to_little_endian(&mut bytes);
     maya_ledger_math::Amount::from_le_bytes(bytes)
+}
+
+/// A member set from `council.json`'s `member_sets`, as the node's key arrays.
+fn council_members(
+    doc: &Value,
+    name: &str,
+) -> Vec<[u8; custom_l1_node::crypto::keys::PUBLIC_KEY_LEN]> {
+    doc["member_sets"][name]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| unhex(k.as_str().unwrap()).try_into().unwrap())
+        .collect()
+}
+
+/// CNL-1, CNL-4, CNL-8: the council's member digest, signing message and
+/// record bytes against `council_payload` and `CouncilRecord`. The refusal
+/// order (`council_admit`) needs real approvals and a state, so it is
+/// replayed through `apply_block` in `council_expiry_tests.rs`.
+#[test]
+fn council_vectors() {
+    use custom_l1_node::core::council_payload::{CouncilAction, CouncilKind, council_digest};
+    use custom_l1_node::state::council::CouncilRecord;
+
+    let doc = load("council.json");
+    let mut replayed = 0;
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap();
+        let members = || council_members(&doc, case["members"].as_str().unwrap());
+        match case["fn"].as_str().unwrap() {
+            "council_member_digest" => {
+                let got = hex::encode(council_digest(&members()));
+                assert_eq!(got, case["expect"]["digest"], "{id}: member digest");
+            }
+            "council_signing_message" => {
+                let kind = &case["kind"];
+                let kind = if let Some(p) = kind.get("pause") {
+                    CouncilKind::Pause {
+                        module: u8::try_from(p["module"].as_u64().unwrap()).unwrap(),
+                        blocks: num(&p["blocks"]),
+                    }
+                } else {
+                    CouncilKind::Resume {
+                        module: u8::try_from(kind["resume"]["module"].as_u64().unwrap()).unwrap(),
+                    }
+                };
+                let action = CouncilAction {
+                    kind,
+                    nonce: num(&case["nonce"]),
+                    expires_at: num(&case["expires_at"]),
+                    approvals: vec![],
+                };
+                let chain = ChainTag(
+                    unhex(case["chain_tag"].as_str().unwrap())
+                        .try_into()
+                        .unwrap(),
+                );
+                let got = hex::encode(action.signing_message(&chain, &members()));
+                assert_eq!(got, case["expect"]["bytes"], "{id}: signing message");
+            }
+            "council_record" => {
+                let record = CouncilRecord {
+                    threshold: u8::try_from(case["threshold"].as_u64().unwrap()).unwrap(),
+                    max_pause_blocks: num(&case["max_pause_blocks"]),
+                    nonce: num(&case["nonce"]),
+                    expires_at_height: num(&case["expires_at_height"]),
+                    members: members(),
+                    pending: None,
+                    last_sunset_at: case["last_sunset_at"].as_str().map(|h| h.parse().unwrap()),
+                    last_pause_end: case["last_pause_end"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|e| (u8::try_from(e[0].as_u64().unwrap()).unwrap(), num(&e[1])))
+                        .collect(),
+                };
+                let bytes = unhex(case["expect"]["bytes"].as_str().unwrap());
+                assert_eq!(record.encode(), bytes, "{id}: record encoding");
+                assert_eq!(
+                    CouncilRecord::decode(&bytes).unwrap(),
+                    record,
+                    "{id}: record decoding"
+                );
+            }
+            "council_admit" => continue,
+            other => panic!("{id}: unknown fn {other}"),
+        }
+        replayed += 1;
+    }
+    assert!(replayed > 0, "council.json: no byte-layout cases");
+    println!("{replayed} council layout vectors agree with the reference");
 }

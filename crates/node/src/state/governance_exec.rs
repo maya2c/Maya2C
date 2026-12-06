@@ -452,7 +452,8 @@ impl StateDB {
         // A council renewal (CNL-9) is checked from the height the proposal
         // executes at, as execution will check it again.
         if let Some(term) = submission.council_term {
-            self.renewed_council(overlay, proposal.schedule.executable_from, term)?;
+            self.renewed_council(overlay, proposal.schedule.executable_from, term)?
+                .map_err(|reason| NodeError::Governance { reason })?;
         }
 
         let id = derive_proposal_id(sender, nonce);
@@ -653,8 +654,12 @@ impl StateDB {
                 };
                 // A renewal the state no longer admits (no council, a term
                 // already moved past it) expires the proposal like the rest.
+                // A storage or decode failure is not a refusal: `?` fails the
+                // block, as `default_after` and the schedule read above do,
+                // so one node's read error never becomes a permanent expiry
+                // the healthy nodes did not record.
                 let renewed = match record.council_term {
-                    Some(term) => self.renewed_council(overlay, context.height, term).ok(),
+                    Some(term) => self.renewed_council(overlay, context.height, term)?.ok(),
                     None => None,
                 };
                 let term_ok = record.council_term.is_none() || renewed.is_some();

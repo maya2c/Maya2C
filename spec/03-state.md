@@ -55,10 +55,15 @@ proposal moves them (invariant 12). Values decided 2026-12-05 (DECISIONS.md).
 
 Present only when genesis names a council. Node: `StateDB::apply_council`,
 `core::council_payload`. Constants: `crates/governance/src/limits.rs`.
+Reference: `crates/spec-ref/src/council.rs`, vectors `tests/council.json`.
 
-These rules are node-tested only. `spec-ref` does not model the council, so
-no reference-generated vector in `tests/` exercises them; the cited file is
-the node's own test suite, and `spec-coverage` checks only that it exists
+The reference models part of the council: the member digest and approval
+signing message (CNL-1, CNL-8), the version 4 and version 5 record bytes
+without a pending rotation (CNL-4, CNL-9), and the refusal order term, then
+expiry, then nonce, then approvals (CNL-9, CNL-8, CNL-1). The node replays the
+layouts in `conformance.rs` and the refusal order through `apply_block` in
+`council_expiry_tests.rs`; `verifier-ts` recomputes all of them. Pauses,
+resumes, sunsets, rotations and the term renewal remain node-tested only
 (see Gaps).
 
 - **CNL-1** A council action lands only with at least `threshold` approvals from distinct members of the council in force at the block's height, each naming a council suite (`COUNCIL_SUITES`, ML-DSA-65 today; CRY-7) and signing the council domain (`maya2c/security-council/v4`), the chain tag, the BLAKE3 digest of the member set in force (`n:u64 (suite:u8 key)*n`, derive-key context `maya2c/security-council/members/v1`), the action, the record's current nonce and the action's `expires_at:u64` (CNL-8); an approval given under any other member set does not verify. The action's wire form is `kind nonce:u64 expires_at:u64 n:u64 (member:u8 suite:u8 sig)*n`. Domain v3 (the same message without `expires_at`) is retired and verifies nothing. A landed action advances the nonce by one. Known answers for the digest and the signing message: `council_payload::tests::known_answer_*`. *(external vectors: crates/node/tests/council_pause_tests.rs)*
@@ -72,8 +77,8 @@ the node's own test suite, and `spec-coverage` checks only that it exists
 
 ## Gaps
 
-- CNL-1 to CNL-9 have no reference-crate vectors: `spec-ref` has no council model, and the node tests cited are the only evidence. `cargo xtask spec-coverage --strict` counts them covered because of the external-vectors label, not because conformance vectors exist (tracked in BACKLOG.md, P2). CNL-1 to CNL-4 were added in 0.2.1, CNL-6 and CNL-7 in 0.2.2 (numbered CNL-5 and CNL-6 there; CNL-5 is the rotation floor, PR #761), and CNL-8 and CNL-9 in 0.3.1, before genesis, without a MIP; `spec/mips/` holds no MIP for any rule yet, and the process starts with the first change after genesis.
-- The byte layouts CNL-1, CNL-4 and CNL-8 name (the member-set digest, the approval signing message, the rotation acceptance message and the version 4 and version 5 council records) are pinned by known-answer tests until `spec-ref` gains a council model: `council_payload::tests::known_answer_*` (`crates/node/src/core/council_payload.rs`) and `council::tests::known_answer_record_*` (`crates/node/src/state/council.rs`), computed by a separate model.
+- `tests/council.json` covers the council's signed bytes, its record bytes and its refusal order (CNL-1, CNL-4, CNL-8, CNL-9). The effects of each kind (CNL-2, CNL-3, CNL-6, CNL-7, the rotation handover in CNL-4 and the renewal in CNL-9) have no reference-crate vectors; the node tests cited are the only evidence, and `cargo xtask spec-coverage --strict` counts them covered because of the external-vectors label (tracked in BACKLOG.md, P2). CNL-1 to CNL-4 were added in 0.2.1, CNL-6 and CNL-7 in 0.2.2 (numbered CNL-5 and CNL-6 there; CNL-5 is the rotation floor, PR #761), and CNL-8 and CNL-9 in 0.3.1, before genesis, without a MIP; `spec/mips/` holds no MIP for any rule yet, and the process starts with the first change after genesis.
+- The rotation acceptance message, the sunset and rotate kinds' bytes, and a version 5 record holding a pending rotation are not in `tests/council.json`; they are pinned by known-answer tests: `council_payload::tests::known_answer_*` (`crates/node/src/core/council_payload.rs`) and `council::tests::known_answer_record_*` (`crates/node/src/state/council.rs`), computed by a separate model.
 - CNL-8 bounds the window left when a council action lands, not the time since it was signed (the note under STF-9). A quorum can still sign an action for a far `expires_at` and hold it; it then lands only inside the last 86,400 blocks before that height, and only if no council action has advanced the nonce meanwhile. Closing that needs a recent-block anchor in the signed bytes, which needs the apply path to read a canonical block hash by height; neither exists yet.
 - STF-9 is pinned by `"fn": "expiry"` vectors on the comparison alone, against `core::expiry::check`. No frame carries `valid_until` yet, so no vector applies an expired transaction or council action through `StateDB::apply_block`; those come with the frames.
 - STF-9 does not bound how long a required-expiry action may be held between signing and landing, only the window left when it lands (see the note under STF-9). The council action's signed format (CNL-8) carries no anchor; see the CNL-8 gap above.

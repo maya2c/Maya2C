@@ -372,6 +372,47 @@ fn a_renewal_outside_the_bounds_or_shortening_the_term_is_refused_at_proposal() 
     propose_renewal(&db, MAX_COUNCIL_TERM_BLOCKS, 3).unwrap();
 }
 
+/// A renewal admitted when proposed but refused by the state it executes in
+/// expires: it does not fail the block (a passed vote must not stop the
+/// chain), and it does not move the term. Here an earlier renewal executes
+/// first and lengthens the term past the later one, which would now shorten it.
+#[test]
+fn a_renewal_the_state_refuses_at_execution_expires_and_leaves_the_term() {
+    let dir = TempDir::new().unwrap();
+    let db = state(&dir, Some(council_genesis(TERM)));
+    lock_for_vote(&db, 1);
+    let first_at = 3 + MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS;
+    let long = first_at + MAX_COUNCIL_TERM_BLOCKS;
+    let (first, executable) = propose_renewal(&db, long, 3).unwrap();
+    assert_eq!(executable, first_at);
+    let second_at = first_at + 1;
+    let short = second_at + MIN_COUNCIL_TERM_BLOCKS;
+    // Admitted at proposal: the term in force is still the genesis one.
+    let (second, executable) = propose_renewal(&db, short, 4).unwrap();
+    assert_eq!(executable, second_at);
+    vote_for(&db, first, 10);
+    vote_for(&db, second, 11);
+    at(&db, first_at, vec![]).unwrap();
+    assert_eq!(
+        db.proposal(&first).unwrap().unwrap().proposal.state,
+        ProposalState::Executed
+    );
+    // The refusal is a state the block records, not a block error.
+    at(&db, second_at, vec![]).unwrap();
+    assert_eq!(
+        db.proposal(&second).unwrap().unwrap().proposal.state,
+        ProposalState::Expired
+    );
+    assert_eq!(
+        db.committed_council(second_at)
+            .unwrap()
+            .unwrap()
+            .expires_at_height,
+        long,
+        "an expired renewal moves nothing"
+    );
+}
+
 #[test]
 fn a_renewal_on_a_chain_without_a_council_is_refused() {
     let dir = TempDir::new().unwrap();
@@ -406,4 +447,91 @@ fn a_renewal_round_trips_and_an_unknown_section_bit_does_not_decode() {
         bad[24] = mask;
         assert!(ProposalSubmission::decode(&mut ByteReader::new(&bad)).is_err());
     }
+}
+
+// ---------------------------------------------------------------------------
+// spec/tests/council.json: the refusal order (CNL-9, CNL-8, CNL-1)
+// ---------------------------------------------------------------------------
+
+/// A DEX pause with `approvals` real approvals, from members 0 upward.
+fn action_with(db: &StateDB, nonce: u64, expires_at: u64, approvals: u8) -> Transaction {
+    let mut action = CouncilAction {
+        kind: dex_pause(),
+        nonce,
+        expires_at,
+        approvals: vec![],
+    };
+    let message = action.signing_message(&common::test_chain(), &members());
+    action.approvals = (0..approvals)
+        .map(|i| (i, Box::new(member(i).sign(&message).unwrap())))
+        .collect();
+    signed(db, TxKind::Council(Box::new(action)))
+}
+
+/// The reference's name for the refusal the node gave.
+fn refusal_name(err: &str) -> &'static str {
+    if err.contains("term ended") {
+        "TermEnded"
+    } else if err.contains("ExpiryTooFar") {
+        "ExpiryTooFar"
+    } else if err.contains("ExpiryMissing") {
+        "ExpiryMissing"
+    } else if err.contains("Expired") {
+        "Expired"
+    } else if err.contains("nonce") {
+        "StaleNonce"
+    } else if err.contains("valid approvals") {
+        "TooFewApprovals"
+    } else {
+        panic!("no reference name for: {err}")
+    }
+}
+
+/// Every `council_admit` case from the reference, through `apply_block` on a
+/// fresh genesis council (threshold 2 of 3, nonce 0, the case's term).
+#[test]
+fn the_refusal_order_matches_the_reference_vectors() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/tests/council.json");
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let num = |v: &serde_json::Value| v.as_str().unwrap().parse::<u64>().unwrap();
+    let mut replayed = 0;
+    for case in doc["cases"].as_array().unwrap() {
+        if case["fn"] != "council_admit" {
+            continue;
+        }
+        let id = case["id"].as_str().unwrap();
+        // The node's constants are the ones the reference used.
+        assert_eq!(
+            num(&case["max_ahead"]),
+            MAX_COUNCIL_ACTION_TTL_BLOCKS,
+            "{id}"
+        );
+        assert_eq!(
+            (num(&case["record_nonce"]), case["threshold"].as_u64()),
+            (0, Some(2)),
+            "{id}"
+        );
+        let dir = TempDir::new().unwrap();
+        let db = state(&dir, Some(council_genesis(num(&case["term_end"]))));
+        let tx = action_with(
+            &db,
+            num(&case["action_nonce"]),
+            num(&case["expires_at"]),
+            u8::try_from(case["valid_approvals"].as_u64().unwrap()).unwrap(),
+        );
+        let got = at(&db, num(&case["height"]), vec![tx]);
+        match (&got, case["expect"]["result"].as_str().unwrap()) {
+            (Ok(()), "ok") => {}
+            (Err(e), "error") => assert_eq!(
+                refusal_name(e),
+                case["expect"]["error"].as_str().unwrap(),
+                "{id}: {e}"
+            ),
+            _ => panic!("{id}: node gave {got:?}, reference {}", case["expect"]),
+        }
+        replayed += 1;
+    }
+    assert!(replayed > 0, "council.json: no council_admit cases");
 }
