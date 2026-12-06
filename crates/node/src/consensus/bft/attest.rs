@@ -47,7 +47,9 @@ const FRAME_LEN: usize = VALIDATOR_AT + 4 + SIGNATURE_LENGTH;
 /// sign: at most one signature per validator per height is held for it.
 const PENDING_HEIGHTS: u64 = 64;
 
-/// How far below the local tip `seen` is ever kept. The evidence window runs
+/// How far below the local tip `seen` and `pending` are ever kept, and below
+/// which an attestation is dropped unverified (but for the newest
+/// checkpoint's height, paired with its signatures). The evidence window runs
 /// [`PENDING_HEIGHTS`] below the newest checkpoint; this caps it when the
 /// checkpoint stalls while the tip moves on, so memory stays bounded by the
 /// committee times a fixed number of heights.
@@ -376,6 +378,12 @@ pub enum Collected {
 /// Signatures on one block by committee index.
 type Signatures = BTreeMap<u16, Vec<u8>>;
 
+/// One validator's attestation slot: `(epoch, height, validator)`.
+type Slot = (u64, u64, u16);
+
+/// The first block a slot attested and the signature on it.
+type FirstSigned = ([u8; 32], Vec<u8>);
+
 /// Gathers attestations into checkpoints and keeps the newest.
 #[derive(Debug, Default)]
 pub struct Collector {
@@ -386,7 +394,7 @@ pub struct Collector {
     /// with. Kept through a checkpoint, unlike `pending`, so a conflicting
     /// attestation at or below it is still caught; bounded by
     /// `forget_stale`.
-    seen: BTreeMap<(u64, u64, u16), ([u8; 32], Vec<u8>)>,
+    seen: BTreeMap<Slot, FirstSigned>,
     newest: Option<Checkpoint>,
     /// The epoch whose committee this collector is given, when bound. The
     /// driver routes by epoch; binding it here keeps an attestation of
@@ -455,27 +463,56 @@ impl Collector {
         {
             return Ok(Collected::Ignored);
         }
+        // The newest checkpoint's own signature for this slot, if it has one:
+        // the first half of a double sign at the checkpointed height even once
+        // `seen` has let go of that height (a checkpoint stalled more than
+        // [`SEEN_SPAN`] below the tip).
+        let at_checkpoint = self
+            .newest
+            .as_ref()
+            .is_some_and(|c| (c.epoch, c.height) == (attestation.epoch, attestation.height));
+        let in_checkpoint = self
+            .newest
+            .as_ref()
+            .filter(|_| at_checkpoint)
+            .and_then(|c| {
+                c.signatures
+                    .get(&attestation.validator)
+                    .map(|s| (c.block, s))
+            });
+        if in_checkpoint.is_some_and(|(block, _)| block == attestation.block) {
+            return Ok(Collected::Ignored);
+        }
         // At or below the newest checkpoint an attestation can no longer
         // count, but it can still be half of a double sign: the one that
         // fools a catching-up node is a second block at a checkpointed height.
         // So the equivocation check runs before it is dropped, as far back as
-        // the signatures it would pair with are kept. Older than that, nothing
-        // held could pair with it, and it is dropped unverified.
+        // the signatures it would pair with are kept. Older than that, or
+        // below what `seen` keeps under the tip, nothing held could pair with
+        // it, and it is dropped unverified; the checkpointed height itself is
+        // always checked, against the checkpoint's signatures.
         let late = self
             .newest
             .as_ref()
             .filter(|c| (attestation.epoch, attestation.height) <= (c.epoch, c.height));
-        if late.is_some_and(|c| {
-            attestation.epoch != c.epoch
-                || attestation.height.saturating_add(PENDING_HEIGHTS) < c.height
-        }) {
+        let unpairable = attestation.height < self.span_floor()
+            || late.is_some_and(|c| {
+                attestation.epoch != c.epoch
+                    || attestation.height.saturating_add(PENDING_HEIGHTS) < c.height
+            });
+        if unpairable && !at_checkpoint {
             return Ok(Collected::Ignored);
         }
         let late = late.is_some();
         attestation.verify(chain, committee)?;
-        if let Some((first, signature)) = self.seen.get(&slot) {
+        let first = self
+            .seen
+            .get(&slot)
+            .map(|(block, signature)| (*block, signature))
+            .or(in_checkpoint);
+        if let Some((block, signature)) = first {
             let earlier = Attestation {
-                block: *first,
+                block,
                 signature: signature.clone(),
                 ..attestation.clone()
             };
@@ -526,8 +563,15 @@ impl Collector {
     /// is kept [`PENDING_HEIGHTS`] below the lowest of that height, the local
     /// tip and the newest checkpoint — the window a late attestation is
     /// checked in — and never more than [`SEEN_SPAN`] below the tip.
+    ///
+    /// `pending` is held to the same cap below the tip, so every partial set
+    /// still has its slot in `seen`. Were it kept longer, a member could sign
+    /// a new block at an old height each time `seen` let go of it and have
+    /// every one counted as a first.
     fn forget_stale(&mut self, epoch: u64, height: u64) {
-        let floor = height.saturating_sub(PENDING_HEIGHTS);
+        let floor = height
+            .saturating_sub(PENDING_HEIGHTS)
+            .max(self.span_floor());
         self.pending
             .retain(|&(e, h, _), _| e > epoch || (e == epoch && h >= floor));
         let checkpoint = self
@@ -540,9 +584,15 @@ impl Collector {
             .min(tip)
             .min(checkpoint)
             .saturating_sub(PENDING_HEIGHTS)
-            .max(self.tip.map_or(0, |t| t.saturating_sub(SEEN_SPAN)));
+            .max(self.span_floor());
         self.seen
             .retain(|&(e, h, _), _| e > epoch || (e == epoch && h >= seen_floor));
+    }
+
+    /// The lowest height anything is held at: [`SEEN_SPAN`] below the local
+    /// tip, or zero before a tip is given.
+    fn span_floor(&self) -> u64 {
+        self.tip.map_or(0, |t| t.saturating_sub(SEEN_SPAN))
     }
 }
 
@@ -847,6 +897,73 @@ mod tests {
             "nothing held more than SEEN_SPAN below the tip"
         );
         assert_eq!(collector.seen.len(), 1);
+    }
+
+    #[test]
+    fn nothing_at_stake_a_stalled_checkpoint_still_pairs_with_its_own_signatures() {
+        // A coalition stalls the checkpoint more than SEEN_SPAN below the tip,
+        // so `seen` lets go of the checkpointed height. A signer of that
+        // checkpoint then signs another block there: the checkpoint itself
+        // holds the first half.
+        let (signing, committee) = keys(4);
+        let mut collector = checkpointed_at_ten(&signing, &committee);
+        let tip = 10 + SEEN_SPAN + 5;
+        collector.set_tip(tip);
+        collector
+            .add(attest(&signing, 3, tip, 9), &CHAIN, &committee, None)
+            .unwrap();
+        assert!(collector.seen.keys().all(|&(_, h, _)| h > 10));
+        let Collected::Equivocation(pair) = collector
+            .add(attest(&signing, 0, 10, 2), &CHAIN, &committee, None)
+            .unwrap()
+        else {
+            panic!("a second block at the stalled checkpoint must be evidence");
+        };
+        assert_eq!((pair.0.block, pair.1.block), ([1; 32], [2; 32]));
+        pair.0.verify(&CHAIN, &committee).unwrap();
+        // The checkpointed block itself again is a replay, not evidence.
+        assert_eq!(
+            collector
+                .add(attest(&signing, 1, 10, 1), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Ignored
+        );
+    }
+
+    #[test]
+    fn nothing_at_stake_partial_sets_never_outlive_the_evidence_below_the_tip() {
+        // Were a partial set kept after `seen` let go of its height, a member
+        // could sign one block after another there, each counted as a first.
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        collector.set_tip(50);
+        assert_eq!(
+            collector
+                .add(attest(&signing, 3, 50, 5), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Counted
+        );
+        let tip = 50 + SEEN_SPAN + 22;
+        collector.set_tip(tip);
+        collector
+            .add(attest(&signing, 2, tip - 100, 6), &CHAIN, &committee, None)
+            .unwrap();
+        assert!(
+            collector
+                .pending
+                .keys()
+                .all(|&(_, h, _)| h >= tip - SEEN_SPAN),
+            "no partial set below the span"
+        );
+        // A second block there is dropped unverified, not counted: a forged
+        // one is not even an error.
+        let mut again = attest(&signing, 3, 50, 7);
+        again.signature[0] ^= 1;
+        assert_eq!(
+            collector.add(again, &CHAIN, &committee, None).unwrap(),
+            Collected::Ignored
+        );
+        assert!(collector.pending.keys().all(|&(_, h, _)| h != 50));
     }
 
     #[test]

@@ -63,11 +63,15 @@ verified and checked against the first attestation held for its slot, so a
 second block at a checkpointed height is reported as equivocation; older
 than that it is dropped unverified. The first attestations held are pruned
 against the lowest of the incoming height, the local tip and the newest
-checkpoint, never the incoming height alone, and never kept more than 128
-heights below the tip. A validator writes each height and block
-it attests to `attest.log` and fsyncs it before signing, and after a restart
-attests nothing at or below the highest height logged except that same block
-again. No rule IDs, no vectors. Node:
+checkpoint, never the incoming height alone. Nothing (first attestations or
+partial sets) is kept more than 128 heights below the local tip, and an
+attestation below that is dropped unverified, except at the newest
+checkpoint's height, where the checkpoint's own signatures are the first half
+a second block pairs with. Detection is windowed and the pair is reported, not
+kept. A validator writes each height and block it attests to `attest.log` and
+fsyncs it before signing; a failed append is cut back to the last whole
+record. After a restart it attests nothing at or below the highest height
+logged except that same block again. No rule IDs, no vectors. Node:
 `crates/node/src/consensus/bft/attest.rs`, `store.rs`, `driver.rs`.
 
 Catch-up by certificate replay (ADR-052) is specified by its ADR and the node,
