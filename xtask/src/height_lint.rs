@@ -91,10 +91,10 @@ fn lex(src: &str) -> Vec<(Tok, usize)> {
         } else if c.is_ascii_whitespace() {
             i += 1;
         } else if b[i..].starts_with(b"//") {
-            i = skip_to(i, b"\n", &mut line);
+            i = skip_to(i, &b"\n"[..], &mut line);
             line += 1;
         } else if b[i..].starts_with(b"/*") {
-            i = skip_to(i + 2, b"*/", &mut line);
+            i = skip_to(i + 2, &b"*/"[..], &mut line);
         } else if c == b'"' || (c == b'b' && b.get(i + 1) == Some(&b'"')) {
             let mut j = i + if c == b'b' { 2 } else { 1 };
             while j < b.len() && b[j] != b'"' {
@@ -114,7 +114,7 @@ fn lex(src: &str) -> Vec<(Tok, usize)> {
             let (hashes, open) = raw_start(&b[i..]).unwrap_or((0, 0));
             let mut end = vec![b'"'];
             end.extend(std::iter::repeat_n(b'#', hashes));
-            i = skip_to(i + open, &end, &mut line);
+            i = skip_to(i + open, &end[..], &mut line);
             out.push((Tok::Other, line));
         } else if c == b'\'' {
             // A char literal closes within a few bytes; a lifetime does not.
@@ -135,11 +135,18 @@ fn lex(src: &str) -> Vec<(Tok, usize)> {
                 j += 1;
             }
             let is_float = b.get(j) == Some(&b'.') && b.get(j + 1).is_some_and(u8::is_ascii_digit);
+            let start = i;
+            if is_float {
+                j += 1;
+                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                    j += 1;
+                }
+            }
             out.push((
                 if is_float {
                     Tok::Other
                 } else {
-                    Tok::Int(src[i..j].to_string())
+                    Tok::Int(src[start..j].to_string())
                 },
                 line,
             ));
@@ -152,7 +159,7 @@ fn lex(src: &str) -> Vec<(Tok, usize)> {
             out.push((Tok::Ident(src[i..j].to_string()), line));
             i = j;
         } else if let Some(p) = PUNCTS.iter().find(|p| b[i..].starts_with(p.as_bytes())) {
-            out.push((Tok::Punct(p), line));
+            out.push((Tok::Punct(*p), line));
             i += p.len();
         } else {
             out.push((Tok::Other, line));
