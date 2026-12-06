@@ -188,22 +188,13 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   only; on Windows the file inherits its directory's ACL. Apply the same
   owner-only `icacls` step as `bins/l1-wallet/src/keystore.rs`, with a test.
   Found in review of #652 (2026-11-22).
-- **RWA eligibility proof (needs Eric, found in #584 review).** `RecordEligibility`
-  carries no disclosure proof, so the record it writes is the sender's own claim
-  (`crates/node/src/state/rwa_exec.rs`). Options: gate it behind an activation height of
-  `u64::MAX` until the proof is carried and checked against the chain's roots, or carry
-  the proof before genesis. The gate must be on `RecordEligibility` itself: records written
-  while it is ungated persist into DvP activation, and with `eligibility_blocks = u64::MAX`
-  `expires_at` saturates so they never expire. Otherwise DvP activation must ignore records
-  whose `verified_at` predates the proof height.
-- **Fee-free share authorization size (needs Eric, found in #584 review, before genesis).**
-  The FEE-8 exemption looks at inputs and outputs only. A v8 share from a 16-of-16 policy of
-  SLH-DSA-SHAKE-256f keys carries ~800 KB of approvals (~120 ms to verify by the mempool's
-  ~7.5 ms per approval), pays no fee, and its bytes still drive the base-fee step (FEE-3).
-  Options: exempt only single-signer frames (`multisig.is_none()`), or cap a free share's
-  encoded size at the largest single-signature frame; stopgap with no consensus change:
-  refuse such shares in `Mempool::validate_share`. Figures derived from repo constants, not
-  measured.
+- **RWA eligibility proof.** Gated (Eric, decision 25): `RecordEligibility` is refused below
+  `RWA_ELIGIBILITY_ACTIVATION_HEIGHT = u64::MAX` (ADR-144 §5, spec RWA-1), so no record is
+  written before the payload carries a disclosure proof. Remaining work: the proof itself,
+  carried in the payload and checked against the chain's roots; that change sets the height.
+- **Fee-free share authorization size.** Eric decided (decision 24): (c) the mempool
+  refuses a free share larger than the largest single-signature frame (done, ADR-144 §4);
+  (b) the same cap as a block validity rule, still to land with #695 (`state/mining_exec.rs`).
 
 ## P1 — mainnet launch gates (docs/mainnet-v1-plan.md)
 

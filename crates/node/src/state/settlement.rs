@@ -284,6 +284,15 @@ impl StateDB {
                     context.height,
                 )
                 .map(|_| ()),
+            // Refused, not ignored, like a work claim: the payload carries no
+            // proof, so no record is written and none can outlive the gate
+            // into swap activation (ADR-144 §5).
+            TxKind::RecordEligibility(_) if !context.rwa_eligibility_active() => {
+                Err(NodeError::RwaEligibilityInactive {
+                    height: context.height,
+                    activation: context.rwa_eligibility_activation,
+                })
+            }
             TxKind::RecordEligibility(payload) => {
                 self.record_eligibility(overlay, &payload.asset, &sender, context.height)
             }
