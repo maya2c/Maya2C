@@ -68,6 +68,30 @@ pub fn suite_for_default(raw: maya_dex::Amount) -> Result<SuiteId> {
     }
 }
 
+/// How many independent signature families a forger of `suite` must break.
+///
+/// Exhaustive on purpose: a suite added to the registry does not compile here
+/// until somebody decides its count, so a new single-family suite cannot slip
+/// into the set governance may choose as the default (ADR-180). A hybrid is
+/// two because both halves must verify; a lone lattice or hash-based suite is
+/// one, and Ed25519 is one with no post-quantum security at all.
+#[must_use]
+pub const fn signature_families(suite: SuiteId) -> u8 {
+    match suite {
+        SuiteId::Ed25519
+        | SuiteId::MlDsa65
+        | SuiteId::MlDsa87
+        | SuiteId::SlhDsaSha2_128s
+        | SuiteId::SlhDsaShake256f => 1,
+        SuiteId::HybridMlDsa65SlhDsa128s => 2,
+    }
+}
+
+/// Fewest signature families a suite needs before governance may make it the
+/// default (ADR-180). The compiled default is not held to it: it is in force
+/// before any vote, and this rule is about what a vote may change it *to*.
+pub const MIN_GOVERNED_DEFAULT_FAMILIES: u8 = 2;
+
 /// The node-side half of a parameter change's validation: governance's own
 /// range check first, then this for the keys whose meaning the governance
 /// crate cannot know.
@@ -75,7 +99,9 @@ pub fn suite_for_default(raw: maya_dex::Amount) -> Result<SuiteId> {
 /// # Errors
 ///
 /// [`NodeError::SignatureSuite`] for a `DefaultSignatureSuite` value that
-/// names no permitted suite.
+/// names no permitted suite, a suite with fewer than
+/// [`MIN_GOVERNED_DEFAULT_FAMILIES`] signature families, or a suite scheduled
+/// for sunset.
 pub fn check_parameter(
     key: ParameterKey,
     value: maya_dex::Amount,
@@ -84,6 +110,19 @@ pub fn check_parameter(
     match key {
         ParameterKey::DefaultSignatureSuite => {
             let suite = suite_for_default(value)?;
+            // A captured majority's cheapest downgrade is the suite every new
+            // account is created under. Moving it onto one hardness assumption
+            // is a negotiated downgrade (FREAK, Logjam), so a vote may move it
+            // only to a suite a forger must break twice (ADR-180). This narrows
+            // the downgrade, it does not close it: the compiled default is one
+            // family, and a sunset of the two-family suite is a schedule entry
+            // this check never sees.
+            if signature_families(suite) < MIN_GOVERNED_DEFAULT_FAMILIES {
+                return Err(NodeError::SignatureSuite(format!(
+                    "{suite:?} has one signature family; a vote may set the default only to a \
+                     suite with at least {MIN_GOVERNED_DEFAULT_FAMILIES}"
+                )));
+            }
             // A default that a schedule entry retires would make every block
             // refuse its transactions, and no later vote could recover it (H2).
             if sunsets.entries().any(|s| s.suite == suite) {
@@ -250,7 +289,8 @@ mod tests {
     use super::*;
 
     const ANNOUNCED: u64 = 100;
-    const WINDOW: u64 = 1_000_000;
+    // The shortest ordinary window the policy admits, so the test tracks the floor.
+    const WINDOW: u64 = maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 
     fn sunset(suite: SuiteId) -> SuiteSunset {
         SuiteSunset {
@@ -292,5 +332,31 @@ mod tests {
     fn a_schedule_names_each_suite_at_most_once() {
         let twice = [sunset(SuiteId::MlDsa65), sunset(SuiteId::MlDsa65)];
         assert!(SuiteSunsets::new(&twice).is_err());
+    }
+
+    #[test]
+    fn governance_default_suite_only_a_two_family_suite_may_be_voted_default() {
+        // Every registered suite, so a new one is judged here as soon as it
+        // exists: one family is refused, two are admitted.
+        for suite in SuiteId::ALL {
+            let value = maya_dex::Amount::from_u64(u64::from(suite.to_byte()));
+            let verdict = check_parameter(
+                ParameterKey::DefaultSignatureSuite,
+                value,
+                &SuiteSunsets::EMPTY,
+            );
+            if signature_families(suite) >= MIN_GOVERNED_DEFAULT_FAMILIES {
+                assert!(verdict.is_ok(), "{suite:?}: {verdict:?}");
+            } else {
+                assert!(verdict.is_err(), "{suite:?} must be refused");
+            }
+        }
+        assert_eq!(signature_families(SuiteId::HybridMlDsa65SlhDsa128s), 2);
+        assert_eq!(signature_families(SuiteId::MlDsa87), 1);
+        // The compiled default is read, not voted, and stays readable.
+        assert_eq!(
+            default_suite(&ParameterTable::new()).unwrap(),
+            SuiteId::MlDsa87
+        );
     }
 }
