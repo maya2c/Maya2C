@@ -1164,3 +1164,28 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too. `apps/dashboard`, `apps/hub/src-tauri` and `apps/wallet-gui/ui` take only pin-project-lite 0.2.19 (none of them resolves snow or wasmtime).
 - **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) passed unchanged on 48.0.11 in CI run 47543636236 at fe748fa7: job `nextest (core)` (ubuntu-26.04; `gas_golden_tests` 2/2 and `compiler_pin_tests` 5/5 PASS) and job `vm gas (aarch64)` (ubuntu-24.04-arm). Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
 - **Native code changes, fuel does not:** upstream 48.0.11 turns Cranelift LICM off whenever fuel metering is on (`wasmtime-internal-cranelift` `builder.rs` `set_tunables`: hoisted code in an untaken block was unmetered work, advisory 0638). `crates/vm` sets `consume_fuel(true)`, so fuel counts per instruction are unchanged (the golden vectors above), but the machine code Cranelift emits for loops differs from 48.0.10. The ADR-142 ns-per-fuel calibration was measured on the earlier compiler; on 48.0.11 it is MISSING until re-measured.
+
+## 2026-12-06 — The rules digest is computed from the spec's git tree and a constants table (ADR-174, hooks X7, X12, X13)
+
+CON-14 fixed the outer form of the rules digest and left its two inputs to
+tooling; ADR-160 pinned a zero label until that tooling existed. The inputs
+are now defined in spec/12: the spec bundle is every file under `spec/` read
+from one commit's git tree (so line-ending conversion and uncommitted edits
+cannot move it), and the constants digest is over `spec/constants.toml`, 213
+consensus constants that a node test holds equal to the compiled values.
+`cargo xtask rules-digest` computes both and the digest without building the
+node. The conformance vectors get a mountain-range root and count (X13) over a
+canonical JSON form two languages agree on, and a TypeScript implementation
+written from the spec recomputes all of it on Linux and Windows in CI. The
+height-literal lint was run before it was made blocking, as the hook asked:
+it reports literals in listed syntactic forms (comparisons, `%`, and
+`match`/`matches!` arms on a height operand, through casts, parentheses and the
+usual height names) and found none of them in the consensus trees it lists, so
+CI runs it with `--check`. Every spec edit moves the digest, which is why the
+node pins the digest of the **genesis commit**, recorded in
+`chain/rules-genesis.toml` when the genesis release is tagged, and never the
+digest of a later release's commit: `release-check` compares the pin with that
+commit (with HEAD only before genesis), so a `spec/` edit after genesis needs
+no new pin and every release signs the same digest for the same height. A
+review of the first version caught that it compared with HEAD, which would have
+split the signatures of two releases once attestations carry the digest.

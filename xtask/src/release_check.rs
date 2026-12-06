@@ -8,6 +8,12 @@
 //! 2. `cargo tree -e features` for that build names no forbidden feature and
 //!    no crate `features.toml` classes as **SIM**.
 //! 3. The binary's symbol table contains no symbol from those crates.
+//! 4. The node's `RULES_DIGEST_GENESIS` (hook X12) equals the rules digest
+//!    of the genesis commit `chain/rules-genesis.toml` records, or of HEAD
+//!    while that record is empty (`cargo xtask rules-digest`, spec/12 RID-3,
+//!    ADR-174). It fails closed while the node declares no digest or an
+//!    all-zero one; those two print as `[pending]`, since they wait on the
+//!    hook X12 merge and the freeze-time pin, not on a defect.
 //!
 //! `--force-sim` runs the negative case instead: the same production build
 //! with `maya-entropy/sim-sources` forced into the graph, which must fail at
@@ -126,6 +132,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Err(why) => println!("  [skip] symbol table: {why}"),
     }
 
+    rules_digest_step(&root, &mut failures);
+
     let dark: Vec<&String> = research.iter().filter(|p| linked(p)).collect();
     println!(
         "  [info] RESEARCH crates linked dark for consensus determinism (ADR-002): {}",
@@ -144,6 +152,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("release-check: FAIL\n  {}", failures.join("\n  ")))
+    }
+}
+
+/// Step 4. A pending refusal (no pin yet, or the all-zero placeholder) still
+/// fails the check; it is printed as pending so the rest of the log reads.
+fn rules_digest_step(root: &Path, failures: &mut Vec<String>) {
+    use crate::rules_digest::{Refusal, release_step};
+    match release_step(root) {
+        Ok(what) => println!("  [ok]   RULES_DIGEST_GENESIS {what}"),
+        Err(Refusal::Pending(why)) => {
+            println!("  [pending] rules digest: {why}");
+            failures.push(format!("rules digest (pending): {why}"));
+        }
+        Err(Refusal::Failed(why)) => failures.push(format!("rules digest: {why}")),
     }
 }
 

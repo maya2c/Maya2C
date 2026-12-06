@@ -60,7 +60,7 @@ that is a defect — fix this page in the same change ([HYGIENE.md](HYGIENE.md))
 | `infra/` | terraform, ansible, k8s, helm, docker, per-environment kits (see `infra/README.md`) |
 | `infra/monitoring/` | Prometheus, Alertmanager, Vector, Grafana configs + `docker-compose.monitoring.yml` (attacknet lab) |
 | `scripts/` | shell/python/PowerShell helpers; `deploy-production.sh` (dry-run by default); `scripts/dev/` = local launcher scripts |
-| `chain/` | public testnet descriptor `maya2c-testnet.json` (referenced by DECISIONS, explorer, migration docs) |
+| `chain/` | public testnet descriptor `maya2c-testnet.json` (referenced by DECISIONS, explorer, migration docs); `rules-genesis.toml`, the genesis commit whose rules digest the node pins (spec/12 RID-3) |
 | `.github/` | CI workflows |
 
 ## Documentation

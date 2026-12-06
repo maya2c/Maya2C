@@ -2706,6 +2706,7 @@ dependencies = [
  "keccak 0.1.6",
  "libp2p",
  "maya-address",
+ "maya-amount",
  "maya-archive",
  "maya-blockgraph",
  "maya-build-guard",
@@ -12999,9 +13000,11 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
  "hex",
  "image",
  "maya-amount",
+ "maya-history-compactor",
  "regex",
  "reqwest",
  "serde",

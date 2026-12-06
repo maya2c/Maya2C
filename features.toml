@@ -3363,6 +3363,18 @@ tests = ["crates/node/tests/conformance.rs"]
 note = "Master Prompt 15 §1-3. 46 vectors from a reference sharing no node code; the node and an independent TypeScript verifier (own BLAKE3) both pass; `cargo xtask spec-coverage` lists 7 uncovered consensus rules."
 
 [[subsystem]]
+id = "rules-identity"
+name = "Rules identity: spec bundle digest, consensus constants table, rules digest and conformance-vector log (hooks X7, X12, X13)"
+domain = "Consensus and execution"
+paths = "`xtask/src/rules_digest.rs`, `xtask/src/vectors_root.rs`, `xtask/src/height_lint.rs`, `spec/12-rules-identity.md`, `spec/constants.toml`, `spec/verifier-ts/rules_identity.ts`"
+tier = "core"
+class = "REAL"
+status = "working"
+tests = ["xtask/src/rules_digest.rs", "xtask/src/vectors_root.rs", "xtask/src/height_lint.rs", "crates/node/tests/constants_table_tests.rs"]
+gate = "cargo xtask rules-digest && node spec/verifier-ts/rules_identity.ts --selftest"
+note = "ADR-174, spec/12 RID-1..RID-5. `cargo xtask rules-digest` computes the CON-14 digest from HEAD's git tree (spec bundle) and spec/constants.toml (213 constants; constants_table_tests holds each equal to the compiled value), plus the vector log root and count; a TypeScript implementation written from the spec agrees, and rules-digest.yml compares both on Linux and Windows. release-check refuses a build whose RULES_DIGEST_GENESIS differs from the digest of the genesis commit chain/rules-genesis.toml records (from HEAD's only while that record is empty, before genesis), and fails closed, marked [pending], while the node declares none or all zero (it does until #737 lands and the freeze-time pin). height-literal-lint reports literals compared with, taken % of, or matched against a height operand in listed syntactic forms; it found 0 and is blocking in rules-digest.yml. Not built: the node does not derive the digest itself, and the bit-53 extension rule for the vector log."
+
+[[subsystem]]
 id = "protocol-upgrade-halt"
 name = "Protocol upgrade schedule and halt-before-fork"
 domain = "Consensus and execution"

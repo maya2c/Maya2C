@@ -17,6 +17,7 @@ so and lists the rule as a gap instead of specifying behaviour no code has.
 | 9 | [09-mining.md](09-mining.md) | economics | 0.1.0 | `tests/mining.json` |
 | 10 | [10-vm-gas.md](10-vm-gas.md) | protocol | 0.4.0 | `tests/vm_gas.json` |
 | 11 | [11-registry.md](11-registry.md) | protocol | 0.1.0 | `crates/node/tests/reservation_table_tests.rs` (reads this file) |
+| 12 | [12-rules-identity.md](12-rules-identity.md) | protocol | 0.1.0 | golden values in `xtask/src/rules_digest.rs` and `vectors_root.rs`, recomputed by `verifier-ts/rules_identity.ts`; table drift in `crates/node/tests/constants_table_tests.rs` |
 
 "Owner" is a role, not a person: nobody is assigned yet. A change to any
 section goes through a [MIP](mips/README.md) and bumps that section's

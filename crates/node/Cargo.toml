@@ -194,6 +194,11 @@ hqc = ["maya-crypto-pq/hqc"]
 default = ["hqc"]
 
 [dev-dependencies]
+# For `tests/constants_table_tests.rs`, which holds spec/constants.toml equal to
+# the compiled consensus constants, the coin's decimals among them. Already in
+# the graph through every money crate; a dev-dependency only because the node
+# itself reads those values through them.
+maya-amount = { path = "../amount" }
 tempfile.workspace = true
 # Keccak-f[1600] for the kHeavyHash *reference* (benches/support/kheavyhash.rs)
 # and its SP 800-185 cross-check. Already in the lock through fips204 -> sha3
