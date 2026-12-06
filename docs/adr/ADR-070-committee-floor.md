@@ -1,7 +1,6 @@
 # ADR-070: downtime jailing keeps at least four eligible validators
 
-- Status: Accepted (2026-10-29, Claude under Eric's delegation: "fix, debug, update,
-  upgrade … fully authorized you to decide"). Self-run pre-audit S-033.
+- Status: Accepted (2026-10-29, under Eric's delegation). Self-run pre-audit S-033.
 - Scope: consensus (staking epoch boundary), pre-genesis. Takes effect at the re-genesis.
 
 ## Context

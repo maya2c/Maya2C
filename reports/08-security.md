@@ -1,8 +1,7 @@
 # 08 — Security, formal verification and supply chain
 
 **Date:** 2026-09-26
-**Branch:** `claude/task-0g86kl`
-**Brief:** Master Prompt 8 — *"reports/08-security.md is complete with raw outputs;
+**Requirement:** *"reports/08-security.md is complete with raw outputs;
 every core invariant is either proven or listed as open."*
 
 Every figure below comes with the command that produced it. Where a tool

@@ -1,6 +1,6 @@
 # 18 — Economic security and launch economics
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 18
+**Date:** 2026-09-26
 
 > **Nothing here is legal or financial advice, and nothing here decides a
 > token price, a sale or a legal structure.** Those need qualified lawyers

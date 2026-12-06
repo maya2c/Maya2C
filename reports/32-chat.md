@@ -52,12 +52,12 @@ No performance figures were measured.
 | Gap | Next step | Cost | Who |
 |---|---|---|---|
 | External security review | Apply to NLnet NGI Zero (draft in `docs/funding/`); NLnet-funded projects can get a free Radically Open Security audit | Free; the application takes 1–2 h | Owner submits |
-| Seed stored unencrypted in `identity.key` | Passphrase keystore shared with `maya-wallet-core` | Code only | Claude |
-| Group chat | MLS (RFC 9420) via `openmls`, with the PQ ciphersuite decision written as an ADR | Code only | Claude, then review |
-| Post-compromise security | Per-message KEM ratchet (as in SPQR / PQ3) | Code only | Claude, then review |
+| Seed stored unencrypted in `identity.key` | Passphrase keystore shared with `maya-wallet-core` | Code only | Maintainer |
+| Group chat | MLS (RFC 9420) via `openmls`, with the PQ ciphersuite decision written as an ADR | Code only | Maintainer, then review |
+| Post-compromise security | Per-message KEM ratchet (as in SPQR / PQ3) | Code only | Maintainer, then review |
 | Metadata privacy (relays see who receives, when and how much) | Mixnet (e.g. Nym/Katzenpost) | Research first | Later phase |
 | Public relay | Deploy one relay on a free-tier VM | Free tier | Owner, with `APPROVED: chat-relay-deploy` |
-| Flooding a mailbox still costs only minutes of CPU | Proof-of-personhood stamp (`crates/personhood`) or contacts-only mailboxes | Code only, needs an ADR | Claude |
+| Flooding a mailbox still costs only minutes of CPU | Proof-of-personhood stamp (`crates/personhood`) or contacts-only mailboxes | Code only, needs an ADR | Maintainer |
 
 ## Update — interactive mode (2026-09-28)
 

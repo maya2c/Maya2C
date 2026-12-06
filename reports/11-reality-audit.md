@@ -194,7 +194,7 @@ for them. Full table:
 
 | MP | DONE WHEN | Re-checked here |
 |---|---|---|
-| 01 | check/clippy/target/features/CLAUDE/PROGRESS/ADR-001/report | met (§1); clippy count §5 |
+| 01 | check/clippy/target/features/rules file/progress log/ADR-001/report | met (§1); clippy count §5 |
 | 02 | REAL items pass NIST vectors; labels; ADRs; report | `acvp_tests.rs` 6 ✓, `kem_kat_tests.rs` 3 ✓, `drbg_cavp_tests.rs` 3 ✓ in the full run; ADR-007…014 present |
 | 03 | state + property tests, fee market active, pruned node, DNA, report | fee market **not active**; the rest met — `reports/03-state.md` |
 | 04 | three modes in sim, reorg + DAG commit, GPU parity or skip, TPS report | met at engine level; TPS not measurable — `reports/04-consensus.md` |

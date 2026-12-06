@@ -1,6 +1,6 @@
 # 21 — Weakness map, prior art and beat bars
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 21 (no product code)
+**Date:** 2026-09-26
 
 > DONE WHEN: WEAKNESS_MAP.md and BEAT_BARS.md exist with dated sources;
 > prior-art files exist for every planned headline feature; the competitive

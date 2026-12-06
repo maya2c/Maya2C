@@ -1,6 +1,6 @@
 # 22 — Accounts without pain
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 22
+**Date:** 2026-09-26
 
 > DONE WHEN: smart accounts, policies, sponsored fees and guardian recovery
 > pass tests; the phishing test set is 100% flagged; the usability study

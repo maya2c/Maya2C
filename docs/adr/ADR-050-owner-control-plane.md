@@ -49,9 +49,9 @@ So the answer is: **full, strong control over layer 1, and over layer 2 only bou
 - **Nothing more.** No freeze of balances, no forced transfers, no history rewrite, no fee or emission change. Those go through on-chain governance later, with a timelock, and are out of this ADR.
 - **The chain-wide halt** stays what it is in every BFT chain: honest validators stop signing. With the foundation set on one PC (ADR-047), that is our own watchdog.
 
-### Claude's access
+### Development hosts
 
-Claude works through the repository, pull requests and commands that Eric's sessions approve. **Claude never holds a council key, a validator key, a wallet key, a passphrase or an account token,** and does not deploy to mainnet without `APPROVED:`. That keeps every irreversible power with a person who can be held to it.
+**No development or automation host holds a council, validator or wallet key, a passphrase or an account token,** and nothing deploys to mainnet without `APPROVED:`. That keeps every irreversible power with a person who can be held to it.
 
 > **Amended 2026-11-02 (Eric approved ADR-077 D1):** once the Sentinel Recovery Network is built and activated, **tainted** balances may be frozen, only under a bicameral validator-and-holder vote with caps, a challenge window and a timelock, never by this council. Until SRN activates, this ADR's "no freeze of balances" stands in full.
 
@@ -59,7 +59,7 @@ Claude works through the repository, pull requests and commands that Eric's sess
 
 - Investors and users can be told exactly what the project can and cannot do to their funds, in one sentence that is true.
 - An attacker who steals one device or one account still cannot pause the chain or touch funds.
-- The council keys must be generated in the genesis ceremony (gate 5), never by Claude.
+- The council keys must be generated in the genesis ceremony (gate 5), never on a development or automation host.
 
 ## Decisions needed from Eric
 

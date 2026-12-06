@@ -1,6 +1,6 @@
 # 24 — The developer platform
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 24
+**Date:** 2026-09-26
 
 > DONE WHEN: dev, fork mode, replay, and the time-travel debugger work end to
 > end; the MCP server passes its task set; SDKs are generated from one

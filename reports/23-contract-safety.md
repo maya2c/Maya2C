@@ -1,6 +1,6 @@
 # 23 — Safe-by-default smart contracts
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 23
+**Date:** 2026-09-26
 
 > DONE WHEN: resource semantics and capability checks pass VM tests;
 > invariant and rate-limit mechanisms pass tests; the exploit replay table is

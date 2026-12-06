@@ -51,7 +51,7 @@ start.
 
 **Prevent.** One validator on a desktop halts with every OS update. Until
 the seed moves to an always-on server, the owner pauses Windows Update or
-sets active hours on that PC. Claude does not change OS update settings.
+sets active hours on that PC. No automation changes OS update settings.
 
 ## A validator far behind, or with its data gone (ADR-043)
 
@@ -94,5 +94,5 @@ than a third of the weight have lost their keys or will not return, the
 chain stays halted. The way out is a social decision, published before it
 is acted on: a new genesis that carries over the last finalised state root
 and a committee without the missing seats, signed off by the remaining
-validators and announced. The owner decides it; Claude prepares the state
-export and the announcement, and nothing more.
+validators and announced. The owner decides it; the maintainer's tooling prepares
+the state export and the announcement, and nothing more.

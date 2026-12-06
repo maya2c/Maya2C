@@ -1,6 +1,6 @@
 # 25 — Interoperability without trusted bridges
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 25
+**Date:** 2026-09-26
 
 > DONE WHEN: at least the Ethereum ZK light client verifies real mainnet
 > headers in tests; the trust-assumptions table is published; rate limits and

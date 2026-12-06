@@ -1,6 +1,6 @@
 # 19 — Operations at scale and the testnet programme
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 19
+**Date:** 2026-09-26
 
 > DONE WHEN: Kubernetes operator handles install, snapshot restore and
 > rolling upgrade on the local cluster; slo-check passes; the 20 runbooks

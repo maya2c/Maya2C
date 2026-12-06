@@ -222,7 +222,7 @@ Each lane takes the figure below; anything not listed is MISSING and must not be
 
 ## Reproduce
 
-Environment: Windows 11 Pro 10.0.29680, PowerShell 7 and Git Bash, worktree `D:\Maya2C\.claude\worktrees\<your-worktree>`. Every cargo command goes through the slot lock; one scope at a time; `CARGO_BUILD_JOBS=2`.
+Environment: Windows 11 Pro 10.0.29680, PowerShell 7 and Git Bash, worktree `<repo>\<your-worktree>`. Every cargo command goes through the slot lock; one scope at a time; `CARGO_BUILD_JOBS=2`.
 
 Harness sources (text copies in this branch, not compiled into any crate):
 - `reports/limits-baseline/qc_limits.rs.txt` -> copy to `crates/crypto-pq/examples/qc_limits.rs`
@@ -235,7 +235,7 @@ Commands (run from your worktree root, one at a time):
 
 ```
 cp reports/limits-baseline/qc_limits.rs.txt crates/crypto-pq/examples/qc_limits.rs
-bash /d/Temp/claude-locks/cargo-slot.sh <branch> -- env CARGO_TARGET_DIR=<unique-target> CARGO_BUILD_JOBS=2 cargo run --release -p maya-crypto-pq --example qc_limits 2>&1 | tail -25
+bash <build-slot.sh> <branch> -- env CARGO_TARGET_DIR=<unique-target> CARGO_BUILD_JOBS=2 cargo run --release -p maya-crypto-pq --example qc_limits 2>&1 | tail -25
 ```
 
 Same pattern for the others:
@@ -270,7 +270,7 @@ hashimoto_light per call us_median=5140.7 batches_us=[4943.3, 5100.7, 5140.7, 51
 signed paid share (TxKind::MiningShare, hybrid signature) encoded_bytes=13192
 ```
 
-apply_pipeline (`MAYA_DUMP_TXS=D:/Temp/claude/txdump cargo bench -p custom-l1-node --bench apply_pipeline`), run 1:
+apply_pipeline (`MAYA_DUMP_TXS=<tmp>/txdump cargo bench -p custom-l1-node --bench apply_pipeline`), run 1:
 ```
 apply_pipeline: 400 hybrid transfers, 100/block, 24 cores, optimized
 verify   1 thread :    0.189 ms/tx      5298 tx/s  2 allocs/tx

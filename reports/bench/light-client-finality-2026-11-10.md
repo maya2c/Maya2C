@@ -25,7 +25,7 @@ The spread is wide; treat these as one machine's point estimates, not a bound.
 - OS: Microsoft Windows 11 Pro (build 10.0.29680)
 - Profile: `bench` (optimized)
 - Command: `cargo bench -p maya-light-client --bench finality`, run through
-  `bash /d/Temp/claude-locks/cargo-slot.sh feat-light-client-finality`
+  `bash <build-slot.sh> feat-light-client-finality`
 - Output: `benches/finality.rs` run, raw output in the session scratchpad (bench-run.txt)
 
 ## Not measured

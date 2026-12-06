@@ -1,6 +1,6 @@
 # 20 — Mainnet readiness
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 20
+**Date:** 2026-09-26
 
 **Verdict: NO-GO.** Ten gates fail on evidence, and two need a person. The
 decision to launch belongs to the project owner, gate by gate, with

@@ -1,8 +1,7 @@
 # 10 — Launch pipeline
 
 **Date:** 2026-09-26
-**Branch:** `claude/task-0g86kl`
-**Brief:** Master Prompt 10 — *"`./deploy-production.sh --dry-run` completes
+**Requirement:** *"`./deploy-production.sh --dry-run` completes
 end-to-end against a local kind/k3d cluster with 12 simulated nodes;
 reports/10-launch.md and LAUNCH.md exist."*
 

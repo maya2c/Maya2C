@@ -1,6 +1,6 @@
 # 28 — The quantum-safe harbor
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 28
+**Date:** 2026-09-26
 
 > DONE WHEN: the exposure tool works on real Bitcoin and Ethereum data; PQ
 > vaults work end to end on devnets with honest risk labels; the Q-day

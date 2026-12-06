@@ -1,6 +1,6 @@
 # 27 — Privacy as a developer primitive
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 27
+**Date:** 2026-09-26
 
 > DONE WHEN: private state and functions work in contracts; viewing keys
 > and association-set proofs pass tests; mobile proving is measured; the

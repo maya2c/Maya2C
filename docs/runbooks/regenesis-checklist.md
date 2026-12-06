@@ -49,7 +49,7 @@ own.
 5. The chain-id is new. A reused id with new rules makes two chains look the
    same to a wallet.
 
-## 2. Keys (Eric present; Claude never holds a key)
+## 2. Keys (Eric present; no development or automation host holds a key)
 
 Every key below is generated on an **offline machine** booted for the purpose
 (`docs/runbooks/genesis-ceremony.md`, "Every key is made on an offline

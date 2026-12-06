@@ -1,6 +1,6 @@
 # 16 — Validator and key security
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 16
+**Date:** 2026-09-26
 
 > DONE WHEN: remote signer works with the keystore backend and at least one
 > HSM/KMS backend (or the ADR explains why none is available yet); all

@@ -65,7 +65,7 @@ Brand: "Maya2C" is one word, in titles, copy and alt text.
 
 ## Owner checklist (manual; these are external services)
 
-Nothing below was done by the build or by Claude. Each step publishes or
+Nothing below was done by the build or a maintainer. Each step publishes or
 registers something with a third party, so each one is yours.
 
 1. Google Search Console: add the maya2c.dev domain property (DNS TXT

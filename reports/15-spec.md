@@ -1,6 +1,6 @@
 # 15 — Protocol specification, conformance and upgrades
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 15
+**Date:** 2026-09-26
 
 > DONE WHEN: spec/ covers every mainnet-core rule; conformance vectors run in
 > CI against the node and the independent verifier, both passing;

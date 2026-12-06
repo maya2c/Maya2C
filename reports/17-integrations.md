@@ -1,6 +1,6 @@
 # 17 — The integration layer
 
-**Date:** 2026-09-26 · **Branch:** `claude/task-0g86kl` · **Brief:** Master Prompt 17
+**Date:** 2026-09-26
 
 > DONE WHEN: mesh-cli checks pass; the deposit service passes 100,000
 > deposits with restarts; the offline signing loop and WalletConnect flow pass
