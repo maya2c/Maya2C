@@ -181,7 +181,10 @@ fn keys(work: &Path, opts: &Opts) -> Result<PathBuf> {
                     "--passphrase-file",
                     &path(&pass),
                 ])
-                .args(["--out-dir", &path(&keys_dir)]),
+                .args(["--out-dir", &path(&keys_dir)])
+                // Throwaway keys on a networked host: the rehearsal skips the
+                // offline check a real ceremony passes (ADR-183).
+                .arg("--i-am-offline-confirmed"),
         )?;
         let name = format!("{label}.council.public");
         std::fs::copy(keys_dir.join(&name), public.join(&name))
