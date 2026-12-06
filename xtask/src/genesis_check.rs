@@ -455,26 +455,50 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         Some(_) => {}
     }
     out.extend(launch_phase_rules(&g));
-    let mut per_operator: BTreeMap<String, u128> = BTreeMap::new();
+    // Operators as the node reads them, so one address spelled two ways is
+    // one operator for the 20% cap here as it is on the chain.
+    let mut per_operator: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+    let mut operators = Vec::new();
     let mut total: u128 = 0;
     for b in &g.bft.staking.bonds {
-        let entry = per_operator
-            .entry(normalized_address(&b.operator))
-            .or_default();
+        let Some(operator) = operator_identity(&b.operator) else {
+            out.push(format!(
+                "operator {}… is not a 32-byte hex address",
+                b.operator.chars().take(12).collect::<String>()
+            ));
+            continue;
+        };
+        operators.push(operator);
+        let entry = per_operator.entry(operator).or_default();
         *entry = entry.saturating_add(b.bond);
         total = total.saturating_add(b.bond);
+    }
+    // A disclosed one-operator launch before the freeze height (owner
+    // decision 2026-11-30 #3, STK-25); `launch_phase_rules` has already
+    // checked the disclosure names the operator of every bond.
+    let one_operator_launch = g.format_freeze_height != 0
+        && per_operator.len() == 1
+        && g.bft.staking.single_operator.is_some();
+    // STK-24: the dual quorum counts at most MAX_SEATS_PER_OPERATOR seats per
+    // operator, so the seven validators are seven seats only when no
+    // operator runs more than its seats' worth of them. Waived in a
+    // one-operator launch, as the node waives it (STK-17): the seat floor
+    // gives one operator four seats, and seats under one party protect
+    // nothing. The seven-validator count still binds.
+    let seats = maya_staking::seat_count(operators, maya_staking::MAX_SEATS_PER_OPERATOR);
+    if !one_operator_launch && seats < MIN_VALIDATORS {
+        out.push(format!(
+            "{seats} seats (at most {} per operator, STK-24), need at least {MIN_VALIDATORS}",
+            maya_staking::MAX_SEATS_PER_OPERATOR
+        ));
     }
     if total == 0 {
         out.push("no stake bonded".to_string());
         return Ok(out);
     }
     // A disclosed one-operator launch holds all the stake by design until the
-    // freeze height (owner decision 2026-11-30 #3); `launch_phase_rules` has
-    // already checked the disclosure is true.
-    if g.format_freeze_height != 0
-        && per_operator.len() == 1
-        && g.bft.staking.single_operator.is_some()
-    {
+    // freeze height.
+    if one_operator_launch {
         return Ok(out);
     }
     for (operator, stake) in per_operator {
@@ -482,7 +506,7 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         if bps > MAX_SHARE_BPS {
             out.push(format!(
                 "operator {}… holds {}.{:02}% of stake, cap is {}%",
-                &operator[..operator.len().min(12)],
+                &hex::encode(operator)[..12],
                 bps / 100,
                 bps % 100,
                 MAX_SHARE_BPS / 100
@@ -490,6 +514,14 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         }
     }
     Ok(out)
+}
+
+/// A bond's operator as the node decodes it (`genesis::decode_address`):
+/// every leading `0x` dropped, hex in either case, exactly 32 bytes. `None`
+/// for anything the node would refuse.
+fn operator_identity(operator: &str) -> Option<[u8; 32]> {
+    let bytes = hex::decode(operator.trim_start_matches("0x")).ok()?;
+    <[u8; 32]>::try_from(bytes.as_slice()).ok()
 }
 
 /// The launch phase (CON-22, STK-25): a mainnet genesis names where it ends,
@@ -591,13 +623,30 @@ mod tests {
     /// The minimum self-bond every fixture bonds: mainnet bonds are exactly it.
     const FLOOR: &str = "1000000000000000000000000000";
 
+    /// An operator label as a 32-byte address: a fixture label (16 characters
+    /// at most) is padded with zeros on the right, so its first characters
+    /// still name it in messages; anything longer is written exactly as given,
+    /// so a test can spell an address any way it likes.
+    fn address_of(label: &str) -> String {
+        if label.len() <= 16 {
+            format!("{label:0<64}")
+        } else {
+            label.to_string()
+        }
+    }
+
     /// Each seat bonds the floor; the value in `bonds` only names the operator's
     /// seats, since a bond above the floor is refused on its own.
     fn genesis(difficulty: u32, weighted: bool, bonds: &[(&str, u128)]) -> String {
         let validators = vec!["\"k\""; bonds.len()].join(",");
         let bonds = bonds
             .iter()
-            .map(|(o, _)| format!("{{\"operator\":\"{o}\",\"bond\":\"{FLOOR}\"}}"))
+            .map(|(o, _)| {
+                format!(
+                    "{{\"operator\":\"{}\",\"bond\":\"{FLOOR}\"}}",
+                    address_of(o)
+                )
+            })
             .collect::<Vec<_>>()
             .join(",");
         let reserve = allocation(&mining_reserve_address(), RESERVE);
@@ -690,11 +739,11 @@ mod tests {
     fn one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap() {
         let found = check(&one_operator()).unwrap();
         assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+        let spelled = format!("0x{}", address_of("aaaaaaaaaaaaaaaa").to_uppercase());
+        let found = check(&disclosed(&one_operator(), &spelled)).unwrap();
         assert!(
-            check(&disclosed(&one_operator(), "0xAAAAAAAAAAAAAAAA"))
-                .unwrap()
-                .is_empty(),
-            "named, in any spelling of the address"
+            found.is_empty(),
+            "named, in any spelling of the address: {found:?}"
         );
         let found = check(&disclosed(&one_operator(), "bbbbbbbbbbbbbbbb")).unwrap();
         assert!(
@@ -713,6 +762,21 @@ mod tests {
         );
     }
 
+    /// The one-operator launch waives STK-24's seven seats only inside the
+    /// launch phase: a disclosed one-operator genesis with no freeze height
+    /// is refused on its seats (and on the cap), not just on the missing
+    /// height.
+    #[test]
+    fn the_seat_waiver_needs_the_launch_phase() {
+        let named = disclosed(&one_operator(), &address_of("aaaaaaaaaaaaaaaa"));
+        let found = check(&named).unwrap();
+        assert!(!found.iter().any(|p| p.contains("seats")), "{found:?}");
+        let unfrozen = named.replace("\"format_freeze_height\":1000,", "");
+        let found = check(&unfrozen).unwrap();
+        assert!(found.iter().any(|p| p.contains("seats")), "{found:?}");
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+    }
+
     #[test]
     fn a_genesis_without_a_format_freeze_height_fails() {
         let unset = genesis(20, true, &EVEN).replace("\"format_freeze_height\":1000,", "");
@@ -725,7 +789,7 @@ mod tests {
         );
         // Without a launch phase the one-operator excuse is gone as well.
         let found = check(
-            &disclosed(&one_operator(), "aaaaaaaaaaaaaaaa")
+            &disclosed(&one_operator(), &address_of("aaaaaaaaaaaaaaaa"))
                 .replace("\"format_freeze_height\":1000,", ""),
         )
         .unwrap();
@@ -777,6 +841,60 @@ mod tests {
         bonds.push(("aaaaaaaaaaaaaaaa", 300)); // same operator, second validator
         let found = check(&genesis(20, true, &bonds)).unwrap();
         assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+    }
+
+    /// The node reads an operator as decoded bytes (`decode_address`), so
+    /// one address in three spellings is one operator on the chain. Counted
+    /// per string, each held a ninth of the stake and passed the cap.
+    #[test]
+    fn one_operator_spelled_three_ways_is_one_operator() {
+        let lower = "ab".repeat(32);
+        let prefixed_upper = format!("0x{}", lower.to_uppercase());
+        let upper = lower.to_uppercase();
+        let mut bonds = EVEN.to_vec();
+        for spelling in [&lower, &prefixed_upper, &upper] {
+            bonds.push((spelling.as_str(), 100));
+        }
+        let found = check(&genesis(20, true, &bonds)).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("operator abababababab") && p.contains("cap is 20%")),
+            "{found:?}"
+        );
+        assert!(
+            !found.iter().any(|p| p.contains("seats")),
+            "eight operators are eight seats: {found:?}"
+        );
+    }
+
+    /// STK-24: ten validators under five operators, each at exactly the 20%
+    /// cap, are five seats. Counted per validator they were ten and passed.
+    #[test]
+    fn ten_validators_of_five_operators_are_five_seats() {
+        let five = ["a1", "b2", "c3", "d4", "e5"];
+        let bonds: Vec<(&str, u128)> = five.iter().chain(five.iter()).map(|o| (*o, 100)).collect();
+        let found = check(&genesis(20, true, &bonds)).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("5 seats"), "{found:?}");
+    }
+
+    #[test]
+    fn an_operator_the_node_cannot_decode_is_refused() {
+        let mut bonds = EVEN.to_vec();
+        let short = "ab".repeat(31);
+        let not_hex = "zz".repeat(32);
+        bonds.push((short.as_str(), 100));
+        bonds.push((not_hex.as_str(), 100));
+        // Every leading 0x is dropped, as the node's decoder drops it.
+        let doubled = format!("0x0x{}", "cd".repeat(32));
+        bonds.push((doubled.as_str(), 100));
+        let found = check(&genesis(20, true, &bonds)).unwrap();
+        let refused = found
+            .iter()
+            .filter(|p| p.contains("not a 32-byte hex address"))
+            .count();
+        assert_eq!(refused, 2, "{found:?}");
     }
 
     #[test]

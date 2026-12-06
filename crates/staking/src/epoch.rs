@@ -6,16 +6,58 @@ use alloc::vec::Vec;
 use maya_amount::Amount;
 
 use crate::params::{BPS, bps_of};
+use crate::seats::{MAX_SEATS_PER_OPERATOR, seat_count};
 use crate::types::{Address, Effect, StakeError, Staking, Status, ValidatorId};
 
 /// Fewest eligible validators downtime jailing may leave: four seats is the
-/// smallest committee that survives one fault (n = 3f + 1, f = 1).
+/// smallest committee that survives one fault (n = 3f + 1, f = 1). The
+/// floors count validators (S-033, CON-07); the seat floor (STK-24,
+/// [`crate::operator_seats`]) makes four voters four seats however few
+/// operators they share, so a floor of four validators is a floor of four
+/// seats.
 pub const MIN_COMMITTEE: usize = 4;
 
 /// Most tombstoned validators the floor may hold in one committee (CON-07):
-/// `f` of the `MIN_COMMITTEE = 3f + 1` seats. A held one spends that fault
-/// budget, so the floor then has no margin for a further Byzantine member.
+/// `f` of the `MIN_COMMITTEE = 3f + 1` members. A held one has zero
+/// consensus weight on a stake-weighted chain (STK-22), so it is neither a
+/// voter nor a seat (CON-20, STK-24): it keeps only its place in the
+/// committee and its leader slot. The other three must then all be online,
+/// and one honest outage halts the chain until the offline voter returns,
+/// for good if it never does (social re-genesis, S-033): a halted chain
+/// cannot land the `Register` of a replacement.
 pub const MAX_HELD_TOMBSTONES: usize = (MIN_COMMITTEE - 1) / 3;
+
+/// Most validators that may join a committee in which members of the ending
+/// committee holding `seated` seats stay (STK-23): half its seat-fault
+/// budget `⌊⌊(seated − 1) ÷ 3⌋ ÷ 2⌋`, at least one so the committee can
+/// grow, and enough to refill it to [`MIN_COMMITTEE`].
+///
+/// `seated` counts seats as the seat measure does (STK-24): at most
+/// [`crate::MAX_SEATS_PER_OPERATOR`] per operator, because the faults the
+/// dual quorum tolerates are counted in those seats (an operator running
+/// twenty validators gives one seat and one seat fault's worth of room, not
+/// twenty), and at least `min(MIN_COMMITTEE, members)` by the seat floor.
+/// So the refill term counts members: four validators of one operator are
+/// four seats and admit one newcomer, where one seat would have admitted
+/// three (dual-quorum review 2026-11-29, finding 1). The growth term counts
+/// operators.
+///
+/// Under the dual quorum (CON-20) a third of the seats stops finality, and a
+/// chain with no commits reaches no epoch boundary to jail them. Entering at
+/// most this many per epoch, seats that never come online are jailed at the
+/// next boundary (STK-11) while they still hold at most half the faults the
+/// committee tolerates; the other half stays for honest outages. That holds
+/// from seven seats up. Below seven the `at least one` term admits a
+/// newcomer the fault budget does not cover: it keeps a committee of four to
+/// six able to grow and a jailed validator able to return, and it leaves
+/// two seats that served one epoch each able to halt four honest ones
+/// (disclosed in STK-23; the owner's decision).
+#[must_use]
+pub const fn entry_limit(seated: usize) -> usize {
+    let grow = growth_limit(seated);
+    let refill = MIN_COMMITTEE.saturating_sub(seated);
+    if refill > grow { refill } else { grow }
+}
 
 /// How much each active validator took part in the ending epoch.
 ///
@@ -32,6 +74,72 @@ pub struct Participation {
     pub expected: BTreeMap<ValidatorId, u64>,
     /// Slots whose anchor committed, per validator.
     pub authored: BTreeMap<ValidatorId, u64>,
+    /// Validators outside the ending committee with proven liveness
+    /// (owner decision 2026-11-30 #22), or `None` where the caller has no
+    /// liveness source and STK-23 applies unchanged.
+    ///
+    /// With `Some`, the refill term of [`entry_limit`] (the slots past its
+    /// growth term) is filled only from validators in the set: a newcomer
+    /// that never showed it was online can still take a growth slot, which
+    /// the fault budget covers from seven seats up, but never one of the
+    /// refill slots that once let three never-online newcomers hold three of
+    /// four seats. What counts as proof is the caller's. The node passes an
+    /// empty set (STK-23, strict): the decision's proof is attesting through
+    /// the last epoch, only members attest, and a member is never a
+    /// newcomer, so no newcomer has it and every newcomer takes a growth slot
+    /// or none. `None` (no gate) is for the simulator and the tests.
+    pub proven_live: Option<BTreeSet<ValidatorId>>,
+}
+
+/// The growth term of [`entry_limit`]: half the seat-fault budget of
+/// `seated` seats, at least one. The refill term is what `entry_limit` adds
+/// past it.
+#[must_use]
+pub const fn growth_limit(seated: usize) -> usize {
+    let half_faults = seated.saturating_sub(1) / 3 / 2;
+    if half_faults == 0 { 1 } else { half_faults }
+}
+
+/// STK-23's admission walk over `ranked`, the eligible validators in rank
+/// order (stake descending, ties by id), each with whether it was a member
+/// of the ending committee. Members always pass; a newcomer passes while
+/// fewer than `entries` newcomers have, and, when it is not in
+/// `proven_live`, while fewer than `unproven` such newcomers have (owner
+/// decision 2026-11-30 #22). The first `max` that pass form the committee,
+/// in rank order. `None` for `proven_live` treats every newcomer as live.
+///
+/// The node passes `entries = entry_limit(seated)`, `unproven =
+/// growth_limit(seated)` and an empty `proven_live` (STK-23); a chain with
+/// no committee yet passes `usize::MAX` for both. Public so the conformance
+/// vectors (`spec/tests/consensus.json`, `committee_entry`) can be replayed
+/// against the walk the node runs.
+#[must_use]
+pub fn admit(
+    ranked: impl IntoIterator<Item = (ValidatorId, bool)>,
+    mut entries: usize,
+    mut unproven: usize,
+    max: usize,
+    proven_live: Option<&BTreeSet<ValidatorId>>,
+) -> Vec<ValidatorId> {
+    ranked
+        .into_iter()
+        .filter(|(id, member)| {
+            if *member {
+                return true;
+            }
+            let live = proven_live.is_none_or(|set| set.contains(id));
+            if entries == 0 || (!live && unproven == 0) {
+                return false;
+            }
+            entries -= 1;
+            if !live {
+                unproven -= 1;
+            }
+            true
+        })
+        .take(max)
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// What an epoch boundary did.
@@ -85,7 +193,7 @@ impl Staking {
         self.validators.retain(|id, v| {
             v.status == Status::Tombstoned || !v.total().is_zero() || unbonding.contains(id)
         });
-        self.active = self.next_committee();
+        self.active = self.next_committee(participation.proven_live.as_ref());
         out.active.clone_from(&self.active);
         Ok(out)
     }
@@ -124,15 +232,57 @@ impl Staking {
     /// The top `max_validators` eligible validators by stake, ties by id.
     ///
     /// CON-07: where fewer than [`MIN_COMMITTEE`] are eligible, a member of
-    /// the ending committee that was tombstoned keeps its seat until a
-    /// replacement bonds. At most [`MAX_HELD_TOMBSTONES`] are held. The hold
-    /// puts liveness before safety: four seats with a held equivocator have
-    /// `f = 1` already spent on it, so one more Byzantine member can break
-    /// safety, where three seats without it (`f = 0`) could only be halted.
-    fn next_committee(&self) -> Vec<ValidatorId> {
+    /// the ending committee that was tombstoned keeps its place until a
+    /// replacement bonds. At most [`MAX_HELD_TOMBSTONES`] are held. On a
+    /// stake-weighted chain the held member has zero weight (STK-22), so it
+    /// is neither a voter nor a seat and votes in no quorum: the three voters
+    /// beside it must all be online, and one honest outage halts the chain
+    /// until the offline voter returns, for good if it never does (social
+    /// re-genesis, S-033): a halted chain cannot land the `Register` of a
+    /// replacement. The equivocator is never trusted again.
+    ///
+    /// STK-23: of validators not in the ending committee, at most
+    /// [`entry_limit`] join, the highest stakes first. Its argument is the
+    /// seats (STK-24, seat floor included) that the ending committee's
+    /// still-eligible members hold, whatever their rank, capped at
+    /// `max_validators`. The limit never
+    /// skips a member of the ending committee; a newcomer it admits can still
+    /// outrank one out of a full committee. A chain with no committee yet
+    /// seats the top `max_validators` at once.
+    ///
+    /// With `proven_live` (owner decision 2026-11-30 #22), a newcomer outside
+    /// the set is admitted only while fewer than [`growth_limit`] such
+    /// newcomers have been: the refill slots go to proven-live validators
+    /// only. Admission still walks the ranking once, so which newcomers join
+    /// depends only on stake, ids and the set.
+    fn next_committee(&self, proven_live: Option<&BTreeSet<ValidatorId>>) -> Vec<ValidatorId> {
         let max = usize::from(self.params.max_validators);
-        let mut next: Vec<ValidatorId> =
-            self.ranked().into_iter().take(max).map(|s| s.id).collect();
+        let ranked = self.ranked();
+        let seated = |id: &ValidatorId| self.active.contains(id);
+        // (all newcomers, newcomers without proven liveness) still admissible.
+        let (entries, unproven) = if self.active.is_empty() {
+            (usize::MAX, usize::MAX)
+        } else {
+            let operators = ranked
+                .iter()
+                .filter(|s| seated(&s.id))
+                .filter_map(|s| self.validators.get(&s.id))
+                .map(|v| v.operator);
+            let seats = seat_count(operators, MAX_SEATS_PER_OPERATOR).min(max);
+            let unproven = if proven_live.is_some() {
+                growth_limit(seats)
+            } else {
+                usize::MAX
+            };
+            (entry_limit(seats), unproven)
+        };
+        let mut next = admit(
+            ranked.into_iter().map(|s| (s.id, seated(&s.id))),
+            entries,
+            unproven,
+            max,
+            proven_live,
+        );
         let held = self
             .active
             .iter()

@@ -159,8 +159,10 @@ floor the held tombstone's post-slash stake may exceed `f` on its own: three mem
 and the tombstone at `11m`, slashed 50% to `5.5m`, give `W = 8.5m`, `f ≈ 2.83m`, quorum
 `≈ 5.67m`, and the tombstone with any one other member (`6.5m`) is a quorum. Two such quorums
 share only the tombstone, so on that chain the proven equivocator alone can sign conflicting
-certificates. Recorded as a consequence, not a rule change (STK-14); whether to hold the
-seat at zero weight is the question raised with Eric above.
+certificates. That was the hold before STK-22: since it, a stake-weighted chain gives a held
+tombstone weight 0 and no seat (ADR-040, `spec/06-staking.md` STK-22), so the three members
+that still vote are the whole quorum and the example above no longer arises. A
+one-seat-one-vote chain has no weights to zero and keeps the seat account above.
 
 ## Amendment 2026-12-01: the operator floor binds from the format-freeze height (STK-25)
 

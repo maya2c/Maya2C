@@ -20,6 +20,7 @@ use maya_dag_bft::Committee;
 use crate::core::ChainTag;
 use crate::crypto::validator_keys::{SIGNATURE_LENGTH, SigningKey, VerifyingKey};
 use crate::error::{NodeError, Result};
+use crate::state::committee_votes::CommitteeVotes;
 
 /// Domain of the bytes an attestation signs, distinct from every vertex,
 /// vote and transaction domain so no signature can be replayed as another.
@@ -42,8 +43,18 @@ const FRAME_LEN: usize = VALIDATOR_AT + 4 + SIGNATURE_LENGTH;
 
 /// How many recent heights the collector keeps partial attestation sets
 /// for. A block's attestations arrive within a few rounds of it; older
-/// partial sets will not complete and only cost memory.
+/// partial sets will not complete and only cost memory. Also how far below
+/// the newest checkpoint a late attestation is still checked for a double
+/// sign: at most one signature per validator per height is held for it.
 const PENDING_HEIGHTS: u64 = 64;
+
+/// How far below the local tip `seen` and `pending` are ever kept, and below
+/// which an attestation is dropped unverified (but for the newest
+/// checkpoint's height, paired with its signatures). The evidence window runs
+/// [`PENDING_HEIGHTS`] below the newest checkpoint; this caps it when the
+/// checkpoint stalls while the tip moves on, so memory stays bounded by the
+/// committee times a fixed number of heights.
+const SEEN_SPAN: u64 = 2 * PENDING_HEIGHTS;
 
 /// What an attestation commits to: `blake3(chain ‖ epoch ‖ height ‖ block)`,
 /// keyed under [`ATTEST_DOMAIN`]. A digest, so the remote signer handles 32
@@ -209,26 +220,27 @@ pub struct Checkpoint {
 }
 
 impl Checkpoint {
-    /// Checks that a quorum of distinct `committee` members signed it, the
-    /// quorum counted in `weights` (one per member, committee order) on a
-    /// stake-weighted chain (ADR-040 part 2), or in heads where `weights` is
-    /// `None`. There is no default: a caller that forgets the weights would
-    /// count cheap seats as equals. A catching-up node imports blocks on this
-    /// quorum alone, so on a weighted chain it must be stake, or cheap
-    /// seats could attest a chain of their own making.
+    /// Checks that a quorum of distinct `committee` members signed it: on a
+    /// stake-weighted chain (ADR-040 part 2) the dual quorum over `votes`,
+    /// the epoch's frozen weights and seats (CON-20, STK-24), and with equal
+    /// weights and a seat each where `votes` is `None`. There is no default:
+    /// a caller that forgets the votes would count cheap seats as equals. A
+    /// catching-up node imports blocks on this quorum alone, so on a weighted
+    /// chain it must be stake and seats, or cheap seats could attest a chain
+    /// of their own making.
     ///
     /// # Errors
     ///
-    /// [`NodeError::Decode`] if fewer than a quorum signed or the weights do
+    /// [`NodeError::Decode`] if fewer than a quorum signed or the votes do
     /// not match the committee, or as [`Attestation::verify`] for any one
     /// signature.
     pub fn verify(
         &self,
         chain: &ChainTag,
         committee: &[VerifyingKey],
-        weights: Option<&[u64]>,
+        votes: Option<&CommitteeVotes>,
     ) -> Result<()> {
-        if !has_quorum(self.signatures.keys().copied(), committee.len(), weights)? {
+        if !has_quorum(self.signatures.keys().copied(), committee.len(), votes)? {
             return Err(NodeError::Decode(format!(
                 "checkpoint at height {} is signed by {} member(s), short of a quorum",
                 self.height,
@@ -250,22 +262,26 @@ impl Checkpoint {
 }
 
 /// Whether `signers` form a quorum of a committee of `size`: n − f heads
-/// (ADR-039), or W − f stake when `weights` is given (ADR-040 part 2).
+/// (ADR-039) where `votes` is `None`, else W − f of the frozen weights and
+/// n − f of the frozen seats (ADR-040 part 2, its dual-quorum amendment
+/// 2026-11-24, STK-24). The engine's own rule, so a checkpoint and a
+/// certificate can never disagree about what a quorum is.
 fn has_quorum(
     signers: impl IntoIterator<Item = u16>,
     size: usize,
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
 ) -> Result<bool> {
-    let committee = match weights {
-        Some(w) if w.len() == size => Committee::weighted(w.to_vec()),
+    let committee = match votes {
+        Some(v) if v.len() == size => v.committee()?,
         Some(_) => {
             return Err(NodeError::Decode(
-                "committee weights do not match the committee".to_string(),
+                "committee votes do not match the committee".to_string(),
             ));
         }
-        None => u16::try_from(size).ok().map(Committee::new),
-    }
-    .ok_or_else(|| NodeError::Decode("committee larger than u16".to_string()))?;
+        None => u16::try_from(size)
+            .map(Committee::new)
+            .map_err(|_| NodeError::Decode("committee larger than u16".to_string()))?,
+    };
     Ok(committee.is_quorum(signers))
 }
 
@@ -355,31 +371,48 @@ impl CheckpointBook {
 pub enum Collected {
     /// Counted; no new checkpoint yet.
     Counted,
-    /// Already held, or for a height at or below the newest checkpoint.
+    /// Already held, or for a height at or below the newest checkpoint:
+    /// never counted, though a recent one is remembered as evidence.
     Ignored,
     /// It completed a quorum: the newest checkpoint.
     Checkpoint(Checkpoint),
     /// The validator attested a different block at a height it had already
-    /// attested: evidence of a broken or malicious node, kept for staking.
+    /// attested: evidence of a broken or malicious node. The caller reports
+    /// it; nothing persists it or turns it into a slashing transaction yet
+    /// (ADR-038, "What this does not close").
     Equivocation(Box<(Attestation, Attestation)>),
 }
 
 /// Signatures on one block by committee index.
 type Signatures = BTreeMap<u16, Vec<u8>>;
 
+/// One validator's attestation slot: `(epoch, height, validator)`.
+type Slot = (u64, u64, u16);
+
+/// The first block a slot attested and the signature on it.
+type FirstSigned = ([u8; 32], Vec<u8>);
+
 /// Gathers attestations into checkpoints and keeps the newest.
 #[derive(Debug, Default)]
 pub struct Collector {
     /// Partial sets by `(epoch, height, block)`.
     pending: BTreeMap<(u64, u64, [u8; 32]), Signatures>,
-    /// The first block each validator attested at each pending height.
-    seen: BTreeMap<(u64, u64, u16), [u8; 32]>,
+    /// The first block each validator attested at each recent height, with
+    /// its signature: the half of a double sign a later attestation pairs
+    /// with. Kept through a checkpoint, unlike `pending`, so a conflicting
+    /// attestation at or below it is still caught; bounded by
+    /// `forget_stale`.
+    seen: BTreeMap<Slot, FirstSigned>,
     newest: Option<Checkpoint>,
     /// The epoch whose committee this collector is given, when bound. The
     /// driver routes by epoch; binding it here keeps an attestation of
     /// another epoch out even if a caller passes the wrong committee, since
     /// the same keys at the same indices verify in both epochs.
     epoch: Option<u64>,
+    /// The local chain's height, when the caller gives it: what bounds how
+    /// far `seen` is pruned. An attestation's own height is the signer's
+    /// choice, so it alone must never move that floor.
+    tip: Option<u64>,
 }
 
 impl Collector {
@@ -398,8 +431,15 @@ impl Collector {
         self.newest.as_ref()
     }
 
+    /// Records the local chain's height. Call before each [`Collector::add`]:
+    /// a far-ahead attestation then cannot prune the evidence held at
+    /// heights this node has already passed.
+    pub fn set_tip(&mut self, height: u64) {
+        self.tip = Some(height);
+    }
+
     /// Adds a verified-on-entry attestation from `committee` (the epoch's),
-    /// the quorum counted in `weights` on a stake-weighted chain, else heads.
+    /// the quorum counted over `votes` on a stake-weighted chain, else heads.
     ///
     /// # Errors
     ///
@@ -413,7 +453,7 @@ impl Collector {
         attestation: Attestation,
         chain: &ChainTag,
         committee: &[VerifyingKey],
-        weights: Option<&[u64]>,
+        votes: Option<&CommitteeVotes>,
     ) -> Result<Collected> {
         if let Some(epoch) = self.epoch.filter(|e| *e != attestation.epoch) {
             return Err(NodeError::Decode(format!(
@@ -421,34 +461,85 @@ impl Collector {
                 attestation.epoch
             )));
         }
+        let slot = (attestation.epoch, attestation.height, attestation.validator);
+        // A repeat of the block already held is dropped before the ML-DSA
+        // check, so replayed frames cost no signature verification.
         if self
-            .newest
-            .as_ref()
-            .is_some_and(|c| (attestation.epoch, attestation.height) <= (c.epoch, c.height))
+            .seen
+            .get(&slot)
+            .is_some_and(|(block, _)| *block == attestation.block)
         {
             return Ok(Collected::Ignored);
         }
-        let slot = (attestation.epoch, attestation.height, attestation.validator);
-        // A repeat of the block already counted is dropped before the ML-DSA
-        // check, so replayed frames cost no signature verification.
-        if self.seen.get(&slot) == Some(&attestation.block) {
+        // The newest checkpoint's own signature for this slot, if it has one:
+        // the first half of a double sign at the checkpointed height even once
+        // `seen` has let go of that height (a checkpoint stalled more than
+        // [`SEEN_SPAN`] below the tip).
+        let at_checkpoint = self
+            .newest
+            .as_ref()
+            .is_some_and(|c| (c.epoch, c.height) == (attestation.epoch, attestation.height));
+        let in_checkpoint = self
+            .newest
+            .as_ref()
+            .filter(|_| at_checkpoint)
+            .and_then(|c| {
+                c.signatures
+                    .get(&attestation.validator)
+                    .map(|s| (c.block, s))
+            });
+        if in_checkpoint.is_some_and(|(block, _)| block == attestation.block) {
             return Ok(Collected::Ignored);
         }
+        // At or below the newest checkpoint an attestation can no longer
+        // count, but it can still be half of a double sign: the one that
+        // fools a catching-up node is a second block at a checkpointed height.
+        // So the equivocation check runs before it is dropped, as far back as
+        // the signatures it would pair with are kept. Older than that, or
+        // below what `seen` keeps under the tip, nothing held could pair with
+        // it, and it is dropped unverified; the checkpointed height itself is
+        // always checked, against the checkpoint's signatures.
+        let late = self
+            .newest
+            .as_ref()
+            .filter(|c| (attestation.epoch, attestation.height) <= (c.epoch, c.height));
+        let unpairable = attestation.height < self.span_floor()
+            || late.is_some_and(|c| {
+                attestation.epoch != c.epoch
+                    || attestation.height.saturating_add(PENDING_HEIGHTS) < c.height
+            });
+        if unpairable && !at_checkpoint {
+            return Ok(Collected::Ignored);
+        }
+        let late = late.is_some();
         attestation.verify(chain, committee)?;
-        if let Some(first) = self.seen.get(&slot) {
+        let first = self
+            .seen
+            .get(&slot)
+            .map(|(block, signature)| (*block, signature))
+            .or(in_checkpoint);
+        if let Some((block, signature)) = first {
             let earlier = Attestation {
-                block: *first,
-                signature: self.pending[&(slot.0, slot.1, *first)][&slot.2].clone(),
+                block,
+                signature: signature.clone(),
                 ..attestation.clone()
             };
             return Ok(Collected::Equivocation(Box::new((earlier, attestation))));
         }
+        if late {
+            // Remembered, never counted: a second block for this slot is
+            // then evidence however late both arrive.
+            self.seen
+                .insert(slot, (attestation.block, attestation.signature));
+            return Ok(Collected::Ignored);
+        }
         self.forget_stale(attestation.epoch, attestation.height);
-        self.seen.insert(slot, attestation.block);
+        self.seen
+            .insert(slot, (attestation.block, attestation.signature.clone()));
         let key = (attestation.epoch, attestation.height, attestation.block);
         let set = self.pending.entry(key).or_default();
         set.insert(attestation.validator, attestation.signature);
-        if !has_quorum(set.keys().copied(), committee.len(), weights)? {
+        if !has_quorum(set.keys().copied(), committee.len(), votes)? {
             return Ok(Collected::Counted);
         }
         let checkpoint = Checkpoint {
@@ -463,20 +554,53 @@ impl Collector {
     }
 
     /// Drops partial sets at or below the new checkpoint: they can no
-    /// longer make a newer one.
+    /// longer make a newer one. `seen` stays: it is what a late conflicting
+    /// attestation is checked against.
     fn forget_through(&mut self, epoch: u64, height: u64) {
         self.pending
             .retain(|&(e, h, _), _| (e, h) > (epoch, height));
-        self.seen.retain(|&(e, h, _), _| (e, h) > (epoch, height));
     }
 
     /// Bounds memory when no quorum forms: partial sets more than
     /// [`PENDING_HEIGHTS`] below the newest height seen will never complete.
+    ///
+    /// `seen` is pruned against a different floor. `height` is whatever the
+    /// signer put in the frame: one validly signed attestation far ahead
+    /// would otherwise drop the first half of every double sign below the
+    /// tip, and the second half would then be taken for a first. So `seen`
+    /// is kept [`PENDING_HEIGHTS`] below the lowest of that height, the local
+    /// tip and the newest checkpoint — the window a late attestation is
+    /// checked in — and never more than [`SEEN_SPAN`] below the tip.
+    ///
+    /// `pending` is held to the same cap below the tip, so every partial set
+    /// still has its slot in `seen`. Were it kept longer, a member could sign
+    /// a new block at an old height each time `seen` let go of it and have
+    /// every one counted as a first.
     fn forget_stale(&mut self, epoch: u64, height: u64) {
-        let floor = height.saturating_sub(PENDING_HEIGHTS);
-        let fresh = |e: u64, h: u64| e > epoch || (e == epoch && h >= floor);
-        self.pending.retain(|&(e, h, _), _| fresh(e, h));
-        self.seen.retain(|&(e, h, _), _| fresh(e, h));
+        let floor = height
+            .saturating_sub(PENDING_HEIGHTS)
+            .max(self.span_floor());
+        self.pending
+            .retain(|&(e, h, _), _| e > epoch || (e == epoch && h >= floor));
+        let checkpoint = self
+            .newest
+            .as_ref()
+            .filter(|c| c.epoch == epoch)
+            .map_or(height, |c| c.height);
+        let tip = self.tip.unwrap_or(height);
+        let seen_floor = height
+            .min(tip)
+            .min(checkpoint)
+            .saturating_sub(PENDING_HEIGHTS)
+            .max(self.span_floor());
+        self.seen
+            .retain(|&(e, h, _), _| e > epoch || (e == epoch && h >= seen_floor));
+    }
+
+    /// The lowest height anything is held at: [`SEEN_SPAN`] below the local
+    /// tip, or zero before a tip is given.
+    fn span_floor(&self) -> u64 {
+        self.tip.map_or(0, |t| t.saturating_sub(SEEN_SPAN))
     }
 }
 
@@ -626,6 +750,246 @@ mod tests {
         pair.1.verify(&CHAIN, &committee).unwrap();
     }
 
+    /// Three of four attest block 1 at height 10: the checkpoint.
+    fn checkpointed_at_ten(signing: &[SigningKey], committee: &[VerifyingKey]) -> Collector {
+        let mut collector = Collector::default();
+        for v in 0..3 {
+            collector
+                .add(attest(signing, v, 10, 1), &CHAIN, committee, None)
+                .unwrap();
+        }
+        assert_eq!(collector.newest().map(|c| c.height), Some(10));
+        collector
+    }
+
+    #[test]
+    fn nothing_at_stake_a_conflicting_attestation_at_the_checkpoint_is_evidence() {
+        // A checkpoint signer later signs another block at the checkpoint's
+        // height. Dropping it as "at or below the newest checkpoint" before
+        // the equivocation check threw away the one double-sign that fools a
+        // catching-up node.
+        let (signing, committee) = keys(4);
+        let mut collector = checkpointed_at_ten(&signing, &committee);
+        let Collected::Equivocation(pair) = collector
+            .add(attest(&signing, 0, 10, 2), &CHAIN, &committee, None)
+            .unwrap()
+        else {
+            panic!("a second block at a checkpointed height must be evidence");
+        };
+        assert_eq!((pair.0.block, pair.1.block), ([1; 32], [2; 32]));
+        pair.0.verify(&CHAIN, &committee).unwrap();
+        pair.1.verify(&CHAIN, &committee).unwrap();
+    }
+
+    #[test]
+    fn nothing_at_stake_a_conflicting_attestation_below_the_checkpoint_is_evidence() {
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        collector
+            .add(attest(&signing, 1, 9, 5), &CHAIN, &committee, None)
+            .unwrap();
+        for v in 0..3 {
+            collector
+                .add(attest(&signing, v, 10, 1), &CHAIN, &committee, None)
+                .unwrap();
+        }
+        assert!(matches!(
+            collector
+                .add(attest(&signing, 1, 9, 6), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Equivocation(_)
+        ));
+    }
+
+    #[test]
+    fn nothing_at_stake_two_late_attestations_from_a_straggler_are_evidence() {
+        // Validator 3 was not part of the checkpoint; both its attestations
+        // arrive after it. The first is remembered, never counted.
+        let (signing, committee) = keys(4);
+        let mut collector = checkpointed_at_ten(&signing, &committee);
+        let before = collector.newest().cloned();
+        assert_eq!(
+            collector
+                .add(attest(&signing, 3, 10, 7), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Ignored
+        );
+        assert_eq!(
+            collector.newest().cloned(),
+            before,
+            "a late one never counts"
+        );
+        assert!(matches!(
+            collector
+                .add(attest(&signing, 3, 10, 8), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Equivocation(_)
+        ));
+    }
+
+    #[test]
+    fn nothing_at_stake_a_late_forgery_is_refused_and_one_past_the_window_is_not_verified() {
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        for v in 0..3 {
+            collector
+                .add(
+                    attest(&signing, v, 10 + PENDING_HEIGHTS, 1),
+                    &CHAIN,
+                    &committee,
+                    None,
+                )
+                .unwrap();
+        }
+        // Inside the evidence window a late attestation is verified, so a
+        // forged one is refused rather than remembered as a first signature.
+        let mut forged = attest(&signing, 3, 10, 1);
+        forged.signature[0] ^= 1;
+        assert!(collector.add(forged, &CHAIN, &committee, None).is_err());
+        // Below it nothing held could pair with it: dropped unverified, so a
+        // flood of ancient frames costs no ML-DSA check.
+        let mut ancient = attest(&signing, 3, 9, 1);
+        ancient.signature[0] ^= 1;
+        assert_eq!(
+            collector.add(ancient, &CHAIN, &committee, None).unwrap(),
+            Collected::Ignored
+        );
+    }
+
+    #[test]
+    fn nothing_at_stake_a_far_ahead_attestation_does_not_erase_the_evidence_below_it() {
+        // One committee member signs a junk block far above the checkpoint —
+        // as far as the driver lets in (tip + ATTEST_AHEAD = 64), or just past
+        // the pending window. Pruning `seen` against that height dropped every
+        // first half below it, and the second block then signed there came
+        // back `Ignored`, not evidence.
+        //
+        // The double sign is at height 9, below the checkpoint at 10, not at
+        // 10 itself: a second block at the checkpointed height pairs with the
+        // checkpoint's own signatures whatever `seen` holds, so only a height
+        // other than the checkpoint's shows whether `seen` survived. Pruning at
+        // `ahead - PENDING_HEIGHTS` (10 or 11) drops height 9 and fails this.
+        let (signing, committee) = keys(4);
+        for ahead in [10 + PENDING_HEIGHTS, 10 + PENDING_HEIGHTS + 1] {
+            for tip in [None, Some(10)] {
+                let mut collector = Collector::default();
+                if let Some(tip) = tip {
+                    collector.set_tip(tip);
+                }
+                assert_eq!(
+                    collector
+                        .add(attest(&signing, 1, 9, 5), &CHAIN, &committee, None)
+                        .unwrap(),
+                    Collected::Counted
+                );
+                for v in 0..3 {
+                    collector
+                        .add(attest(&signing, v, 10, 1), &CHAIN, &committee, None)
+                        .unwrap();
+                }
+                assert_eq!(collector.newest().map(|c| c.height), Some(10));
+                assert_eq!(
+                    collector
+                        .add(attest(&signing, 3, ahead, 9), &CHAIN, &committee, None)
+                        .unwrap(),
+                    Collected::Counted
+                );
+                let Collected::Equivocation(pair) = collector
+                    .add(attest(&signing, 1, 9, 6), &CHAIN, &committee, None)
+                    .unwrap()
+                else {
+                    panic!("a double sign at 9 after one at {ahead} (tip {tip:?})");
+                };
+                assert_eq!((pair.0.block, pair.1.block), ([5; 32], [6; 32]));
+            }
+        }
+    }
+
+    #[test]
+    fn evidence_memory_stays_bounded_when_the_checkpoint_stalls() {
+        // The checkpoint never moves past 10 while the local tip goes on: the
+        // window below the checkpoint gives way to the cap below the tip.
+        let (signing, committee) = keys(4);
+        let mut collector = checkpointed_at_ten(&signing, &committee);
+        let tip = 10 + SEEN_SPAN + 5;
+        collector.set_tip(tip);
+        collector
+            .add(attest(&signing, 3, tip, 9), &CHAIN, &committee, None)
+            .unwrap();
+        assert!(
+            collector.seen.keys().all(|&(_, h, _)| h >= tip - SEEN_SPAN),
+            "nothing held more than SEEN_SPAN below the tip"
+        );
+        assert_eq!(collector.seen.len(), 1);
+    }
+
+    #[test]
+    fn nothing_at_stake_a_stalled_checkpoint_still_pairs_with_its_own_signatures() {
+        // A coalition stalls the checkpoint more than SEEN_SPAN below the tip,
+        // so `seen` lets go of the checkpointed height. A signer of that
+        // checkpoint then signs another block there: the checkpoint itself
+        // holds the first half.
+        let (signing, committee) = keys(4);
+        let mut collector = checkpointed_at_ten(&signing, &committee);
+        let tip = 10 + SEEN_SPAN + 5;
+        collector.set_tip(tip);
+        collector
+            .add(attest(&signing, 3, tip, 9), &CHAIN, &committee, None)
+            .unwrap();
+        assert!(collector.seen.keys().all(|&(_, h, _)| h > 10));
+        let Collected::Equivocation(pair) = collector
+            .add(attest(&signing, 0, 10, 2), &CHAIN, &committee, None)
+            .unwrap()
+        else {
+            panic!("a second block at the stalled checkpoint must be evidence");
+        };
+        assert_eq!((pair.0.block, pair.1.block), ([1; 32], [2; 32]));
+        pair.0.verify(&CHAIN, &committee).unwrap();
+        // The checkpointed block itself again is a replay, not evidence.
+        assert_eq!(
+            collector
+                .add(attest(&signing, 1, 10, 1), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Ignored
+        );
+    }
+
+    #[test]
+    fn nothing_at_stake_partial_sets_never_outlive_the_evidence_below_the_tip() {
+        // Were a partial set kept after `seen` let go of its height, a member
+        // could sign one block after another there, each counted as a first.
+        let (signing, committee) = keys(4);
+        let mut collector = Collector::default();
+        collector.set_tip(50);
+        assert_eq!(
+            collector
+                .add(attest(&signing, 3, 50, 5), &CHAIN, &committee, None)
+                .unwrap(),
+            Collected::Counted
+        );
+        let tip = 50 + SEEN_SPAN + 22;
+        collector.set_tip(tip);
+        collector
+            .add(attest(&signing, 2, tip - 100, 6), &CHAIN, &committee, None)
+            .unwrap();
+        assert!(
+            collector
+                .pending
+                .keys()
+                .all(|&(_, h, _)| h >= tip - SEEN_SPAN),
+            "no partial set below the span"
+        );
+        // A second block there is dropped unverified, not counted: a forged
+        // one is not even an error.
+        let mut again = attest(&signing, 3, 50, 7);
+        again.signature[0] ^= 1;
+        assert_eq!(
+            collector.add(again, &CHAIN, &committee, None).unwrap(),
+            Collected::Ignored
+        );
+        assert!(collector.pending.keys().all(|&(_, h, _)| h != 50));
+    }
+
     #[test]
     fn partial_sets_far_behind_the_newest_height_are_forgotten() {
         let (signing, committee) = keys(4);
@@ -718,13 +1082,93 @@ mod tests {
     }
 
     #[test]
+    fn stake_on_a_few_seats_never_finalizes_without_two_thirds_of_the_seats() {
+        // Eric 2026-11-24 (third round), the dual quorum: one party holds
+        // 80% of the weight on four addresses of ten, each at the 20% cap.
+        // Its four signatures are a stake quorum and short of the seven
+        // seats a quorum needs, so no checkpoint forms and none verifies.
+        let (signing, committee) = keys(10);
+        let votes =
+            CommitteeVotes::every_voter_seated(vec![200, 200, 200, 200, 34, 33, 33, 33, 33, 34]);
+        let mut collector = Collector::default();
+        let mut four = BTreeMap::new();
+        for v in 0..4 {
+            let a = attest(&signing, v, 5, 1);
+            four.insert(v, a.signature.clone());
+            assert!(matches!(
+                collector.add(a, &CHAIN, &committee, Some(&votes)).unwrap(),
+                Collected::Counted
+            ));
+        }
+        assert!(collector.newest().is_none(), "four seats of ten finalized");
+        let forged = Checkpoint {
+            epoch: 0,
+            height: 5,
+            block: [1; 32],
+            signatures: four,
+        };
+        assert!(forged.verify(&CHAIN, &committee, Some(&votes)).is_err());
+        // Normal finality: three more seats complete both thresholds.
+        let mut made = None;
+        for v in 4..7 {
+            if let Collected::Checkpoint(c) = collector
+                .add(attest(&signing, v, 5, 1), &CHAIN, &committee, Some(&votes))
+                .unwrap()
+            {
+                made = Some(c);
+            }
+        }
+        let c = made.expect("seven seats with the stake are a quorum");
+        assert_eq!(c.signatures.len(), 7);
+        c.verify(&CHAIN, &committee, Some(&votes)).unwrap();
+    }
+
+    /// STK-24 on the checkpoint path: the same 80% party also registered
+    /// eleven cheap validators under its four operators. Counted per
+    /// validator they gave it 15 of 21 seats and a checkpoint of its own;
+    /// counted per operator (the record's seats) it holds 4 of 10.
+    #[test]
+    fn cheap_validators_under_the_partys_operators_never_make_its_checkpoint() {
+        let (signing, committee) = keys(21);
+        let mut weights = vec![200, 200, 200, 200, 34, 33, 33, 33, 33, 34];
+        weights.extend([1; 11]);
+        let seats: Vec<bool> = (0..21).map(|i| i < 10).collect();
+        let votes = CommitteeVotes::new(weights.clone(), seats).unwrap();
+        let party: Vec<u16> = (0..4).chain(10..21).collect();
+        let forged = Checkpoint {
+            epoch: 0,
+            height: 5,
+            block: [1; 32],
+            signatures: party
+                .iter()
+                .map(|v| (*v, attest(&signing, *v, 5, 1).signature))
+                .collect(),
+        };
+        let per_validator = CommitteeVotes::every_voter_seated(weights);
+        forged
+            .verify(&CHAIN, &committee, Some(&per_validator))
+            .expect("the attack the seat rule closes");
+        assert!(forged.verify(&CHAIN, &committee, Some(&votes)).is_err());
+        let mut collector = Collector::default();
+        for v in &party {
+            let a = attest(&signing, *v, 5, 1);
+            assert!(matches!(
+                collector.add(a, &CHAIN, &committee, Some(&votes)).unwrap(),
+                Collected::Counted
+            ));
+        }
+        assert!(collector.newest().is_none());
+    }
+
+    #[test]
     fn cheap_seats_make_a_head_quorum_but_never_a_stake_quorum() {
         // ADR-040 part 2: three seats bought at 1,000 each against one
         // validator of 10,000. Three of four heads are a quorum; 3,000 of
         // 13,000 stake is not, so a catching-up node on a weighted chain
         // refuses the checkpoint the cheap seats sign.
         let (signing, committee) = keys(4);
-        let weights = [1_000, 1_000, 1_000, 10_000];
+        let weights = vec![1_000, 1_000, 1_000, 10_000];
+        let votes = CommitteeVotes::every_voter_seated(weights.clone());
         let mut heads = Collector::default();
         let mut stake = Collector::default();
         let mut made = None;
@@ -736,29 +1180,25 @@ mod tests {
                 made = Some(c);
             }
             assert!(matches!(
-                stake.add(a, &CHAIN, &committee, Some(&weights)).unwrap(),
+                stake.add(a, &CHAIN, &committee, Some(&votes)).unwrap(),
                 Collected::Counted
             ));
         }
         let c = made.expect("three of four heads are a quorum");
         c.verify(&CHAIN, &committee, None).unwrap();
-        assert!(c.verify(&CHAIN, &committee, Some(&weights)).is_err());
+        assert!(c.verify(&CHAIN, &committee, Some(&votes)).is_err());
         assert!(stake.newest().is_none());
         // The heavy validator completes the stake quorum.
         let Collected::Checkpoint(w) = stake
-            .add(
-                attest(&signing, 3, 5, 1),
-                &CHAIN,
-                &committee,
-                Some(&weights),
-            )
+            .add(attest(&signing, 3, 5, 1), &CHAIN, &committee, Some(&votes))
             .unwrap()
         else {
             panic!("the stake majority completes a quorum");
         };
-        w.verify(&CHAIN, &committee, Some(&weights)).unwrap();
-        // Weights of the wrong length are an error, never a silent head count.
-        assert!(w.verify(&CHAIN, &committee, Some(&weights[..3])).is_err());
+        w.verify(&CHAIN, &committee, Some(&votes)).unwrap();
+        // Votes of the wrong length are an error, never a silent head count.
+        let short = CommitteeVotes::every_voter_seated(weights[..3].to_vec());
+        assert!(w.verify(&CHAIN, &committee, Some(&short)).is_err());
     }
 
     #[test]

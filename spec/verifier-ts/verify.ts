@@ -343,6 +343,15 @@ function mining(): number {
 }
 
 // --------------------------------------------------------------- consensus
+// CON-20 from spec/05-consensus.md: a quorum needs W - f_W of the weight AND
+// n - f_n of the seats, n counting the members that hold a seat; validity
+// f_W + 1 and f_n + 1. STK-24 from spec/06-staking.md: walking the committee
+// in order, a member holds a seat when its weight is positive and fewer than
+// max_per_operator earlier members of its operator hold one; then the seat
+// floor seats further voters until four hold seats or every voter does: each
+// operator's next voter in committee order, round by round. STK-23: who
+// joins the next committee (case `committee_entry`).
+const SEAT_FLOOR = 4;
 // CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
 // digest`, recomputed from the spec text; CON-18's vertex digest, signed
 // header layout and evidence kind byte; ROOT-1's account record.
@@ -419,12 +428,89 @@ function consensus(): number {
       const got = slotMessage("maya2c block attestation v1", bigOf(c.epoch), bigOf(c.height), bigOf(c.validator), digest);
       check(toHex(got) === c.expect.bytes, `${c.id}: attestation signed bytes`);
       replayed++;
+    } else if (c.fn === "operator_seats") {
+      replayed++;
+      const max = Number(c.max_per_operator);
+      const ops = c.operators as string[];
+      const voter = (i: number) => bigOf(c.weights[i]) > 0n;
+      // How many voters of a member's own operator come before it.
+      const place = ops.map((op, i) => ops.slice(0, i).filter((o, j) => o === op && voter(j)).length);
+      const seats = ops.map((_, i) => voter(i) && place[i] < max);
+      let seated = seats.filter((s) => s).length;
+      for (let round = max; seated < SEAT_FLOOR; round++) {
+        const at = ops.map((_, i) => i).filter((i) => voter(i) && place[i] === round);
+        if (at.length === 0) break;
+        for (const i of at) {
+          if (seated === SEAT_FLOOR) break;
+          seats[i] = true;
+          seated++;
+        }
+      }
+      check(JSON.stringify(seats) === JSON.stringify(c.expect.seats), `${c.id}: seats`);
+    } else if (c.fn === "committee_entry") {
+      // STK-23 from spec/06-staking.md: members of the ending committee always
+      // join; the refill slots (MIN_COMMITTEE - seats past the growth term)
+      // need proven liveness, which no newcomer has on the chain (decision
+      // 22), so newcomers join while fewer than max(1, floor(floor((seats -
+      // 1) / 3) / 2)) have; the first max_validators that join, in rank order.
+      replayed++;
+      const seats = Number(c.seats);
+      const limit = Math.max(1, Math.floor(Math.floor(Math.max(seats - 1, 0) / 3) / 2));
+      const max = Number(c.max_validators);
+      const out: string[] = [];
+      let newcomers = 0;
+      (c.ranked as string[]).forEach((id, i) => {
+        if (out.length === max) return;
+        if (c.members[i]) out.push(id);
+        else if (newcomers < limit) {
+          newcomers++;
+          out.push(id);
+        }
+      });
+      check(JSON.stringify(out) === JSON.stringify(c.expect.committee), `${c.id}: committee`);
+    } else if (c.fn === "quorum" || c.fn === "validity") {
+      replayed++;
+      // A member of weight 0 is no voter and holds no seat; a voter without a
+      // seat adds its weight only. A committee with no members, no weight, a
+      // seat on a zero-weight member, or voters none of which is seated is
+      // refused.
+      const weights: bigint[] = c.weights.map((w: string) => bigOf(w));
+      const seated: boolean[] = c.seats;
+      const anyVoter = weights.some((w) => w > 0n);
+      const refused =
+        weights.length === 0 ||
+        seated.length !== weights.length ||
+        weights.some((w, i) => seated[i] && w === 0n) ||
+        (weights.length > 0 && !anyVoter) ||
+        (anyVoter && !seated.some((s) => s));
+      if (refused) {
+        check(c.expect.error === "NoCommittee", `${c.id}: refused committee not refused`);
+        continue;
+      }
+      const total = weights.reduce((a, b) => a + b, 0n);
+      const n = BigInt(seated.filter((s) => s).length);
+      const fw = total === 0n ? 0n : (total - 1n) / 3n;
+      const fn = n === 0n ? 0n : (n - 1n) / 3n;
+      const [needW, needN] = c.fn === "quorum" ? [total - fw, n - fn] : [fw + 1n, fn + 1n];
+      const seen = new Set<number>();
+      let w = 0n;
+      let s = 0n;
+      for (const m of c.signers as number[]) {
+        if (m < weights.length && weights[m] > 0n && !seen.has(m)) {
+          seen.add(m);
+          w += weights[m];
+          if (seated[m]) s += 1n;
+        }
+      }
+      const met = w >= needW && s >= needN;
+      check(met === (c.expect.result === "ok"), `${c.id}: ${c.fn} ${met ? "met" : "not met"}`);
+      if (met) check(bigOf(c.expect.weight) === needW && bigOf(c.expect.seats) === needN, `${c.id}: thresholds`);
     }
   }
-  check(replayed > 0, "consensus.json: no CON-21 signed-bytes cases");
+  check(replayed > 0, "consensus.json: no replayed cases");
   return replayed;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus: consensus(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);

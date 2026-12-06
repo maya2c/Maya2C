@@ -30,6 +30,7 @@ use crate::consensus::chain::Chain;
 use crate::core::ChainTag;
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
+use crate::state::committee_votes::CommitteeVotes;
 
 /// Most certificates in one page.
 pub const PAGE_CERTS: usize = 256;
@@ -94,19 +95,20 @@ fn refuse(what: &str) -> NodeError {
 }
 
 /// Checks one certificate against the committee of `epoch`: its epoch, a
-/// quorum of its votes by the engine's own rule, and one valid signature per
+/// quorum of its votes by the engine's own rule (over the epoch's frozen
+/// weights and seats where `votes` is given), and one valid signature per
 /// vote over its digest.
 ///
 /// # Errors
 ///
 /// [`NodeError::Decode`] for a certificate of another epoch, insufficient
-/// evidence, a vote count that does not match its signatures, or any bad
-/// signature.
+/// evidence, a vote count that does not match its signatures, votes that do
+/// not match the committee, or any bad signature.
 pub fn verify_certificate(
     c: &Certificate,
     epoch: u64,
     keys: &Arc<[VerifyingKey]>,
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
     tag: ChainTag,
 ) -> Result<()> {
     if c.vertex.epoch != epoch {
@@ -115,11 +117,13 @@ pub fn verify_certificate(
     if c.votes.len() != c.signatures.len() {
         return Err(refuse("votes and signatures differ in number"));
     }
-    let committee = match weights {
-        Some(w) => Committee::weighted(w.to_vec()),
-        None => u16::try_from(keys.len()).ok().map(Committee::new),
-    }
-    .ok_or_else(|| refuse("committee size"))?;
+    let committee = match votes {
+        Some(v) if v.len() == keys.len() => v.committee().map_err(|_| refuse("committee votes"))?,
+        Some(_) => return Err(refuse("committee votes do not match the committee")),
+        None => u16::try_from(keys.len())
+            .map(Committee::new)
+            .map_err(|_| refuse("committee size"))?,
+    };
     if !c.is_well_formed(&committee) {
         return Err(refuse("insufficient evidence"));
     }
@@ -178,7 +182,7 @@ pub fn fetch_epoch(
     source: &impl CertSource,
     epoch: u64,
     keys: &Arc<[VerifyingKey]>,
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
     dir: &Path,
     limits: PageLimits,
     tag: ChainTag,
@@ -241,13 +245,13 @@ pub fn fetch_epoch(
                     // signing two vertices: evidence of equivocation. It is kept
                     // out of the log and the first copy stays. Forged copies are
                     // refused, so a peer cannot stall catch-up with one.
-                    verify_certificate(&c, epoch, keys, weights, tag)?;
+                    verify_certificate(&c, epoch, keys, votes, tag)?;
                     fetched.equivocations += 1;
                     continue;
                 }
                 None => {}
             }
-            verify_certificate(&c, epoch, keys, weights, tag)?;
+            verify_certificate(&c, epoch, keys, votes, tag)?;
             store.record_certificate(&c)?;
             have.insert(slot, digest);
             fetched.written += 1;
@@ -259,8 +263,8 @@ pub fn fetch_epoch(
     }
 }
 
-/// An epoch's committee keys and, on a stake-weighted chain, its weights.
-pub type EpochKeys = (Arc<[VerifyingKey]>, Option<Arc<[u64]>>);
+/// An epoch's committee keys and, on a stake-weighted chain, its votes.
+pub type EpochKeys = (Arc<[VerifyingKey]>, Option<Arc<CommitteeVotes>>);
 
 /// The epoch the chain's state is in, and its committee.
 fn current(chain: &Chain, setup: &BftSetup) -> Result<(u64, EpochKeys)> {
@@ -268,9 +272,9 @@ fn current(chain: &Chain, setup: &BftSetup) -> Result<(u64, EpochKeys)> {
         .state()
         .committed_staking()?
         .map_or(setup.epoch, |record| record.staking.epoch);
-    let (keys, weights) =
+    let (keys, votes) =
         BftDriver::staked_committee(chain)?.unwrap_or_else(|| (Arc::clone(&setup.committee), None));
-    Ok((epoch, (keys, weights)))
+    Ok((epoch, (keys, votes)))
 }
 
 /// The epoch the chain's state is in and its committee: what a head-epoch
@@ -304,7 +308,7 @@ pub fn head_replay(
     now_ms: u64,
     epoch: u64,
 ) -> Result<(BftDriver, crate::consensus::bft::Step)> {
-    let (now, (keys, weights)) = current(chain, setup)?;
+    let (now, (keys, votes)) = current(chain, setup)?;
     if now != epoch {
         return Err(refuse("the chain left the epoch whose logs were fetched"));
     }
@@ -315,7 +319,7 @@ pub fn head_replay(
         ));
     }
     let (driver, step) = BftDriver::open(setup, dir, chain, now_ms)?;
-    attested_end(chain, source, epoch, head, &keys, weights.as_deref())?;
+    attested_end(chain, source, epoch, head, &keys, votes.as_deref())?;
     Ok((driver, step))
 }
 
@@ -329,7 +333,7 @@ fn attested_end(
     epoch: u64,
     head: u64,
     keys: &Arc<[VerifyingKey]>,
-    weights: Option<&[u64]>,
+    votes: Option<&CommitteeVotes>,
 ) -> Result<()> {
     let Some(checkpoint) = source.checkpoint_of(epoch)? else {
         return if epoch < head {
@@ -342,7 +346,7 @@ fn attested_end(
         return Err(refuse("checkpoint of another epoch"));
     }
     let tag = ChainTag::from_genesis(chain.genesis());
-    checkpoint.verify(&tag, keys, weights)?;
+    checkpoint.verify(&tag, keys, votes)?;
     if checkpoint.height > chain.height() {
         // Newer than the replayed history: nothing to check it against yet. A
         // finished epoch must reach its own end, so a short replay is refused.
@@ -427,7 +431,7 @@ pub fn sync(
 ) -> Result<Synced> {
     let (mut crossed, mut skipped, mut equivocations) = (0, 0, 0);
     loop {
-        let (epoch, (keys, weights)) = current(chain, setup)?;
+        let (epoch, (keys, votes)) = current(chain, setup)?;
         let head = source.current_epoch()?;
         peer_not_behind(crossed, epoch, head)?;
         let behind = epoch <= head;
@@ -436,7 +440,7 @@ pub fn sync(
                 source,
                 epoch,
                 &keys,
-                weights.as_deref(),
+                votes.as_deref(),
                 dir,
                 limits,
                 ChainTag::from_genesis(chain.genesis()),
@@ -446,7 +450,7 @@ pub fn sync(
         }
         let (driver, step) = BftDriver::open(setup, dir, chain, now_ms)?;
         if behind {
-            attested_end(chain, source, epoch, head, &keys, weights.as_deref())?;
+            attested_end(chain, source, epoch, head, &keys, votes.as_deref())?;
         }
         let (after, _) = current(chain, setup)?;
         // The peer has finished this epoch, so its replay must reach the
@@ -521,5 +525,100 @@ mod tests {
             peer_not_behind(1, 5, 4).is_ok(),
             "after a crossing the peer was ahead"
         );
+    }
+
+    /// Seven equal-weight validators of which only four hold a seat (STK-24:
+    /// three share an operator's one seat), with each certificate signed by
+    /// real keys so only the quorum rule decides.
+    mod weighted {
+        use super::*;
+        use crate::crypto::validator_keys::{SigningKey, signing_key_from_seed};
+        use maya_dag_bft::{Authenticator, SignContext, SignKind, Vertex};
+
+        const SIZE: u8 = 7;
+
+        fn signers() -> Vec<Arc<SigningKey>> {
+            (1..=SIZE)
+                .map(|i| Arc::new(signing_key_from_seed(&[i; 32]).unwrap()))
+                .collect()
+        }
+
+        fn keys(signers: &[Arc<SigningKey>]) -> Arc<[VerifyingKey]> {
+            signers.iter().map(|s| s.verifying_key()).collect()
+        }
+
+        /// Member `i` holds a seat for `i < 4`; 4, 5 and 6 vote by weight only.
+        fn four_seats() -> CommitteeVotes {
+            let seats = (0..SIZE).map(|i| i < 4).collect();
+            CommitteeVotes::new(vec![1; usize::from(SIZE)], seats).unwrap()
+        }
+
+        fn certificate(signers: &[Arc<SigningKey>], votes: &[u16], tag: ChainTag) -> Certificate {
+            let keys = keys(signers);
+            let mut c = Certificate {
+                vertex: Vertex::genesis_in(0, 0),
+                votes: votes.to_vec(),
+                signatures: Vec::new(),
+            };
+            let digest = c.digest();
+            c.signatures = votes
+                .iter()
+                .map(|v| {
+                    let ctx = SignContext {
+                        kind: SignKind::Vote,
+                        epoch: 0,
+                        round: 0,
+                        author: 0,
+                    };
+                    MlDsaAuthenticator::validator(
+                        Arc::clone(&signers[usize::from(*v)]),
+                        Arc::clone(&keys),
+                        tag,
+                    )
+                    .sign(ctx, &digest)
+                })
+                .collect();
+            c
+        }
+
+        #[test]
+        fn a_weight_quorum_short_of_the_seat_quorum_is_refused() {
+            let signers = signers();
+            let keys = keys(&signers);
+            let tag = ChainTag([3; 32]);
+            // Weight 5 of 7 reaches W − f = 5, but only members 0 and 1 hold
+            // seats: two of four, below n − f = 3.
+            let c = certificate(&signers, &[0, 1, 4, 5, 6], tag);
+            let every = CommitteeVotes::every_voter_seated(vec![1; usize::from(SIZE)]);
+            verify_certificate(&c, 0, &keys, Some(&every), tag)
+                .expect("a quorum if every validator held a seat");
+            let err = verify_certificate(&c, 0, &keys, Some(&four_seats()), tag).unwrap_err();
+            assert!(err.to_string().contains("insufficient evidence"), "{err}");
+        }
+
+        #[test]
+        fn the_dual_quorum_is_accepted() {
+            let signers = signers();
+            let keys = keys(&signers);
+            let tag = ChainTag([3; 32]);
+            // Weight 5 and seats 0, 1, 2: three of four.
+            let c = certificate(&signers, &[0, 1, 2, 4, 5], tag);
+            verify_certificate(&c, 0, &keys, Some(&four_seats()), tag).expect("both quorums");
+        }
+
+        #[test]
+        fn votes_of_another_length_than_the_committee_are_refused() {
+            let signers = signers();
+            let keys = keys(&signers);
+            let tag = ChainTag([3; 32]);
+            let c = certificate(&signers, &[0, 1, 2, 4, 5], tag);
+            let short = CommitteeVotes::new(vec![1; 6], vec![true, true, true, true, false, false])
+                .unwrap();
+            let err = verify_certificate(&c, 0, &keys, Some(&short), tag).unwrap_err();
+            assert!(
+                err.to_string().contains("do not match the committee"),
+                "{err}"
+            );
+        }
     }
 }

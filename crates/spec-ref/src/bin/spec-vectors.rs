@@ -688,6 +688,493 @@ fn verification_cases() -> Vec<Value> {
     .collect()
 }
 
+/// CON-20: the dual quorum and dual validity, each a pair of thresholds,
+/// over a committee's weights and seats (STK-24 names the seats).
+fn quorum_cases() -> Vec<Value> {
+    let strs = |v: &[u64]| v.iter().map(u64::to_string).collect::<Vec<_>>();
+    let seated = |id: &str, f: &str, weights: &[u64], seats: &[bool], signers: &[u16]| {
+        let (result, (w, n)) = if f == "quorum" {
+            (
+                consensus::dual_quorum(weights, seats, signers),
+                consensus::quorum_thresholds(weights, seats),
+            )
+        } else {
+            (
+                consensus::dual_validity(weights, seats, signers),
+                consensus::validity_thresholds(weights, seats),
+            )
+        };
+        let expect = match result {
+            Ok(()) => json!({"result": "ok", "weight": w.to_string(), "seats": n.to_string()}),
+            Err(e) => json!({"result": "error", "error": e}),
+        };
+        json!({"id": id, "rules": ["CON-20"], "fn": f, "weights": strs(weights), "seats": seats, "signers": signers, "expect": expect})
+    };
+    // One validator per operator: every voter holds a seat.
+    let case = |id: &str, f: &str, weights: &[u64], signers: &[u16]| {
+        let seats: Vec<bool> = weights.iter().map(|w| *w > 0).collect();
+        seated(id, f, weights, &seats, signers)
+    };
+    let capped = [200, 200, 200, 200, 34, 33, 33, 33, 33, 34];
+    let cheap = [1_000_000_000, 1_000, 1_000, 1_000];
+    let two_heavy = [1_000, 1_000, 1, 1, 1, 1, 1];
+    // A tombstone held in its seat at weight 0 (third round 5).
+    let held = [5, 5, 5, 0];
+    // STK-24 shapes: 80% of the capped weight on four operators, plus eleven
+    // cheap validators under those operators; nine members, six seats.
+    let mut capped_and_cheap = capped.to_vec();
+    capped_and_cheap.extend([1; 11]);
+    let first_ten: Vec<bool> = (0..21).map(|i| i < 10).collect();
+    let capped_party: Vec<u16> = (0..4).chain(10..21).collect();
+    let six_of_nine: Vec<bool> = (0..9).map(|i| i % 3 != 2).collect();
+    vec![
+        case(
+            "quorum-equal-four-three-signers",
+            "quorum",
+            &[1; 4],
+            &[0, 1, 2],
+        ),
+        case(
+            "quorum-equal-four-two-signers-short",
+            "quorum",
+            &[1; 4],
+            &[0, 1],
+        ),
+        case(
+            "quorum-equal-six-five-signers",
+            "quorum",
+            &[1; 6],
+            &[0, 1, 2, 3, 4],
+        ),
+        case("quorum-equal-six-half-short", "quorum", &[1; 6], &[0, 1, 2]),
+        case(
+            "quorum-stake-on-few-seats-short",
+            "quorum",
+            &capped,
+            &[0, 1, 2, 3],
+        ),
+        case(
+            "quorum-stake-and-seven-seats",
+            "quorum",
+            &capped,
+            &[0, 1, 2, 3, 4, 5, 6],
+        ),
+        case(
+            "quorum-seats-without-stake-short",
+            "quorum",
+            &capped,
+            &[4, 5, 6, 7, 8, 9],
+        ),
+        case("quorum-heavy-member-alone-short", "quorum", &cheap, &[0]),
+        case(
+            "quorum-cheap-seats-alone-short",
+            "quorum",
+            &cheap,
+            &[1, 2, 3],
+        ),
+        case(
+            "quorum-heavy-member-and-two-seats",
+            "quorum",
+            &cheap,
+            &[0, 1, 2],
+        ),
+        case(
+            "quorum-repeats-count-once",
+            "quorum",
+            &[1; 4],
+            &[0, 0, 0, 1],
+        ),
+        case(
+            "quorum-strangers-count-for-nothing",
+            "quorum",
+            &[1; 4],
+            &[0, 1, 9],
+        ),
+        case(
+            "quorum-zero-weight-seat-is-no-voter",
+            "quorum",
+            &held,
+            &[0, 1, 3],
+        ),
+        case(
+            "quorum-voters-around-a-zero-weight-seat",
+            "quorum",
+            &held,
+            &[0, 1, 2],
+        ),
+        case(
+            "quorum-zero-weight-seat-spends-no-seat-fault",
+            "quorum",
+            &[5, 5, 5, 5, 0],
+            &[0, 1, 2],
+        ),
+        case(
+            "validity-zero-weight-seat-is-no-second-voter",
+            "validity",
+            &[20, 1, 1, 1, 0],
+            &[0, 4],
+        ),
+        case(
+            "quorum-committee-of-zero-weights-refused",
+            "quorum",
+            &[0; 4],
+            &[0, 1, 2],
+        ),
+        case(
+            "validity-equal-four-two-signers",
+            "validity",
+            &[1; 4],
+            &[0, 1],
+        ),
+        case(
+            "validity-equal-four-one-signer-short",
+            "validity",
+            &[1; 4],
+            &[0],
+        ),
+        case(
+            "validity-weight-on-faulty-seats-short",
+            "validity",
+            &two_heavy,
+            &[0, 1],
+        ),
+        case(
+            "validity-weight-and-seats",
+            "validity",
+            &two_heavy,
+            &[0, 1, 2],
+        ),
+        case(
+            "validity-seats-without-weight-short",
+            "validity",
+            &two_heavy,
+            &[2, 3, 4, 5, 6],
+        ),
+        // STK-24: one operator's absent validators are one absent seat.
+        seated(
+            "quorum-one-operators-absent-validators-are-one-seat",
+            "quorum",
+            &[10_000, 10_000, 10_000, 10_000, 1_000, 1_000, 1_000],
+            &[true, true, true, true, true, false, false],
+            &[0, 1, 2, 3],
+        ),
+        case(
+            "quorum-absent-validators-counted-per-validator-halt",
+            "quorum",
+            &[10_000, 10_000, 10_000, 10_000, 1_000, 1_000, 1_000],
+            &[0, 1, 2, 3],
+        ),
+        // STK-24: cheap validators under capped operators add no seat.
+        seated(
+            "quorum-cheap-validators-under-capped-operators-short",
+            "quorum",
+            &capped_and_cheap,
+            &first_ten,
+            &capped_party,
+        ),
+        case(
+            "quorum-cheap-validators-counted-per-validator-finalize",
+            "quorum",
+            &capped_and_cheap,
+            &capped_party,
+        ),
+        // Exactly two thirds of either measure is short by one.
+        seated(
+            "quorum-two-thirds-of-the-seats-short",
+            "quorum",
+            &[1; 9],
+            &six_of_nine,
+            &[0, 1, 3, 4, 2, 5, 8],
+        ),
+        seated(
+            "quorum-two-thirds-of-the-weight-short",
+            "quorum",
+            &[1; 9],
+            &six_of_nine,
+            &[0, 1, 3, 4, 6, 2],
+        ),
+        seated(
+            "quorum-one-more-than-two-thirds-of-each",
+            "quorum",
+            &[1; 9],
+            &six_of_nine,
+            &[0, 1, 3, 4, 6, 2, 5],
+        ),
+        seated(
+            "validity-weight-without-seats-short",
+            "validity",
+            &[1; 9],
+            &six_of_nine,
+            &[2, 5, 8],
+        ),
+        seated(
+            "validity-weight-and-two-seats",
+            "validity",
+            &[1; 9],
+            &six_of_nine,
+            &[0, 1, 2],
+        ),
+        // One seat among four voters: every quorum needs it. (STK-24's seat
+        // floor no longer gives four voters one seat; CON-20 counts any
+        // seat subset this way.)
+        seated(
+            "quorum-one-seat-of-four-voters-without-it-short",
+            "quorum",
+            &[5; 4],
+            &[true, false, false, false],
+            &[1, 2, 3],
+        ),
+        seated(
+            "quorum-one-seat-of-four-voters-with-it",
+            "quorum",
+            &[5; 4],
+            &[true, false, false, false],
+            &[0, 1, 2],
+        ),
+        // Refused: a seat on a member of weight 0, and voters with no seat.
+        seated(
+            "quorum-seat-on-a-zero-weight-member-refused",
+            "quorum",
+            &[5, 5, 5, 0],
+            &[true, true, true, true],
+            &[0, 1, 2],
+        ),
+        seated(
+            "quorum-voters-without-a-seat-refused",
+            "quorum",
+            &[5, 5, 5],
+            &[false, false, false],
+            &[0, 1, 2],
+        ),
+        // Refused: no members, so every threshold would be zero and the
+        // empty set of signers a quorum.
+        seated("quorum-empty-committee-refused", "quorum", &[], &[], &[]),
+        seated(
+            "validity-empty-committee-refused",
+            "validity",
+            &[],
+            &[],
+            &[],
+        ),
+    ]
+}
+
+/// STK-24: the seats a committee's members hold, from their operators (the
+/// 32-byte addresses the weight cap groups by) and their weights, at most
+/// `max_per_operator` per operator, then filled to the seat floor of four.
+/// `chain_value` marks the cases at the chain's own maximum,
+/// `MAX_SEATS_PER_OPERATOR` = 1.
+fn seat_case(id: &str, operators: &[u8], weights: &[u64], max: usize) -> Value {
+    let addresses: Vec<[u8; 32]> = operators.iter().map(|n| [*n; 32]).collect();
+    let seats = consensus::operator_seats(&addresses, weights, max);
+    json!({
+        "id": id,
+        "rules": ["STK-24"],
+        "fn": "operator_seats",
+        "operators": operators.iter().map(|n| hex(&[*n; 32])).collect::<Vec<_>>(),
+        "weights": weights.iter().map(u64::to_string).collect::<Vec<_>>(),
+        "max_per_operator": max.to_string(),
+        "chain_value": max == consensus::MAX_SEATS_PER_OPERATOR,
+        "expect": {"result": "ok", "seats": seats}
+    })
+}
+
+/// STK-24 from four operators up, where the seat floor adds nothing, and
+/// the cases where fewer voters exist than it would seat.
+fn seat_cases() -> Vec<Value> {
+    let case = seat_case;
+    let one = consensus::MAX_SEATS_PER_OPERATOR;
+    vec![
+        case(
+            "seats-one-operator-many-validators-one-seat",
+            &[1, 2, 3, 4, 9, 9, 9],
+            &[10_000, 10_000, 10_000, 10_000, 1_000, 1_000, 1_000],
+            one,
+        ),
+        case(
+            "seats-every-operator-alone-every-voter-seated",
+            &[1, 2, 3, 4, 5, 6, 7],
+            &[3; 7],
+            one,
+        ),
+        case(
+            "seats-committee-order-not-weight-decides",
+            &[1, 2, 1, 2, 3, 4],
+            &[1, 9, 9, 1, 5, 5],
+            one,
+        ),
+        case(
+            "seats-a-tombstone-holds-none-and-passes-its-operators",
+            &[1, 2, 1, 3],
+            &[0, 5, 5, 5],
+            one,
+        ),
+        case(
+            "seats-an-operator-of-only-a-tombstone-has-none",
+            &[1, 2, 3],
+            &[5, 5, 0],
+            one,
+        ),
+        case("seats-two-per-operator", &[1, 1, 1, 2, 3], &[5; 5], 2),
+        case(
+            "seats-a-cap-larger-than-the-set-seats-every-voter",
+            &[1, 1, 1, 2, 2],
+            &[5, 5, 0, 5, 5],
+            10,
+        ),
+    ]
+}
+
+/// STK-24's seat floor (dual-quorum review 2026-11-29): fewer than four
+/// operators would leave fewer than four seats and `f_n` = 0.
+fn seat_floor_cases() -> Vec<Value> {
+    let case = seat_case;
+    let one = consensus::MAX_SEATS_PER_OPERATOR;
+    vec![
+        case(
+            "seats-floor-a-single-operator-committee-holds-four",
+            &[4, 4, 4, 4],
+            &[5; 4],
+            one,
+        ),
+        case(
+            "seats-floor-seats-the-first-four-voters-of-one-operator",
+            &[4; 7],
+            &[5; 7],
+            one,
+        ),
+        case(
+            "seats-floor-second-voters-before-third-then-committee-order",
+            &[1, 2, 1, 1, 2],
+            &[5; 5],
+            one,
+        ),
+        case(
+            "seats-floor-never-seats-a-tombstone",
+            &[1, 1, 1, 1, 1],
+            &[5, 0, 5, 5, 5],
+            one,
+        ),
+        case(
+            "seats-floor-fewer-than-four-voters-are-all-seated",
+            &[1, 1, 2, 3],
+            &[5, 5, 5, 0],
+            one,
+        ),
+        case(
+            "seats-floor-adds-nothing-from-four-operators",
+            &[1, 2, 3, 4, 1, 1],
+            &[5; 6],
+            one,
+        ),
+        case(
+            "seats-floor-two-operators-one-with-a-single-voter",
+            &[1, 2, 2, 2],
+            &[9, 5, 5, 5],
+            one,
+        ),
+        case(
+            "seats-floor-after-two-per-operator",
+            &[1, 1, 1, 2],
+            &[5; 4],
+            2,
+        ),
+    ]
+}
+
+/// STK-23: the next committee from the eligible validators in rank order,
+/// each a member of the ending committee (`m`) or a newcomer (`n`), given the
+/// seats the staying members hold and `max_validators`. Ids are `[k; 32]`.
+fn entry_case(id: &str, ranked: &[(u8, char)], seats: usize, max: usize) -> Value {
+    let walk: Vec<([u8; 32], bool)> = ranked.iter().map(|(k, m)| ([*k; 32], *m == 'm')).collect();
+    let next = consensus::committee_entry(&walk, seats, max);
+    json!({
+        "id": id,
+        "rules": ["STK-23"],
+        "fn": "committee_entry",
+        "ranked": ranked.iter().map(|(k, _)| hex(&[*k; 32])).collect::<Vec<_>>(),
+        "members": ranked.iter().map(|(_, m)| *m == 'm').collect::<Vec<_>>(),
+        "seats": seats.to_string(),
+        "max_validators": max.to_string(),
+        "expect": {"result": "ok", "committee": next.iter().map(|v| hex(v.as_slice())).collect::<Vec<_>>()}
+    })
+}
+
+/// STK-23 with owner decision 2026-11-30 #22: newcomers take growth slots
+/// only, so a committee below four seats is not refilled at once.
+fn entry_cases() -> Vec<Value> {
+    let case = entry_case;
+    vec![
+        case(
+            "entry-one-seat-admits-one-newcomer-not-three",
+            &[(5, 'n'), (6, 'n'), (7, 'n'), (1, 'm')],
+            1,
+            100,
+        ),
+        case(
+            "entry-two-seats-admit-one-newcomer",
+            &[(3, 'n'), (4, 'n'), (1, 'm'), (2, 'm'), (5, 'n')],
+            2,
+            100,
+        ),
+        case(
+            "entry-no-staying-seat-admits-one-newcomer",
+            &[(5, 'n'), (6, 'n'), (7, 'n'), (8, 'n')],
+            0,
+            100,
+        ),
+        case(
+            "entry-four-seats-admit-one",
+            &[(1, 'm'), (9, 'n'), (2, 'm'), (8, 'n'), (3, 'm'), (4, 'm')],
+            4,
+            100,
+        ),
+        case(
+            "entry-thirteen-seats-admit-two",
+            &[
+                (40, 'n'),
+                (1, 'm'),
+                (41, 'n'),
+                (2, 'm'),
+                (42, 'n'),
+                (3, 'm'),
+                (4, 'm'),
+                (5, 'm'),
+                (6, 'm'),
+                (7, 'm'),
+                (8, 'm'),
+                (9, 'm'),
+                (10, 'm'),
+                (11, 'm'),
+                (12, 'm'),
+                (13, 'm'),
+            ],
+            13,
+            100,
+        ),
+        case(
+            "entry-members-are-never-skipped-whatever-their-rank",
+            &[
+                (9, 'n'),
+                (8, 'n'),
+                (7, 'n'),
+                (1, 'm'),
+                (2, 'm'),
+                (3, 'm'),
+                (4, 'm'),
+            ],
+            4,
+            100,
+        ),
+        case(
+            "entry-an-admitted-newcomer-can-outrank-a-member-out-of-a-full-committee",
+            &[(9, 'n'), (1, 'm'), (2, 'm'), (3, 'm'), (4, 'm')],
+            4,
+            4,
+        ),
+    ]
+}
+
 /// CON-18 (vertex digest over parents and batch roots) and CON-19 (the
 /// versioned certificate record with four-byte ids), ADR-155.
 fn bft_format_cases() -> Vec<Value> {
@@ -871,6 +1358,10 @@ fn consensus_vectors() -> Value {
         verification_cases(),
         block_size_cases(),
         decode_fair_cases(),
+        quorum_cases(),
+        seat_cases(),
+        seat_floor_cases(),
+        entry_cases(),
         bft_format_cases(),
         signed_bytes_cases(),
     ]

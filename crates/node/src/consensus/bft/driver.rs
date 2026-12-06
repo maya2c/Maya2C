@@ -32,7 +32,10 @@ use crate::consensus::{BlockId, Chain, InsertOutcome};
 use crate::core::{ChainTag, Transaction};
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
+use crate::state::committee_votes::CommitteeVotes;
 
+#[cfg(test)]
+mod attest_tests;
 mod check;
 
 /// Everything a node needs to run one epoch of DAG-BFT.
@@ -107,8 +110,9 @@ pub struct Step {
     pub notices: Vec<String>,
 }
 
-/// An epoch's committee keys and, on a stake-weighted chain, their weights.
-pub type StakedCommittee = (Arc<[VerifyingKey]>, Option<Arc<[u64]>>);
+/// An epoch's committee keys and, on a stake-weighted chain, their votes
+/// (each member's weight and seat, CON-20 and STK-24).
+pub type StakedCommittee = (Arc<[VerifyingKey]>, Option<Arc<CommitteeVotes>>);
 
 /// How far above this node's tip an attestation may be and still count. A
 /// collector forgets partial sets far below the newest height it has seen,
@@ -130,47 +134,49 @@ struct Closing {
     /// The epoch's last block: nothing above it was ever that committee's.
     last_height: u64,
     keys: Arc<[VerifyingKey]>,
-    weights: Option<Arc<[u64]>>,
+    votes: Option<Arc<CommitteeVotes>>,
     attestations: Collector,
 }
 
-/// One epoch's committee: its keys, and its voting weights where the chain
-/// is stake-weighted (ADR-040 part 2).
+/// One epoch's committee: its keys, and its votes (weights and seats) where
+/// the chain is stake-weighted (ADR-040 part 2, STK-24).
 struct EpochCommittee {
     keys: Arc<[VerifyingKey]>,
-    weights: Option<Arc<[u64]>>,
+    votes: Option<Arc<CommitteeVotes>>,
 }
 
 impl EpochCommittee {
     /// The committee the staking record names for its current epoch, with
-    /// the weights frozen at that epoch's boundary, if the chain has them.
+    /// the votes frozen at that epoch's boundary, if the chain has them.
     fn of_epoch(chain: &Chain, record: &crate::state::staking::StakingRecord) -> Result<Self> {
-        // Keys and weights from the same boundary snapshot, so a mid-epoch
+        // Keys and votes from the same boundary snapshot, so a mid-epoch
         // tombstone cannot leave them different lengths or orders.
         let ids = chain
             .state()
             .committee_ids(record.staking.epoch)?
             .unwrap_or_else(|| record.staking.active.clone());
         let keys: Arc<[VerifyingKey]> = chain.state().validator_keys(&ids)?.into();
-        let weights = chain.state().committee_weights(record.staking.epoch)?;
-        if weights.as_ref().is_some_and(|w| w.len() != keys.len()) {
+        let votes = chain.state().committee_votes(record.staking.epoch)?;
+        if votes.as_ref().is_some_and(|v| v.len() != keys.len()) {
             return Err(NodeError::Storage(
-                "committee weights do not match the committee".to_string(),
+                "committee votes do not match the committee".to_string(),
             ));
         }
         Ok(Self {
             keys,
-            weights: weights.map(Into::into),
+            votes: votes.map(Arc::new),
         })
     }
 
-    /// The engine's committee: weighted where the chain is, else equal.
+    /// The engine's committee: the frozen weights and seats where the chain
+    /// is stake-weighted, else equal weights with every member a seat.
     fn engine(&self) -> Result<Committee> {
-        match &self.weights {
-            Some(w) => Committee::weighted(w.to_vec()),
-            None => u16::try_from(self.keys.len()).ok().map(Committee::new),
+        match &self.votes {
+            Some(v) => v.committee(),
+            None => u16::try_from(self.keys.len())
+                .map(Committee::new)
+                .map_err(|_| NodeError::Decode("committee exceeds u16".to_string())),
         }
-        .ok_or_else(|| NodeError::Decode("committee exceeds u16".to_string()))
     }
 }
 
@@ -180,6 +186,19 @@ fn tip_seal(chain: &Chain) -> Option<(u64, u64)> {
         return None;
     }
     chain.get(&chain.tip()).map(|tip| unseal(tip.header.nonce))
+}
+
+/// Whether this validator may attest `block` at `height`, given the highest
+/// attestation it already made this epoch. Above it, yes; at it, only the
+/// same block again; below it, never: the log keeps only the highest, and a
+/// height it has passed may hold a block it no longer remembers. A refusal
+/// costs one checkpoint; a second block at an attested height is a double
+/// sign.
+fn may_attest(attested: Option<(u64, BlockId)>, height: u64, block: &BlockId) -> bool {
+    match attested {
+        None => true,
+        Some((h, b)) => height > h || (height == h && b == *block),
+    }
 }
 
 /// One epoch's engine, its safety log, and the bookkeeping between them.
@@ -207,10 +226,13 @@ pub struct BftDriver {
     dir: PathBuf,
     /// This epoch's committee, which attestations are checked against.
     committee: Arc<[VerifyingKey]>,
-    /// Its voting weights on a stake-weighted chain (ADR-040 part 2).
-    weights: Option<Arc<[u64]>>,
+    /// Its votes on a stake-weighted chain (ADR-040 part 2, STK-24).
+    votes: Option<Arc<CommitteeVotes>>,
     /// Attestations gathered into the newest checkpoint (ADR-038).
     attestations: Collector,
+    /// The highest height this validator attested this epoch and the block,
+    /// as `attest.log` holds it: what [`may_attest`] checks a new one against.
+    attested: Option<(u64, BlockId)>,
     /// Set after catching up through a checkpoint: this node lacks the DAG
     /// history that says which vertices were already ordered, so a block it
     /// derived could differ from the network's. It votes and proposes, which
@@ -276,19 +298,19 @@ impl BftDriver {
         Ok((driver, step))
     }
 
-    /// The committee and weights of the chain's current staking epoch, or
+    /// The committee and votes of the chain's current staking epoch, or
     /// `None` on a chain without staking (its genesis committee never
     /// changes). For a follower outside the engine, which must check each new
     /// checkpoint against the epoch it was signed in, not the one it started in.
     ///
     /// # Errors
     ///
-    /// A storage failure, or keys and weights that do not match.
+    /// A storage failure, or keys and votes that do not match.
     pub fn staked_committee(chain: &Chain) -> Result<Option<StakedCommittee>> {
         chain
             .state()
             .committed_staking()?
-            .map(|record| EpochCommittee::of_epoch(chain, &record).map(|c| (c.keys, c.weights)))
+            .map(|record| EpochCommittee::of_epoch(chain, &record).map(|c| (c.keys, c.votes)))
             .transpose()
     }
 
@@ -304,7 +326,7 @@ impl BftDriver {
                 setup.epoch,
                 EpochCommittee {
                     keys: Arc::clone(&setup.committee),
-                    weights: None,
+                    votes: None,
                 },
             )),
         }
@@ -325,7 +347,7 @@ impl BftDriver {
         step: &mut Step,
     ) -> Result<Self> {
         let engine_committee = committee.engine()?;
-        let weights = committee.weights.clone();
+        let votes = committee.votes.clone();
         let committee = &committee.keys;
         let id = match &signer {
             None => None,
@@ -379,8 +401,11 @@ impl BftDriver {
             params,
             dir,
             committee: Arc::clone(committee),
-            weights,
+            votes,
             attestations: Collector::for_epoch(epoch),
+            // Before the certificate replay below: a block it rebuilds is
+            // attested only if that does not contradict the log.
+            attested: recovered.attested,
             follower: false,
             resumed_at: 0,
             // The anchor the tip was built for, so a block that later
@@ -561,11 +586,12 @@ impl BftDriver {
         Arc::clone(&self.committee)
     }
 
-    /// This epoch's voting weights on a stake-weighted chain; `None` where
-    /// every member counts one. Catch-up checks checkpoints with these.
+    /// This epoch's votes (weights and seats) on a stake-weighted chain;
+    /// `None` where every member counts one by each measure. Catch-up checks
+    /// checkpoints with these.
     #[must_use]
-    pub fn weights(&self) -> Option<Arc<[u64]>> {
-        self.weights.clone()
+    pub fn votes(&self) -> Option<Arc<CommitteeVotes>> {
+        self.votes.clone()
     }
 
     /// What `get_bft_status` reports for this driver.
@@ -610,6 +636,24 @@ impl BftDriver {
         };
         let tag = ChainTag::from_genesis(chain.genesis());
         let height = chain.height();
+        if !may_attest(self.attested, height, &block) {
+            step.notices.push(format!(
+                "not attesting block at height {height}: this validator already attested \
+                 up to height {} this epoch and will not sign a second block there",
+                self.attested.map_or(0, |(h, _)| h)
+            ));
+            return;
+        }
+        // On disk before a signature exists, so no restart can lose it.
+        if self.attested != Some((height, block)) {
+            if let Err(e) = self.store.record_attestation(height, &block) {
+                step.notices.push(format!(
+                    "attestation at height {height} not recorded, not signed: {e}"
+                ));
+                return;
+            }
+            self.attested = Some((height, block));
+        }
         let Some(signature) = signer.sign_attestation(id, &tag, self.epoch, height, &block) else {
             return;
         };
@@ -621,6 +665,7 @@ impl BftDriver {
             signature,
         };
         step.frames.push(attestation.encode());
+        self.attestations.set_tip(height);
         self.collect(attestation, &tag, step);
     }
 
@@ -634,6 +679,9 @@ impl BftDriver {
         let tag = ChainTag::from_genesis(chain.genesis());
         if attestation.epoch == self.epoch {
             if attestation.height <= chain.height().saturating_add(ATTEST_AHEAD) {
+                // The local height, not the frame's, bounds what evidence
+                // the collector forgets.
+                self.attestations.set_tip(chain.height());
                 self.collect(attestation, &tag, step);
             }
         } else if let Some(closing) = self
@@ -645,14 +693,14 @@ impl BftDriver {
             // against that epoch's committee. A forged one is refused before
             // it counts, which is all an error here means; an equivocation is
             // reported like one in the live epoch.
-            if let Ok(Collected::Equivocation(pair)) = closing.attestations.add(
-                attestation,
-                &tag,
-                &closing.keys,
-                closing.weights.as_deref(),
-            ) {
+            closing.attestations.set_tip(closing.last_height);
+            if let Ok(Collected::Equivocation(pair)) =
+                closing
+                    .attestations
+                    .add(attestation, &tag, &closing.keys, closing.votes.as_deref())
+            {
                 step.notices.push(format!(
-                    "validator {} attested two blocks at height {} of epoch {} — evidence held",
+                    "validator {} attested two blocks at height {} of epoch {} — evidence reported, not kept",
                     pair.1.validator, pair.1.height, pair.1.epoch
                 ));
             }
@@ -664,10 +712,10 @@ impl BftDriver {
         // before it counted: only an equivocation is for the node to act on.
         if let Ok(Collected::Equivocation(pair)) =
             self.attestations
-                .add(attestation, tag, &self.committee, self.weights.as_deref())
+                .add(attestation, tag, &self.committee, self.votes.as_deref())
         {
             step.notices.push(format!(
-                "validator {} attested two blocks at height {} — evidence held",
+                "validator {} attested two blocks at height {} — evidence reported, not kept",
                 pair.1.validator, pair.1.height
             ));
         }
@@ -898,7 +946,7 @@ impl BftDriver {
             epoch: self.epoch,
             last_height: chain.height(),
             keys: Arc::clone(&self.committee),
-            weights: self.weights.clone(),
+            votes: self.votes.clone(),
             attestations: std::mem::take(&mut self.attestations),
         };
         *self = next;
@@ -980,5 +1028,25 @@ mod release_tests {
         let released = release_unincluded(&mut queued, &own, &BTreeSet::new());
         assert_eq!(released, vec![past_cut]);
         assert!(queued.is_empty());
+    }
+
+    #[test]
+    fn nothing_at_stake_a_restart_never_attests_a_second_block_at_an_attested_height() {
+        // What `attest.log` recovered: block [1; 32] at height 10.
+        let logged = Some((10, [1; 32]));
+        assert!(may_attest(None, 10, &[2; 32]), "nothing attested yet");
+        assert!(
+            may_attest(logged, 10, &[1; 32]),
+            "the same block again is no double sign"
+        );
+        assert!(
+            !may_attest(logged, 10, &[2; 32]),
+            "a rebuilt block that differs at the attested height"
+        );
+        assert!(
+            !may_attest(logged, 9, &[1; 32]),
+            "a height below the log's highest may hold a forgotten block"
+        );
+        assert!(may_attest(logged, 11, &[2; 32]));
     }
 }

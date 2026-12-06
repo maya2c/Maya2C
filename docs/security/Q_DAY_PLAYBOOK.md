@@ -21,7 +21,12 @@ published. Master Prompt 28 §4. The lifecycle it compresses is in
    transactions are not affected". For a break of one PQ half: "the hybrid
    holds; migration starts".
 3. For one broken half: freeze activation of any suite that uses only that
-   half (governance, `DefaultSignatureSuite`).
+   half (governance, `DefaultSignatureSuite`). A vote may move the default
+   only to a two-family suite, which today is `0x30` alone (ADR-180), and a
+   suite that is the default cannot be sunset on any path. If the default
+   uses the broken half and no two-family suite is admissible (for example
+   while a minimum-strength rule excludes `0x30`), moving or retiring it
+   needs a release, not a vote.
 
 ## Days
 
