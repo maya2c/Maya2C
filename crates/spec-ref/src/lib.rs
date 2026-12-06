@@ -9,7 +9,8 @@
 //! verifier in `spec/verifier-ts/`.
 //!
 //! Scope: the accounts-only transfer path (`spec/03-state.md`), the fee rules
-//! (`spec/04-fees.md`) and the v5 transfer wire layout (`spec/01-encoding.md`).
+//! (`spec/04-fees.md`), the v5 transfer wire layout (`spec/01-encoding.md`),
+//! and the hash steps of key derivation (`spec/08-crypto.md` CRY-10..12).
 //! Signatures are not re-implemented: a reference transaction carries whether
 //! its signature pair verifies as an input, because the post-quantum schemes
 //! are specified by FIPS 204/205 and checked by their own KATs.
@@ -17,6 +18,7 @@
 pub mod balance;
 pub mod bft;
 pub mod consensus;
+pub mod derivation;
 pub mod fees;
 pub mod header;
 pub mod mining;

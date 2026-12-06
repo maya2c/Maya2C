@@ -10,10 +10,11 @@
 // the fee arithmetic — is recomputed here from the spec text, with BigInt for
 // every u64 so no value is silently rounded.
 
+import { createHash, createHmac, pbkdf2Sync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { blake3, deriveKey, fromHex, selftest, toHex } from "./blake3.ts";
+import { blake3, blake3Xof, deriveKey, fromHex, selftest, toHex } from "./blake3.ts";
 
 const TESTS = join(dirname(fileURLToPath(import.meta.url)), "..", "tests");
 const U64_MAX = (1n << 64n) - 1n;
@@ -425,6 +426,96 @@ function consensus(): number {
   return replayed;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
+// ------------------------------------------------------- key derivation
+// CRY-10..12 from spec/08: every step from the words to each suite's seeds,
+// the addresses and the validator id. SHA-512, PBKDF2 and SHAKE256 come from
+// node:crypto (OpenSSL), BLAKE3 from blake3.ts: neither is the node's code.
+// Lattice and SLH-DSA key generation are not re-run; what links a seed to a
+// public key here is the part of each key a hash fixes: ML-DSA's rho, the
+// first 32 bytes of SHAKE256(xi || k || l) (FIPS 204 KeyGen_internal), and
+// SLH-DSA's PK.seed, the last third of its seeds.
+const HARDENED = 0x80000000;
+const hmac512 = (key: Uint8Array, data: Uint8Array) => new Uint8Array(createHmac("sha512", key).update(data).digest());
+const be32 = (v: number) => Uint8Array.of((v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff);
+const equal = (a: Uint8Array, b: Uint8Array) => toHex(a) === toHex(b);
+const mlDsaRho = (xi: Uint8Array, k: number, l: number) =>
+  new Uint8Array(createHash("shake256", { outputLength: 32 }).update(concat(xi, Uint8Array.of(k, l))).digest());
+
+function slip10(seed: Uint8Array, path: string): Uint8Array {
+  const parts = path.split("/");
+  if (parts.shift() !== "m") throw new Error(`${path}: no m`);
+  let i = hmac512(text("ed25519 seed"), seed);
+  for (const p of parts) {
+    if (!p.endsWith("'")) throw new Error(`${path}: ${p} is not hardened`);
+    // The wallet refuses an index at or past 2^31 (hd.rs); OR-ing the hardened
+    // bit into one would silently alias it to a smaller index, and Number()
+    // of a non-digit string is NaN, which ORs to index 0.
+    const digits = p.slice(0, -1);
+    if (!/^[0-9]+$/.test(digits)) throw new Error(`${path}: ${p} is not a decimal index`);
+    const raw = Number(digits);
+    if (raw >= HARDENED) throw new Error(`${path}: ${p} is out of range`);
+    const index = (raw | HARDENED) >>> 0;
+    i = hmac512(i.subarray(32), concat(Uint8Array.of(0), i.subarray(0, 32), be32(index)));
+  }
+  return i.subarray(0, 32);
+}
+
+function derivation(): number {
+  const d = keyDoc.derivation;
+  if (!d) {
+    check(false, "keys.json: no derivation section (CRY-10..12)");
+    return 0;
+  }
+  const tagged = (suite: number, pk: Uint8Array) => deriveKey("maya2c 2026-09-21 suite-tagged account address v1", concat(Uint8Array.of(suite), pk));
+  const pkSeed = (pk: Uint8Array, seeds: Uint8Array) => equal(pk.subarray(0, seeds.length / 3), seeds.subarray((2 * seeds.length) / 3));
+  for (const a of d.accounts) {
+    const id = `keys.json ${a.name}`;
+    // CRY-12: the words joined by single spaces; the passphrase's bytes as given.
+    const words = a.mnemonic.trim().split(/\s+/).join(" ");
+    const seed = new Uint8Array(pbkdf2Sync(text(words), text("mnemonic" + a.passphrase), 2048, 64, "sha512"));
+    check(toHex(seed) === a.bip39_seed, `${id}: BIP-39 seed`);
+    const k = slip10(seed, a.path);
+    check(toHex(k) === a.chain_key, `${id}: SLIP-0010 chain key`);
+    // CRY-10, 0x30.
+    const h = a.suites["30"];
+    const sL = blake3(concat(text("custom-l1-node.hybrid-seed.ml-dsa-65.v1"), k));
+    const sH = blake3(concat(text("custom-l1-node.hybrid-seed.slh-dsa-sha2-128s.v1"), k));
+    const hashSeeds = blake3Xof(concat(text("maya2c.slh-dsa-sha2-128s.seed.v1"), sH), 48);
+    const pk30 = fromHex(h.public_key);
+    check(toHex(sL) === h.lattice_seed && toHex(sH) === h.hash_seed, `${id}: 0x30 seeds`);
+    check(toHex(hashSeeds) === h.hash_material, `${id}: 0x30 hash-half seeds`);
+    check(pk30.length === 1984, `${id}: 0x30 key length`);
+    check(equal(pk30.subarray(0, 32), mlDsaRho(sL, 6, 5)), `${id}: 0x30 lattice rho`);
+    check(pkSeed(pk30.subarray(1952), hashSeeds), `${id}: 0x30 PK.seed`);
+    check(toHex(blake3(concat(text("custom-l1-node.address.v3"), pk30))) === h.address, `${id}: 0x30 untagged address`);
+    check(toHex(tagged(0x30, pk30)) === h.tagged_address, `${id}: 0x30 tagged address`);
+    // CRY-10, the single-key suites: [suite, context, seed bytes, pk bytes, ML-DSA (k, l)].
+    const single: Array<[number, string, number, number, [number, number] | null]> = [
+      [0x10, "maya2c 2026-09-21 suite 0x10 ml-dsa-65 xi v1", 32, 1952, [6, 5]],
+      [0x11, "maya2c 2026-09-21 suite 0x11 ml-dsa-87 xi v1", 32, 2592, [8, 7]],
+      [0x20, "maya2c 2026-09-21 suite 0x20 slh-dsa-sha2-128s seeds v1", 48, 32, null],
+      [0x21, "maya2c 2026-09-21 suite 0x21 slh-dsa-shake-256f seeds v1", 96, 64, null],
+    ];
+    for (const [suite, context, len, pkLen, kl] of single) {
+      const e = a.suites[suite.toString(16)];
+      const seeds = deriveKey(context, k, len);
+      const pk = fromHex(e.public_key);
+      check(toHex(seeds) === (kl ? e.xi : e.material), `${id}: 0x${suite.toString(16)} seed`);
+      check(pk.length === pkLen, `${id}: 0x${suite.toString(16)} key length`);
+      check(kl ? equal(pk.subarray(0, 32), mlDsaRho(seeds, kl[0], kl[1])) : pkSeed(pk, seeds), `${id}: 0x${suite.toString(16)} key from seed`);
+      check(toHex(tagged(suite, pk)) === e.tagged_address, `${id}: 0x${suite.toString(16)} tagged address`);
+    }
+  }
+  // CRY-11: the seed is the key; the id is a derive-key hash of it.
+  for (const v of d.validators) {
+    const pk = fromHex(v.public_key);
+    check(pk.length === 2592 && equal(pk.subarray(0, 32), mlDsaRho(fromHex(v.xi), 8, 7)), `keys.json ${v.name}: validator key from seed`);
+    check(toHex(deriveKey("maya2c validator id v1", pk)) === v.validator_id, `keys.json ${v.name}: validator id`);
+  }
+  check(d.accounts.length > 0 && d.validators.length > 0, "keys.json: no derivation cases");
+  return d.accounts.length + d.validators.length;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size, key_derivation: derivation() };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);
