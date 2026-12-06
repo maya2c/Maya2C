@@ -20,10 +20,9 @@
 //! is not reported; whether the constant itself is honest is the constants
 //! table's business.
 //!
-//! **Report-only by default.** It exits 0 and prints the count, because the
-//! count on the current tree was not known when this was written (build map
-//! L1.8 warning). `--check` fails on any finding; `--max N` fails above N,
-//! a ratchet for when the count is known.
+//! **Report-only by default**; `--check` fails on any finding and `--max N`
+//! above N. The first run over the tree (2026-12-06) found none, so CI
+//! (`rules-digest.yml`) runs it with `--check`.
 
 use std::path::{Path, PathBuf};
 
@@ -434,7 +433,7 @@ mod tests {
     fn every_consensus_path_exists_and_the_tree_scans() {
         let root = crate::workspace_root();
         let findings = lint(&root).expect("every path exists");
-        // The count is reported, not judged (report-only until it is known).
+        // CI's `--check` step judges the count; this only proves the scan runs.
         println!("{} findings on this tree", findings.len());
     }
 }

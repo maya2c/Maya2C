@@ -69,9 +69,9 @@ little-endian, strings are their UTF-8 bytes, and `BLAKE3` is the plain
   through the upgrade schedule, a genesis value or a constant in the table
   (RID-2), never through an integer literal other than 0 or 1 compared with
   a height or taken as a height's modulus. `cargo xtask height-literal-lint`
-  reports every such literal in the consensus source trees it lists. It is
-  **report-only** today: the count on the tree is what it prints, and it
-  becomes blocking (`--check`) once that count is zero. *(external vectors: xtask/src/height_lint.rs)*
+  reports every such literal in the consensus source trees it lists; its
+  first run over the tree (2026-12-06) found none, so CI runs it with
+  `--check` and any new one fails. *(external vectors: xtask/src/height_lint.rs)*
 
 ## What these values do not cover
 

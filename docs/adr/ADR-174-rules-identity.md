@@ -52,9 +52,12 @@ The requirement from the hooks is narrow and strict:
    escaping, integers within ±(2^53 − 1) only. Leaves name their file, so moving a
    vector is a change. The genesis log is in path order; a later extension rule
    (bit 53) appends to it.
-5. **A height-literal lint, report-only** (RID-5). X13 wants zero bare height
-   branches at genesis; the count on the tree was unknown, so the lint ships
-   reporting, and `--check` / `--max N` exist for when the count is known.
+5. **A height-literal lint** (RID-5). X13 wants zero bare height branches at
+   genesis, and the count on the tree was unknown, so the lint was run first:
+   0 findings in CI on 2026-12-06 (a plain `git grep` over the same trees agrees:
+   only 0 and 1 are compared with a height). CI therefore runs it with `--check`.
+   The command alone stays report-only; `--max N` is a ratchet if a finding is
+   ever accepted on purpose.
 6. **A second implementation** in TypeScript (`spec/verifier-ts/rules_identity.ts`),
    written from the spec text, and a CI workflow (`rules-digest.yml`) that runs both
    on Linux and Windows and requires the four outputs to agree. Golden values on

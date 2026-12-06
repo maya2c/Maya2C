@@ -5,7 +5,7 @@
 # for the same commit four ways (xtask in Rust and the TypeScript
 # implementation written from the spec, each on Linux and on Windows) and
 # fails unless all four agree. It also runs the TypeScript golden values and
-# reports the height-literal lint count (report-only, spec/12 RID-5).
+# runs the height-literal lint, which must find none (spec/12 RID-5).
 #
 # The Windows checkout keeps git's default line-ending handling; the digest
 # reads git blobs, so a working tree with CRLF must not change it.
@@ -72,8 +72,8 @@ jobs:
           cat xtask.json ts.json
           echo "xtask=$(cat xtask.json)" >> "$GITHUB_OUTPUT"
           echo "ts=$(cat ts.json)" >> "$GITHUB_OUTPUT"
-      - name: Height-literal lint (report-only)
-        run: cargo run --locked -q -p xtask -- height-literal-lint
+      - name: Height-literal lint (no bare height literal in consensus code)
+        run: cargo run --locked -q -p xtask -- height-literal-lint --check
 
   windows:
     name: rules digest (windows)

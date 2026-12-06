@@ -1178,6 +1178,7 @@ node; `release-check` refuses a production build whose pinned digest differs.
 The conformance vectors get a mountain-range root and count (X13) over a
 canonical JSON form two languages agree on, and a TypeScript implementation
 written from the spec recomputes all of it on Linux and Windows in CI. The
-height-literal lint ships report-only, because the count on the tree was
-unknown when the hook was accepted. Every spec edit moves the digest, which is
+height-literal lint was run before it was made blocking, as the hook asked:
+it found no bare height literal in the consensus trees, so CI runs it with
+`--check`. Every spec edit moves the digest, which is
 why a node pins the digest of the commit its release was cut from.
