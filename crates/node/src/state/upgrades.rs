@@ -505,6 +505,9 @@ mod tests {
     #[test]
     fn the_governance_default_suite_cannot_be_sunset() {
         // H2: sunsetting the default would make every block refuse its frames.
+        // `admit` takes the default as an argument, so this pins the rule for
+        // any default. Since ADR-180 no vote can make ML-DSA-65 (one family)
+        // the default; ML-DSA-65 stands in for a default reached any other way.
         // ML-DSA-65 sunset while it is the governance default: refused.
         let sunset = council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65);
         assert!(
@@ -512,7 +515,7 @@ mod tests {
                 .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65)
                 .is_err()
         );
-        // Once governance has moved the default to ML-DSA-87, it is admitted.
+        // With the compiled default ML-DSA-87 in force, it is admitted.
         assert!(
             empty()
                 .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT)

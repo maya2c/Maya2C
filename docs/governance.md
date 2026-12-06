@@ -242,8 +242,13 @@ This narrows the default-suite downgrade; it does not close it (ADR-180):
 - The one move it admits, `0x11` to `0x30`, lowers the registry's recorded
   post-quantum strength of the default from 256 to 128 bits, and it cannot be
   voted back, because `0x11` is one family.
-- A captured vote can still schedule a sunset of `0x30` through `ScheduleUpgrade`,
-  which this rule does not touch, retiring the only two-family suite.
+- A captured vote, or the council, can still schedule a sunset of `0x30` through
+  `ScheduleUpgrade`, which this rule does not touch, retiring the only two-family
+  suite. That entry also fixes the default at `0x11` for good: a scheduled suite
+  may not become the default, so no admissible destination is left, and a sunset
+  of the default suite is refused on every path, so `0x11` could then never be
+  sunset on chain. Before this rule the default could still have moved to `0x20`
+  or `0x21` first.
 - The remaining fix the pre-genesis review asked for (decide the launch default,
   pin the governable range to it, and give tag 10 a validity-rule lead) is not in
   this change. Keeping governance off until a written height is what stops a
