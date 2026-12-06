@@ -46,6 +46,7 @@ fn genesis(funded: [u8; 32]) -> GenesisConfig {
         suite_deprecations: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
+        format_freeze_height: 0,
         bft: None,
     }
 }

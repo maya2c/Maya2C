@@ -52,6 +52,10 @@ struct Genesis {
     /// Scheduled protocol upgrades. None may be pending at launch.
     #[serde(default)]
     protocol_upgrades: Vec<serde_json::Value>,
+    /// Where the launch phase ends (CON-22). Absent is zero: no launch phase,
+    /// which a mainnet genesis may not have.
+    #[serde(default)]
+    format_freeze_height: u64,
     bft: Bft,
 }
 
@@ -136,6 +140,10 @@ struct Staking {
     /// [`LAUNCH_STAKING_RULES`].
     #[serde(default)]
     rules: Option<StakingRules>,
+    /// The one operator bonding every seat, named for a launch run by one
+    /// operator before the format-freeze height (STK-25).
+    #[serde(default)]
+    single_operator: Option<String>,
 }
 
 /// `bft.staking.rules`, the seven values the genesis id hashes (STK-18).
@@ -443,15 +451,27 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         )),
         Some(_) => {}
     }
-    let mut per_operator: BTreeMap<&str, u128> = BTreeMap::new();
+    out.extend(launch_phase_rules(&g));
+    let mut per_operator: BTreeMap<String, u128> = BTreeMap::new();
     let mut total: u128 = 0;
     for b in &g.bft.staking.bonds {
-        let entry = per_operator.entry(b.operator.as_str()).or_default();
+        let entry = per_operator
+            .entry(normalized_address(&b.operator))
+            .or_default();
         *entry = entry.saturating_add(b.bond);
         total = total.saturating_add(b.bond);
     }
     if total == 0 {
         out.push("no stake bonded".to_string());
+        return Ok(out);
+    }
+    // A disclosed one-operator launch holds all the stake by design until the
+    // freeze height (owner decision 2026-11-30 #3); `launch_phase_rules` has
+    // already checked the disclosure is true.
+    if g.format_freeze_height != 0
+        && per_operator.len() == 1
+        && g.bft.staking.single_operator.is_some()
+    {
         return Ok(out);
     }
     for (operator, stake) in per_operator {
@@ -467,6 +487,33 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         }
     }
     Ok(out)
+}
+
+/// The launch phase (CON-22, STK-25): a mainnet genesis names where it ends,
+/// and a `single_operator` disclosure must name the operator of every bond.
+fn launch_phase_rules(g: &Genesis) -> Vec<String> {
+    let mut out = Vec::new();
+    if g.format_freeze_height == 0 {
+        out.push(
+            "format_freeze_height is unset: a mainnet genesis states the height its launch phase ends (CON-22)"
+                .to_string(),
+        );
+    }
+    if let Some(named) = &g.bft.staking.single_operator {
+        let named = normalized_address(named);
+        if g.bft
+            .staking
+            .bonds
+            .iter()
+            .any(|b| normalized_address(&b.operator) != named)
+        {
+            out.push(format!(
+                "single_operator {}… is not the operator of every bond (STK-25)",
+                &named[..named.len().min(12)]
+            ));
+        }
+    }
+    out
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -547,7 +594,7 @@ mod tests {
         let reserve = allocation(&mining_reserve_address(), RESERVE);
         let mining = mining();
         format!(
-            "{{\"difficulty_bits\":{difficulty},\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
+            "{{\"difficulty_bits\":{difficulty},\"format_freeze_height\":1000,\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
              {mining}\
              \"fees\":{{\"min_base_fee\":\"1000000\"}},\
              \"staking\":{{\"stake_weighted\":{weighted},\"epoch_blocks\":3600,\
@@ -615,6 +662,66 @@ mod tests {
     #[test]
     fn seven_even_operators_pass() {
         assert!(check(&genesis(20, true, &EVEN)).unwrap().is_empty());
+    }
+
+    /// Seven seats, every one bonded by operator `aa…`.
+    fn one_operator() -> String {
+        genesis(20, true, &[("aaaaaaaaaaaaaaaa", 100); 7])
+    }
+
+    fn disclosed(g: &str, operator: &str) -> String {
+        g.replace(
+            "\"bonds\":[",
+            &format!("\"single_operator\":\"{operator}\",\"bonds\":["),
+        )
+    }
+
+    /// Owner decision 2026-11-30 #3 (STK-25): one operator may run every seat
+    /// until the format-freeze height, if the genesis names it.
+    #[test]
+    fn one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap() {
+        let found = check(&one_operator()).unwrap();
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+        assert!(
+            check(&disclosed(&one_operator(), "0xAAAAAAAAAAAAAAAA"))
+                .unwrap()
+                .is_empty(),
+            "named, in any spelling of the address"
+        );
+        let found = check(&disclosed(&one_operator(), "bbbbbbbbbbbbbbbb")).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("not the operator of every bond")),
+            "{found:?}"
+        );
+        // A disclosure cannot excuse seven operators' worth of bonds either.
+        let found = check(&disclosed(&genesis(20, true, &EVEN), "aaaaaaaaaaaaaaaa")).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("not the operator of every bond")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_genesis_without_a_format_freeze_height_fails() {
+        let unset = genesis(20, true, &EVEN).replace("\"format_freeze_height\":1000,", "");
+        let found = check(&unset).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("format_freeze_height is unset")),
+            "{found:?}"
+        );
+        // Without a launch phase the one-operator excuse is gone as well.
+        let found = check(
+            &disclosed(&one_operator(), "aaaaaaaaaaaaaaaa")
+                .replace("\"format_freeze_height\":1000,", ""),
+        )
+        .unwrap();
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
     }
 
     #[test]

@@ -57,6 +57,7 @@ fn genesis_config(n: usize) -> GenesisConfig {
         .collect();
     let op = hex::encode(operator().address());
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "cert-replay-measure".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
@@ -80,6 +81,7 @@ fn genesis_config(n: usize) -> GenesisConfig {
             fees: None,
             mining: None,
             staking: Some(StakingGenesis {
+                single_operator: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: (0..n)
                     .map(|_| GenesisBond {

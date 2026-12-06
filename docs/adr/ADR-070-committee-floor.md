@@ -161,3 +161,43 @@ and the tombstone at `11m`, slashed 50% to `5.5m`, give `W = 8.5m`, `f ≈ 2.83m
 share only the tombstone, so on that chain the proven equivocator alone can sign conflicting
 certificates. Recorded as a consequence, not a rule change (STK-14); whether to hold the
 seat at zero weight is the question raised with Eric above.
+
+## Amendment 2026-12-01: the operator floor binds from the format-freeze height (STK-25)
+
+Owner decision 2026-11-30 #3. STK-17 refused a value-bearing genesis bonded by fewer
+than five distinct operators, because the 20% operator cap (CON-06, STK-16) cannot hold
+below five. The launch runs on one machine under one operator. The only way it could pass
+STK-17 was to invent four more operator addresses, and then the genesis would misstate who
+runs the chain. Decision 3 refuses that: the floor binds at the format-freeze height
+(CON-22, ADR-082 amendment 2026-12-01), and the genesis names the single operator.
+
+- At and after the freeze height the floor is five distinct operators, as before.
+- Before it, a value-bearing genesis may bond exactly one operator, and then
+  `bft.staking.single_operator` must name that address. Naming it is the disclosure: it
+  is in the file, in the genesis id, and on the ceremony's commitment sheet
+  ("launch phase ... one operator, <address>, runs every seat").
+- Two to four operators are refused at every height, because only the honest
+  one-operator launch is excused. A disclosure that does not match every bond is refused
+  on any chain. So is a disclosure beside five or more operators.
+- The seven-seat floor (C5) is unchanged. Seven validators survive two faults whoever
+  runs them.
+
+What the one-operator phase means, stated plainly: below five operators STK-16 returns
+the weights uncapped, so the one operator holds the whole vote until others bond. That
+is the launch as it is, written in the genesis rather than hidden behind invented
+addresses.
+
+Built in this amendment: the genesis-time check. The genesis is judged at height 0
+against the freeze height (`launch_phase::check_operator_floor`), and the ceremony and
+`xtask genesis-check` apply the same rule. Not built: an in-run check at the freeze height
+itself. Nothing in this change stops a chain from passing `F` with one operator. What a
+node does there (halt through the ADR-082 path, refuse blocks, or something else) changes
+liveness and is a separate decision. The height-parameterised check is in place for it.
+
+Tests: `crates/node/src/genesis/launch_phase.rs`
+(`one_disclosed_operator_is_accepted_until_the_freeze_height_and_refused_at_it` and five
+more), `crates/node/tests/bft_staking_tests.rs`
+(`the_loader_refuses_a_committee_outside_its_bounds`, extended), `genesis-ceremony`
+(`a_one_operator_launch_names_its_operator_and_its_freeze_height`) and `xtask`
+(`one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap`,
+`a_genesis_without_a_format_freeze_height_fails`).

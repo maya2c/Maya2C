@@ -8,8 +8,7 @@
 //!        | 4 id[32] amount:u256                                    undelegate
 //!        | 5 kind:u8 evidence                                     evidence
 //!
-//! evidence (kind 0) = len:u64 frame len:u64 frame             equivocation
-//! frame = signed vertex header | attestation frame (first byte 0xA7)
+//! evidence (kind 0) = len:u64 header len:u64 header           equivocation
 //! ```
 //!
 //! The suite byte names the key's signature suite (NEW-2, ADR-153): today
@@ -24,11 +23,8 @@
 //! Equivocation evidence is two signed DAG-BFT vertex headers
 //! (`consensus::bft::wire::encode_signed_header`): the parents and the batch
 //! folded into roots, so a report is a few kilobytes however large the two
-//! vertices were (NEW-1, ADR-155), or two checkpoint attestations to
-//! different blocks at one height (CON-05), told apart by the attestation
-//! frame's first byte (`attest::ATTEST_FRAME`, never `wire::HEADER_VERSION`).
-//! The state machine re-verifies both signatures against the committee of
-//! the epoch they name.
+//! vertices were (NEW-1, ADR-155). The state machine re-verifies both
+//! signatures against the committee of the epoch they name.
 //!
 //! The byte after the evidence tag names the evidence kind (CON-18, ADR-155
 //! amendment 2026-12-01). Kind 0 is consensus equivocation, the only kind
@@ -113,7 +109,7 @@ pub enum StakingAction {
         amount: primitive_types::U256,
     },
     /// Two conflicting signed proposals, or two attestations to different
-    /// blocks at one height (CON-05), by one validator: evidence kind
+    /// blocks at one height (CON-05), by one validator; evidence kind
     /// [`EVIDENCE_KIND_EQUIVOCATION`]. Anyone may submit.
     ReportEquivocation {
         /// The first signed vertex header or attestation frame.

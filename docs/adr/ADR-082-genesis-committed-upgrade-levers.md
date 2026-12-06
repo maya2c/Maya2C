@@ -362,3 +362,38 @@ STK-20. Tests: `a_key_the_node_does_not_read_is_refused_and_the_rest_are_offered
 (`crates/governance/src/proofs.rs`) now state the refusal. Not covered by a test: the
 shielded cap below 16, since a joinsplit needs a STARK proof per transaction; the read is
 the same `parameter_u64` path the DEX and oracle caps use.
+
+## Amendment 2026-12-01: the format-freeze height (CON-22)
+
+Owner decision 2026-11-30 #1 launches the value-bearing chain in a *launch phase*.
+History is permanent from block zero. Until a published height, a format can still be
+fixed by a coordinated restart, and the genesis says so in the open. The height is one
+more genesis lever, so it sits beside the upgrade schedule and the suite sunsets:
+
+- `GenesisConfig.format_freeze_height: u64`. Zero, the default, is no launch phase:
+  every rule written "from freeze" binds from genesis. That is what every chain ran
+  before the field existed, so no existing genesis changes behaviour.
+- Non-zero, it is folded into the genesis id after every other commitment
+  (`"maya2c genesis format freeze height v1"`, `F` little-endian). Zero is not hashed,
+  so every earlier id, the pinned `PINNED_BFT_EMPTY_LEVERS_ID` included, stays as it
+  was. The unconditional id the genesis document lane plans can absorb it later.
+- A value-bearing genesis (chain id containing `mainnet`) must name a non-zero height.
+  The node refuses one without it, and so do `genesis-ceremony`
+  (`--format-freeze-height`) and `xtask genesis-check`.
+- Rules read it from `ChainConfig::format_freeze_height`, set by
+  `GenesisConfig::chain_config`. One place, for the same reason the shielded activation
+  is there: a tool that replayed the chain without it would judge the launch phase
+  differently.
+- `genesis/launch_phase.rs` holds the height-parameterised checks. The first consumer is
+  STK-25 (ADR-070 amendment 2026-12-01). Later "from freeze" rules (decisions 8, 9, 17
+  and 29) read the same value.
+
+Not decided here: an upper bound on the height. A genesis may name any non-zero value,
+`u64::MAX` included, and a launch phase that never ends would keep STK-25's exception
+for ever. The value is in the id and on the commitment sheet, so everyone sees it, but no
+rule bounds it.
+
+Tests: `crates/node/tests/genesis_tests.rs`
+(`the_format_freeze_height_is_bound_into_the_genesis_id_only_when_named`,
+`every_rule_reads_the_format_freeze_height_from_the_chain_config`,
+`a_value_bearing_genesis_without_a_format_freeze_height_is_refused`).

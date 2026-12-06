@@ -378,11 +378,14 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c.agility.transfer.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |
 | `maya2c 2026-09-21 agility key commitment v1` | suite migration key commitment | live | `crypto-pq/agility/migration.rs` |
 | `maya2c genesis bft committee v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis format freeze height v1` | genesis id component, CON-22 | live | `node/genesis/launch_phase.rs` |
 | `maya2c genesis min delegation v1` | genesis id component | live | `node/genesis.rs` |
 | `maya2c genesis pow limit v1` | genesis id component | live | `node/genesis.rs` |
 | `maya2c genesis protocol upgrades v1` | genesis id component | live | `node/genesis.rs` |
 | `maya2c genesis shielded activation v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis single operator v1` | genesis id component, STK-25 | live | `node/genesis/launch_phase.rs` |
 | `maya2c genesis stake-weighted committee v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis staking rules v1` | genesis id component, STK-18 | live | `node/genesis/staking_rules.rs` |
 | `maya2c genesis suite deprecations v1` | genesis id component | live | `node/genesis.rs` |
 | `maya batch identifier v1` | batch id | live | `node/core/batch.rs` |
 | `maya aux record leaf v1` | state leaf | live | `node/state/db.rs` |

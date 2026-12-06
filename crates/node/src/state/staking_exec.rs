@@ -239,8 +239,8 @@ impl StateDB {
         second: &[u8],
     ) -> Result<[u8; 32]> {
         // An attestation frame's first byte (`attest::ATTEST_FRAME`) is never
-        // a signed header's (`wire::HEADER_VERSION`), so the evidence names its
-        // own kind and no pair can be read as the other kind.
+        // a signed header's version byte (`wire::HEADER_VERSION`), so the
+        // evidence names its own kind and no pair can be read as the other.
         if first.first() == Some(&ATTEST_FRAME) || second.first() == Some(&ATTEST_FRAME) {
             return self.verify_attestation_equivocation(overlay, first, second);
         }

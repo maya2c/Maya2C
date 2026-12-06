@@ -34,6 +34,7 @@ use crate::state::context::SHIELDED_NEVER;
 use crate::state::{Account, Address, StateDB};
 use crate::upgrade::{ProtocolUpgrade, UpgradeSchedule};
 
+pub mod launch_phase;
 mod staking_rules;
 pub use staking_rules::{
     MIN_VALUE_BEARING_OPERATORS, MIN_VALUE_BEARING_VALIDATORS, StakingRules, is_value_bearing,
@@ -138,6 +139,13 @@ pub struct GenesisConfig {
     /// names `0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shielded_activation_height: Option<u64>,
+    /// The format-freeze height (CON-22, owner decision 2026-11-30 #1): the
+    /// end of the launch phase, from which rules marked "from freeze" bind
+    /// (`launch_phase`). Zero, the default, means no launch phase: every such
+    /// rule binds from genesis, as it did before the field existed. Non-zero
+    /// is folded into the genesis id; a value-bearing genesis must name one.
+    #[serde(default, skip_serializing_if = "launch_phase::is_unset")]
+    pub format_freeze_height: u64,
 }
 
 /// One suite deprecation as a genesis file names it (ADR-082).
@@ -331,6 +339,13 @@ pub struct StakingGenesis {
     /// refused without it (`staking_rules::check_committee`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<StakingRules>,
+    /// Hex address of the one operator that bonds every genesis seat, named
+    /// so the file says plainly who runs the chain (owner decision 2026-11-30
+    /// #3). A value-bearing genesis bonded by one operator must name it, and
+    /// may do so only before its format-freeze height (STK-25). Folded into
+    /// the genesis id when named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_operator: Option<String>,
 }
 
 /// One genesis validator's bond.
@@ -360,6 +375,7 @@ impl StakingGenesis {
             min_delegation: Self::default_min_delegation(),
             stake_weighted: false,
             rules: None,
+            single_operator: None,
         }
     }
 
@@ -691,7 +707,9 @@ impl GenesisConfig {
         // The upgrade schedule and suite sunsets are seeded into state
         // (`seeded_records`), not carried here: every reader takes them from
         // the committed records (ADR-082).
-        Ok(base.with_shielded_activation(self.shielded_activation()))
+        Ok(base
+            .with_shielded_activation(self.shielded_activation())
+            .with_format_freeze_height(self.format_freeze_height))
     }
 
     /// Validates the configuration.
@@ -704,6 +722,14 @@ impl GenesisConfig {
     pub fn validate(&self) -> Result<()> {
         if self.chain_id.is_empty() {
             return Err(NodeError::Decode("chain_id must not be empty".to_string()));
+        }
+        // CON-22: a value-bearing chain states where its launch phase ends.
+        if is_value_bearing(&self.chain_id) && self.format_freeze_height == 0 {
+            return Err(NodeError::Decode(
+                "a value-bearing chain must name format_freeze_height, the height at which \
+                 its launch phase ends (CON-22)"
+                    .to_string(),
+            ));
         }
         // The certificate-log bound (consensus/bft/store.rs) is derived from these
         // limits. A genesis above them could produce a record the log refuses.
@@ -728,7 +754,7 @@ impl GenesisConfig {
                     "bft.anchor_timeout_ms must be at least {MIN_ANCHOR_TIMEOUT_MS}"
                 )));
             }
-            staking_rules::check_committee(&self.chain_id, bft)?;
+            staking_rules::check_committee(&self.chain_id, bft, self.format_freeze_height)?;
         }
         self.upgrade_schedule()?;
         self.suite_sunsets()?;
@@ -1112,7 +1138,25 @@ impl GenesisConfig {
         let base = self.shielded_commitment(base);
         let base = self.pow_limit_commitment(base);
         let base = self.upgrade_commitment(base);
-        self.suite_sunset_commitment(base)
+        let base = self.suite_sunset_commitment(base);
+        launch_phase::commitment(
+            base,
+            self.format_freeze_height,
+            self.single_operator().as_ref(),
+        )
+    }
+
+    /// The disclosed single operator, decoded (`validate` refuses one that
+    /// does not decode, so no id is ever used with it missing).
+    fn single_operator(&self) -> Option<Address> {
+        let named = self
+            .bft
+            .as_ref()?
+            .staking
+            .as_ref()?
+            .single_operator
+            .as_ref()?;
+        decode_address(named).ok()
     }
 
     /// Folds an explicit shielded activation into the id. Only when the field
@@ -1396,6 +1440,7 @@ mod tests {
     fn genesis_stake_earns_at_the_first_epoch_boundary() {
         let validator = crate::crypto::validator_keys::signing_key_from_seed(&[0x61; 32]).unwrap();
         let config = GenesisConfig {
+            format_freeze_height: 0,
             chain_id: "genesis-earn".to_string(),
             timestamp: 1_000_000,
             difficulty_bits: 0,
@@ -1441,6 +1486,7 @@ mod tests {
     #[test]
     fn an_anchor_timeout_below_the_floor_is_refused() {
         let with_timeout = |anchor_timeout_ms: u64| GenesisConfig {
+            format_freeze_height: 0,
             chain_id: "anchor-floor".to_string(),
             timestamp: 1_000_000,
             difficulty_bits: 0,
@@ -1492,6 +1538,7 @@ mod tests {
             }],
         );
         let config = |staking: StakingGenesis| GenesisConfig {
+            format_freeze_height: 0,
             chain_id: "min-delegation".to_string(),
             timestamp: 1_000_000,
             difficulty_bits: 0,

@@ -35,6 +35,7 @@ const HEAD: u64 = 40;
 
 fn config(protocol_upgrades: Vec<ProtocolUpgrade>) -> GenesisConfig {
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "upgrade-rehearsal".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
