@@ -180,6 +180,7 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
         "downtime_threshold_bps": 5_000,
         "jail_epochs": 2,
         "max_commission_bps": 2_000,
+        "activation_delay_epochs": 7,
     });
     std::fs::write(&path, genesis.to_string()).map_err(|e| e.to_string())?;
     crate::genesis_check::run(&[path.to_string_lossy().into_owned()])?;

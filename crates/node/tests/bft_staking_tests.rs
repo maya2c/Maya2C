@@ -396,10 +396,13 @@ fn a_registration_joins_the_committee_and_evidence_removes_an_equivocator() {
     let genesis_committee = mesh.committee(0);
     assert_eq!(genesis_committee.len(), GENESIS_VALIDATORS);
 
-    // A newcomer registers with twice the genesis bond.
+    // A newcomer registers with twice the genesis bond. The churn cap
+    // (ADR-185) lets 1/8 of the committee's stake in per boundary, so it
+    // is seated with 5,000 at the first and leads from the second
+    // (5,000 + 45,000 / 8 = 10,625 > 10,000).
     mesh.submit(&register(4, 20_000, 0));
-    mesh.run_until(|m| m.all_in_epoch(1));
-    assert!(mesh.all_in_epoch(1), "no epoch boundary reached");
+    mesh.run_until(|m| m.all_in_epoch(2));
+    assert!(mesh.all_in_epoch(2), "no epoch boundary reached");
     mesh.agree();
     let committee = mesh.committee(0);
     let newcomer = validator_id(&validator_key(4).verifying_key().to_bytes());
@@ -416,7 +419,7 @@ fn a_registration_joins_the_committee_and_evidence_removes_an_equivocator() {
         );
     }
 
-    // Epoch 1 runs with the new committee: blocks keep coming.
+    // Epoch 2 runs with the new committee: blocks keep coming.
     let h = mesh.members[0].chain.height();
     mesh.run_until(|m| m.members.iter().all(|x| x.chain.height() >= h + 3));
     mesh.agree();
@@ -425,15 +428,15 @@ fn a_registration_joins_the_committee_and_evidence_removes_an_equivocator() {
     let keys0: Arc<[VerifyingKey]> = genesis().bft.unwrap().verifying_keys().unwrap().into();
     let tag = ChainTag::from_genesis(mesh.members[0].chain.genesis());
     mesh.submit(&staking_tx(double_proposal(3, &keys0, tag), 1));
-    mesh.run_until(|m| m.all_in_epoch(2));
-    assert!(mesh.all_in_epoch(2));
+    mesh.run_until(|m| m.all_in_epoch(3));
+    assert!(mesh.all_in_epoch(3));
     mesh.agree();
-    // Entering epoch 2 removed epoch 0's logs and kept epoch 1's: on disk, a
+    // Entering epoch 3 removed epoch 1's logs and kept epoch 2's: on disk, a
     // validator holds this epoch and the previous one, never the whole past.
     for i in 0..NODES {
         let logs = mesh.root.path().join(format!("bft-{i}"));
-        assert!(!logs.join("epoch-0").exists(), "node {i} kept epoch 0");
-        assert!(logs.join("epoch-1").exists() && logs.join("epoch-2").exists());
+        assert!(!logs.join("epoch-1").exists(), "node {i} kept epoch 1");
+        assert!(logs.join("epoch-2").exists() && logs.join("epoch-3").exists());
     }
     let offender = validator_id(&validator_key(3).verifying_key().to_bytes());
     let record = mesh.members[0]
@@ -705,6 +708,21 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
         .as_mut()
         .unwrap()
         .rules = Some(StakingRules::DEVNET);
+    // ADR-185: the devnet's zero activation delay lets bought stake vote at
+    // the next boundary; a value-bearing chain delays it one unbonding period.
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("activation_delay_epochs 0"), "{err}");
+    mainnet
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .rules = Some(StakingRules {
+        activation_delay_epochs: StakingRules::DEVNET.unbonding_epochs,
+        ..StakingRules::DEVNET
+    });
     // Seven seats under one operator: the CON-06 cap returns weights
     // unchanged below five operators, so the genesis must name five, or name
     // the one operator before the freeze height (STK-25).

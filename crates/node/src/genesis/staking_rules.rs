@@ -54,6 +54,9 @@ pub struct StakingRules {
     pub jail_epochs: u64,
     /// Highest commission a validator may set, basis points.
     pub max_commission_bps: u16,
+    /// Epochs new stake waits before it may count toward the committee
+    /// (ADR-185). A value-bearing chain sets at least `unbonding_epochs`.
+    pub activation_delay_epochs: u64,
 }
 
 impl StakingRules {
@@ -65,6 +68,7 @@ impl StakingRules {
         downtime_threshold_bps: maya_staking::Params::DEVNET.downtime_threshold_bps,
         jail_epochs: maya_staking::Params::DEVNET.jail_epochs,
         max_commission_bps: maya_staking::Params::DEVNET.max_commission_bps,
+        activation_delay_epochs: maya_staking::Params::DEVNET.activation_delay_epochs,
     };
 
     /// `params` with these rules in place of its own.
@@ -77,6 +81,7 @@ impl StakingRules {
             downtime_threshold_bps: self.downtime_threshold_bps,
             jail_epochs: self.jail_epochs,
             max_commission_bps: self.max_commission_bps,
+            activation_delay_epochs: self.activation_delay_epochs,
             ..params
         }
     }
@@ -92,6 +97,7 @@ impl StakingRules {
         h.update(&self.downtime_threshold_bps.to_le_bytes());
         h.update(&self.jail_epochs.to_le_bytes());
         h.update(&self.max_commission_bps.to_le_bytes());
+        h.update(&self.activation_delay_epochs.to_le_bytes());
         *h.finalize().as_bytes()
     }
 }
@@ -157,8 +163,12 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis, format_freeze_height: u
              this genesis names {seats}"
         )));
     }
-    let staking = match &bft.staking {
-        Some(staking) if staking.rules.is_some() => staking,
+    let (staking, rules) = match &bft.staking {
+        Some(
+            staking @ super::StakingGenesis {
+                rules: Some(rules), ..
+            },
+        ) => (staking, rules),
         Some(_) => {
             return Err(NodeError::Decode(
                 "a value-bearing chain must write bft.staking.rules: no staking rule is inherited \
@@ -172,6 +182,14 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis, format_freeze_height: u
             ));
         }
     };
+    // ADR-185: stake bought for an attack waits at least as long as stake
+    // leaving after one, so neither side of the window is the short one.
+    if rules.activation_delay_epochs < rules.unbonding_epochs {
+        return Err(NodeError::Decode(format!(
+            "a value-bearing chain delays new stake at least one unbonding period:              activation_delay_epochs {} is below unbonding_epochs {}",
+            rules.activation_delay_epochs, rules.unbonding_epochs
+        )));
+    }
     // Decoded, as `xtask genesis-check` compares them: `0xAB…` and `ab…` are
     // one address and so one operator.
     let operators = staking

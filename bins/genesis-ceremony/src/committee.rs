@@ -33,6 +33,8 @@ pub const MIN_LAUNCH_VALIDATORS: usize = custom_l1_node::genesis::MIN_VALUE_BEAR
 /// The staking rules a value-bearing genesis writes out and hashes into its
 /// id (Eric 2026-11-24): the values the node has run since ADR-028, written
 /// as literals so a change to the devnet defaults can never move a mainnet.
+/// The one addition is the activation delay (ADR-185): one unbonding period,
+/// the least a value-bearing genesis may name.
 pub const LAUNCH_STAKING_RULES: custom_l1_node::genesis::StakingRules =
     custom_l1_node::genesis::StakingRules {
         unbonding_epochs: 7,
@@ -41,6 +43,7 @@ pub const LAUNCH_STAKING_RULES: custom_l1_node::genesis::StakingRules =
         downtime_threshold_bps: 5_000,
         jail_epochs: 2,
         max_commission_bps: 2_000,
+        activation_delay_epochs: 7,
     };
 /// Blocks per staking epoch unless the coordinator says otherwise; the
 /// testnet's value.
@@ -368,9 +371,14 @@ mod tests {
     #[test]
     fn the_launch_rules_are_the_values_the_node_has_always_run() {
         // Written out, not inherited: equal today, independent from now on.
+        // The activation delay is the one launch value the devnet does not
+        // run (ADR-185): a devnet adds validators at once.
         assert_eq!(
             LAUNCH_STAKING_RULES,
-            custom_l1_node::genesis::StakingRules::DEVNET
+            custom_l1_node::genesis::StakingRules {
+                activation_delay_epochs: LAUNCH_STAKING_RULES.unbonding_epochs,
+                ..custom_l1_node::genesis::StakingRules::DEVNET
+            }
         );
     }
 }

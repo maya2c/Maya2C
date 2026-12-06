@@ -186,3 +186,9 @@ sig_len ‖ sig`, at most 101 bytes plus the largest validator signature; the
 vertex digest the signature covers is computed from the header alone. The
 state machine still loads the named epoch's committee and keys and re-verifies
 both signatures. Layout and bounds: spec CON-18; decision: ADR-155 item 1.
+
+The CON-05 attestation pair of the 2026-11-24 amendment is unchanged by this:
+an attestation frame starts with `0xA7`, a signed header with its version byte
+`0x01`, so `verify_equivocation` still tells the two kinds apart by the first
+byte; only the proposal half moved from `Propose` frames to signed headers.
+Since CON-19 the attestation frame's committee index is four bytes.
