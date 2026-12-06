@@ -2018,7 +2018,7 @@ paths = "`crates/vm`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
+tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/depth_limit_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/compiler_pin_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
 
 [[subsystem]]
 id = "historical-pruning-archive-bootstrap"
@@ -3237,8 +3237,8 @@ paths = "`crates/dag-bft`, `crates/node/src/consensus/bft/`, `bins/maya2c-node/s
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-dag-bft", "crates/dag-bft/tests/modes_sim.rs", "crates/dag-bft/tests/auth_and_restart.rs", "crates/dag-bft/tests/adversarial_schedules.rs", "crates/node/tests/bft_node_tests.rs", "crates/node/tests/bft_follower_tests.rs", "crates/node/tests/block_bytes_tests.rs"]
-note = "ADR-015. Node vote signatures are ML-DSA-87 validator signatures over VOTE_DOMAIN (ADR-051 option 3; crates/node/src/consensus/bft/auth.rs). Every validator and council key names its suite (ADR-153, spec CRY-7): a new signature family is an upgrade to a compiled list, not a format change. Block byte cap (ADR-072, Proposed): MAX_BLOCK_BYTES 5 MiB, block_bytes_tests.rs. All three modes run under maya-sim. Ordering figures only (no signatures, execution or disk) — not TPS. Wired into the node by ADR-027: blocks derived from committed anchors, signed votes, a safety log (bft_node_tests.rs; cargo xtask localnet). Catch-up by certificate replay (ADR-052): paged, verified, streamed; release cost 98.5 s for a 3,600-block epoch at n=7 (cert_replay_measure.rs, ignored); cross-epoch and forged-evidence tests in bft_follower_tests.rs. Adversarial schedules (adversarial_schedules.rs): the real engine against a network that reorders, drops and duplicates, and a Byzantine seat that equivocates and certifies any quorum it harvests; agreement, certificate uniqueness and post-GST liveness checked, three engine mutations shown caught (2026-10-28). Bounded random search, not a proof."
+tests = ["crate:maya-dag-bft", "crates/dag-bft/tests/modes_sim.rs", "crates/dag-bft/tests/auth_and_restart.rs", "crates/dag-bft/tests/adversarial_schedules.rs", "crates/node/tests/bft_node_tests.rs", "crates/node/tests/bft_follower_tests.rs", "crates/node/tests/block_bytes_tests.rs", "crates/node/tests/format_room_tests.rs"]
+note = "ADR-015. Node vote signatures are ML-DSA-87 validator signatures over VOTE_DOMAIN (ADR-051 option 3; crates/node/src/consensus/bft/auth.rs). Format room (ADR-155): the vertex digest hashes a parents root and a batch root, so equivocation evidence is two signed headers, each at most 101 bytes plus the largest validator signature (4,728 with ML-DSA-87), at any block size (CON-18); certificate records carry a version byte and every validator id on the BFT wire is four bytes, an id above 65,535 refused (CON-19); format_room_tests.rs and consensus.json vectors. Every validator and council key names its suite (ADR-153, spec CRY-7): a new signature family is an upgrade to a compiled list, not a format change. Block byte cap (ADR-072, Proposed): MAX_BLOCK_BYTES 5 MiB, block_bytes_tests.rs. All three modes run under maya-sim. Ordering figures only (no signatures, execution or disk) — not TPS. Wired into the node by ADR-027: blocks derived from committed anchors, signed votes, a safety log (bft_node_tests.rs; cargo xtask localnet). Catch-up by certificate replay (ADR-052): paged, verified, streamed; release cost 98.5 s for a 3,600-block epoch at n=7 (cert_replay_measure.rs, ignored); cross-epoch and forged-evidence tests in bft_follower_tests.rs. Adversarial schedules (adversarial_schedules.rs): the real engine against a network that reorders, drops and duplicates, and a Byzantine seat that equivocates and certifies any quorum it harvests; agreement, certificate uniqueness and post-GST liveness checked, three engine mutations shown caught (2026-10-28). Bounded random search, not a proof."
 
 [[subsystem]]
 id = "vm-execution-tiers"
@@ -3393,7 +3393,7 @@ tier = "core"
 class = "REAL"
 status = "planned"
 tests = []
-note = "Master Prompt 12 §5. Gate and history format built and self-tested; the nightly job runs only on a fixed-spec runner named by BENCH_RUNNER, and none is registered, so it is not live."
+note = "Master Prompt 12 §5. Gate and history format built and self-tested. It enforces only on a fixed-spec runner named by BENCH_RUNNER, and none is registered, so it is not live; until then nightly.yml runs it on a GitHub-hosted runner with --report-only (prints regressions, never fails, records no history)."
 
 [[subsystem]]
 id = "remote-validator-signer"
@@ -3403,8 +3403,8 @@ paths = "`crates/signer`, `bins/maya2c-signer`, `crates/node/src/consensus/bft/r
 tier = "core"
 class = "REAL"
 status = "working"
-tests = ["crates/signer/tests/signer_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
-note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (round, author) slot, signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
+tests = ["crates/signer/tests/signer_tests.rs", "crates/signer/tests/epoch_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
+note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (epoch, round, author) slot, and the slot is inside the signed bytes (CT-05, spec CON-21), so a relabelled request cannot buy a second signature for one real slot; the epoch is signed and keys the records because rounds restart every epoch (2026-11-30), with the current and previous epoch kept, older ones refused, and one more than 2 ahead refused until the operator runs `maya2c-signer open-epoch`; signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
 
 [[subsystem]]
 id = "sealed-validator-keys"
