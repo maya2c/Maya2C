@@ -503,4 +503,9 @@ fn reverting_contract_blocks_restores_code_storage_and_the_root() {
     db.revert_block(&[1u8; 32]).expect("revert the deploy");
     assert_eq!(db.get_code(&contract).expect("read"), None);
     assert_eq!(db.state_root().expect("root"), genesis_root);
+    // Every root above came from the contracts cache, compared with the full
+    // fold in this debug build; a refutation repairs silently outside
+    // `cfg(test)`, so the counter is the check (PR #643 review).
+    apply_journaled(&db, Vec::new(), [3u8; 32], 1);
+    assert_eq!(db.contracts_root_stats().repairs, 0);
 }

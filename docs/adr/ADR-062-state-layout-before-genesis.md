@@ -142,7 +142,11 @@ invariant 25), so a snapshot-restored or pruned node builds its own
    validator in catch-up) runs the same check on the apply path at those heights: otherwise a
    wrong cache root equal to a block's declared root was accepted with no full check, and the node
    forked off silently (independent AI review R-4, 2026-11-21;
-   `a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`).
+   `a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`). The
+   contracts root cache confirms on the same import path at the same heights (PR #549 review R-4,
+   ADR-142 amendment 5, `a_node_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`).
+   Both tests now pin the amended behaviour under their new names: the block is accepted, and the
+   node stops at the settle height.
 4. Debug builds compare every planned root with the full rebuild. Unit tests (`cfg(test)`) panic
    on a difference, so a cache bug fails them; any other debug build (a debug testnet node, the
    integration tests) counts a repair and plans a build over every account, as a release node
@@ -251,52 +255,105 @@ xtask `genesis_check::tests::a_genesis_without_the_sparse_tree_fails`.
 
 ## Amendment 2026-12-07 — the periodic cache check leaves the consensus path (owner decision 9, 2026-11-30)
 
-**Decision.** Net 3 above (the branch-by-branch check of the cache against a
-full rebuild, `root_cache::check`, once per `CONFIRM_EVERY` = 256 heights)
-no longer runs inside `preview_root` or the apply path. The first preview or
-apply of a confirm height computes its root from the cache as at any other
-height, then starts the check on its own thread over one RocksDB snapshot
-(`state/root_cache/background.rs`), and returns. One check runs at a time.
+**Decision.** Net 3 above no longer runs inside `preview_root` or the apply
+path. Net 3 is the check of the cache against a full rebuild,
+`root_cache::check`, run once per `CONFIRM_EVERY` (256) heights; since
+PR #643 it also covers the contracts-layer cache against a full fold. Now:
 
-**Why.** The check is O(N) in accounts. Inline, it stalled one block in every
-256 for the length of a full rebuild, on every validator at the same height.
-At one-second blocks and a large account set that is a liveness cost the
-whole committee pays together, and since the genesis tree is sparse
-(amendment 2026-11-24) mainnet pays it from block zero.
+- **Start.** The first preview or unpreviewed apply of a confirm height `H`
+  computes its root from the caches, as at any other height. It then starts
+  the check on its own thread (`state/root_cache/background.rs`). The check
+  reads one RocksDB snapshot, taken while writes are held off, so it sees the
+  post-state of `H - 1`. It compares that snapshot with the contracts cache's
+  committed root and the last declared root taken at the same moment. The
+  consensus thread waits for the snapshot, which costs a thread spawn and a
+  handshake, and does not wait for the check.
+- **Settle.** The verdict is applied at the first preview or unpreviewed
+  apply at height `H + VERDICT_AFTER` (128) or later, before that block's
+  root is computed. If the thread is still running then, the node waits for
+  it there.
 
-**What decides a block, before and after.** A block is valid when its
-declared root equals the full rebuild of its post-state (invariant 24,
-`check_declared_root`). On a healthy cache the cache's root is that value,
-so the inline check never changed a verdict. On a damaged cache it did, at
-1 height in 256: a block declaring exactly the damaged root was refused at a
-confirm height and accepted at the other 255. That is a node-local fault (an
-honest peer never declares a root only this node's damaged cache gives), and
-it is now answered the same way at every height. Pinned by
-`a_blocks_validity_does_not_depend_on_the_periodic_check` (a wrong root
-refused, the full rebuild's accepted, at 255, 256, 257 and 512, with no
-full check on the consensus thread) and
-`a_follower_with_a_damaged_cache_accepts_the_full_rebuilds_root_at_a_confirm_height`.
+At most one check is pending at a time. Dropping the database joins it.
 
-**What a finding does.**
-- Cache wrong, but its root equal to the full rebuild's (only branches or
-  the count damaged): the next plan is a build over every account, which
-  replaces the cache at commit (`take_refuted` in `checked_plan`;
-  `a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped`).
-- Cache root wrong, and it is a root a commit under a declared header
-  staged: blocks this node committed fold a root the full rebuild refutes,
-  so the node stops for the life of the process, as `cache_refuted` does
-  (`a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_after_the_check`).
-  Each declared commit notes the root it stages before it writes, and the
-  check reads the last four noted after its snapshot, so the snapshot's
-  marker is found among them unless three more commits land in that instant
-  (then it repairs instead of stopping).
+**Why.** The check is O(N): accounts, plus every contract byte. Inline, it
+stalled one block in every 256 for the length of a full rebuild, on every
+validator at the same height. At one-second blocks and a large state, the
+whole committee pays that liveness cost together. Mainnet pays it from block
+zero, because the genesis tree is sparse (amendment 2026-11-24) and the
+contracts cache is live from genesis.
 
-**What changes for the window.** The node stops once the check finishes,
-not at the confirm height itself: the check's own duration is added to the
-`CONFIRM_EVERY - 1` heights above. During it the node's headers carry the
-wrong root and are refused by its peers, as before.
+**Why a height and not the thread decides (PR #764 review).** The first
+version of this amendment applied a verdict whenever its thread finished.
+It said that on a damaged cache this was a node-local fault, "answered the
+same way at every height". That was wrong, for two reasons.
 
-**Activation.** A node release. No spec rule, vector, state prefix or
-genesis field changes, and no activation height: nothing here is read by
-consensus, and two nodes running the old and new binaries accept and refuse
-the same blocks on healthy caches.
+- A verdict does change validity. A wrong cache is withdrawn, so the next
+  root is a full build, and a block declaring the wrong cache's root is then
+  refused.
+- The damage need not be node-local. A deterministic bug in the walk, which
+  crafted addresses could reach, gives every node the same wrong root.
+
+Under that version, nodes accepted, refused or halted on the same block
+depending on how fast their thread ran. That is wall-clock time deciding
+consensus, which Standing Order 4 forbids. The verdict is now pinned to a
+height. Every node with the same history and code checks the same state,
+reaches the same verdict and applies it at the same block. Only how long a
+slow node waits at `H + VERDICT_AFTER` differs.
+
+**What changes for validity, against the inline check.** On a healthy cache,
+nothing changes. A block is valid when its declared root equals the full
+rebuild of its post-state (invariant 24, `check_declared_root`), and the
+cache's root is that value. On a damaged cache, a block that declares exactly
+the cache's wrong root is handled as follows.
+
+| | Inline check (until this amendment) | Background check (now) |
+|---|---|---|
+| Heights `H .. H+VERDICT_AFTER-1` | at `H`: refused, or the node stops if a header it committed already carries the wrong root | accepted: the cache's root is computed and not yet refuted |
+| Height `H + VERDICT_AFTER` | n/a | the node stops if a header it committed carries a refuted root (it has, if it accepted one above); otherwise the cache is withdrawn and the block's root is a full build |
+| Who does it | every node running the same code, at the same height | the same |
+
+So, if the walk has a deterministic bug:
+
+- Before: every node refused, or stopped, at the confirm height `H`.
+- Now: every node accepts wrong roots for `VERDICT_AFTER` more heights, then
+  stops at `H + VERDICT_AFTER`. The chain halts at one height, never at a
+  different height per node, and a re-sync from a correct build is required.
+
+The trade is up to 128 more blocks with refuted roots in exchange for no
+O(N) stall on the consensus path. This needs the owner's sign-off under
+decision 9 before the freeze height (recorded in DECISIONS.md, 2026-12-07).
+
+**What a verdict does** (`StateDB::settle_root_cache_check`).
+
+- **Stop.** The accounts marker's root is refuted, and it is the root the
+  last commit under a declared header staged. Blocks this node committed then
+  fold a root the full rebuild refutes, so the node stops for the life of the
+  process, as `cache_refuted` does:
+  - `a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_settle_height`;
+  - `a_follower_that_never_previews_accepts_a_damaged_cache_root_then_stops_at_the_settle_height`
+    (PR #549 R-4, kept), run with the check finished early and never waited
+    for, with the same result;
+  - `contracts_root_tests::a_node_that_never_previews_stops_at_the_settle_height_after_a_damaged_cache_root`.
+- **Cache wrong.** `committed_roots_hold` checks the declared tip against a
+  full root, then the cache is withdrawn. For accounts the withdrawal is
+  written to disk at once, so a preview that is then discarded (a losing
+  proposal) cannot lose the repair. Tests:
+  - `a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped`;
+  - `a_preview_starts_the_check_once_and_its_verdict_lands_at_a_fixed_height`;
+  - `the_background_check_repairs_a_wrong_cache_at_its_settle_height`.
+- **Check failed.** A check that could not decide (a read error, a malformed
+  record, a thread that died) is counted in `RootCacheStats::check_failures`
+  and logged as an error. Both caches are withdrawn, so the next root is a
+  full build. Test:
+  `a_check_that_cannot_read_is_counted_and_withdraws_the_cache`.
+
+**Not on the consensus thread.**
+`a_blocks_validity_does_not_depend_on_the_periodic_check` pins this on a
+healthy cache. A wrong root is refused and the full rebuild's root is
+accepted at heights 255, 256, 257, 384 (the settle height) and 512. No full
+check runs on the thread that previews and applies.
+
+**Activation.** A node release, before the format-freeze height. No spec
+rule, vector, state prefix or genesis field changes, and no activation
+height. On a healthy cache, old and new binaries accept and refuse the same
+blocks. On a damaged cache they differ only in the window above.

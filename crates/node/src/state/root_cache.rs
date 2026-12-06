@@ -71,12 +71,15 @@
 //! - a commit whose post-state is not sparse deletes it;
 //! - `verify_root_cache`, run when a chain opens, compares it with a full
 //!   rebuild and rebuilds on any difference;
-//! - once at every height that is a multiple of [`CONFIRM_EVERY`], the first
-//!   preview or apply of that height starts the same comparison on its own
-//!   thread, over one snapshot (`check`, module `background`). The block
-//!   goes on without it: the comparison never decides a block (owner
-//!   decision 9). On a difference the next plan is a rebuild; when the wrong
-//!   root is one a header this node committed carries, the node stops, as
+//! - once at every height `H` that is a multiple of [`CONFIRM_EVERY`], the
+//!   first preview or apply of that height starts the same comparison on its
+//!   own thread, over one snapshot of the state before `H` (`check`, module
+//!   `background`), and the block goes on without it (owner decision 9). Its
+//!   verdict is acted on at height `H + VERDICT_AFTER`, before that block's
+//!   root, waiting for the thread there if need be: a height, not the
+//!   thread's timing, decides which blocks it can affect. On a difference the
+//!   cache is withdrawn and the next plan is a rebuild; when the wrong root
+//!   is one a header this node committed carries, the node stops, as
 //!   `StateDB::cache_refuted` does;
 //! - a block whose declared root matches the full rebuild but not the cache
 //!   is accepted on the full rebuild, and the cache is withdrawn
@@ -120,7 +123,8 @@ const MARKER_LEN: usize = HASH_LEN + 8;
 /// long that lasts. It detects, it does not prevent: blocks committed before
 /// it keep their roots. Each check is a [`check`] (O(N) reads, hashes and
 /// memory, a little more than one rebuild), paid once per 256 heights off
-/// the consensus path, one at a time (owner decision 9, 2026-11-30).
+/// the consensus path, one at a time (owner decision 9, 2026-11-30), and
+/// acted on [`background::VERDICT_AFTER`] heights later.
 pub(crate) const CONFIRM_EVERY: u64 = 256;
 
 type Digest = [u8; HASH_LEN];
@@ -136,6 +140,10 @@ type Write = (NodeKey, Option<Children>);
 
 mod background;
 mod walk;
+
+use background::Finding;
+#[cfg(test)]
+pub(crate) use background::VERDICT_AFTER;
 
 use walk::{Walk, WalkError, WalkResult, node_key, storage_err, to_u64};
 
@@ -197,6 +205,12 @@ pub struct RootCacheStats {
     pub built: u64,
     /// Caches found wrong and rebuilt or withdrawn.
     pub repaired: u64,
+    /// Periodic background checks settled (owner decision 9).
+    pub checks: u64,
+    /// Of those, checks that could not decide: a read error, a malformed
+    /// record, or a thread that died. Each withdraws both caches; a count
+    /// that keeps rising means the periodic check is not checking.
+    pub check_failures: u64,
 }
 
 /// [`RootCacheStats`], as the database keeps it.
@@ -205,6 +219,8 @@ pub(crate) struct Counters {
     walked: AtomicU64,
     built: AtomicU64,
     repaired: AtomicU64,
+    checks_settled: AtomicU64,
+    check_failures: AtomicU64,
     /// The last height `confirm_due` answered yes for.
     confirmed: AtomicU64,
     /// Set once a repair found that blocks this node committed carry roots
@@ -220,6 +236,20 @@ impl Counters {
             walked: self.walked.load(Ordering::Relaxed),
             built: self.built.load(Ordering::Relaxed),
             repaired: self.repaired.load(Ordering::Relaxed),
+            checks: self.checks_settled.load(Ordering::Relaxed),
+            check_failures: self.check_failures.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Counts a settled check, and says on stderr (the node's log) when it
+    /// could not decide.
+    fn count_settled(&self, finding: &Finding) {
+        self.checks_settled.fetch_add(1, Ordering::Relaxed);
+        if let Some(why) = finding.failure() {
+            let count = self.check_failures.fetch_add(1, Ordering::Relaxed) + 1;
+            eprintln!(
+                "state: ERROR: periodic root cache check could not decide: {why}; both caches                  withdrawn (failure #{count}, ADR-062a)"
+            );
         }
     }
 

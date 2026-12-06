@@ -166,17 +166,29 @@ phase that did it.
     reference, but a declaration equal to the cache's root is accepted with
     no reference check. The cache is checked against the full rebuild at
     `Chain::open` (`verify_root_cache`) and once every `CONFIRM_EVERY` (256)
-    heights on its own thread, started by the preview or apply of that height
-    once its root is computed, so the check never decides a block (owner
-    decision 9, ADR-062 amendment 2026-12-07;
-    `a_blocks_validity_does_not_depend_on_the_periodic_check`). A wrong cache
-    between two checks goes undetected, and a node that committed its roots
-    in that window stops once the next check finishes, with a re-sync
-    required (ADR-062a "When the cache is wrong";
+    heights by a check on its own thread, over a snapshot of the state before
+    the confirm height `H`. Its verdict is acted on at `H + VERDICT_AFTER`
+    (128), before that block's root: a height, never the thread's timing,
+    decides which blocks it can affect (owner decision 9, ADR-062 amendment
+    2026-12-07; `a_blocks_validity_does_not_depend_on_the_periodic_check`). A
+    wrong cache between two settles goes undetected, so a block declaring
+    the cache's wrong root is accepted there by every node whose cache gives
+    it. A node that committed such a root stops at the settle height with a
+    re-sync required (ADR-062a "When the cache is wrong";
     `a_damaged_cache_is_caught_by_the_background_check_before_a_header_carries_it`,
+    `a_follower_that_never_previews_accepts_a_damaged_cache_root_then_stops_at_the_settle_height`,
     `a_follower_with_a_damaged_cache_accepts_the_full_rebuilds_root_at_a_confirm_height`,
-    `a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_after_the_check`,
+    `a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_settle_height`,
     `chain_open_rebuilds_a_damaged_cache_before_the_first_block`).
+    Since ADR-142 amendment 5 the contracts layer of every non-full root
+    comes from an in-memory cache of its leaves (`state::contracts_root`), on
+    every chain, checked by the same background check and settled at the
+    same heights: a declaration the computed root does not match is
+    re-checked against the full rebuild whichever cache was used, and a
+    cache the full rebuild refutes is withdrawn whatever the block declares
+    (`a_wrong_cache_is_refuted_by_a_block_and_withdrawn`,
+    `the_cache_matches_the_full_fold_over_random_histories`,
+    `the_background_check_repairs_a_wrong_cache_at_its_settle_height`).
 25. **Every persisted consensus record is under the state root; everything
     else is on an explicit local-only list.** `state::commitments` holds the
     lists:
@@ -213,6 +225,11 @@ phase that did it.
       under the write guard, so a crash leaves cache and accounts both old or
       both new (ADR-062a; `incremental_root_equals_full_rebuild_over_random_histories`,
       `blocks_a_reorg_and_a_restart_keep_the_cache_equal_to_the_full_rebuild`).
+    - the contracts root cache (ADR-142 amendment 5) is in memory only: it
+      follows a commit by that commit's own batch, after the batch has landed
+      and before the write guard drops, and any write it cannot follow leaves
+      it stale, so a crash or a restart costs one rebuild from the database,
+      never a wrong root.
 
     `Chain::open` rebuilds from it and adopts a heavier stored branch, which is
     how a crash mid-reorg recovers. `seed_state` runs on a **fresh** database

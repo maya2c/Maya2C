@@ -189,6 +189,8 @@ fn incremental_root_equals_full_rebuild_over_random_histories() {
                     walked: before.walked + walked,
                     built: before.built + built,
                     repaired: 0,
+                    checks: 0,
+                    check_failures: 0,
                 },
                 "seed {seed} step {step}"
             );
@@ -600,7 +602,7 @@ fn a_plan_read_while_a_write_is_landing_is_not_staged() {
 
 #[test]
 fn a_damaged_cache_is_caught_by_the_background_check_before_a_header_carries_it() {
-    use super::CONFIRM_EVERY;
+    use super::{CONFIRM_EVERY, VERDICT_AFTER};
 
     let dir = TempDir::new().expect("tempdir");
     let db = sparse_db(&dir);
@@ -623,21 +625,32 @@ fn a_damaged_cache_is_caught_by_the_background_check_before_a_header_carries_it(
     let (wrong, _) = db.root_from(&overlay, RootSource::Cache).expect("cache");
     assert_ne!(wrong, full);
 
-    // The check runs on its own thread and only flags the cache; the next
-    // plan is a rebuild and the root the full one.
+    // The check runs on its own thread. Finished, it still changes nothing
+    // before the height it settles at: a height decides, not the thread.
     db.start_root_cache_check(CONFIRM_EVERY);
     db.await_root_cache_check();
+    db.settle_root_cache_check(CONFIRM_EVERY + VERDICT_AFTER - 1)
+        .expect("not due");
+    let (early, _) = db.root_from(&overlay, RootSource::Cache).expect("cache");
+    assert_eq!(early, wrong, "a finished check acts only at its height");
+    assert_eq!(db.root_cache_stats().repaired, 0);
+
+    db.settle_root_cache_check(CONFIRM_EVERY + VERDICT_AFTER)
+        .expect("due");
+    let stats = db.root_cache_stats();
     assert_eq!(
-        db.root_cache_stats().repaired,
-        0,
-        "flagged, not yet rebuilt"
+        (stats.repaired, stats.checks, stats.check_failures),
+        (1, 1, 0)
+    );
+    assert!(
+        marker(db.raw_db()).expect("marker io").is_none(),
+        "withdrawn on disk"
     );
     let (root, plan) = db
         .root_from(&overlay, RootSource::Cache)
         .expect("after the check");
     assert_eq!(root, full);
     assert!(!plan.as_ref().unwrap().walked());
-    assert_eq!(db.root_cache_stats().repaired, 1);
     overlay.root_plan = plan;
     db.commit_journaled(&overlay, &[0x31; 32], |_| ())
         .expect("commit");
@@ -647,9 +660,8 @@ fn a_damaged_cache_is_caught_by_the_background_check_before_a_header_carries_it(
 }
 
 #[test]
-fn a_preview_starts_the_check_once_at_each_confirm_height_and_never_waits_for_it() {
-    use super::{CONFIRM_EVERY, Counters};
-    use crate::core::{Block, BlockHeader};
+fn a_preview_starts_the_check_once_and_its_verdict_lands_at_a_fixed_height() {
+    use super::{CONFIRM_EVERY, Counters, VERDICT_AFTER};
     use crate::state::context::BlockContext;
 
     let counters = Counters::default();
@@ -660,9 +672,10 @@ fn a_preview_starts_the_check_once_at_each_confirm_height_and_never_waits_for_it
     );
     assert!(!counters.confirm_due(CONFIRM_EVERY + 1));
     assert!(counters.confirm_due(2 * CONFIRM_EVERY));
+    assert!(VERDICT_AFTER > 0 && VERDICT_AFTER < CONFIRM_EVERY);
 
-    // Through `preview_root`: a confirm height starts the check, which
-    // never decides the preview that started it; the next plan repairs.
+    // Through `preview_root`: a confirm height starts the check, which never
+    // decides the preview that started it, nor any before its settle height.
     let dir = TempDir::new().expect("tempdir");
     let db = sparse_db(&dir);
     let mut rng = ChaCha20Rng::seed_from_u64(41);
@@ -674,40 +687,41 @@ fn a_preview_starts_the_check_once_at_each_confirm_height_and_never_waits_for_it
     for (key, _) in stored_nodes(&db) {
         db.raw_put_for_test(&key, &[0xCD; 64]).expect("damage");
     }
-    let empty = Block::new(
-        BlockHeader {
-            version: 0,
-            prev_hash: [1; 32],
-            state_root: [0; 32],
-            timestamp: 1_790_000_000,
-            nonce: 0,
-            difficulty_target: [0xFF; 32],
-            tx_root: [0; 32],
-        },
-        Vec::new(),
-    );
-    db.preview_root(&empty, BlockContext::at_height(CONFIRM_EVERY + 1))
-        .expect("preview");
+    let preview = |height| {
+        db.preview_root(&empty_block([0; 32]), BlockContext::at_height(height))
+            .expect("preview")
+    };
+    preview(CONFIRM_EVERY - 1);
+    preview(CONFIRM_EVERY);
     db.await_root_cache_check();
-    assert_eq!(db.root_cache_stats().repaired, 0, "not a confirm height");
-    db.preview_root(&empty, BlockContext::at_height(CONFIRM_EVERY))
-        .expect("preview");
-    db.await_root_cache_check();
+    preview(CONFIRM_EVERY + 1);
+    preview(CONFIRM_EVERY + VERDICT_AFTER - 1);
     assert_eq!(
         db.root_cache_stats().repaired,
         0,
-        "the check never decides the preview that started it"
+        "nothing acts on the finished check before its height"
     );
-    db.preview_root(&empty, BlockContext::at_height(CONFIRM_EVERY + 1))
-        .expect("preview");
-    assert_eq!(db.root_cache_stats().repaired, 1);
+    let built = db.root_cache_stats().built;
+
+    // The settle height's preview is discarded, as a losing proposal is:
+    // the withdrawal is already on disk, so the repair is not lost with it
+    // (PR #764 review).
+    preview(CONFIRM_EVERY + VERDICT_AFTER);
+    let stats = db.root_cache_stats();
+    assert_eq!((stats.repaired, stats.checks), (1, 1));
+    assert!(stats.built > built, "the settle height's root is a build");
+    assert!(marker(db.raw_db()).expect("marker io").is_none());
+    preview(CONFIRM_EVERY + VERDICT_AFTER + 1);
+    assert!(
+        db.root_cache_stats().built > stats.built,
+        "a later preview builds too, until a commit stores the rebuilt cache"
+    );
     UNCHECKED.with(|unchecked| unchecked.set(false));
 }
 
 #[test]
 fn a_follower_with_a_damaged_cache_accepts_the_full_rebuilds_root_at_a_confirm_height() {
     use super::CONFIRM_EVERY;
-    use crate::core::{Block, BlockHeader};
     use crate::error::NodeError;
     use crate::state::context::BlockContext;
 
@@ -718,50 +732,109 @@ fn a_follower_with_a_damaged_cache_accepts_the_full_rebuilds_root_at_a_confirm_h
     for step in 0..4_u8 {
         commit(&db, random_overlay(&mut rng, &mut known), &[step; 32]);
     }
-    // A wrong root in the marker: an empty block walks to it unchanged.
-    let (_, accounts) = marker(db.raw_db()).expect("marker io").expect("marker");
-    let mut damaged = [0xCD; MARKER_LEN];
-    damaged[HASH_LEN..].copy_from_slice(&accounts.to_le_bytes());
-    UNCHECKED.with(|unchecked| unchecked.set(true));
-    db.raw_put_for_test(MARKER, &damaged).expect("damage");
+    damage_marker(&db);
 
-    let header = |state_root| BlockHeader {
-        version: 0,
-        prev_hash: [1; 32],
-        state_root,
-        timestamp: 1_790_000_000,
-        nonce: 0,
-        difficulty_target: [0xFF; 32],
-        tx_root: [0; 32],
-    };
     let (full, _) = db
         .root_from(&Overlay::new(), RootSource::Full)
         .expect("full");
     let context = BlockContext::at_height(CONFIRM_EVERY);
     // The honest network declares the full rebuild's root. The damaged cache
     // gives another, so the full rebuild decides, as at any height.
-    let refused = db.apply_journaled_with(
-        &Block::new(header([0x44; 32]), Vec::new()),
-        &[0x44; 32],
-        context,
-        |_| (),
-    );
+    let refused = db.apply_journaled_with(&empty_block([0x44; 32]), &[0x44; 32], context, |_| ());
     assert!(
         matches!(refused, Err(NodeError::StateRootMismatch { .. })),
         "a root neither the cache nor the rebuild gives: {refused:?}"
     );
     assert_eq!(db.root_cache_stats().repaired, 1, "the cache is withdrawn");
-    db.apply_journaled_with(
-        &Block::new(header(full), Vec::new()),
-        &[0x43; 32],
-        context,
-        |_| (),
-    )
-    .expect("the full rebuild's root is accepted");
+    db.apply_journaled_with(&empty_block(full), &[0x43; 32], context, |_| ())
+        .expect("the full rebuild's root is accepted");
     assert_eq!(db.state_root().expect("full"), full);
     db.await_root_cache_check();
     assert_exact(&db);
     UNCHECKED.with(|unchecked| unchecked.set(false));
+}
+
+/// A wrong root in the marker, which an empty block walks to unchanged.
+fn damage_marker(db: &StateDB) {
+    let (_, accounts) = marker(db.raw_db()).expect("marker io").expect("marker");
+    let mut damaged = [0xCD; MARKER_LEN];
+    damaged[HASH_LEN..].copy_from_slice(&accounts.to_le_bytes());
+    UNCHECKED.with(|unchecked| unchecked.set(true));
+    db.raw_put_for_test(MARKER, &damaged).expect("damage");
+}
+
+/// PR #549 review R-4, kept under owner decision 9 (PR #764 review): a node
+/// that never previews, with a damaged cache, applies a block declaring the
+/// cache's root at a confirm height. It accepts it, as every node running the
+/// same walk would; the check started there finds the cache wrong, and at
+/// `CONFIRM_EVERY + VERDICT_AFTER` the node stops with a re-sync required.
+/// Run twice: with the check finished long before the settle height, and
+/// never waited for until then. The same blocks are accepted and refused at
+/// the same heights both times: the thread's timing decides nothing.
+#[test]
+fn a_follower_that_never_previews_accepts_a_damaged_cache_root_then_stops_at_the_settle_height() {
+    use super::{CONFIRM_EVERY, VERDICT_AFTER};
+    use crate::error::NodeError;
+    use crate::state::context::BlockContext;
+
+    for await_early in [true, false] {
+        let dir = TempDir::new().expect("tempdir");
+        let db = sparse_db(&dir);
+        let mut rng = ChaCha20Rng::seed_from_u64(61);
+        let mut known = Vec::new();
+        for step in 0..4_u8 {
+            commit(&db, random_overlay(&mut rng, &mut known), &[step; 32]);
+        }
+        damage_marker(&db);
+        let full = db.state_root().expect("full");
+        // The damaged cache's root for an empty block, asked off a confirm
+        // height so it neither starts nor settles a check.
+        let wrong = db
+            .preview_root(
+                &empty_block([0; 32]),
+                BlockContext::at_height(CONFIRM_EVERY - 1),
+            )
+            .expect("preview");
+        assert_ne!(wrong, full);
+
+        let apply = |height: u64, id: u8| {
+            db.apply_journaled_with(
+                &empty_block(wrong),
+                &[id; 32],
+                BlockContext::at_height(height),
+                |_| (),
+            )
+        };
+        apply(CONFIRM_EVERY, 0x70).expect("the cache's root, accepted at the confirm height");
+        if await_early {
+            db.await_root_cache_check();
+        }
+        apply(CONFIRM_EVERY + VERDICT_AFTER - 1, 0x71)
+            .expect("still accepted the height before the verdict lands");
+        assert_eq!(
+            db.root_cache_stats().repaired,
+            0,
+            "await_early {await_early}"
+        );
+
+        let stopped = apply(CONFIRM_EVERY + VERDICT_AFTER, 0x72);
+        assert!(
+            matches!(&stopped, Err(NodeError::Storage(why)) if why.contains("re-sync")),
+            "await_early {await_early}: stops at the settle height: {stopped:?}"
+        );
+        assert!(
+            apply(CONFIRM_EVERY + VERDICT_AFTER + 1, 0x73).is_err(),
+            "and stays stopped"
+        );
+        assert!(
+            db.preview_root(
+                &empty_block([0; 32]),
+                BlockContext::at_height(CONFIRM_EVERY + VERDICT_AFTER + 1)
+            )
+            .is_err()
+        );
+        UNCHECKED.with(|unchecked| unchecked.set(false));
+    }
 }
 
 /// An empty block at `prev`, declaring `state_root`.
@@ -795,8 +868,8 @@ fn build_own_block(db: &StateDB, height: u64, id: u8) -> [u8; 32] {
 }
 
 #[test]
-fn a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_after_the_check() {
-    use super::CONFIRM_EVERY;
+fn a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_settle_height() {
+    use super::{CONFIRM_EVERY, VERDICT_AFTER};
     use crate::error::NodeError;
     use crate::state::context::BlockContext;
 
@@ -807,12 +880,7 @@ fn a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_after_the_check() {
     for step in 0..4_u8 {
         commit(&db, random_overlay(&mut rng, &mut known), &[step; 32]);
     }
-    // A wrong root in the marker, which an empty block walks to unchanged.
-    let (_, accounts) = marker(db.raw_db()).expect("marker io").expect("marker");
-    let mut damaged = [0xCD; MARKER_LEN];
-    damaged[HASH_LEN..].copy_from_slice(&accounts.to_le_bytes());
-    UNCHECKED.with(|unchecked| unchecked.set(true));
-    db.raw_put_for_test(MARKER, &damaged).expect("damage");
+    damage_marker(&db);
 
     // Between confirm heights the node builds on its cache's root and
     // accepts it itself, through the kept preview: a wrong root committed.
@@ -826,15 +894,18 @@ fn a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_after_the_check() {
     // The confirm height starts the check and goes on without it. A repair
     // alone would put the right root in the next header, on top of blocks
     // that carry wrong ones, and every later restart would pass
-    // `check_tip_state`. Once the check finds it, the node stops instead
-    // (PR #540 review, finding 2).
+    // `check_tip_state`. At the settle height the node stops instead (PR
+    // #540 review, finding 2), however early the check finished.
+    let settle = 2 * CONFIRM_EVERY + VERDICT_AFTER;
     db.preview_root(
         &empty_block([0; 32]),
         BlockContext::at_height(2 * CONFIRM_EVERY),
     )
     .expect("the check does not hold up the preview that starts it");
     db.await_root_cache_check();
-    let later = BlockContext::at_height(2 * CONFIRM_EVERY + 1);
+    db.preview_root(&empty_block([0; 32]), BlockContext::at_height(settle - 1))
+        .expect("not before the settle height");
+    let later = BlockContext::at_height(settle);
     let stopped = db.preview_root(&empty_block([0; 32]), later);
     assert!(
         matches!(&stopped, Err(NodeError::Storage(why)) if why.contains("re-sync")),
@@ -851,7 +922,7 @@ fn a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_after_the_check() {
 
 #[test]
 fn a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped() {
-    use super::CONFIRM_EVERY;
+    use super::{CONFIRM_EVERY, VERDICT_AFTER};
     use crate::state::context::BlockContext;
 
     let dir = TempDir::new().expect("tempdir");
@@ -875,35 +946,24 @@ fn a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped() {
     );
 
     // The check finds the damage, and the committed roots are right, so the
-    // next plan repairs and the node carries on.
-    db.preview_root(
-        &empty_block([0; 32]),
-        BlockContext::at_height(2 * CONFIRM_EVERY),
-    )
-    .expect("starts the check");
+    // settle height repairs and the node carries on.
+    let preview = |height| db.preview_root(&empty_block([0; 32]), BlockContext::at_height(height));
+    preview(2 * CONFIRM_EVERY).expect("starts the check");
     db.await_root_cache_check();
-    db.preview_root(
-        &empty_block([0; 32]),
-        BlockContext::at_height(2 * CONFIRM_EVERY + 1),
-    )
-    .expect("a repair, not a stop");
+    preview(2 * CONFIRM_EVERY + VERDICT_AFTER).expect("a repair, not a stop");
     assert_eq!(db.root_cache_stats().repaired, 1);
-    db.preview_root(
-        &empty_block([0; 32]),
-        BlockContext::at_height(2 * CONFIRM_EVERY + 2),
-    )
-    .expect("still building");
+    preview(2 * CONFIRM_EVERY + VERDICT_AFTER + 1).expect("still building");
     UNCHECKED.with(|unchecked| unchecked.set(false));
 }
 
 /// Owner decision 9 (2026-11-30): the periodic full check of the cache is not
-/// on the consensus path. At a confirm height and either side of it, a block
-/// declaring the full rebuild's root is accepted, one declaring any other
-/// root is refused, and the thread that previews and applies runs no full
-/// check (`holds`) to decide either.
+/// on the consensus path. On a healthy cache, at a confirm height, either side
+/// of it and at the height its verdict settles, a block declaring the full
+/// rebuild's root is accepted, one declaring any other root is refused, and
+/// the thread that previews and applies runs no full check (`check`).
 #[test]
 fn a_blocks_validity_does_not_depend_on_the_periodic_check() {
-    use super::{CONFIRM_EVERY, HOLDS_ON_THIS_THREAD};
+    use super::{CONFIRM_EVERY, HOLDS_ON_THIS_THREAD, VERDICT_AFTER};
     use crate::error::NodeError;
     use crate::state::context::BlockContext;
 
@@ -920,6 +980,7 @@ fn a_blocks_validity_does_not_depend_on_the_periodic_check() {
         CONFIRM_EVERY - 1,
         CONFIRM_EVERY,
         CONFIRM_EVERY + 1,
+        CONFIRM_EVERY + VERDICT_AFTER,
         2 * CONFIRM_EVERY,
     ];
     for (id, height) in (0x60_u8..).zip(heights) {
@@ -946,7 +1007,66 @@ fn a_blocks_validity_does_not_depend_on_the_periodic_check() {
             "height {height}: a full check of the cache ran on the consensus path"
         );
     }
+    let stats = db.root_cache_stats();
+    assert_eq!(
+        (stats.checks, stats.check_failures, stats.repaired),
+        (1, 0, 0),
+        "{stats:?}"
+    );
     db.await_root_cache_check();
+}
+
+/// A check that cannot read (a malformed account record under a marker) is
+/// counted, not silent, and withdraws the cache: nothing vouches for it.
+#[test]
+fn a_check_that_cannot_read_is_counted_and_withdraws_the_cache() {
+    use super::{CONFIRM_EVERY, VERDICT_AFTER};
+
+    let dir = TempDir::new().expect("tempdir");
+    let db = sparse_db(&dir);
+    let mut rng = ChaCha20Rng::seed_from_u64(67);
+    let mut known = Vec::new();
+    for step in 0..4_u8 {
+        commit(&db, random_overlay(&mut rng, &mut known), &[step; 32]);
+    }
+    let kept = db.raw_db().get(MARKER).expect("read").expect("marker");
+    let mut bad = crate::state::db::ACCOUNT_PREFIX.to_vec();
+    bad.extend_from_slice(&[0x99; 32]);
+    // An account write withdraws the marker; put it back over the bad record.
+    db.raw_put_for_test(&bad, &[1, 2, 3]).expect("malformed");
+    db.raw_put_for_test(MARKER, &kept).expect("marker back");
+
+    db.start_root_cache_check(CONFIRM_EVERY);
+    db.settle_root_cache_check(CONFIRM_EVERY + VERDICT_AFTER)
+        .expect("a failed check is not a stop");
+    let stats = db.root_cache_stats();
+    assert_eq!(
+        (stats.checks, stats.check_failures, stats.repaired),
+        (1, 1, 0)
+    );
+    assert!(
+        marker(db.raw_db()).expect("marker io").is_none(),
+        "withdrawn"
+    );
+}
+
+/// The check thread holds the database open. Dropping the database waits for
+/// it, so the same path opens again at once (RocksDB's LOCK is released).
+#[test]
+fn dropping_the_database_waits_for_its_check_and_releases_the_lock() {
+    use super::CONFIRM_EVERY;
+
+    let dir = TempDir::new().expect("tempdir");
+    let db = sparse_db(&dir);
+    let mut rng = ChaCha20Rng::seed_from_u64(71);
+    let mut known = Vec::new();
+    for step in 0..4_u8 {
+        commit(&db, random_overlay(&mut rng, &mut known), &[step; 32]);
+    }
+    db.start_root_cache_check(CONFIRM_EVERY);
+    drop(db);
+    let reopened = StateDB::open(dir.path()).expect("reopen while the check's thread is gone");
+    assert_eq!(reopened.root_cache_stats().checks, 0);
 }
 
 fn median(mut samples: Vec<Duration>) -> Duration {
