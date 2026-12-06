@@ -104,13 +104,18 @@ fn body<'a>(source: &'a str, name: &str) -> &'a str {
         .find(&format!("fn {name}("))
         .unwrap_or_else(|| panic!("fn {name} not found"));
     let rest = &source[start..];
-    let end = rest[1..]
-        .find("\n    fn ")
-        .into_iter()
-        .chain(rest[1..].find("\n    pub fn "))
-        .chain(rest[1..].find("\n    pub(crate) fn "))
-        .min()
-        .map_or(rest.len(), |at| at + 1);
+    let end = [
+        "\n    fn ",
+        "\n    pub fn ",
+        "\n    pub(crate) fn ",
+        "\nfn ",
+        "\npub fn ",
+        "\npub(crate) fn ",
+    ]
+    .iter()
+    .filter_map(|item| rest[1..].find(item))
+    .min()
+    .map_or(rest.len(), |at| at + 1);
     &rest[..end]
 }
 
@@ -138,6 +143,61 @@ fn both_entry_points_check_the_sender_first() {
     assert!(
         check < first_use,
         "STF-11 must precede admission's first lookup"
+    );
+
+    // A preflight (`Mempool::validate`) gives admission's verdict.
+    let validate = body(include_str!("../src/network/mempool.rs"), "validate_with");
+    let check = validate
+        .find("keyless::check_sender(&tx.sender())")
+        .expect("mempool preflight no longer applies STF-11");
+    let share = validate
+        .find("TxKind::MiningShare")
+        .expect("preflight's mining-share shortcut");
+    assert!(
+        check < share,
+        "STF-11 must precede the mining-share shortcut"
+    );
+}
+
+/// The stateless verifier (`verify_block_under`, which the light client calls)
+/// is a second implementation of the transfer rules. Without STF-11 it would
+/// accept a block every full node refuses. Pinned the same way as the full
+/// node: the check runs once the body is committed, before anything needs
+/// the witness, and its refusal is `Invalid`, not `Unverifiable`.
+#[test]
+fn the_stateless_verifier_checks_the_sender_first() {
+    let source = include_str!("../src/state/stateless.rs");
+    let verify = body(source, "verify_block_under");
+    let tx_root = verify
+        .find("check_tx_root()")
+        .expect("verify_block_under checks the body against tx_root");
+    let check = verify
+        .find("check_senders(block)?")
+        .expect("verify_block_under no longer applies STF-11");
+    let eligible = verify
+        .find("check_eligible(block")
+        .expect("verify_block_under's eligibility check");
+    let signature = verify
+        .find("tx.verify_at(")
+        .expect("verify_block_under verifies signatures");
+    assert!(tx_root < check, "STF-11 runs on the committed body only");
+    assert!(
+        check < eligible && check < signature,
+        "STF-11 must precede the witness and the signatures"
+    );
+
+    let senders = body(source, "check_senders");
+    assert!(
+        senders.contains("for tx in &block.transactions"),
+        "STF-11 covers every transaction"
+    );
+    assert!(
+        senders.contains("keyless::check_sender(&tx.sender())"),
+        "check_senders applies the node's list"
+    );
+    assert!(
+        senders.contains("StatelessError::Invalid"),
+        "a keyless sender makes the block invalid, not unverifiable"
     );
 }
 
