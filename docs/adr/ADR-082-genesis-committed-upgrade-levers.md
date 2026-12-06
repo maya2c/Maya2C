@@ -380,20 +380,50 @@ more genesis lever, so it sits beside the upgrade schedule and the suite sunsets
 - A value-bearing genesis (chain id containing `mainnet`) must name a non-zero height.
   The node refuses one without it, and so do `genesis-ceremony`
   (`--format-freeze-height`) and `xtask genesis-check`.
-- Rules read it from `ChainConfig::format_freeze_height`, set by
-  `GenesisConfig::chain_config`. One place, for the same reason the shielded activation
-  is there: a tool that replayed the chain without it would judge the launch phase
-  differently.
+- It is carried to `ChainConfig::format_freeze_height`, set by
+  `GenesisConfig::chain_config`, so a later in-run rule reads the committed value. One
+  place, for the same reason the shielded activation is there. (No in-run rule reads it
+  yet; see the amendment of 2026-12-06.)
 - `genesis/launch_phase.rs` holds the height-parameterised checks. The first consumer is
   STK-25 (ADR-070 amendment 2026-12-01). Later "from freeze" rules (decisions 8, 9, 17
   and 29) read the same value.
 
-Not decided here: an upper bound on the height. A genesis may name any non-zero value,
-`u64::MAX` included, and a launch phase that never ends would keep STK-25's exception
-for ever. The value is in the id and on the commitment sheet, so everyone sees it, but no
-rule bounds it.
+Not decided here: an upper bound on the height. (Superseded by the amendment of
+2026-12-06 below, which bounds it.)
 
 Tests: `crates/node/tests/genesis_tests.rs`
 (`the_format_freeze_height_is_bound_into_the_genesis_id_only_when_named`,
-`every_rule_reads_the_format_freeze_height_from_the_chain_config`,
+`the_chain_config_carries_the_format_freeze_height`,
 `a_value_bearing_genesis_without_a_format_freeze_height_is_refused`).
+
+## Amendment 2026-12-06: a ceiling on the format-freeze height, and what reads it
+
+Review of #704 found two gaps in the amendment above.
+
+**No ceiling.** A value-bearing genesis could name `F = u64::MAX`, pass every launch
+gate, and keep STK-25's one-operator exception for ever. Now a value-bearing genesis
+with `F > MAX_FORMAT_FREEZE_HEIGHT` is refused by the node (`GenesisConfig::validate`
+through `launch_phase::check_format_freeze_height`), by `genesis-ceremony`
+(`--format-freeze-height`, the same function) and by `xtask genesis-check` (a literal
+copy, pinned against the node's value by a compile-time assertion in
+`launch_phase.rs`). The ceiling is `MAX_SCHEDULE_HORIZON_BLOCKS` = 31,536,000, about one
+year at one block per second: the furthest any genesis-committed lever may already be
+scheduled ahead (H1 above). A launch phase is the window in which a format can still be
+repaired by a coordinated restart, and none should outlast the reach of the levers that
+would replace it. It is a ceiling, not the launch value: the genesis names the real
+height. Whether the owner wants a lower ceiling is open; lowering it is a one-constant
+change before genesis. Other chain ids are not bounded.
+
+**Nothing reads `F` in-run.** The amendment above said rules read it from
+`ChainConfig`. True only of genesis validation: the operator floor is judged at height 0
+and no rule consults `F` while the chain runs. CON-22, STK-25 and the code docs now say
+so, and that a client must not refuse a block for crossing `F`, so a second client built
+from the spec cannot split from this node there. The in-run behaviour at `F` is NOT
+BUILT and is the open half of owner decision 3 (ADR-070 amendment 2026-12-06).
+
+Tests: `crates/node/src/genesis/launch_phase.rs`
+(`a_value_bearing_freeze_height_is_named_and_at_most_the_schedule_horizon`),
+`crates/node/tests/genesis_tests.rs`
+(`a_value_bearing_format_freeze_height_above_the_schedule_horizon_is_refused`),
+`genesis-ceremony` (`a_one_operator_launch_names_its_operator_and_its_freeze_height`,
+extended) and `xtask` (`a_format_freeze_height_above_the_schedule_horizon_fails`).

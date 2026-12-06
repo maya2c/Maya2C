@@ -520,8 +520,10 @@ fn the_format_freeze_height_is_bound_into_the_genesis_id_only_when_named() {
     assert_eq!(genesis_id(&reread), genesis_id(&frozen));
 }
 
+// Checks only that the value is carried. No running rule reads it yet: the
+// in-run check at the freeze height is NOT BUILT (CON-22, STK-25).
 #[test]
-fn every_rule_reads_the_format_freeze_height_from_the_chain_config() {
+fn the_chain_config_carries_the_format_freeze_height() {
     let mut frozen = config();
     frozen.format_freeze_height = 1_000;
     assert_eq!(
@@ -550,4 +552,22 @@ fn a_value_bearing_genesis_without_a_format_freeze_height_is_refused() {
         .expect("a proof-of-work genesis with no committee");
     // A testnet keeps its rule from genesis without naming one.
     config().validate().expect("testnet");
+}
+
+#[test]
+fn a_value_bearing_format_freeze_height_above_the_schedule_horizon_is_refused() {
+    use custom_l1_node::genesis::launch_phase::MAX_FORMAT_FREEZE_HEIGHT;
+    let mut mainnet = config();
+    mainnet.chain_id = "maya-mainnet".to_string();
+    mainnet.format_freeze_height = MAX_FORMAT_FREEZE_HEIGHT;
+    mainnet.validate().expect("the ceiling itself");
+    for too_far in [MAX_FORMAT_FREEZE_HEIGHT + 1, u64::MAX] {
+        mainnet.format_freeze_height = too_far;
+        let err = mainnet.validate().expect_err("endless launch phase").to_string();
+        assert!(err.contains("schedule horizon"), "{too_far}: {err}");
+    }
+    // The ceiling is a launch rule: a testnet is not bounded by it.
+    let mut testnet = config();
+    testnet.format_freeze_height = u64::MAX;
+    testnet.validate().expect("testnet");
 }

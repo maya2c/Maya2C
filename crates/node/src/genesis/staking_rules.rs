@@ -21,13 +21,14 @@ use super::BftGenesis;
 /// committee floor survives one.
 pub const MIN_VALUE_BEARING_VALIDATORS: usize = 7;
 
-/// Fewest distinct bond operators a value-bearing chain may have from its
-/// format-freeze height (CON-06, STK-25): the 20% operator cap can only hold
-/// among `10_000 ÷ MAX_OPERATOR_WEIGHT_BPS` = 5 or more operators, and below
-/// that `cap_operator_weights` returns the weights uncapped. Seven seats under
-/// one operator would be one party with the whole vote, so the floor is on
-/// operators, not seats. Before the freeze height one operator may run the
-/// chain if the genesis names it (`launch_phase`).
+/// Fewest distinct bond operators a value-bearing genesis may bond (CON-06,
+/// STK-25): the 20% operator cap can only hold among
+/// `10_000 ÷ MAX_OPERATOR_WEIGHT_BPS` = 5 or more operators, and below that
+/// `cap_operator_weights` returns the weights uncapped. Seven seats under one
+/// operator would be one party with the whole vote, so the floor is on
+/// operators, not seats. A genesis with a non-zero format-freeze height may
+/// instead bond one operator if it names it (`launch_phase`). Judged on the
+/// genesis only: no in-run check at the freeze height is built yet.
 pub const MIN_VALUE_BEARING_OPERATORS: usize = 5;
 
 // The floor is the cap's own arithmetic: moving the cap without it fails here.
@@ -102,7 +103,8 @@ impl StakingRules {
 }
 
 /// Whether `chain_id` names a value-bearing network: any name containing
-/// "mainnet", case and spaces ignored, the rule `genesis-ceremony` applies,
+/// "mainnet", case and surrounding whitespace ignored (inner spaces are not
+/// removed, so `maya main net` is not one), the rule `genesis-ceremony` applies,
 /// so `maya2c-mainnet` cannot skip these bounds by spelling.
 #[must_use]
 pub fn is_value_bearing(chain_id: &str) -> bool {

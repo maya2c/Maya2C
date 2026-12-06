@@ -131,6 +131,8 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
             Command::new(devnet::bin("genesis-ceremony"))
                 .args(["council", "key", "--label", label, "--passphrase-file"])
                 .arg(&pass)
+                // Throwaway keys on a networked host (ADR-183).
+                .arg("--i-am-offline-confirmed")
                 .current_dir(&keys),
         )?;
         let public = format!("{label}.council.public");
