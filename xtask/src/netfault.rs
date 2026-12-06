@@ -317,12 +317,9 @@ pub fn start(links: &[LinkSpec], shape: Shape, seed: u64) -> Result<Relay> {
 async fn accept_loop(listener: TcpListener, link: Arc<Link>) {
     let mut connection = 0_u64;
     loop {
-        let client = match listener.accept().await {
-            Ok((client, _)) => client,
-            Err(_) => {
-                tokio::time::sleep(ACCEPT_RETRY).await;
-                continue;
-            }
+        let Ok((client, _)) = listener.accept().await else {
+            tokio::time::sleep(ACCEPT_RETRY).await;
+            continue;
         };
         connection += 1;
         tokio::spawn(carry(client, link.clone(), mix(link.seed, connection)));
@@ -740,7 +737,7 @@ mod tests {
     }
 
     fn pattern(len: usize) -> Vec<u8> {
-        (0..len).map(|i| (i % 251) as u8).collect()
+        (0..len).map(|i| u8::try_from(i % 251).unwrap()).collect()
     }
 
     #[test]

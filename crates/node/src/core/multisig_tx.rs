@@ -104,13 +104,15 @@ pub fn multisig_address(policy: &MultisigPolicy) -> [u8; 32] {
     *hasher.finalize().as_bytes()
 }
 
-/// The bytes a multisig transaction encodes without domain or chain tag.
+/// The bytes a multisig transaction encodes without domain or chain tag:
+/// io, policy, `nonce ‖ valid_until ‖ flags` (TX-7), kind.
 pub(crate) fn body_bytes(tx: &Transaction, auth: &MultisigAuth) -> Vec<u8> {
     let policy = auth.policy.encode();
     let mut buf = Vec::with_capacity(32 + policy.len());
     tx.encode_io_into(&mut buf);
     buf.extend_from_slice(&policy);
     buf.extend_from_slice(&tx.nonce.to_le_bytes());
+    tx.encode_terms_into(&mut buf);
     tx.kind.encode_into(&mut buf);
     buf
 }
@@ -136,6 +138,7 @@ pub(crate) fn encode(tx: &Transaction, auth: &MultisigAuth) -> Vec<u8> {
     tx.encode_io_into(&mut buf);
     buf.extend_from_slice(&auth.policy.encode());
     buf.extend_from_slice(&tx.nonce.to_le_bytes());
+    tx.encode_terms_into(&mut buf);
     // `MultisigAuth::new` holds this to at most the policy's key count (≤ 16).
     buf.push(u8::try_from(auth.approvals.len()).unwrap_or(u8::MAX));
     for approval in &auth.approvals {
@@ -180,6 +183,7 @@ pub(crate) fn decode(reader: &mut ByteReader<'_>) -> Result<Transaction> {
         .map_err(|e| NodeError::Decode(e.to_string()))?;
     reader.read_slice(used)?;
     let nonce = reader.read_u64()?;
+    let (valid_until, flags) = Transaction::decode_terms(reader)?;
     let count = usize::from(reader.read_u8()?);
     if count > policy.keys().len().min(MAX_SIGNERS) {
         return Err(NodeError::Decode(format!(
@@ -209,6 +213,8 @@ pub(crate) fn decode(reader: &mut ByteReader<'_>) -> Result<Transaction> {
         )));
     }
     let mut tx = Transaction::with_kind(kind, nonce);
+    tx.valid_until = valid_until;
+    tx.flags = flags;
     tx.inputs = inputs;
     tx.outputs = outputs;
     tx.multisig = Some(Box::new(

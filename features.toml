@@ -1979,7 +1979,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crates/node/tests/hybrid_parity_tests.rs", "crates/node/tests/hybrid_tests.rs", "crates/node/tests/malleability_tests.rs", "crates/node/tests/signed_header_tests.rs"]
-note = "ADR-143: every signed message names its wire version and suite after the chain tag (TX-6), defence in depth over the per-version domains. A v5 signature never verifies a v7 suite-0x30 frame or the reverse; domain separation already refuses that pair, and the tests pin it as a regression."
+note = "ADR-143: every signed message names its wire version and suite after the chain tag (TX-6), defence in depth over the per-version domains. A v5 signature never verifies a v7 suite-0x30 frame or the reverse; domain separation already refuses that pair, and the tests pin it as a regression. Every frame also signs valid_until and flags after the nonce (TX-7, ADR-143 amendment): refused above a non-zero valid_until at apply, in the mempool and past the verified-signature cache, and refused for any set flag."
 
 [[subsystem]]
 id = "ethash-style-dag-proof-of-work"
@@ -2019,7 +2019,7 @@ paths = "`crates/vm`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
+tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/depth_limit_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/compiler_pin_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
 
 [[subsystem]]
 id = "historical-pruning-archive-bootstrap"
@@ -3404,8 +3404,8 @@ paths = "`crates/signer`, `bins/maya2c-signer`, `crates/node/src/consensus/bft/r
 tier = "core"
 class = "REAL"
 status = "working"
-tests = ["crates/signer/tests/signer_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
-note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (round, author) slot, signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
+tests = ["crates/signer/tests/signer_tests.rs", "crates/signer/tests/epoch_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
+note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (epoch, round, author) slot, and the slot is inside the signed bytes (CT-05, spec CON-21), so a relabelled request cannot buy a second signature for one real slot; the epoch is signed and keys the records because rounds restart every epoch (2026-11-30), with the current and previous epoch kept, older ones refused, and one more than 2 ahead refused until the operator runs `maya2c-signer open-epoch`; signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
 
 [[subsystem]]
 id = "sealed-validator-keys"
@@ -3414,9 +3414,9 @@ domain = "Cryptography and key management"
 paths = "`crates/signer/src/sealed.rs`, `bins/maya2c-node/src/validator_key.rs`, `bins/l1-wallet/src/staking.rs`"
 tier = "core"
 class = "REAL"
-status = "working"
+status = "verified"
 tests = ["crates/signer/tests/sealed_tests.rs", "crate:maya-signer", "crate:maya2c-node", "crate:l1-wallet"]
-note = "ADR-049. Argon2id + ChaCha20-Poly1305 with every cleartext field bound as AAD; production builds refuse plaintext keys. P2 red team 2026-11-14 (tests re-run 2026-11-17): sealed_tests.rs fails closed on a relabelled kind, format/KDF swap, nonce tamper, ciphertext transplant, truncation and non-file input; dropping kind from the AAD turns it red. The production refusal tests (validator_key.rs, cfg(feature = \"production\")) are not in any CI test job; CI builds that feature only in release-binaries.yml, so the entry is held at working until a CI test job runs `--features production`. The live testnet keys are not migrated yet; the passphrase file is not yet DPAPI/TPM-protected. Not externally reviewed."
+note = "ADR-049. Argon2id + ChaCha20-Poly1305 with every cleartext field bound as AAD; production builds refuse plaintext keys. P2 red team 2026-11-14 (tests re-run 2026-11-17): sealed_tests.rs fails closed on a relabelled kind, format/KDF swap, nonce tamper, ciphertext transplant, truncation and non-file input; dropping kind from the AAD turns it red. The production refusal tests (validator_key.rs, cfg(feature = \"production\")) run in CI: ci.yml job `nextest (core)`, step `Test (production feature, validator keys)` (`-p maya2c-node --no-default-features --features production`). New key files are owner-only on Unix (mode 0600) and inherit the directory ACL on Windows until the Windows DACL change lands (audit NEW-01). The live testnet keys are not migrated yet; the passphrase file is not yet DPAPI/TPM-protected. Not externally reviewed."
 
 [[subsystem]]
 id = "dos-guard"

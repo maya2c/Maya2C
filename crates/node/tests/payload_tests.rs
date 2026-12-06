@@ -130,13 +130,17 @@ f401000000000000000000000000000000000000000000000000000000000000\
 /// Re-pinned 2026-11-15 for ADR-143: the domain became `tx.v5` and the signed
 /// header (version 5, suite `0x30`) follows the chain tag, as
 /// [`TRANSFER_SIGNING_PREFIX`] spells out byte by byte.
+///
+/// Re-pinned 2026-12-01 for TX-7: `valid_until_u64 ‖ flags_u8` (here `0` and
+/// `0`) follow the nonce in every signed body.
 const TRANSFER_SIGNING_DIGEST: &str =
-    "ade12344d37060ae951eed5a6c8a47c482799926c466de7db18180af0050e3cb";
+    "d089d77aeaafb0ff7bc8b2ae5eeb9a68080a2b4f49d6ee20665a8db98a45ccc0";
 
 /// Length of those signing bytes: domain, chain tag, signed header, two
-/// counts, one output, both public keys, and the nonce.
+/// counts, one output, both public keys, the nonce, and the signed terms
+/// (`valid_until`, `flags`; TX-7).
 const TRANSFER_SIGNING_LEN: usize =
-    20 + 32 + 2 + 8 + 8 + 32 + 32 + ML_DSA_PUBLIC_KEY_LEN + SLH_DSA_PUBLIC_KEY_LEN + 8;
+    20 + 32 + 2 + 8 + 8 + 32 + 32 + ML_DSA_PUBLIC_KEY_LEN + SLH_DSA_PUBLIC_KEY_LEN + 8 + 8 + 1;
 
 /// Where the signed header's version byte sits: after the domain and chain tag.
 const SIGNED_VERSION_AT: usize = 20 + 32;

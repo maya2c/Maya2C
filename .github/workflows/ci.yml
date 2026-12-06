@@ -188,15 +188,15 @@ jobs:
         run: >-
           cargo test --locked -p maya-vm
           --test gas_hardening_tests --test gas_pricing_tests
-          --test tier_differential_tests
+          --test tier_differential_tests --test gas_golden_tests
       - name: Golden gas vectors
         run: cargo test --locked -p custom-l1-node --test vm_gas_tests the_spec_vectors_hold
-      # A measurement, not a check: prints where this build's stack overflows
-      # (re-freeze review R-6), so ADR-142 can record the aarch64 figure.
-      - name: Stack-overflow depth (R-6 measurement)
+      # The call-depth bound (re-freeze R-6, GAS-10) on this ISA: fails if the
+      # native stack check fires before the bound for any measured frame
+      # shape, and prints each shape's native bytes per slot for ADR-142.
+      - name: Call-depth bound against the native stack (R-6)
         run: >-
-          cargo test --locked -p maya-vm --test gas_hardening_tests --
-          --ignored --nocapture measure_the_deepest_recursion_this_isa_completes
+          cargo test --locked -p maya-vm --test depth_limit_tests -- --nocapture
 
   # Screenshot diffs of the design-system specimen (Master Prompt 29). Pinned
   # to one Playwright image because font rasterisation differs between hosts:
@@ -288,13 +288,18 @@ jobs:
       # branch can pass. It is visible in every local `cargo clippy`, and
       # `nightly.yml` ratchets it so the number cannot grow unnoticed.
       #
-      # `unwrap_used` is allowed here because the step above already covers the
-      # code where it matters.
+      # `unwrap_used` is NOT allowed here. `[workspace.lints]` denies it, and a
+      # test scope opts out with `#![allow(clippy::unwrap_used, ...)]`. The
+      # nightly ratchet (scripts/lint_debt.sh) runs this same target set under
+      # that deny, so a test file merged without the opt-out passed this step
+      # and then stopped the ratchet with a compile error before it could
+      # count: #632 (xtask/src/stamp.rs) did, and nightly 46139956572 failed on
+      # it. Allowing it here hid that for two weeks; the PR gate now holds the
+      # line the ratchet needs.
       - name: Everything else must be clean
         run: |
           cargo clippy --profile ci --workspace --all-targets -- \
             -A clippy::pedantic \
-            -A clippy::unwrap_used \
             -D warnings
 
   # ---------------------------------------------------------------------
@@ -387,6 +392,13 @@ jobs:
 
       - name: Test (whole workspace)
         run: cargo nextest run --cargo-profile ci --workspace --no-fail-fast
+
+      # The mainnet binary's own key rules (ADR-049): a production build refuses
+      # to write or load a plaintext validator key. Those tests are
+      # cfg(feature = "production"), so no default-feature run above compiles
+      # them, and release-binaries.yml builds the feature without testing it.
+      - name: Test (production feature, validator keys)
+        run: cargo nextest run --cargo-profile ci -p maya2c-node --no-default-features --features production --no-fail-fast -E 'test(validator_key::)'
 
       # RESEARCH features no default build enables. Compiled and tested here
       # so their contract cannot rot while nobody turns them on (ADR-011).

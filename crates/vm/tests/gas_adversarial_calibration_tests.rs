@@ -349,6 +349,8 @@ fn times(item: &str, n: usize) -> String {
 
 /// Modules at the multi-value limits, as WAT: `$tN` is
 /// `[i32; N/2] -> [i32; N/2]` with `N` the most a type may name.
+// One list of shapes, each next to its label; split up it stops being a list.
+#[allow(clippy::too_many_lines)]
 fn multi_value_shapes() -> Vec<(String, Vec<u8>)> {
     use maya_vm::shape::{MAX_CALLS_PER_FUNCTION, MAX_CONTROL_PER_FUNCTION, MAX_TYPE_ARITY};
     let half = MAX_TYPE_ARITY / 2;
@@ -402,7 +404,7 @@ fn multi_value_shapes() -> Vec<(String, Vec<u8>)> {
             )),
         ),
         (
-            format!("blocks []->[{MAX_TYPE_ARITY}] x {}, 3 fns", most),
+            format!("blocks []->[{MAX_TYPE_ARITY}] x {most}, 3 fns"),
             three(times(
                 &format!(
                     "block (type $out) {} end {}",
@@ -708,6 +710,16 @@ fn shapes_at_the_limits_compile_inside_their_price() {
             false,
         ),
         ("br_table", 1, 0, br_table(10_000), false),
+        // The call-depth bound (re-freeze R-6) rewrites each `return` to a
+        // `br` and adds a prologue and an epilogue to every function: the
+        // shapes where the rewrite adds the most code per unit of price.
+        (
+            "returns at the per-function cap",
+            3,
+            0,
+            [0x0f].repeat(most),
+            false,
+        ),
     ] {
         time(label, &shape(0, functions, local_count, &body, exported));
     }

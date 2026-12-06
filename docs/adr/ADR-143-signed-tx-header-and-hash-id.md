@@ -109,3 +109,73 @@ scheduled upgrade (ADR-082) already changes what execution does at a height.
 
 Pinned by `crates/node/tests/signed_header_tests.rs`, `spec/tests/encoding.json`
 (`signing_bytes_blake3`) and `spec/tests/consensus.json` (`header-hash-id-*`).
+
+## Amendment 2026-12-01: signed terms, `valid_until` and `flags` (TX-7)
+
+Owner decision 2026-11-30 #4 (a signed transaction carries an expiry height)
+and hook X5 (a reserved claim-window flag), both before genesis. Taken in this
+ADR rather than a new one because it is the same change: what every
+transaction signature commits to, decided while no signature under the
+ADR-143 layout has been persisted.
+
+**Decision.** Every frame, versions 5, 6, 7 and 8, carries
+`valid_until_u64 ‖ flags_u8` right after its nonce: in the wire encoding, in
+the signed body and so in the id. The signing domains stay `tx.v5`,
+`tx.suite.v3` and `tx.multisig.v3`: this PR introduced them and nothing was
+ever signed under the layout without the terms.
+
+- A transaction is invalid at a height above a non-zero `valid_until`, valid
+  at `height == valid_until`; `0` is no expiry. A signed action must not land
+  months after its signer gave up on it, and since the field is signed a
+  relayer can neither extend nor remove it.
+- `flags` must be `0`. Bit 0 (`TX_FLAG_CLAIM_WINDOW`) is reserved for a claim
+  window; no bit is active, so every set bit is refused. Any value decodes:
+  validity is a rule of the height, so turning a bit on later is an
+  activation in the binary that implements it, not a decoder change or a
+  new frame.
+- One check, `Transaction::check_signed_terms(height)`, runs first in
+  `verify_at` (apply, mempool admission, block pre-checks) and in the
+  verified-signature cache before it answers from memory: the cache key has
+  no height, so a cached signature must not let an expired frame through.
+  The height-free `verify` checks the flags.
+- The mempool refuses an expired transaction at admission (tip + 1) and,
+  on a DAG-BFT node, evicts every pooled entry past its expiry each committed
+  round (`Mempool::settle_round`). The proof-of-work devnet miner settles no
+  rounds, so there an expired entry holds pool room until displaced; block
+  building and staging still refuse it.
+
+**All four versions, not only the default.** The launch wallets sign v5/v6,
+the default account suite is the v7 `0x30` envelope, and multisig accounts
+sign v8. An expiry only some frames can carry would be a field wallets cannot
+rely on, and adding it to the rest after genesis would be a new wire version
+each.
+
+**Rejected.** An expiry in a payload: transfers carry no payload, and the
+v5 transfer is the frame that most needs it. A flags field without a reserved
+bit: the claim window needs exactly one signed bit, and reserving it costs
+nothing now.
+
+**Consequences.** Every frame grows by 9 bytes. Every signature and txid
+changes again; re-genesis is planned. The Ledger review parses and shows the
+expiry and refuses a set flag, and so does the desktop wallet's confirmation
+screen. The comparison is the shared expiry rule (STF-9):
+`check_signed_terms` calls `core::expiry::check` with `Require::Optional`
+today; the council path adopts it in a later change.
+
+Pinned by `crates/node/tests/signed_header_tests.rs` (`a_transaction_is_valid_at_its_valid_until_and_refused_one_block_later`,
+`a_set_flag_is_refused_at_every_height_and_by_the_height_free_verify`,
+`valid_until_and_flags_are_signed_in_every_version`,
+`a_v5_signature_with_one_expiry_does_not_authorize_a_v7_frame_with_another`,
+`the_apply_path_applies_at_valid_until_and_refuses_one_block_later`,
+`the_mempool_refuses_an_expired_transaction_and_evicts_one_that_expires`),
+`spec/tests/encoding.json`, the `tx_terms` vectors in
+`spec/tests/state_transitions.json` and the Ledger parity fixture.
+
+**Registry (spec/11, ADR-156).** R11 lists `tx.v5`, `tx.suite.v3` and
+`tx.multisig.v3` as the live transaction domains; R11a is the flag-bit table
+(bit 0 reserved for the claim window, hook X5, activating with feature bit 50
+`CLAIM_WINDOW`); R12's annex types 1 (`valid_until`) and 2 (claim flag) are
+`never`, because the signed body carries both and an annex copy could
+disagree with it; R10's `HashId` is this ADR's. `reservation_table_tests`
+holds the code to all four. The registry PR (#729) merges first; this one
+carries its tables and changes only those rows.

@@ -134,6 +134,12 @@ jobs:
 
       - name: Fuzz ${{ matrix.target }}
         working-directory: fuzz
+        # cargo-fuzz sets RUSTFLAGS itself (sanitizer flags plus whatever
+        # RUSTFLAGS already holds), which replaces .cargo/config.toml's
+        # rustflags. The fuzz targets link the node and maya-mev, which refuse
+        # to compile without this cfg (RUSTSEC-2026-0620, docs/build.md).
+        env:
+          RUSTFLAGS: '--cfg curve25519_dalek_backend="serial"'
         # The host target, stated: cargo-fuzz picked musl, which this
         # toolchain does not have (E0463 on every target, 2026-10-18).
         run: |
@@ -397,28 +403,51 @@ jobs:
         run: bash scripts/check_cargo_deny_pin.sh
 
   # ---------------------------------------------------------------------------
-  # Report-only. Each Tauri app and the nested fuzz/ and offsec-sandbox/
-  # workspaces are their own workspaces, so the root `deny` job never reads
-  # their Cargo.lock files; this checks advisories over each one.
+  # Report-only. Every tracked Cargo.lock other than the root one belongs to its
+  # own workspace (the Tauri apps, their wasm UIs, contracts, firmware, fuzz/,
+  # offsec-sandbox/), so the root `deny` job never reads it; this checks
+  # advisories over each one. The set is the one nested-lockfiles walks,
+  # `git ls-files '*Cargo.lock'`, not a hand-written list: the earlier
+  # `ls apps/*/src-tauri ...` list covered 5 of 12, and url 2.5.8
+  # (RUSTSEC-2026-0592) sat unreported in apps/wallet-gui/ui and apps/dashboard.
   # GHSA-wrw7 (glib, via gtk-rs 0.18) is accepted in deny.tauri.toml with its
-  # reason. Flip continue-on-error off once the open advisories are cleared.
+  # reason. A finding is reported as a warning annotation and leaves the check
+  # green: a red check that nobody is required to fix teaches readers to ignore
+  # red on master. Drop the `|| echo ::warning` to make it a gate.
+  #
+  # Both cargo-deny jobs log "override toolchain 'nightly-...-musl' is not
+  # installed" near the top. That line is the action's `rustup show`, before
+  # rustup installs the toolchain rust-toolchain.toml names; the check then
+  # runs on it. It is not the failure: read the `error[...]` lines below it.
+  # Do not override RUSTUP_TOOLCHAIN to silence it — that would have a second,
+  # older cargo read the manifests and lockfiles than the one the tree pins.
   tauri-manifests:
-    name: discover tauri manifests
+    name: discover nested manifests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       manifests: ${{ steps.find.outputs.manifests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # An empty matrix would skip every scan and still show green, so an
+      # empty list fails here instead.
       - id: find
-        run: echo "manifests=$(ls apps/*/src-tauri/Cargo.toml fuzz/Cargo.toml offsec-sandbox/Cargo.toml | jq -R -s -c 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
+        run: |
+          manifests=$(git ls-files '*Cargo.lock' | grep -v '^Cargo.lock$' \
+            | xargs -n1 dirname | sed 's|$|/Cargo.toml|' \
+            | jq -R -s -c 'split("\n")[:-1]')
+          echo "$manifests" | jq .
+          if [ "$manifests" = "[]" ]; then
+            echo "::error::no nested Cargo.lock found to scan"
+            exit 1
+          fi
+          echo "manifests=$manifests" >> "$GITHUB_OUTPUT"
 
   tauri-advisories:
     name: advisories / ${{ matrix.manifest }} (report-only)
     needs: tauri-manifests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -438,6 +467,7 @@ jobs:
         run: >-
           cargo-deny --log-level warn --manifest-path "$MANIFEST"
           --config deny.tauri.toml check advisories
+          || echo "::warning title=advisories (report-only)::open advisories in $MANIFEST; the error lines above name them"
 
   # ---------------------------------------------------------------------------
   # Fails red, but is not (yet) a required check: until "nested Cargo.lock up
@@ -479,13 +509,14 @@ jobs:
   # ---------------------------------------------------------------------------
   # Report-only. `cargo vet` is set up in supply-chain/ but has not yet been
   # made to block: 1,068 registry crates are exempted rather than audited, so a
-  # gate now would fail every pull request. Flip continue-on-error off once the
-  # exemptions are pruned and new crates are recorded in audits.toml.
+  # gate now would fail every pull request. Unaudited crates are reported as a
+  # warning annotation and leave the check green (see tauri-advisories). Drop
+  # the `|| echo ::warning` once the exemptions are pruned and new crates are
+  # recorded in audits.toml.
   vet:
     name: supply chain (cargo vet, report-only)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Pinned to the release the local supply-chain/ files were written with.
@@ -493,4 +524,6 @@ jobs:
         with:
           tool: cargo-vet@0.10.0
       - name: Check every dependency is audited or exempted
-        run: cargo vet
+        run: >-
+          cargo vet
+          || echo "::warning title=cargo vet (report-only)::unaudited crates; the 'cargo vet diff' lines above list them"

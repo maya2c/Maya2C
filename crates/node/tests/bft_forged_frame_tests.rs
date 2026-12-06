@@ -213,9 +213,22 @@ fn a_vote_addressed_to_someone_else_is_still_checked() {
     let check = |bytes: &[u8]| members[bystander].driver.check_frame(bytes);
     assert_eq!(check(&vote.encode()), FrameCheck::Authentic);
     assert_eq!(
-        check(&with_signature(vote, |sig| sig[0] ^= 1)),
+        check(&with_signature(vote.clone(), |sig| sig[0] ^= 1)),
         FrameCheck::Forged
     );
+    // The signature covers the author's slot (CON-21), and `to` names that
+    // author: the same honest vote re-addressed to another validator, or
+    // broadcast, claims a slot it was not signed for.
+    let elsewhere = Envelope {
+        to: u16::try_from(bystander).unwrap(),
+        ..vote.clone()
+    };
+    assert_eq!(check(&elsewhere.encode()), FrameCheck::Forged);
+    let broadcast = Envelope {
+        to: u16::MAX,
+        ..vote
+    };
+    assert_eq!(check(&broadcast.encode()), FrameCheck::Forged);
 }
 
 #[test]

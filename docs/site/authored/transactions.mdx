@@ -69,6 +69,8 @@ From `crates/node/src/core/transaction.rs`:
 | `inputs` | references `(prev_tx, index)` to earlier outputs |
 | `outputs` | `(amount: U256, recipient: [u8; 32])` pairs, amounts in base units |
 | `nonce` | replay counter; the account's next expected value |
+| `valid_until` | last height the transaction may execute at; `0` is no expiry (TX-7, signed) |
+| `flags` | signed flags; must be `0`, bit 0 reserved for a claim window (TX-7) |
 | `kind` | what it does; `TxKind::Transfer` adds nothing to the encoding |
 | `public_key` | both public keys, ML-DSA-65 and SLH-DSA-SHA2-128s |
 | `signature` | both signatures, present or absent, never half |

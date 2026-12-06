@@ -70,10 +70,31 @@ function applyTx(s: State, tx: Tx): string | null {
   return null;
 }
 
+/** STF-9, clauses in the spec's order; null when the expiry admits the action. */
+function expiryRefusal(validUntil: bigint, height: bigint, required: boolean, maxAhead: bigint): string | null {
+  if (required && validUntil === 0n) return "ExpiryMissing"; // (1)
+  if (validUntil !== 0n && height > validUntil) return "Expired"; // (2)
+  if (required && validUntil - height > maxAhead) return "ExpiryTooFar"; // (3)
+  return null;
+}
+
 function stateTransitions(keys: Map<string, string>): number {
   const addr = (n: string) => keys.get(n) ?? n;
   const doc = load("state_transitions.json");
   for (const c of doc.cases) {
+    if (c.fn === "expiry") {
+      const required = c.require === "required";
+      const got = expiryRefusal(BigInt(c.valid_until), BigInt(c.height), required, required ? BigInt(c.max_ahead) : 0n);
+      check(got === (c.expect.result === "ok" ? null : c.expect.error), `${c.id}: expiry refused by ${got}`);
+      continue;
+    }
+    if (c.fn === "tx_terms") {
+      // TX-7: any set flag is refused at every height (no bit is active),
+      // checked before the expiry, which is STF-9 with an optional expiry.
+      const got = c.flags !== 0 ? "ReservedTxFlags" : expiryRefusal(BigInt(c.valid_until), BigInt(c.height), false, 0n);
+      check(got === (c.expect.result === "ok" ? null : c.expect.error), `${c.id}: terms refused by ${got}`);
+      continue;
+    }
     const pre: State = new Map(c.pre.map((a: any) => [addr(a.account), { balance: BigInt(a.balance), nonce: BigInt(a.nonce) }]));
     check(root(pre) === c.pre_root, `${c.id}: pre_root`);
     const post: State = new Map([...pre].map(([k, v]) => [k, { ...v }]));
@@ -105,7 +126,7 @@ const SIG = 3309 + 7856;
 const MAX_COLLECTION = 65536n;
 
 /** Decodes a v5 transfer frame; returns null for any frame the spec rejects. */
-function decode(b: Uint8Array): { io: Uint8Array; pk: Uint8Array; nonce: bigint; sig: Uint8Array } | null {
+function decode(b: Uint8Array): { io: Uint8Array; pk: Uint8Array; nonce: bigint; validUntil: bigint; flags: number; sig: Uint8Array } | null {
   if (b.length < 1 || b[0] !== 5) return null; // ENC-1 (this verifier covers v5 only)
   let at = 1;
   const count = (elem: number) => {
@@ -118,10 +139,13 @@ function decode(b: Uint8Array): { io: Uint8Array; pk: Uint8Array; nonce: bigint;
   };
   if (count(36) === null || count(64) === null) return null; // output: amount_le256 ‖ recipient
   const io = b.subarray(1, at);
-  if (at + PK + 9 > b.length) return null;
+  if (at + PK + 18 > b.length) return null; // key, nonce, TX-7 terms, signature flag
   const pk = b.subarray(at, at + PK);
   const nonce = readLe64(b, at + PK);
   at += PK + 8;
+  const validUntil = readLe64(b, at); // TX-7: any value decodes; validity is a height rule
+  const flags = b[at + 8];
+  at += 9;
   const flag = b[at++];
   let sig = new Uint8Array(0);
   if (flag === 1) {
@@ -129,7 +153,12 @@ function decode(b: Uint8Array): { io: Uint8Array; pk: Uint8Array; nonce: bigint;
     at += SIG;
   } else if (flag !== 0) return null; // ENC-4
   if (at !== b.length) return null; // ENC-5
-  return { io, pk, nonce, sig };
+  return { io, pk, nonce, validUntil, flags, sig };
+}
+
+/** TX-3, TX-7: the body both the signature and the id cover. */
+function body(f: { io: Uint8Array; pk: Uint8Array; nonce: bigint; validUntil: bigint; flags: number }): Uint8Array {
+  return concat(f.io, f.pk, le64(f.nonce), le64(f.validUntil), Uint8Array.of(f.flags));
 }
 
 /** ENC-8: `blake3(txid_domain ‖ 0x00 ‖ body ‖ signature)`. The id names no chain. */
@@ -147,13 +176,15 @@ function encoding(): number {
     }
     check(f !== null, `${c.id}: rejected a valid frame`);
     if (!f) continue;
-    const body = concat(f.io, f.pk, le64(f.nonce));
-    // TX-3, TX-5, TX-6: domain ‖ chain_tag ‖ wire version 5 ‖ suite 0x30 ‖ body.
-    const signing = concat(text("custom-l1-node.tx.v5"), fromHex(c.chain_tag), new Uint8Array([5, 0x30]), body);
+    const signed = body(f);
+    // TX-3, TX-5, TX-6, TX-7: domain ‖ chain_tag ‖ wire version 5 ‖ suite 0x30 ‖ body.
+    const signing = concat(text("custom-l1-node.tx.v5"), fromHex(c.chain_tag), new Uint8Array([5, 0x30]), signed);
     check(toHex(blake3(signing)) === c.expect.signing_bytes_blake3, `${c.id}: signing bytes`);
-    check(toHex(txid(body, f.sig)) === c.expect.txid, `${c.id}: txid`); // ENC-8
+    check(toHex(txid(signed, f.sig)) === c.expect.txid, `${c.id}: txid`); // ENC-8
     check(toHex(blake3(concat(text("custom-l1-node.address.v3"), f.pk))) === c.expect.sender, `${c.id}: sender`);
     check(f.nonce === BigInt(c.expect.nonce), `${c.id}: nonce`);
+    check(f.validUntil === BigInt(c.expect.valid_until), `${c.id}: valid_until`); // TX-7
+    check(f.flags === c.expect.flags, `${c.id}: flags`); // TX-7
   }
   return doc.cases.length;
 }
@@ -219,7 +250,7 @@ function headers(): number {
     let level = c.transactions.map((t: string) => {
       const f = decode(fromHex(t));
       if (!f) throw new Error(`${c.id}: undecodable transaction`);
-      return deriveKey("custom-l1-node tx leaf v1", txid(concat(f.io, f.pk, le64(f.nonce)), f.sig)); // CON-3
+      return deriveKey("custom-l1-node tx leaf v1", txid(body(f), f.sig)); // CON-3
     });
     while (level.length > 1) {
       const next: Uint8Array[] = [];
@@ -354,6 +385,47 @@ function mining(): number {
   return doc.cases.length;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), keys: keys.size };
+// --------------------------------------------------------------- consensus
+// CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
+// digest`, recomputed from the spec text, and CON-10 / CON-16's header
+// version byte. Only these cases are replayed here; the rest of
+// consensus.json (retargeting, fork choice, block sizes) is checked against
+// the node by crates/node/tests/consensus_conformance.rs.
+const le32 = (v: bigint) => leN(v, 4);
+function slotMessage(domain: string, epoch: bigint, round: bigint, author: bigint, digest: Uint8Array): Uint8Array {
+  return concat(text(domain), le64(epoch), le64(round), le32(author), digest);
+}
+
+function consensus(): number {
+  const doc = load("consensus.json");
+  let replayed = 0;
+  for (const c of doc.cases) {
+    if (c.fn === "vote_signed_bytes") {
+      const bound = deriveKey("maya2c dag-bft vote chain v1", concat(fromHex(c.chain_tag), fromHex(c.vertex_digest)));
+      const got = slotMessage("maya2c/dag-bft/vote/v1", bigOf(c.epoch), bigOf(c.round), bigOf(c.author), bound);
+      check(toHex(got) === c.expect.bytes, `${c.id}: vote signed bytes`);
+      replayed++;
+    } else if (c.fn === "attestation_signed_bytes") {
+      const digest = deriveKey(
+        "maya2c block attestation digest v1",
+        concat(fromHex(c.chain_tag), le64(bigOf(c.epoch)), le64(bigOf(c.height)), fromHex(c.block)),
+      );
+      const got = slotMessage("maya2c block attestation v1", bigOf(c.epoch), bigOf(c.height), bigOf(c.validator), digest);
+      check(toHex(got) === c.expect.bytes, `${c.id}: attestation signed bytes`);
+      replayed++;
+    } else if (c.fn === "header_version") {
+      // CON-10: the low nibble is the layout, 0 only; CON-16: the high nibble
+      // is the hash id, 0 (BLAKE3) only. The layout is checked first.
+      const v = Number(c.version);
+      const got = (v & 0x0f) !== 0 ? "UnsupportedHeaderVersion" : v >> 4 !== 0 ? "UnknownHashId" : null;
+      check(got === (c.expect.result === "ok" ? null : c.expect.error), `${c.id}: header version refused by ${got}`);
+      replayed++;
+    }
+  }
+  check(replayed > 0, "consensus.json: no CON-21 signed-bytes cases");
+  return replayed;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_replayed: consensus(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);
