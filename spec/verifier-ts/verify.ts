@@ -36,7 +36,8 @@ const text = (s: string) => new TextEncoder().encode(s);
 interface Account { balance: bigint; nonce: bigint }
 type State = Map<string, Account>; // key: address hex
 
-const leaf = (addr: string, a: Account) => blake3(concat(Uint8Array.of(0), fromHex(addr), le256(a.balance), le64(a.nonce)));
+// Trailing byte: the auth kind (ADR-155 P7); only kind 0 exists, so every vector account carries 0.
+const leaf = (addr: string, a: Account) => blake3(concat(Uint8Array.of(0), fromHex(addr), le256(a.balance), le64(a.nonce), Uint8Array.of(0)));
 const node = (l: Uint8Array, r: Uint8Array) => blake3(concat(Uint8Array.of(1), l, r));
 
 function root(state: State): string {
@@ -348,15 +349,85 @@ function mining(): number {
 // in order, a member holds a seat when its weight is positive and fewer than
 // max_per_operator earlier members of its operator hold one; then the seat
 // floor seats further voters until four hold seats or every voter does: each
-// operator's next voter in committee order, round by round. Only these cases
-// are replayed here; the other consensus.json cases are checked by the node.
+// operator's next voter in committee order, round by round.
 const SEAT_FLOOR = 4;
+// CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
+// digest`, recomputed from the spec text; CON-18's vertex digest, signed
+// header layout and evidence kind byte; ROOT-1's account record.
+// Only these cases are replayed here;
+// the rest of consensus.json (retargeting, fork choice, block sizes) is
+// checked against the node by crates/node/tests/consensus_conformance.rs.
+const le32 = (v: bigint) => leN(v, 4);
+function slotMessage(domain: string, epoch: bigint, round: bigint, author: bigint, digest: Uint8Array): Uint8Array {
+  return concat(text(domain), le64(epoch), le64(round), le32(author), digest);
+}
+
+// CON-18: the vertex digest over its parents and batch roots.
+type VertexCase = { epoch: string; round: string; author: string; timestamp_ms: string; parents: string[]; batch: string[] };
+function vertexRoots(v: VertexCase): { parents: Uint8Array; batch: Uint8Array } {
+  const parents = deriveKey("maya2c dag-bft vertex parents v1", concat(le64(BigInt(v.parents.length)), ...v.parents.map(fromHex)));
+  const batch = deriveKey("maya2c dag-bft vertex batch v1", concat(le64(BigInt(v.batch.length)), ...v.batch.map((tx) => blake3(fromHex(tx)))));
+  return { parents, batch };
+}
+function vertexFields(v: VertexCase): Uint8Array {
+  return concat(le64(bigOf(v.epoch)), le64(bigOf(v.round)), le32(bigOf(v.author)), le64(bigOf(v.timestamp_ms)));
+}
 
 function consensus(): number {
   const doc = load("consensus.json");
   let replayed = 0;
   for (const c of doc.cases) {
-    if (c.fn === "operator_seats") {
+    if (c.fn === "vertex_digest") {
+      const r = vertexRoots(c.vertex);
+      check(toHex(r.parents) === c.expect.parents_root, `${c.id}: parents root`);
+      check(toHex(r.batch) === c.expect.batch_root, `${c.id}: batch root`);
+      const digest = blake3(concat(text("maya2c/dag-bft/vertex/v3"), vertexFields(c.vertex), r.parents, r.batch));
+      check(toHex(digest) === c.expect.digest, `${c.id}: vertex digest`);
+      replayed++;
+    } else if (c.fn === "signed_header" && c.expect.result === "ok") {
+      // `0x01 ‖ epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ parents_root ‖ batch_root ‖ sig_len ‖ sig`
+      const r = vertexRoots(c.vertex);
+      const sig = fromHex(c.signature);
+      const got = concat(Uint8Array.of(1), vertexFields(c.vertex), r.parents, r.batch, le64(BigInt(sig.length)), sig);
+      check(toHex(got) === c.bytes, `${c.id}: signed header layout`);
+      replayed++;
+    } else if (c.fn === "account_record") {
+      // ROOT-1: `balance_u256 ‖ nonce_u64 ‖ auth_kind_u8`, 41 bytes; only kind 0 decodes.
+      const b = fromHex(c.bytes);
+      const ok = b.length === 41 && b[40] === 0;
+      check(ok === (c.expect.result === "ok"), `${c.id}: account record decode`);
+      if (ok && c.balance !== undefined) {
+        const want = concat(le256(bigOf(c.balance)), le64(bigOf(c.nonce)), Uint8Array.of(0));
+        check(toHex(want) === c.bytes, `${c.id}: account record layout`);
+      }
+      replayed++;
+    } else if (c.fn === "vote_signed_bytes") {
+      const bound = deriveKey("maya2c dag-bft vote chain v1", concat(fromHex(c.chain_tag), fromHex(c.vertex_digest)));
+      const got = slotMessage("maya2c/dag-bft/vote/v1", bigOf(c.epoch), bigOf(c.round), bigOf(c.author), bound);
+      check(toHex(got) === c.expect.bytes, `${c.id}: vote signed bytes`);
+      replayed++;
+    } else if (c.fn === "evidence_action") {
+      // CON-18: `0x05 ‖ kind ‖ len ‖ first ‖ len ‖ second`; only kind 0 decodes.
+      const first = fromHex(c.first);
+      const second = fromHex(c.second);
+      const kind = Number(c.kind);
+      const got = concat(
+        new Uint8Array([5, kind]),
+        le64(BigInt(first.length)), first,
+        le64(BigInt(second.length)), second,
+      );
+      check(toHex(got) === c.bytes, `${c.id}: evidence action layout`);
+      check((kind === 0) === (c.expect.result === "ok"), `${c.id}: evidence kind ${kind}`);
+      replayed++;
+    } else if (c.fn === "attestation_signed_bytes") {
+      const digest = deriveKey(
+        "maya2c block attestation digest v1",
+        concat(fromHex(c.chain_tag), le64(bigOf(c.epoch)), le64(bigOf(c.height)), fromHex(c.block)),
+      );
+      const got = slotMessage("maya2c block attestation v1", bigOf(c.epoch), bigOf(c.height), bigOf(c.validator), digest);
+      check(toHex(got) === c.expect.bytes, `${c.id}: attestation signed bytes`);
+      replayed++;
+    } else if (c.fn === "operator_seats") {
       replayed++;
       const max = Number(c.max_per_operator);
       const ops = c.operators as string[];
@@ -375,46 +446,46 @@ function consensus(): number {
         }
       }
       check(JSON.stringify(seats) === JSON.stringify(c.expect.seats), `${c.id}: seats`);
-      continue;
-    }
-    if (c.fn !== "quorum" && c.fn !== "validity") continue;
-    replayed++;
-    // A member of weight 0 is no voter and holds no seat; a voter without a
-    // seat adds its weight only. A committee with no members, no weight, a
-    // seat on a zero-weight member, or voters none of which is seated is
-    // refused.
-    const weights: bigint[] = c.weights.map((w: string) => bigOf(w));
-    const seated: boolean[] = c.seats;
-    const anyVoter = weights.some((w) => w > 0n);
-    const refused =
-      weights.length === 0 ||
-      seated.length !== weights.length ||
-      weights.some((w, i) => seated[i] && w === 0n) ||
-      (weights.length > 0 && !anyVoter) ||
-      (anyVoter && !seated.some((s) => s));
-    if (refused) {
-      check(c.expect.error === "NoCommittee", `${c.id}: refused committee not refused`);
-      continue;
-    }
-    const total = weights.reduce((a, b) => a + b, 0n);
-    const n = BigInt(seated.filter((s) => s).length);
-    const fw = total === 0n ? 0n : (total - 1n) / 3n;
-    const fn = n === 0n ? 0n : (n - 1n) / 3n;
-    const [needW, needN] = c.fn === "quorum" ? [total - fw, n - fn] : [fw + 1n, fn + 1n];
-    const seen = new Set<number>();
-    let w = 0n;
-    let s = 0n;
-    for (const m of c.signers as number[]) {
-      if (m < weights.length && weights[m] > 0n && !seen.has(m)) {
-        seen.add(m);
-        w += weights[m];
-        if (seated[m]) s += 1n;
+    } else if (c.fn === "quorum" || c.fn === "validity") {
+      replayed++;
+      // A member of weight 0 is no voter and holds no seat; a voter without a
+      // seat adds its weight only. A committee with no members, no weight, a
+      // seat on a zero-weight member, or voters none of which is seated is
+      // refused.
+      const weights: bigint[] = c.weights.map((w: string) => bigOf(w));
+      const seated: boolean[] = c.seats;
+      const anyVoter = weights.some((w) => w > 0n);
+      const refused =
+        weights.length === 0 ||
+        seated.length !== weights.length ||
+        weights.some((w, i) => seated[i] && w === 0n) ||
+        (weights.length > 0 && !anyVoter) ||
+        (anyVoter && !seated.some((s) => s));
+      if (refused) {
+        check(c.expect.error === "NoCommittee", `${c.id}: refused committee not refused`);
+        continue;
       }
+      const total = weights.reduce((a, b) => a + b, 0n);
+      const n = BigInt(seated.filter((s) => s).length);
+      const fw = total === 0n ? 0n : (total - 1n) / 3n;
+      const fn = n === 0n ? 0n : (n - 1n) / 3n;
+      const [needW, needN] = c.fn === "quorum" ? [total - fw, n - fn] : [fw + 1n, fn + 1n];
+      const seen = new Set<number>();
+      let w = 0n;
+      let s = 0n;
+      for (const m of c.signers as number[]) {
+        if (m < weights.length && weights[m] > 0n && !seen.has(m)) {
+          seen.add(m);
+          w += weights[m];
+          if (seated[m]) s += 1n;
+        }
+      }
+      const met = w >= needW && s >= needN;
+      check(met === (c.expect.result === "ok"), `${c.id}: ${c.fn} ${met ? "met" : "not met"}`);
+      if (met) check(bigOf(c.expect.weight) === needW && bigOf(c.expect.seats) === needN, `${c.id}: thresholds`);
     }
-    const met = w >= needW && s >= needN;
-    check(met === (c.expect.result === "ok"), `${c.id}: ${c.fn} ${met ? "met" : "not met"}`);
-    if (met) check(bigOf(c.expect.weight) === needW && bigOf(c.expect.seats) === needN, `${c.id}: thresholds`);
   }
+  check(replayed > 0, "consensus.json: no replayed cases");
   return replayed;
 }
 

@@ -177,6 +177,7 @@ fn a_witness_from_a_state_holding_stateless_and_upgrade_records_verifies() {
     common::bind(&db);
     let key = generate_signing_key().expect("keygen");
     let config = GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "layer-order".to_string(),
         timestamp: 1_789_200_000,
         difficulty_bits: 0,

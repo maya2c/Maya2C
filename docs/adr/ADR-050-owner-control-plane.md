@@ -42,10 +42,7 @@ So the answer is: **full, strong control over layer 1, and over layer 2 only bou
 
 ### Layer 2 — protocol emergency brake (bounded, visible, multi-signature)
 
-- **Mainnet genesis includes a `security_council`** of 3 ML-DSA-65 keys with threshold 2, each on a different device:
-  1. this PC;
-  2. the MacBook when it arrives;
-  3. an offline paper or hardware backup in a safe place.
+- **Mainnet genesis includes a `security_council`** of 3 ML-DSA-65 keys with threshold 2, each held on a different device and each generated on a dedicated offline machine (amended 2026-12-06 by ADR-183; which devices hold them is not recorded in the repository).
 
   No single stolen device can pause anything, and losing one device locks nobody out.
 - **Bounded pause.** `max_pause_blocks` is 6 hours of blocks (value set 2026-10-19, see below; the block count is computed at the ceremony). A pause is an on-chain, public transaction; it expires on its own, and renewing it needs a fresh 2-of-3.
@@ -73,7 +70,7 @@ Claude works through the repository, pull requests and commands that Eric's sess
 
 ## Decision recorded (2026-10-18)
 
-Eric chose **2 of 3**: this PC, the MacBook, and an offline paper/USB backup.
+Eric chose **2 of 3**, on separate devices with one offline backup. (Amended 2026-12-06: the device list was removed; keys are generated offline per ADR-183.)
 
 Still to settle before the genesis ceremony:
 - `max_pause_blocks`;

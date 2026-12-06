@@ -212,6 +212,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         // Absent: the shielded pool stays off (P4). Turning it on is named in
         // the genesis file, by hand or by the ceremony.
         shielded_activation_height: None,
+        // Unset: no launch phase (CON-22). A value-bearing chain must name
+        // one, so this tool cannot write a mainnet genesis; that goes through
+        // `genesis-ceremony --format-freeze-height`, with its commitment sheet.
+        format_freeze_height: 0,
         bft: None,
     };
 

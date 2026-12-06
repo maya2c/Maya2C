@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use custom_l1_node::consensus::bft::attest::Attestation;
 use custom_l1_node::consensus::bft::auth::MlDsaAuthenticator;
+use custom_l1_node::consensus::bft::evidence;
 use custom_l1_node::consensus::bft::{BROADCAST, BftDriver, BftSetup, Envelope, Step};
 use custom_l1_node::consensus::chain::{Chain, ChainConfig};
 use custom_l1_node::core::payload::TxKind;
@@ -79,6 +80,7 @@ fn genesis_of(stake_weighted: bool, bonds: &[(usize, String, u64)]) -> GenesisCo
         .collect();
     let op = hex::encode(operator().address());
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "bft-staking-test".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
@@ -102,6 +104,7 @@ fn genesis_of(stake_weighted: bool, bonds: &[(usize, String, u64)]) -> GenesisCo
             fees: None,
             mining: None,
             staking: Some(StakingGenesis {
+                single_operator: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: bonds
                     .iter()
@@ -300,35 +303,35 @@ fn register(i: usize, bond: u64, nonce: u64) -> Transaction {
 
 fn double_proposal(i: usize, committee: &Arc<[VerifyingKey]>, tag: ChainTag) -> StakingAction {
     let auth = MlDsaAuthenticator::validator(validator_key(i), Arc::clone(committee), tag);
-    let frame = |stamp: u64| {
+    // Each vertex carries a full batch (`Params::max_batch_bytes`, 4 MiB):
+    // the report must still fit one transaction and still slash (NEW-1).
+    let signed = |stamp: u64| {
         let vertex = Vertex {
             epoch: 0,
             round: 7,
             author: u16::try_from(i).unwrap(),
             timestamp_ms: stamp,
             parents: vec![],
-            batch: vec![],
+            batch: vec![vec![u8::try_from(stamp).unwrap(); 1024 * 1024 - 64]; 4],
         };
         let signature = auth.sign(
             maya_dag_bft::SignContext {
                 kind: maya_dag_bft::SignKind::Proposal,
+                epoch: vertex.epoch,
                 round: vertex.round,
                 author: vertex.author,
             },
             &vertex.digest(),
         );
-        Envelope {
-            epoch: 0,
-            from: u16::try_from(i).unwrap(),
-            to: BROADCAST,
-            message: Message::Propose { vertex, signature },
-        }
-        .encode()
+        (vertex.header(), signature)
     };
-    StakingAction::ReportEquivocation {
-        first: frame(1),
-        second: frame(2),
-    }
+    let ((first, first_signature), (second, second_signature)) = (signed(1), signed(2));
+    evidence::report(&maya_dag_bft::Equivocation {
+        first,
+        first_signature,
+        second,
+        second_signature,
+    })
 }
 
 /// Two attestations by committee member `i` of epoch 0 at one height, to the
@@ -513,6 +516,7 @@ fn incident_rehearsal_a_stolen_key_is_detected_slashed_and_replaced() {
     let signature = thief.sign(
         maya_dag_bft::SignContext {
             kind: maya_dag_bft::SignKind::Proposal,
+            epoch: forged.epoch,
             round: forged.round,
             author: forged.author,
         },
@@ -780,7 +784,9 @@ fn the_staking_rules_are_part_of_the_genesis_id_and_are_the_rules_run() {
 /// C4 and C5 (Eric 2026-11-24): the node refuses a genesis with more
 /// validators than `max_validators`, and a value-bearing one with fewer than
 /// seven, without written staking rules, or bonded by fewer than five
-/// distinct operators (CON-06), whatever tool wrote the file.
+/// distinct operators (CON-06), whatever tool wrote the file. Since owner
+/// decision 2026-11-30 #3 (STK-25) one operator is the exception, before the
+/// format-freeze height and only when the genesis names it.
 #[test]
 fn the_loader_refuses_a_committee_outside_its_bounds() {
     let mut over = genesis();
@@ -796,6 +802,9 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
 
     let mut mainnet = genesis();
     mainnet.chain_id = "maya-mainnet".to_string();
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("format_freeze_height"), "CON-22: {err}");
+    mainnet.format_freeze_height = 1_000;
     let err = mainnet.validate().unwrap_err().to_string();
     assert!(err.contains("at least 7"), "{err}");
 
@@ -836,6 +845,29 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
     mainnet
         .validate()
         .expect("seven seats, five operators and written rules");
+    // Seven seats under one operator: the genesis must name it, before the
+    // freeze height only (owner decision 2026-11-30 #3, STK-25).
+    let mut single = mainnet.clone();
+    let staking = single.bft.as_mut().unwrap().staking.as_mut().unwrap();
+    for bond in &mut staking.bonds {
+        bond.operator = op.clone();
+    }
+    let err = single.validate().unwrap_err().to_string();
+    assert!(err.contains("bft.staking.single_operator"), "{err}");
+    single
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .single_operator = Some(op.clone());
+    single
+        .validate()
+        .expect("one operator named, before the freeze height");
+    single.format_freeze_height = 0;
+    let err = single.validate().unwrap_err().to_string();
+    assert!(err.contains("format_freeze_height"), "{err}");
 
     // STK-24: on a stake-weighted chain the seven are seven seats, at most one
     // per operator. The three validators added above share `operator()`.

@@ -26,7 +26,7 @@ for Eric; the other two are engineering.
   failed contract call with its fee and a nonce bump (STF-8 change, Eric's
   decision);** a pool eviction of transactions that failed in a committed
   block helps but does not close it (the sender re-signs).
-- **G4 — the stack-overflow boundary belongs to each binary (re-freeze review R-6). A genesis blocker, Eric's decision.**
+- **G4 — the stack-overflow boundary belongs to each binary (re-freeze review R-6). Option (b) built 2026-11-24 (PR on `sec/vm-state-staking-mining-1124`, ADR-142 amendment 8, spec GAS-10): closed when it merges; left open until then.**
   Where deep recursion overflows the 512 KiB guest stack depends on the
   validator's binary, not only on its ISA. Measured with one recursion shape
   on one CPU (ADR-142 amendment 6): the deepest completing depth is 10,915 in
@@ -148,6 +148,24 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
 - **Packed state words:** balance (about 104 bits) + nonce + flags in one 256-bit leaf,
   for fewer reads and smaller proofs (ADR-062 territory).
 
+## P2 — pool entries that fail on their payload (review of #653, 2026-11-22, MEDIUM)
+
+- **Bound re-proposal of payload-failing entries (CT-01 residual).** #653
+  prunes stale, gapped and unaffordable entries after each BFT round.
+  `Mempool::still_executable` checks only state rules, so an entry that
+  passes them but always fails `stage_transaction` on its payload stays
+  pooled and is ordered, staged and dropped fee-free every round, up to
+  `MAX_PER_SENDER` per account (pre-existing; not a consensus result).
+  A plain per-entry strike counter is not safe: `Step.dropped`
+  (`release_unincluded`, `consensus/bft/driver.rs`) also holds entries the
+  builder left out for block room (ADR-072 first-fit), so under sustained
+  load it would evict valid transactions. Needed first: the builder reports
+  which own entries failed staging and which were left out for room; then
+  evict an entry after a small named number of staging failures while its
+  sender's committed nonce did not move, with a red-then-green test (a
+  `CancelOrder` of an unknown id). Touches the BFT driver output, so it is a
+  node change: post-genesis or the next re-freeze.
+
 ## P2 — found in the 2026-11-01 hardening wave (post-freeze)
 
 - **Pay the lint ratchet back from 844 to 790 or below (after genesis).** It rose by 54 between
@@ -239,6 +257,16 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   ciphertext fields would halve every message and double the sticker limit,
   but it changes the chat wire format for the relay and every client: do it
   with a version byte, while users are few.
+- [ ] **Chat client session table is unbounded** (PR #638 review, 2026-11-21).
+  Each stranger handshake costs the sender one postage stamp, so a public
+  bot's memory grows with an attacker's hash rate. A fixed cap that refuses
+  when full (audit commit 1456ac17) would lock new contacts out for good, so
+  it was not taken. Wanted: LRU eviction by last activity, the evicted peer
+  re-handshaking on its next message, and a test that 4,096+N strangers
+  still let a known contact through.
+- [ ] **Chat size-aware postage** (ADR-149, not decided there). Price, or
+  shorten the retention of, large envelopes so holding a relay full for long
+  costs more; a wire and client change, within the 24-bit mint cap.
 - **Chat: re-handshake after a session eviction (APP-13 follow-up).** Past
   `MAX_SESSIONS` (4,096) a session is evicted silently; a `Chat` from that
   peer then fails with `NoSession` and the peer's outbox resends under the
@@ -323,6 +351,12 @@ Eric 2026-10-29: build all of these after mainnet (each needs a dated `docs/prio
   chain-account identity (docs/prior-art/p2p-chat.md).
 
 ## P6 — deferred and frontier (untouched until their milestone)
+
+- **Neural gas trainer weight drift (PR #542 review, 2026-11-23).**
+  `cargo run -p maya-neural-gas-trainer -- --check` reports drift between the
+  committed weight file and the simulator, and did the same at `3735252d`,
+  before the model left the node. RESEARCH, not linked by the node; regenerate
+  the weights or fix the simulator before anyone proposes reviving the rule.
 
 - **Next evolution brief (Eric, 2026-10-30), after mainnet.** The full feature list is in
   [docs/master-prompts/next-evolution.md](docs/master-prompts/next-evolution.md): privacy by default,

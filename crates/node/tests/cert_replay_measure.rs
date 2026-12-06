@@ -57,6 +57,7 @@ fn genesis_config(n: usize) -> GenesisConfig {
         .collect();
     let op = hex::encode(operator().address());
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "cert-replay-measure".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
@@ -80,6 +81,7 @@ fn genesis_config(n: usize) -> GenesisConfig {
             fees: None,
             mining: None,
             staking: Some(StakingGenesis {
+                single_operator: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: (0..n)
                     .map(|_| GenesisBond {
@@ -340,7 +342,14 @@ fn verify_only(
                 let c = decode_certificate(record).unwrap();
                 let digest = c.digest();
                 for (voter, sig) in c.votes.iter().zip(&c.signatures) {
-                    assert!(auth.verify(*voter, &digest, sig));
+                    assert!(auth.verify(
+                        *voter,
+                        c.vertex.epoch,
+                        c.vertex.round,
+                        c.vertex.author,
+                        &digest,
+                        sig,
+                    ));
                     sigs += 1;
                 }
                 certs += 1;

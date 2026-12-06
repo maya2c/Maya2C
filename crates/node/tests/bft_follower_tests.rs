@@ -59,6 +59,7 @@ fn genesis_config(bond: u64) -> GenesisConfig {
         .collect();
     let op = hex::encode(operator().address());
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "bft-follower-test".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
@@ -82,6 +83,7 @@ fn genesis_config(bond: u64) -> GenesisConfig {
             fees: None,
             mining: None,
             staking: Some(StakingGenesis {
+                single_operator: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: (0..VALIDATORS)
                     .map(|_| GenesisBond {
@@ -897,7 +899,7 @@ fn resigned(c: &Certificate, mesh: &Mesh) -> Certificate {
     let mut alt = c.clone();
     alt.vertex.timestamp_ms += 1;
     let digest = alt.digest();
-    let (round, author) = (alt.vertex.round, alt.vertex.author);
+    let (epoch, round, author) = (alt.vertex.epoch, alt.vertex.round, alt.vertex.author);
     let committee = Arc::clone(&mesh.setups[0].committee);
     alt.signatures = alt
         .votes
@@ -911,6 +913,7 @@ fn resigned(c: &Certificate, mesh: &Mesh) -> Certificate {
             .sign(
                 SignContext {
                     kind: SignKind::Vote,
+                    epoch,
                     round,
                     author,
                 },

@@ -23,6 +23,8 @@ serde_json.workspace = true
 # Council keys are sealed with the validator-key format (ADR-049, ADR-050).
 maya-signer = { path = "../../crates/signer" }
 zeroize.workspace = true
+# Draws the OS half of every ceremony seed; dice are mixed into it (ADR-183).
+getrandom.workspace = true
 
 [[bin]]
 name = "genesis-ceremony"
