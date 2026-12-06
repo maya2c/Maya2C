@@ -21,9 +21,9 @@ pub fn is_free_share(tx: &Transaction) -> bool {
 /// The base fee `tx`, `size` bytes encoded, owes at `fees` (spec FEE-8).
 ///
 /// A mining share that moves nothing pays no base fee: a new miner holds no
-/// coin, and Bitcoin's first miners paid none either. Its bytes still count
-/// toward the base-fee step, and the per-block share cap bounds how many there
-/// can be (ADR-044).
+/// coin, and Bitcoin's first miners paid none either. Its bytes do not count
+/// toward the base-fee step (ADR-191), and the per-block share cap bounds how
+/// many there can be (ADR-044).
 #[must_use]
 pub fn required_fee(fees: &FeeRecord, tx: &Transaction, size: usize) -> U256 {
     if is_free_share(tx) {
@@ -67,6 +67,9 @@ impl StateDB {
             return Ok(());
         };
         let size = tx.to_bytes().len();
+        // One predicate with the mempool (FEE-8): a share is free only with
+        // no inputs and no outputs.
+        let free = is_free_share(tx);
         let required = required_fee(&fees, tx, size);
         // Saturating: the outputs already passed the transaction's checked
         // output total, so a sum past 2^256 cannot reach here.
@@ -82,9 +85,15 @@ impl StateDB {
             .fee_burn
             .checked_add(required)
             .ok_or(NodeError::BalanceOverflow)?;
-        overlay.fee_bytes = overlay
-            .fee_bytes
-            .saturating_add(u64::try_from(size).unwrap_or(u64::MAX));
+        // The step counts exactly the bytes the base fee priced (ADR-191).
+        // Counting a free share's bytes let a producer fill blocks past
+        // target at no cost and raise the price every paying sender owes
+        // by up to one denominator's share per block.
+        if !free {
+            overlay.fee_bytes = overlay
+                .fee_bytes
+                .saturating_add(u64::try_from(size).unwrap_or(u64::MAX));
+        }
         Ok(())
     }
 

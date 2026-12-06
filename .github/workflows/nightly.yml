@@ -146,6 +146,12 @@ jobs:
       # uploaded below rather than lost with it.
       - name: Fuzz ${{ matrix.target }}
         working-directory: fuzz
+        # cargo-fuzz sets RUSTFLAGS itself (sanitizer flags plus whatever
+        # RUSTFLAGS already holds), which replaces .cargo/config.toml's
+        # rustflags. The fuzz targets link the node and maya-mev, which refuse
+        # to compile without this cfg (RUSTSEC-2026-0620, docs/build.md).
+        env:
+          RUSTFLAGS: '--cfg curve25519_dalek_backend="serial"'
         # The host target, stated: cargo-fuzz picked musl, which this
         # toolchain does not have (E0463 on every target, 2026-10-18).
         run: |
@@ -222,6 +228,8 @@ jobs:
           set -euo pipefail
           case "$PACKAGE" in
             maya-fee-market) heavy="a_split_conserves_every_unit the_base_fee_respects_its_floor_and_its_step a_rise_is_one_denominator_share_and_stops_at_the_ceiling" ;;
+            # Runs next_base_fee itself with full u64 inputs: kani-heavy.yml.
+            maya-neural-fee) heavy="the_neural_rule_never_leaves_the_envelope" ;;
             # No verdict within 20 min each in WSL (2026-11-10, reports/kani/2026-11-10-amount.md).
             maya-amount) heavy="mul_then_div_round_trips mul_wide_matches_u128_multiplication mul_wide_is_commutative decimal_chunk_step_is_exact display_round_trips_through_a_decimal_reader" ;;
             *) heavy="" ;;
@@ -394,19 +402,45 @@ jobs:
         run: tail -n 60 target/localnet/v*/node.log
 
   # ---------------------------------------------------------------------
-  # Performance regression gate (Master Prompt 12 §5). A 5 % threshold is
-  # below the run-to-run noise of a shared GitHub runner, so this job runs
-  # only on a fixed-spec self-hosted runner named by the repository variable
-  # BENCH_RUNNER, and is skipped while none is registered. Its spec is
-  # recorded in reports/12-performance.md; history is benchmarks/history.csv.
+  # Performance regression gate (Master Prompt 12 §5). Two modes:
+  #
+  # - BENCH_RUNNER set (a fixed-spec self-hosted runner, none registered
+  #   yet): the gate enforces, failing on a >5 % regression against that
+  #   runner's history in benchmarks/history.csv.
+  # - BENCH_RUNNER unset (today): the same benchmarks run on a standard
+  #   GitHub-hosted runner with `--report-only`. A 5 % threshold is below the
+  #   run-to-run noise of a shared runner, so a regression is printed and
+  #   never fails the job, and nothing is recorded to the history. What this
+  #   mode buys: the tracked benchmarks build and run every night, and their
+  #   raw output is kept with the hardware it came from (bench-gate artifact).
+  #
+  # Every figure carries git commit, runner hardware, OS, kernel and the
+  # exact command (scripts/bench_run.sh). Spec of the dedicated runner:
+  # reports/12-performance.md.
   # ---------------------------------------------------------------------
   bench-gate:
     name: performance regression gate
-    if: vars.BENCH_RUNNER != ''
-    runs-on: ${{ vars.BENCH_RUNNER }}
-    timeout-minutes: 90
+    runs-on: ${{ vars.BENCH_RUNNER || 'ubuntu-24.04' }}
+    # A cold fat-LTO build of the node bench plus parallel-exec on 4 vCPU.
+    timeout-minutes: 150
+    # pipefail, so `cargo xtask bench-gate | tee` fails when the gate does.
+    defaults:
+      run:
+        shell: bash
+    env:
+      BENCH_RUNNER: ${{ vars.BENCH_RUNNER }}
+      OUT: bench-out
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Hosted only: deleting preinstalled SDKs on someone's own machine
+      # would be a surprise.
+      - name: Free runner disk
+        if: env.BENCH_RUNNER == ''
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       # .cargo/config.toml links through clang + mold on Linux; a runner
       # without mold fails at the first build script.
       - name: Install mold
@@ -414,9 +448,29 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: nightly-2026-07-15
+      # Caches compiled dependencies, not results: the timed loops run after
+      # the build either way. Hosted only; a dedicated runner keeps target/.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: env.BENCH_RUNNER == ''
+        with:
+          key: bench-gate
       - name: Tracked benchmarks
         run: |
-          cargo bench -p maya-parallel-exec --bench speedup > speedup.log
-          cargo bench -p custom-l1-node --bench apply_pipeline > apply.log
+          bash scripts/bench_run.sh "$OUT" speedup -- cargo bench -p maya-parallel-exec --bench speedup
+          bash scripts/bench_run.sh "$OUT" apply -- cargo bench -p custom-l1-node --bench apply_pipeline
       - name: Gate
-        run: cargo xtask bench-gate --runner "${{ vars.BENCH_RUNNER }}" speedup.log apply.log
+        run: |
+          if [ -n "$BENCH_RUNNER" ]; then
+            cargo xtask bench-gate --runner "$BENCH_RUNNER" "$OUT/speedup.stdout" "$OUT/apply.stdout" | tee "$OUT/gate.txt"
+          else
+            cargo xtask bench-gate --runner github-hosted --report-only "$OUT/speedup.stdout" "$OUT/apply.stdout" | tee "$OUT/gate.txt"
+          fi
+          { echo '```'; cat "$OUT/gate.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload raw output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bench-gate
+          path: bench-out/
+          if-no-files-found: warn
+          retention-days: 90
