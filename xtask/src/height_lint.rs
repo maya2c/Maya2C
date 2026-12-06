@@ -158,7 +158,7 @@ fn lex(src: &str) -> Vec<(Tok, usize)> {
             out.push((Tok::Ident(src[i..j].to_string()), line));
             i = j;
         } else if let Some(p) = PUNCTS.iter().find(|p| b[i..].starts_with(p.as_bytes())) {
-            out.push((Tok::Punct(*p), line));
+            out.push((Tok::Punct(p), line));
             i += p.len();
         } else {
             out.push((Tok::Other, line));
