@@ -60,6 +60,9 @@ use crate::state::merkle::merkle_root;
 /// node waits on it.
 pub(crate) const VERDICT_AFTER: u64 = super::CONFIRM_EVERY / 2;
 
+// A check settles before the next one starts, and never at its own height.
+const _: () = assert!(VERDICT_AFTER > 0 && VERDICT_AFTER < super::CONFIRM_EVERY);
+
 /// What one check found about one snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Finding {

@@ -672,7 +672,6 @@ fn a_preview_starts_the_check_once_and_its_verdict_lands_at_a_fixed_height() {
     );
     assert!(!counters.confirm_due(CONFIRM_EVERY + 1));
     assert!(counters.confirm_due(2 * CONFIRM_EVERY));
-    assert!(VERDICT_AFTER > 0 && VERDICT_AFTER < CONFIRM_EVERY);
 
     // Through `preview_root`: a confirm height starts the check, which never
     // decides the preview that started it, nor any before its settle height.
