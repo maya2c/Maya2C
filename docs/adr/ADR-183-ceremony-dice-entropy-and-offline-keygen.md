@@ -44,17 +44,23 @@ Nothing in the tool checked where it ran.
    face that never appears (probability below 1 in 13 million for fair rolls)
    is refused.
 2. **Only a hash of the transcript is recorded:** `BLAKE3-derive-key` under a
-   separate `dice-transcript v1` context, printed on the contribution output
-   and the commitment sheet. It shows the dice were used and can be compared
-   with the paper record; it reveals nothing about any seed.
+   separate `dice-transcript v1` context. `contribute` and `council key` print
+   it on their output (stdout only: the participant copies it onto the paper
+   record); a single-party run writes it into `COMMITMENT.txt`. `assemble`'s
+   `COMMITMENT.txt` does not yet carry the participants' lines. It shows the
+   dice were used and can be compared with the paper record; it reveals
+   nothing about any seed. `--dice-entropy` on a command that makes no key
+   (`assemble`, `council approve`, `council combine`, a `--supply 0` run) is
+   refused rather than ignored.
 3. **No key on a machine with a network interface up.** Before any key or
    output directory exists, the tool reads `/sys/class/net` and refuses while
    any non-loopback interface is administratively up (`IFF_UP`). An interface
    whose flags cannot be read counts as up. On any platform other than Linux
    there is no way to check without `unsafe` platform calls, so it refuses
    outright. `--i-am-offline-confirmed` overrides both, and the output records
-   which of the two applied ("checked" or "confirmed by the operator"). A
-   `--supply 0` assembly makes no key and is not gated.
+   which of the two applied ("checked" or "confirmed by the operator"). When
+   dice are given the check runs again after they are typed, since entry takes
+   minutes. A `--supply 0` assembly makes no key and is not gated.
 4. **Runbooks:** every ceremony, council and validator key is generated on a
    dedicated offline machine booted from a live USB, never on a development or
    agent host. The runbooks no longer name everyday devices for key generation.
@@ -73,10 +79,19 @@ ones the wallet uses, so there is still one key-expansion path to audit.
   hand on Windows or macOS must disconnect and pass the flag.
 - The offline check is a guard against mistakes, not against an adversary who
   controls the machine: a hostile kernel can report any interface state.
-  The runbook's live-USB procedure is what addresses that.
+  The runbook's live-USB procedure is what addresses that. It also sees only
+  the current network namespace: a container started with `--network none`,
+  or a VM with no virtual NIC on a networked host, reads as offline. The
+  check runs before the key is made, not continuously while it exists.
 - Not covered here: `maya2c-node --generate-validator-key` and wallet key
   generation still draw on the OS alone; the runbooks require them to run on
   the offline machine too. Adding the same dice option there is follow-up work.
 - BLAKE3's internal hasher state is not zeroized after hashing (the crate's
   `zeroize` feature is not enabled in this workspace); it lives on the stack
-  of a process that exits right after the ceremony.
+  of a process that exits right after the ceremony. Copies the library makes
+  while expanding a seed into a key, and the bytes of typed rolls held by the
+  terminal and stdin buffers, are outside this tool's buffers and are not
+  wiped either.
+- This narrows `genesis-ceremony-integrity`; it does not close it. A signed
+  ceremony attestation, proof of possession by every key over the genesis
+  hash, and `genesis-check` refusing a genesis without them are still open.

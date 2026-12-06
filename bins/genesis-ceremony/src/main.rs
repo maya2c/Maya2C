@@ -636,6 +636,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     if args.mode == Mode::Assemble {
+        // Assembly reads public halves only; dice given here would go nowhere.
+        args.keygen.refuse_dice("assemble")?;
         return assemble(&args);
     }
 
@@ -1521,6 +1523,43 @@ mod contribution_tests {
             "{err}"
         );
         assert!(!out.exists(), "no directory, no key");
+    }
+
+    /// ADR-183: `contribute` takes its key from the dice-mixed source. With
+    /// the OS bytes pinned the key is reproducible, so a revert to plain
+    /// OS-only key generation writes a different public key and fails here.
+    #[test]
+    fn weak_keygen_entropy_contribute_key_is_made_from_the_dice_mixed_seed() {
+        let dir = scratch("contribute-dice");
+        let dice = dir.join("dice.txt");
+        let rolls: String = (0..120u8).map(|i| char::from(b'1' + i % 6)).collect();
+        fs::write(&dice, rolls).unwrap();
+        let keygen = entropy::KeyGenOptions {
+            dice: Some(dice.display().to_string()),
+            offline_confirmed: true,
+            fixed_os: Some([0x44; 32]),
+            ..entropy::KeyGenOptions::default()
+        };
+        let out = dir.join("alice");
+        let (written, expected) = std::thread::Builder::new()
+            .stack_size(super::CEREMONY_STACK_BYTES)
+            .spawn(move || {
+                contribute("alice", &out, false, &keygen).unwrap();
+                let written = fs::read_to_string(out.join("alice.public")).unwrap();
+                let mut expected = Vec::new();
+                keygen
+                    .prepare()
+                    .unwrap()
+                    .hybrid_key("alice")
+                    .unwrap()
+                    .public_key()
+                    .encode_into(&mut expected);
+                (written, hex::encode(expected))
+            })
+            .expect("thread")
+            .join()
+            .expect("keys");
+        assert_eq!(written.trim(), expected);
     }
 
     #[cfg(unix)]

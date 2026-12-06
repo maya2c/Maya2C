@@ -57,8 +57,14 @@ pub fn run(argv: &[String]) -> Res<()> {
     let flags = Flags::parse(rest)?;
     match sub.as_str() {
         "key" => make_key(&flags),
-        "approve" => approve(&flags),
-        "combine" => combine(&flags),
+        "approve" => {
+            flags.keygen.refuse_dice("council approve")?;
+            approve(&flags)
+        }
+        "combine" => {
+            flags.keygen.refuse_dice("council combine")?;
+            combine(&flags)
+        }
         other => Err(format!("council {other}: expected key, approve or combine").into()),
     }
 }
@@ -734,6 +740,55 @@ mod tests {
         assert!(load(&junk.0).is_err());
 
         assert!(load(&Scratch::new("council-empty").0).is_err());
+    }
+
+    /// ADR-183: `council key` takes its key from the dice-mixed source. With
+    /// the OS bytes pinned the key is reproducible, so a revert to plain
+    /// OS-only key generation writes a different public key and fails here.
+    #[test]
+    fn weak_keygen_entropy_council_key_is_made_from_the_dice_mixed_seed() {
+        let dir = Scratch::new("council-dice");
+        let dice = dir.0.join("dice.txt");
+        let rolls: String = (0..120u8).map(|i| char::from(b'1' + i % 6)).collect();
+        fs::write(&dice, rolls).unwrap();
+        let pass = dir.0.join("pass");
+        fs::write(&pass, "correct horse battery staple\n").unwrap();
+        let keygen = crate::entropy::KeyGenOptions {
+            dice: Some(dice.display().to_string()),
+            offline_confirmed: true,
+            fixed_os: Some([0x33; 32]),
+            ..crate::entropy::KeyGenOptions::default()
+        };
+        let out = dir.0.join("keys");
+        let flags = Flags {
+            label: "pc".to_string(),
+            out_dir: Some(out.clone()),
+            passphrase_file: Some(pass),
+            keygen: keygen.clone(),
+            ..Flags::default()
+        };
+        make_key(&flags).unwrap();
+        let written = fs::read_to_string(out.join(format!("pc{PUBLIC_SUFFIX}"))).unwrap();
+        let expected = keygen
+            .prepare()
+            .unwrap()
+            .council_key("council:pc")
+            .unwrap()
+            .verifying_key()
+            .to_bytes();
+        assert_eq!(written.trim(), hex::encode(expected));
+    }
+
+    #[test]
+    fn weak_keygen_entropy_dice_on_approve_or_combine_is_refused() {
+        for sub in ["approve", "combine"] {
+            let argv: Vec<String> = [sub, "--dice-entropy", "-"]
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            let err = run(&argv).unwrap_err().to_string();
+            assert!(err.contains("generates no key"), "{sub}: {err}");
+        }
     }
 
     #[test]

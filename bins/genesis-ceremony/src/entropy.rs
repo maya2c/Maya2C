@@ -184,6 +184,11 @@ pub struct KeyGenOptions {
     pub offline_confirmed: bool,
     /// The interface directory; a field only so tests can point it at a fake.
     pub net_dir: PathBuf,
+    /// Tests only: stands in for the OS bytes, so a test can recompute the
+    /// exact key a command path must have made from the dice. Never compiled
+    /// into the binary.
+    #[cfg(test)]
+    pub fixed_os: Option<[u8; 32]>,
 }
 
 impl Default for KeyGenOptions {
@@ -192,17 +197,38 @@ impl Default for KeyGenOptions {
             dice: None,
             offline_confirmed: false,
             net_dir: PathBuf::from(SYS_CLASS_NET),
+            #[cfg(test)]
+            fixed_os: None,
         }
     }
 }
 
 impl KeyGenOptions {
-    /// Checks the machine is offline, then reads the dice. In that order: no
-    /// operator should roll 100 dice for a run that is about to be refused.
+    /// Checks the machine is offline, reads the dice, then checks again. The
+    /// first check comes first so no operator rolls 100 dice for a run that is
+    /// about to be refused; the second because typing them takes minutes, and
+    /// an interface that came up meanwhile would be up when the key is made.
     pub fn prepare(&self) -> Res<KeySource> {
         let offline = require_offline(self.offline_confirmed, &self.net_dir)?;
         let dice = self.dice.as_deref().map(Dice::read).transpose()?;
-        Ok(KeySource { dice, offline })
+        if dice.is_some() {
+            require_offline(self.offline_confirmed, &self.net_dir)?;
+        }
+        Ok(KeySource {
+            dice,
+            offline,
+            #[cfg(test)]
+            fixed_os: self.fixed_os,
+        })
+    }
+
+    /// Refuses `--dice-entropy` on a command that makes no key. Ignoring it
+    /// would let an operator believe rolls went into a key that never existed.
+    pub fn refuse_dice(&self, command: &str) -> Res<()> {
+        if self.dice.is_some() {
+            return Err(format!("--dice-entropy: {command} generates no key").into());
+        }
+        Ok(())
     }
 }
 
@@ -210,6 +236,8 @@ impl KeyGenOptions {
 pub struct KeySource {
     dice: Option<Dice>,
     offline: Offline,
+    #[cfg(test)]
+    fixed_os: Option<[u8; 32]>,
 }
 
 impl KeySource {
@@ -219,17 +247,23 @@ impl KeySource {
         let mut os = Zeroizing::new([0u8; 32]);
         getrandom::fill(os.as_mut_slice())
             .map_err(|e| format!("OS entropy source unavailable: {e}"))?;
+        #[cfg(test)]
+        if let Some(fixed) = self.fixed_os {
+            *os = fixed;
+        }
         Ok(mix(&os, self.dice.as_ref(), role))
     }
 
     /// A root, treasury or contributed hybrid key.
     pub fn hybrid_key(&self, role: &str) -> Res<hybrid::HybridSigningKey> {
-        Ok(hybrid::signing_key_from_seed(&self.seed(role)?)?)
+        let seed = self.seed(role)?;
+        Ok(hybrid::signing_key_from_seed(&seed)?)
     }
 
     /// A security-council ML-DSA-65 key.
     pub fn council_key(&self, role: &str) -> Res<keys::SigningKey> {
-        Ok(keys::signing_key_from_seed(&self.seed(role)?)?)
+        let seed = self.seed(role)?;
+        Ok(keys::signing_key_from_seed(&seed)?)
     }
 
     /// Lines for the commitment sheet: what the keys were made from and where.
@@ -440,6 +474,7 @@ mod tests {
         let source = KeySource {
             dice: Some(d),
             offline: Offline::OperatorConfirmed,
+            fixed_os: None,
         };
         let sheet = source.sheet_lines();
         assert!(sheet.contains(&hash), "{sheet}");
@@ -451,6 +486,7 @@ mod tests {
         let source = KeySource {
             dice: Some(dice(0)),
             offline: Offline::OperatorConfirmed,
+            fixed_os: None,
         };
         let a = source
             .council_key("council:a")
@@ -521,5 +557,48 @@ mod tests {
                 Offline::NoInterfaceUp
             );
         }
+    }
+
+    #[test]
+    fn genesis_ceremony_integrity_the_gate_runs_before_the_dice_are_read() {
+        // The dice path does not exist: if the dice were read first, the
+        // error would be about the file, not about the network.
+        let opts = KeyGenOptions {
+            dice: Some("/nonexistent/ceremony-dice.txt".to_string()),
+            net_dir: net("order", &[("lo", Some("0x9")), ("eth0", Some("0x1003"))]),
+            ..KeyGenOptions::default()
+        };
+        let err = opts.prepare().err().unwrap().to_string();
+        assert!(err.contains("--i-am-offline-confirmed"), "{err}");
+    }
+
+    #[test]
+    fn weak_keygen_entropy_dice_are_mixed_into_the_key_a_source_makes() {
+        let path =
+            std::env::temp_dir().join(format!("ceremony-dice-source-{}.txt", std::process::id()));
+        fs::write(&path, rolls(0)).unwrap();
+        let opts = |dice: Option<String>| KeyGenOptions {
+            dice,
+            offline_confirmed: true,
+            fixed_os: Some([5; 32]),
+            ..KeyGenOptions::default()
+        };
+        let with = opts(Some(path.display().to_string())).prepare().unwrap();
+        let without = opts(None).prepare().unwrap();
+        let expected = mix(&[5; 32], Some(&dice(0)), "council:a");
+        assert_eq!(*with.seed("council:a").unwrap(), *expected);
+        assert_ne!(*without.seed("council:a").unwrap(), *expected);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn weak_keygen_entropy_dice_on_a_command_without_keys_is_refused() {
+        let opts = KeyGenOptions {
+            dice: Some("-".to_string()),
+            ..KeyGenOptions::default()
+        };
+        let err = opts.refuse_dice("council approve").unwrap_err().to_string();
+        assert!(err.contains("generates no key"), "{err}");
+        assert!(KeyGenOptions::default().refuse_dice("assemble").is_ok());
     }
 }
