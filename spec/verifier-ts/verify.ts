@@ -54,7 +54,13 @@ function root(state: State): string {
 // --------------------------------------------------------- state transition
 interface Tx { from: string; nonce: bigint; outputs: Array<[string, bigint]>; valid: boolean }
 
+// STF-11: the keyless protocol addresses, written from the spec text (ASCII
+// tags zero-padded to 32 bytes, and the zero address). They never send.
+const padTag = (tag: string) => toHex(concat(text(tag), new Uint8Array(32 - tag.length)));
+const KEYLESS = new Set([padTag("maya2c/mining/reserve/v1"), padTag("maya2c/fee/collector/v1"), "00".repeat(32), padTag("maya2c/promise/bond/v1")]);
+
 function applyTx(s: State, tx: Tx): string | null {
+  if (KEYLESS.has(tx.from)) return "KeylessSender"; // before every other rule
   if (!tx.valid) return "BadSignature";
   const sender = s.get(tx.from) ?? { balance: 0n, nonce: 0n };
   if (tx.nonce !== sender.nonce) return "InvalidNonce";

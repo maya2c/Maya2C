@@ -440,6 +440,12 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c.island-batch.v1` | offline payment batch | reserved | hook X10 |
 | `maya2c.beacon-checkpoint.v1` | compact signed checkpoint | reserved | hooks X8, X21 |
 
+**Address tags.** The keyless protocol addresses (spec/03 STF-11, ADR-157)
+are ASCII tags zero-padded to 32 bytes, not domains: `maya2c/mining/reserve/v1`,
+`maya2c/fee/collector/v1` and `maya2c/promise/bond/v1` (the fee sink is 32 zero
+bytes). The code writes them as byte arrays, so the scan above does not see
+them. No domain may take one of these strings.
+
 ## R12. Annex item types
 
 Typed items in the consensus part of the annex frame (wire 15). An item whose

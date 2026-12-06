@@ -730,6 +730,254 @@
     {
       "block": [
         {
+          "from": "6d61796132632f6d696e696e672f726573657276652f76310000000000000000",
+          "nonce": "0",
+          "outputs": [
+            {
+              "amount": "1",
+              "to": "k1"
+            }
+          ],
+          "signature": "valid"
+        }
+      ],
+      "expect": {
+        "error": "KeylessSender",
+        "result": "error",
+        "tx_index": 0
+      },
+      "id": "keyless-mining-reserve-never-sends",
+      "pre": [
+        {
+          "account": "6d61796132632f6d696e696e672f726573657276652f76310000000000000000",
+          "balance": "1000",
+          "nonce": "0"
+        }
+      ],
+      "pre_root": "d2fc8a38378e889a667e272d5caf7d78ef3ab4fddb32049220e52aa54b967bf8",
+      "rules": [
+        "STF-11"
+      ]
+    },
+    {
+      "block": [
+        {
+          "from": "6d61796132632f6665652f636f6c6c6563746f722f7631000000000000000000",
+          "nonce": "0",
+          "outputs": [
+            {
+              "amount": "1",
+              "to": "k1"
+            }
+          ],
+          "signature": "valid"
+        }
+      ],
+      "expect": {
+        "error": "KeylessSender",
+        "result": "error",
+        "tx_index": 0
+      },
+      "id": "keyless-fee-collector-never-sends",
+      "pre": [
+        {
+          "account": "6d61796132632f6665652f636f6c6c6563746f722f7631000000000000000000",
+          "balance": "1000",
+          "nonce": "0"
+        }
+      ],
+      "pre_root": "3b8bbe3ac229f5aa34caefc2bf28b2ed17be3e5f4f3df9e8537d34a6314c4d41",
+      "rules": [
+        "STF-11"
+      ]
+    },
+    {
+      "block": [
+        {
+          "from": "0000000000000000000000000000000000000000000000000000000000000000",
+          "nonce": "0",
+          "outputs": [
+            {
+              "amount": "1",
+              "to": "k1"
+            }
+          ],
+          "signature": "valid"
+        }
+      ],
+      "expect": {
+        "error": "KeylessSender",
+        "result": "error",
+        "tx_index": 0
+      },
+      "id": "keyless-fee-sink-never-sends",
+      "pre": [
+        {
+          "account": "0000000000000000000000000000000000000000000000000000000000000000",
+          "balance": "1000",
+          "nonce": "0"
+        }
+      ],
+      "pre_root": "dd67439d2746692152e8050048c86b7a1ae13e8288f44fc881f9f81b32aed52e",
+      "rules": [
+        "STF-11"
+      ]
+    },
+    {
+      "block": [
+        {
+          "from": "6d61796132632f70726f6d6973652f626f6e642f763100000000000000000000",
+          "nonce": "0",
+          "outputs": [
+            {
+              "amount": "1",
+              "to": "k1"
+            }
+          ],
+          "signature": "valid"
+        }
+      ],
+      "expect": {
+        "error": "KeylessSender",
+        "result": "error",
+        "tx_index": 0
+      },
+      "id": "keyless-promise-bond-never-sends",
+      "pre": [
+        {
+          "account": "6d61796132632f70726f6d6973652f626f6e642f763100000000000000000000",
+          "balance": "1000",
+          "nonce": "0"
+        }
+      ],
+      "pre_root": "38f7f982514912706dc6b13c746f023724952fbee7e5c77180880b2b62f30796",
+      "rules": [
+        "STF-11"
+      ]
+    },
+    {
+      "block": [
+        {
+          "from": "k0",
+          "nonce": "0",
+          "outputs": [
+            {
+              "amount": "10",
+              "to": "k1"
+            }
+          ],
+          "signature": "valid"
+        },
+        {
+          "from": "6d61796132632f6665652f636f6c6c6563746f722f7631000000000000000000",
+          "nonce": "0",
+          "outputs": [
+            {
+              "amount": "10",
+              "to": "k1"
+            }
+          ],
+          "signature": "valid"
+        }
+      ],
+      "expect": {
+        "error": "KeylessSender",
+        "result": "error",
+        "tx_index": 1
+      },
+      "id": "keyless-sender-voids-block",
+      "pre": [
+        {
+          "account": "k0",
+          "balance": "100",
+          "nonce": "0"
+        },
+        {
+          "account": "6d61796132632f6665652f636f6c6c6563746f722f7631000000000000000000",
+          "balance": "100",
+          "nonce": "0"
+        }
+      ],
+      "pre_root": "d0771e4a7556868d3e2f6ef0f9e90a9a7336471fc4e37ea892622e374ced3efd",
+      "rules": [
+        "STF-11",
+        "STF-8"
+      ]
+    },
+    {
+      "block": [
+        {
+          "from": "k0",
+          "nonce": "0",
+          "outputs": [
+            {
+              "amount": "5",
+              "to": "6d61796132632f6d696e696e672f726573657276652f76310000000000000000"
+            },
+            {
+              "amount": "5",
+              "to": "6d61796132632f6665652f636f6c6c6563746f722f7631000000000000000000"
+            },
+            {
+              "amount": "5",
+              "to": "0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            {
+              "amount": "5",
+              "to": "6d61796132632f70726f6d6973652f626f6e642f763100000000000000000000"
+            }
+          ],
+          "signature": "valid"
+        }
+      ],
+      "expect": {
+        "post": [
+          {
+            "address": "0000000000000000000000000000000000000000000000000000000000000000",
+            "balance": "5",
+            "nonce": "0"
+          },
+          {
+            "address": "6d61796132632f6665652f636f6c6c6563746f722f7631000000000000000000",
+            "balance": "5",
+            "nonce": "0"
+          },
+          {
+            "address": "6d61796132632f6d696e696e672f726573657276652f76310000000000000000",
+            "balance": "5",
+            "nonce": "0"
+          },
+          {
+            "address": "6d61796132632f70726f6d6973652f626f6e642f763100000000000000000000",
+            "balance": "5",
+            "nonce": "0"
+          },
+          {
+            "address": "97decdfee6eaeb1426b68aa425405a9f914d92de021b8eeff51e38cab6435a45",
+            "balance": "80",
+            "nonce": "1"
+          }
+        ],
+        "post_root": "1546a0bbbfac57c65ae4d9f102cd6a0f7e3c9a4341e5e46c609fae9d0f494dc6",
+        "result": "ok"
+      },
+      "id": "keyless-recipients-are-credited",
+      "pre": [
+        {
+          "account": "k0",
+          "balance": "100",
+          "nonce": "0"
+        }
+      ],
+      "pre_root": "c64d22b5700ed08a391b73c7faf781ab14f531a2e0a01ee610fc07a1099f066d",
+      "rules": [
+        "STF-11",
+        "STF-5"
+      ]
+    },
+    {
+      "block": [
+        {
           "from": "k0",
           "nonce": "0",
           "outputs": [

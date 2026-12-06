@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
-use maya_spec_ref::stf::{Account, Transfer, apply_block};
+use maya_spec_ref::stf::{Account, KEYLESS, Transfer, apply_block};
 use maya_spec_ref::wire::{self, Frame};
 use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
 use serde_json::{Value, json};
@@ -297,8 +297,58 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
             &json!([tx("k0", 0, &[("k1", 10)])]),
         ),
     ];
-    let cases: Vec<Value> = cases.into_iter().chain(declared_root_cases(k)).collect();
+    let cases: Vec<Value> = cases
+        .into_iter()
+        .chain(keyless_cases(k))
+        .chain(declared_root_cases(k))
+        .collect();
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
+
+/// STF-11: each keyless protocol address, funded and carrying a transfer
+/// whose signatures are marked valid, is refused; so is a block in which one
+/// follows a good transfer (STF-8); paying them stays valid. No key exists for
+/// these addresses, so a signature marked valid here stands for a broken
+/// scheme: the case the rule is for.
+fn keyless_cases(k: &BTreeMap<String, Address>) -> Vec<Value> {
+    let names = [
+        "mining-reserve",
+        "fee-collector",
+        "fee-sink",
+        "promise-bond",
+    ];
+    let mut cases: Vec<Value> = names
+        .iter()
+        .zip(KEYLESS)
+        .map(|(name, address)| {
+            let from = hex(&address);
+            stf_case(
+                k,
+                &format!("keyless-{name}-never-sends"),
+                &["STF-11"],
+                &json!([acct(&from, 1000, 0)]),
+                &json!([tx(&from, 0, &[("k1", 1)])]),
+            )
+        })
+        .collect();
+    let collector = hex(&KEYLESS[1]);
+    cases.push(stf_case(
+        k,
+        "keyless-sender-voids-block",
+        &["STF-11", "STF-8"],
+        &json!([acct("k0", 100, 0), acct(&collector, 100, 0)]),
+        &json!([tx("k0", 0, &[("k1", 10)]), tx(&collector, 0, &[("k1", 10)])]),
+    ));
+    let paid: Vec<String> = KEYLESS.iter().map(|a| hex(a)).collect();
+    let outputs: Vec<(&str, u64)> = paid.iter().map(|a| (a.as_str(), 5)).collect();
+    cases.push(stf_case(
+        k,
+        "keyless-recipients-are-credited",
+        &["STF-11", "STF-5"],
+        &json!([acct("k0", 100, 0)]),
+        &json!([tx("k0", 0, &outputs)]),
+    ));
+    cases
 }
 
 fn fee_vectors() -> Value {
