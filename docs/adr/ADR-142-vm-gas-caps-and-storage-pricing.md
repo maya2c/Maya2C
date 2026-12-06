@@ -1130,3 +1130,245 @@ is still taken as the call's (recorded in the spec's Gaps).
 
 The table refusal is pre-existing, alike on every node, and not changed here:
 whether contracts may use `call_indirect` is a contract-ABI question.
+
+## Amendment 8, 2026-11-24: a call-depth bound the wasm decides (re-freeze R-6, BACKLOG G4)
+
+Brief of 2026-11-24 (security outranks everything; the area brief lists R-6
+as a fix, not an owner choice). G4 offered three options; this takes (b),
+the deterministic call-depth bound, hand-written beside the shape scan, with
+no new dependency. (a), one binary for every validator, is no longer needed
+for this split; (c), Pulley in consensus, is not taken.
+
+### The rule (GAS-10)
+
+`maya_vm::depth::compile` validates the deployed bytes, then
+`maya_vm::depth::instrument` rewrites the module before it compiles; both
+`ModuleCache::compile` and `Vm::validate` go through it, so every path that
+runs or deploys a contract compiles the rewritten module. Validation comes
+first because the rewrite adds a global and block types: an index one past
+the module's own would otherwise resolve to them (a `global.set` onto the
+counter, an export of it, a block type onto a wrapper type). The rewrite
+appends one mutable `i32` global, the count. Each defined function gets a
+prologue that adds its frame weight to the count and traps with
+`unreachable` if the count is then above `DEPTH_LIMIT_SLOTS` = 32,768; its
+body is wrapped in a block typed with the function's results (a branch to
+the function label lands there, and `return` is rewritten to a `br` to it),
+and an epilogue subtracts the weight.
+
+A frame weighs `FRAME_SLOTS` (8) + params + declared locals + the most
+operand-stack values the body can hold at once + every value its operators
+produce + `REWRITE_VALUES` (9, the bound's own operators), computed by one
+linear walk. "Every value produced" is each operator's pushes (a block, loop
+or if: its params and results, which become block parameters), plus
+`INTERNAL_VALUES` (3) for each operator Cranelift lowers to several values
+(memory and table access, `call_indirect`, integer division, float
+arithmetic and conversions), plus, for each `local.set`/`local.tee`, one per
+block open around it (the block parameters SSA construction may add at the
+joins it reaches). That is an upper bound on what the compiled frame can
+hold: Cranelift merges equal pure computations across a call into one value
+kept live over it, and the register allocator may give any value its own
+spill slot, so counting only what the wasm names (locals and operand stack)
+was not a bound. The count is a function of the wasm alone, so every binary
+traps at the same call. A function weighing more than the budget traps on
+every call, alike everywhere. Prior art: parity's `wasm-instrument` stack
+limiter, which Substrate's contracts pallet applied to every module, and
+NEAR's stack-height instrumentation; both count a per-function cost against
+a fixed budget for the same reason.
+
+The rewrite's version and both constants are in `config_digest`, so a module
+cached under another rewrite is never served. The compile price
+(`cold_call_fuel`) stays a function of the deployed bytes.
+
+### Measured: the native stack is never reached
+
+`crates/vm/tests/depth_limit_tests.rs`, 2026-11-24 (re-measured after the
+review revision below), Intel Core Ultra 9 275HX, Windows 11 Pro
+10.0.29712, x86_64-pc-windows-msvc, dev profile, wasmtime 48.0.10. For each
+frame shape (locals and operand values held live across the recursive call,
+each a load, which the compiler may not move past a call; and merged terms,
+`param * c` computed before the call and again after it, which Cranelift
+merges into one value kept live across it), the native boundary with no
+bound applied, and the stack the bound's deepest admitted chain uses:
+
+| Locals | Live values | Merged terms | Native depth | B/frame | Slots/frame | Admitted depth | Bytes at the bound |
+|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 10,902 | 48 | 28 | 1,168 | 56,160 |
+| 16 | 0 | 0 | 2,972 | 176 | 172 | 189 | 33,616 |
+| 256 | 0 | 0 | 248 | 2,105 | 2,332 | 13 | 31,575 |
+| 1,000 | 0 | 0 | 64 | 8,065 | 9,028 | 2 | 32,260 |
+| 0 | 16 | 0 | 2,972 | 176 | 140 | 232 | 41,184 |
+| 0 | 256 | 0 | 248 | 2,105 | 1,820 | 16 | 37,890 |
+| 0 | 1,000 | 0 | 64 | 8,065 | 7,028 | 3 | 40,325 |
+| 100 | 100 | 0 | 316 | 1,653 | 1,628 | 19 | 34,713 |
+| 0 | 0 | 16 | 2,972 | 176 | 205 | 158 | 28,160 |
+| 0 | 0 | 64 | 933 | 561 | 733 | 43 | 25,245 |
+| 0 | 0 | 256 | 248 | 2,105 | 2,845 | 10 | 25,260 |
+| 0 | 0 | 1,000 | 64 | 8,065 | 11,029 | 1 | 24,195 |
+
+At most 1.71 bytes a slot (the smallest frame, 48 bytes for 28 slots); the
+deepest chain the bound admits held at most 56,160 bytes, 11% of
+`max_wasm_stack` (512 KiB). The budget's own worst case, every slot an
+8-byte spill, is 256 KiB, half the limit. The test fails if any shape passes
+a third of the limit, and CI runs it on x86-64 Linux (nextest) and on
+aarch64 (`vm-gas-aarch64`, which also prints each shape's figures for this
+table). A first attempt with arithmetic on the param instead of loads
+measured 48 B/frame for every shape: the compiler recomputed the values
+after the call instead of keeping them, so it measured nothing. The merged
+shapes are the review's probe: before the revision their frames weighed 13
+slots whatever the term count, and at 64 terms the admitted depth ended in
+`call stack exhausted`, not the bound.
+
+Not measured: shapes outside these twelve (many params, multi-value
+results, deep block nesting, `f32`/`i32`-only frames), the shipped
+`maya2c-node` binaries, and Linux and aarch64 until CI prints them. A shape
+that needed more than three times these bytes per slot on some binary would
+make the native check fire first there; the CI test is the guard for the
+platforms CI builds, and the per-value count is the argument that no shape
+can need more than 8 bytes a slot plus the fixed frame.
+
+### Gas moved
+
+The bookkeeping is wasm and metered: `BOOKKEEPING_FUEL` = 12 units per
+function call (eight in the prologue, four in the epilogue), and a `return`
+one unit more (`br` is metered, `return` is not). A call that traps inside
+its body paid the prologue's eight. Every golden vector moved by that and
+only that: the seven in `gas_golden_tests.rs` (+12 each, +23,700 on the one
+with 1,975 calls), the data-segment pin (+12), and in `spec/tests/vm_gas.json`
++12 on each successful call and +8 on the failing ones. Vectors:
+`golden-recursion-5000-deep-completes-on-every-build` is replaced by three
+boundary vectors at 1,089, 1,090 and 1,091 levels (the last traps), and
+`golden-stack-overflow-uses-its-limit-and-every-page` becomes
+`golden-endless-recursion-stops-on-the-depth-bound`: the endless recursion
+now traps on the bound, reports 399,352 gas whatever its limit, and no
+longer reaches GAS-2's overflow figure, which stays as a backstop.
+`measure_the_deepest_recursion_this_isa_completes` became
+`the_deepest_completing_recursion_is_the_bound_s_on_every_build` (asserts
+1,090 on every build CI runs it on).
+
+The usability cost: the smallest frame measured recurses 1,168 deep, the
+vectors' frame 1,090, a 1,000-local frame 2, and a function weighing more
+than 32,768 slots (roughly, a body of several thousand memory operators)
+cannot be called at all. Rust contracts rarely recurse that deep; one that
+does fails alike everywhere instead of splitting the chain. Since the second
+revision (below), a module holding a function over the budget is refused at
+deploy.
+
+### Revised 2026-11-24 after review
+
+The first version of this amendment (16,384 slots, frames weighed by
+locals and operand height only, the deployed bytes not validated before the
+rewrite) had two holes, both reproduced before the fix and pinned since:
+`depth_limit_tests::an_index_the_rewrite_would_satisfy_is_refused_at_deploy`
+(three modules whose out-of-range index the rewrite would satisfy, refused
+by `Vm::validate` and by execution on both tiers) and the merged-term shapes
+in `SHAPES` (red before: `depth 1363 must complete`, ended in `call stack
+exhausted`). The rewrite version is now `maya-depth-v2`, so no module
+compiled under the first one is served from a cache.
+
+### Revised 2026-11-30 after the second review (PR #687 rebuild)
+
+- **The margin argument.** "At most 8 bytes a slot" was false for floats:
+  Cranelift 0.135 spills every float-class value into a 16-byte slot on
+  x86-64 and aarch64. The review's probe (single-result calls held on the
+  operand stack across the recursion, consumed by a 16-param sink, each an
+  `f64`) estimates about 8 B a slot, about 50% of `max_wasm_stack` at the
+  bound, over the test's one-third guard. `SHAPES` now holds `f64` variants
+  of the local, operand and merged shapes and call-result shapes in both
+  types (26 in all), measured on Cranelift **and Pulley** (whose interpreter
+  stack is `max_wasm_stack` too), on the module **as rewritten**
+  (`depth::instrument_unbounded`, the bound applied with a limit no chain
+  reaches), not the raw one. Not measured yet on any machine: this machine's
+  build slots stayed closed for the whole session (free RAM under the
+  slot lock's floor). If CI reports a shape past the guard, the follow-up is
+  to weigh float values and call results twice or halve
+  `DEPTH_LIMIT_SLOTS`, which moves every GAS-10 vector.
+- **Deploy refusal.** `Vm::validate` refuses a module any of whose functions
+  weighs more than `DEPTH_LIMIT_SLOTS` (`SizeLimit`, "function frame
+  slots"): its entry alone passes the budget, so it could never run, and a
+  path through it would lock what it guards. The review measured such
+  functions in this repository's UI wasm builds (33,302 slots in
+  `maya-wallet-ui.wasm`); no corpus of real contract builds exists to
+  measure, and the per-chain budget stays shared by every live frame.
+- **Debugger offsets.** The rewritten module's backtrace offsets are not
+  the deployed ones, so `maya2c-cli`'s DWARF lookup missed (CI red on
+  `source_lines_tests`). `depth::instrument_mapped` returns the copied runs,
+  and `Vm::execute_traced` translates each site back
+  (`trace_site_tests::each_site_is_an_offset_into_the_deployed_bytes`).
+- **s33 block types.** A type index of 64 or more (`0xC0 0x00`) was refused
+  by the shape scan and the rewrite, which read the sign from the first byte;
+  it is read from the last, as wasmparser does
+  (`depth_limit_tests::a_block_typed_by_an_index_past_63_deploys_and_runs`).
+- **GAS-2's backstop** is pinned again, by a crate-internal test running an
+  unbounded rewrite to a native overflow
+  (`a_native_stack_overflow_reports_its_limit_and_every_payable_page`).
+
+### Revised 2026-12-01: floats count four (PR #687, CI)
+
+The first CI run of the 26 shapes (run 46395673048, head `1f006a8b`) was
+red on both jobs that run them, `nextest (core)` on x86-64 Linux and
+`vm gas (aarch64)`: the `f64` call-result shapes used 253,680 bytes (256
+results, 48%) and 270,592 bytes (1,024 results, 51%) of `max_wasm_stack` at
+the bound, over the one-third guard. Each `f64` call result held across the
+recursion took 16 bytes of native frame for the 2 slots it was counted
+(its operand height and its value); an `i64` one takes 8. This machine
+(Windows, x86-64) measured the same 16,912-byte frame, so the earlier
+Windows table above never held a float shape.
+
+The follow-up this section's predecessor named is taken: `FLOAT_VALUES` = 4.
+An `f32` or `f64` counts 4 wherever the weight counts a value: a param, a
+declared local, a value an operator pushes (a `local.get` or `local.tee` by
+its local's type, a `global.get` by its global's, which the rewrite now
+reads from the import and global sections), a call's result, a block's
+param or result, and each join value of a `local.set`/`local.tee` of a
+float local. `select` counts 4 whatever its operands, because the walk keeps
+no type stack; integer-only modules weigh what they did except for each
+`select` (3 slots more). The operand height still counts every value once.
+`DEPTH_LIMIT_SLOTS` is unchanged, so no integer vector moved; the rewrite
+version is `maya-depth-v3`. Two vectors pin the rule:
+`golden-f64-recursion-681-deep-at-the-depth-bound` and
+`-682-deep-past-` (the vectors' recursion returning `f64`: 48 slots a frame,
+33 before, when it would have recursed 991 levels). Unit test:
+`depth::tests::a_float_value_counts_four_where_an_integer_counts_one`, red
+before the change (`[19, 25] [19, 25]`: `f64` and `i64` frames weighed
+alike).
+
+Windows x86-64, Intel Core Ultra 9 275HX, dev profile, with the rule
+(`cargo test -p maya-vm --test depth_limit_tests -- --nocapture`), the
+float shapes:
+
+| Shape (`f64`) | Cranelift B/frame | Slots/frame | Admitted | Bytes at the bound |
+|---|---|---|---|---|
+| 16 locals | 304 | 471 | 68 | 21,280 (4%) |
+| 256 locals | 4,161 | 6,951 | 3 | 20,805 (3%) |
+| 1,000 locals | 16,384 | 27,039 | 0 | 32,768 (6%) |
+| 16 live values | 304 | 295 | 110 | 34,048 (6%) |
+| 256 live values | 4,161 | 4,135 | 6 | 33,288 (6%) |
+| 1,000 live values | 16,384 | 16,039 | 1 | 49,152 (9%) |
+| 64 merged terms | 1,089 | 3,176 | 9 | 11,979 (2%) |
+| 1,000 merged terms | | over the budget | none | traps on its first call |
+| 16 call results | 368 | 122 | 266 | 98,624 (18%) |
+| 256 call results | 4,228 | 1,322 | 23 | 105,700 (20%) |
+| 1,024 call results | 16,912 | 5,162 | 5 | 118,384 (22%) |
+
+The integer shapes are unchanged (worst 141,440 bytes, 26%, 16 `i64` call
+results); Pulley's worst is 25%. x86-64 Linux (`test-scope` run
+46471799263, ubuntu-latest) printed the same bytes a frame and the same
+figures at the bound for every float shape. The test now treats a shape that admits no
+depth as one whose first call must trap on the bound, not the native check.
+The two crate tests that looked for "stack overflow" in a native-overflow
+trap now look for wasmtime's own text, `call stack exhausted`: the one in
+`runtime_local_fault_tests` was red on Linux CI, and the negative check in
+`depth_limit_tests` could not have caught the native check firing.
+
+### Compile prices with the rewrite
+
+The rewrite adds code the compile price does not charge: about 30 bytes per
+function and one byte per `return`. Re-measured with it in place (same
+machine, release, `cargo test --release -p maya-vm --test
+gas_adversarial_calibration_tests -- --ignored --nocapture
+shapes_at_the_limits_compile_inside_their_price`, which now also times a
+function of 2,000 `return`s): worst 1.010 ns/fuel (`blocks []->[16] x 2000`),
+under the 1.5 bound; the exported-empty-functions shape, where the
+prologue and epilogue add the most code per unit of price, 0.916 ns/fuel;
+2,000 `return`s 0.004 ns/fuel. No price changed. Single runs on a machine
+shared with other builds; not a dedicated benchmark.
