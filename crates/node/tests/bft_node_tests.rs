@@ -1272,6 +1272,19 @@ fn a_restarted_validator_with_no_twin_listens_then_signs_without_equivocating() 
 #[test]
 fn duplicate_instance_equivocation_self_slash_a_twin_that_heard_nothing_stops_at_its_first_sighting()
  {
+    twin_that_heard_nothing(false);
+}
+
+/// ADR-182 review: as above, but the signing driver is replaced after the
+/// listen, as the binary's follower certificate replay replaces it
+/// (`replay_certificates`). The replacement must keep the live watch, or a
+/// twin that ended its listen unheard would sign unwatched after a replay.
+#[test]
+fn duplicate_instance_equivocation_self_slash_a_driver_replaced_after_the_listen_keeps_watching() {
+    twin_that_heard_nothing(true);
+}
+
+fn twin_that_heard_nothing(replaced_by_replay: bool) {
     use custom_l1_node::consensus::bft::doppelganger::Listen;
     use custom_l1_node::error::NodeError;
 
@@ -1295,6 +1308,13 @@ fn duplicate_instance_equivocation_self_slash_a_twin_that_heard_nothing_stops_at
     let booted = twin.on_tick(&mut chain, mesh.now + 1_000).unwrap();
     assert!(!twin.is_listening(), "{:?}", booted.notices);
     assert_eq!(twin.validator_id(), Some(2), "the listen ended unheard");
+    if replaced_by_replay {
+        let (mut replayed, mut opening) =
+            BftDriver::open(&mesh.setups[2], &backup, &mut chain, mesh.now).unwrap();
+        replayed.adopt_live_watch(&mut twin, &chain, mesh.now, &mut opening);
+        assert_eq!(replayed.validator_id(), Some(2), "the replacement signs");
+        twin = replayed;
+    }
 
     let mut refusals = Vec::new();
     let mut signed_after = 0;
@@ -1335,4 +1355,150 @@ fn duplicate_instance_equivocation_self_slash_a_twin_that_heard_nothing_stops_at
         "a refusing driver reports itself listening"
     );
     assert_eq!(mesh.equivocations, 0);
+}
+
+/// ADR-182 review (blocker): a proposal or certificate is verified at its
+/// vertex's epoch, not its envelope's, and committee indices and keys often
+/// carry over between epochs. So a frame signed in another epoch, re-wrapped
+/// in this epoch's envelope, passes the relay check as authentic, yet is in
+/// no log of this epoch. Old certificates are public, so if the watch took
+/// such a frame for a twin, or counted its round, any gossip peer could stop
+/// a validator signing or cut its listen short. Here validator 2's key and a
+/// quorum sign vertices of the next epoch (a node cannot be made to sign a
+/// past one in a test, and the check is the same either way); the listening
+/// validator must neither refuse nor end its listen on them.
+#[test]
+fn duplicate_instance_equivocation_self_slash_another_epochs_frame_in_this_epochs_envelope_is_no_sighting()
+ {
+    use custom_l1_node::consensus::bft::doppelganger::Listen;
+    use custom_l1_node::network::FrameCheck;
+
+    let mut mesh = Mesh::new(0);
+    mesh.run_to(3);
+    mesh.members[2].driver = None;
+    let before = mesh.members[0].chain.height();
+    mesh.run_to(before + 2);
+
+    let tag = custom_l1_node::core::ChainTag::from_genesis(mesh.members[0].chain.genesis());
+    let frames = signed_in_another_epoch(mesh.setups[2].epoch, tag);
+    let judge = mesh.members[0].driver.as_ref().unwrap();
+    for frame in &frames {
+        assert_eq!(
+            judge.check_frame(frame),
+            FrameCheck::Authentic,
+            "the re-wrapped frame must pass the relay check, or this test proves nothing"
+        );
+    }
+
+    let m = &mut mesh.members[2];
+    // Reopened from disk as after a restart; the scratch chain releases the
+    // state directory's lock first.
+    m.chain = open_chain(&m.state_dir.with_extension("scratch"), false);
+    m.chain = open_chain(&m.state_dir, false);
+    let listen = Listen {
+        rounds: 4,
+        floor_ms: 1_000,
+        window_ms: 60_000,
+        jitter_ms: 0,
+    };
+    let (mut driver, _) =
+        BftDriver::open_listening(&mesh.setups[2], &m.bft_dir, &mut m.chain, mesh.now, listen)
+            .unwrap();
+    for frame in &frames {
+        driver
+            .on_frame(&mut m.chain, mesh.now, frame)
+            .expect("another epoch's frame is not a sighting");
+    }
+    // Past the floor: the re-wrapped certificates counted no round.
+    driver.on_tick(&mut m.chain, mesh.now + 1_000).unwrap();
+    assert!(
+        driver.is_listening(),
+        "re-wrapped certificates ended the listen"
+    );
+    // Not refused either: the window ends the listen, and it signs.
+    driver.on_tick(&mut m.chain, mesh.now + 60_000).unwrap();
+    assert!(!driver.is_listening());
+    assert_eq!(driver.validator_id(), Some(2));
+}
+
+/// Frames signed with the test committee's real keys at epoch `epoch + 1`,
+/// each wrapped in an epoch-`epoch` envelope: validator 2's proposal, a
+/// certificate carrying validator 2's vote, then five certificates of new
+/// rounds by a quorum without it (more than a four-round listen needs).
+fn signed_in_another_epoch(epoch: u64, tag: custom_l1_node::core::ChainTag) -> Vec<Vec<u8>> {
+    use custom_l1_node::consensus::bft::{BROADCAST, Envelope, MlDsaAuthenticator};
+    use maya_dag_bft::{
+        Authenticator, Certificate, Digest, Message, SignContext, SignKind, ValidatorId, Vertex,
+    };
+
+    let other = epoch + 1;
+    let (keys, committee) = signers();
+    let sign = |who: ValidatorId, kind, round, author, digest: &Digest| {
+        MlDsaAuthenticator::validator(
+            Arc::clone(&keys[usize::from(who)]),
+            Arc::clone(&committee),
+            tag,
+        )
+        .sign(
+            SignContext {
+                kind,
+                epoch: other,
+                round,
+                author,
+            },
+            digest,
+        )
+    };
+    let vertex = |round, author| Vertex {
+        epoch: other,
+        round,
+        author,
+        timestamp_ms: round,
+        parents: vec![[1; 32], [2; 32], [3; 32]],
+        batch: Vec::new(),
+    };
+    let wrap = |from, message| {
+        Envelope {
+            epoch,
+            from,
+            to: BROADCAST,
+            message,
+        }
+        .encode()
+    };
+    let mut frames = Vec::new();
+    let own = vertex(1_000, 2);
+    let signature = sign(2, SignKind::Proposal, 1_000, 2, &own.digest());
+    frames.push(wrap(
+        2,
+        Message::Propose {
+            vertex: own,
+            signature,
+        },
+    ));
+    let quorums: [&[ValidatorId]; 6] = [
+        &[0, 1, 2],
+        &[0, 1, 3],
+        &[0, 1, 3],
+        &[0, 1, 3],
+        &[0, 1, 3],
+        &[0, 1, 3],
+    ];
+    for (round, votes) in (1_001..).zip(quorums) {
+        let v = vertex(round, 0);
+        let digest = v.digest();
+        let signatures = votes
+            .iter()
+            .map(|w| sign(*w, SignKind::Vote, round, 0, &digest))
+            .collect();
+        frames.push(wrap(
+            0,
+            Message::Cert(Certificate {
+                vertex: v,
+                votes: votes.to_vec(),
+                signatures,
+            }),
+        ));
+    }
+    frames
 }

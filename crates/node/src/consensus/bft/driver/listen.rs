@@ -169,7 +169,7 @@ impl BftDriver {
             Seen::Nothing => return Ok(()),
             Seen::Round(round) => {
                 if let Some(listening) = self.listening.as_mut() {
-                    listening.watch.count_round(round);
+                    listening.watch.count_round(round, now_ms);
                 }
                 return Ok(());
             }
@@ -180,12 +180,25 @@ impl BftDriver {
         } else if let (Some(signer), Some(watch)) = (self.signer.clone(), self.live_watch.take()) {
             // Signing already: stop, before this frame or the next tick can
             // reach an engine that holds the key.
-            self.reboot(None, chain, now_ms, &mut Step::default())?;
+            let rebooted = self.reboot(None, chain, now_ms, &mut Step::default());
             self.listening = Some(Listening {
                 signer,
                 watch,
                 refused: true,
             });
+            if let Err(e) = rebooted {
+                // The engine that holds the key is still in place. Fail
+                // closed: halted, the driver feeds it nothing more, so it
+                // signs nothing more; and reported as listening, the binary's
+                // certificate replay does not open a signing engine instead.
+                self.halted = true;
+                return Err(NodeError::DuplicateInstance(format!(
+                    "the network carries {what}. Another process is signing with this \
+                     validator's key. Restarting without the key failed ({e}), so this node has \
+                     halted its DAG-BFT engine: stop the other instance, keep the safety log of \
+                     the one that signed, and restart"
+                )));
+            }
         }
         Err(NodeError::DuplicateInstance(format!(
             "the network carries {what}. Another process is signing with this validator's key \
@@ -251,6 +264,42 @@ impl BftDriver {
                 watch.note_attestation(a.height, a.block);
             }
         }
+    }
+
+    /// Takes over `previous`'s live watch, for a driver that replaces it
+    /// while the process keeps signing: the follower's certificate replay
+    /// opens a new signing driver, and without this the replacement would
+    /// sign with no watch at all. The watch moves to this driver's epoch and
+    /// log; `opening` is what this driver's boot produced, whose attestations
+    /// are this process's own. Nothing to take when `previous` had no live
+    /// watch (no listen ran) or this driver holds no key.
+    pub fn adopt_live_watch(
+        &mut self,
+        previous: &mut Self,
+        chain: &Chain,
+        now_ms: u64,
+        opening: &mut Step,
+    ) {
+        let Some(mut watch) = previous.live_watch.take() else {
+            return;
+        };
+        let Some(signer) = self.signer.clone() else {
+            return;
+        };
+        let start = self.listen_start(&signer, watch.listen(), chain.height(), now_ms);
+        // Unreadable, the watch compares with nothing: an echo of this
+        // process's own frame then stops it signing, the safe way to be wrong.
+        let own = read_own(&self.dir, self.epoch).unwrap_or_else(|e| {
+            opening.notices.push(format!(
+                "doppelganger: could not read the safety log after the replay ({e}); any echo \
+                 of this validator's own frames will be taken for another instance"
+            ));
+            Vec::new()
+        });
+        watch.rearm(start, &own);
+        watch.go_live(&own);
+        self.live_watch = Some(watch);
+        self.note_attestations(&opening.frames);
     }
 
     /// Moves the live watch to the epoch this driver just switched to,

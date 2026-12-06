@@ -103,9 +103,12 @@ pub struct Listen {
     /// seen. Zero turns the listen off.
     pub window_ms: u64,
     /// Up to this many milliseconds, drawn at random per listen, are added to
-    /// both the floor and the window. Two instances that start together (a
-    /// shared power loss, one epoch boundary seating both) then end their
-    /// listens at different times, and the later one sees the earlier sign.
+    /// the floor, to the window, and to the moment the last round needed was
+    /// seen. Two instances that start together (a shared power loss, one
+    /// epoch boundary seating both) then usually end their listens at
+    /// different times, and the later one sees the earlier sign. Two draws
+    /// that land within one round of each other still end together, and the
+    /// live watch is then what stops them, after about one round each.
     pub jitter_ms: u64,
 }
 
@@ -189,6 +192,13 @@ pub struct Watch {
     last_round: u64,
     /// New certified rounds counted, at most `listen.rounds`.
     counted: u64,
+    /// When the last round needed was counted, in ms. The listen may end
+    /// on rounds only `jitter_ms` after it: rounds arrive at the same moment
+    /// for two instances that started together, so without this the jitter
+    /// would separate their floors and windows but not their round endings.
+    rounds_met_ms: Option<u64>,
+    /// This listen's jitter, from [`Start::jitter_ms`].
+    jitter_ms: u64,
     /// `(floor, window)` deadlines in ms. `None` while this key is outside
     /// the committee: such a listen proves nothing (a twin outside the
     /// committee does not sign either), so it starts when the key is seated.
@@ -228,6 +238,8 @@ impl Watch {
             attested: BTreeMap::new(),
             last_round: start.frontier.max(highest_round(own)),
             counted: 0,
+            rounds_met_ms: None,
+            jitter_ms: 0,
             clock: None,
             live: false,
         };
@@ -236,6 +248,7 @@ impl Watch {
     }
 
     fn start_clock(&mut self, now_ms: u64, jitter_ms: u64) {
+        self.jitter_ms = jitter_ms;
         self.clock = self.me.map(|_| {
             let at = now_ms.saturating_add(jitter_ms);
             (
@@ -271,27 +284,34 @@ impl Watch {
         self.attested.clear();
         self.last_round = start.frontier.max(highest_round(own));
         self.counted = 0;
+        self.rounds_met_ms = None;
         if !seated || self.me.is_none() {
             self.start_clock(start.now_ms, start.jitter_ms);
         }
     }
 
     /// Whether the listen is over: the floor passed, and either enough
-    /// rounds were seen or the window is spent. Never while the key is
-    /// outside the committee.
+    /// rounds were seen (and this listen's jitter has passed since the last
+    /// of them) or the window is spent. Never while the key is outside the
+    /// committee.
     #[must_use]
     pub fn done(&self, now_ms: u64) -> bool {
-        self.clock.is_some_and(|(floor, until)| {
-            now_ms >= floor && (self.counted >= self.listen.rounds || now_ms >= until)
-        })
+        let rounds_done = self
+            .rounds_met_ms
+            .is_some_and(|met| now_ms >= met.saturating_add(self.jitter_ms));
+        self.clock
+            .is_some_and(|(floor, until)| now_ms >= floor && (rounds_done || now_ms >= until))
     }
 
-    /// Counts an authentic certificate's round, if it is above every round
-    /// known or counted so far.
-    pub fn count_round(&mut self, round: u64) {
+    /// Counts an authentic certificate's round, seen at `now_ms`, if it is
+    /// above every round known or counted so far.
+    pub fn count_round(&mut self, round: u64, now_ms: u64) {
         if round > self.last_round && self.counted < self.listen.rounds {
             self.last_round = round;
             self.counted += 1;
+            if self.counted >= self.listen.rounds {
+                self.rounds_met_ms = Some(now_ms);
+            }
         }
     }
 
@@ -356,6 +376,22 @@ impl Watch {
             return Seen::Nothing;
         };
         if envelope.epoch != self.epoch {
+            return Seen::Nothing;
+        }
+        // A proposal or certificate is signed, and verified (`check_frame`),
+        // at its vertex's epoch, not the envelope's. Committee indices and
+        // keys often carry over between epochs, so a previous epoch's frame
+        // re-wrapped in this epoch's envelope verifies as authentic, and it
+        // is in no log this watch holds. Old certificates are public: without
+        // this, any gossip peer could replay one and stop every validator
+        // that is listening or live from signing. The engine ignores such a
+        // frame; so does the watch.
+        let vertex_epoch = match &envelope.message {
+            Message::Propose { vertex, .. } => Some(vertex.epoch),
+            Message::Cert(c) => Some(c.vertex.epoch),
+            Message::Vote { .. } | Message::Fetch(_) => None,
+        };
+        if vertex_epoch.is_some_and(|e| e != self.epoch) {
             return Seen::Nothing;
         }
         match &envelope.message {
@@ -434,329 +470,4 @@ fn highest_round(own: &[Envelope]) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use super::*;
-    use crate::consensus::bft::wire::BROADCAST;
-    use maya_dag_bft::{Certificate, Vertex};
-
-    const ME: ValidatorId = 2;
-
-    fn vertex(round: u64, author: ValidatorId, stamp: u64) -> Vertex {
-        Vertex {
-            epoch: 0,
-            round,
-            author,
-            timestamp_ms: stamp,
-            parents: Vec::new(),
-            batch: Vec::new(),
-        }
-    }
-
-    fn propose(v: Vertex) -> Envelope {
-        Envelope {
-            epoch: 0,
-            from: v.author,
-            to: BROADCAST,
-            message: Message::Propose {
-                vertex: v,
-                signature: vec![1],
-            },
-        }
-    }
-
-    fn vote(round: u64, to: ValidatorId, digest: Digest) -> Envelope {
-        Envelope {
-            epoch: 0,
-            from: ME,
-            to,
-            message: Message::Vote {
-                digest,
-                round,
-                voter: ME,
-                signature: vec![1],
-            },
-        }
-    }
-
-    fn attestation(height: u64, validator: ValidatorId) -> Vec<u8> {
-        Attestation {
-            epoch: 0,
-            height,
-            block: [9; 32],
-            validator,
-            signature: vec![0; crate::crypto::validator_keys::SIGNATURE_LENGTH],
-        }
-        .encode()
-    }
-
-    /// The log of a validator that proposed rounds 1 and 2 and voted for
-    /// validator 0's vertex of round 1.
-    fn logged() -> Vec<Envelope> {
-        vec![
-            propose(vertex(1, ME, 10)),
-            vote(1, 0, vertex(1, 0, 10).digest()),
-            propose(vertex(2, ME, 20)),
-        ]
-    }
-
-    fn start(me: Option<ValidatorId>, frontier: u64) -> Start {
-        Start {
-            epoch: 0,
-            me,
-            above_height: 5,
-            frontier,
-            now_ms: 1_000,
-            jitter_ms: 0,
-        }
-    }
-
-    fn watch() -> Watch {
-        Watch::new(Listen::DEFAULT, start(Some(ME), 0), &logged())
-    }
-
-    /// Two certified rounds after a 300 ms floor, or a 500 ms window.
-    const SHORT: Listen = Listen {
-        rounds: 2,
-        floor_ms: 300,
-        window_ms: 500,
-        jitter_ms: 0,
-    };
-
-    fn cert_frame(round: u64, author: ValidatorId) -> Vec<u8> {
-        Envelope {
-            epoch: 0,
-            from: author,
-            to: BROADCAST,
-            message: Message::Cert(Certificate {
-                vertex: vertex(round, author, round),
-                votes: vec![0, 1, 3],
-                signatures: vec![vec![1]; 3],
-            }),
-        }
-        .encode()
-    }
-
-    /// Feeds `frame` as the driver does once it verified: counts a round.
-    fn feed(w: &mut Watch, frame: &[u8]) {
-        if let Seen::Round(round) = w.classify(frame) {
-            w.count_round(round);
-        }
-    }
-
-    fn sighted(w: &Watch, frame: &[u8]) -> bool {
-        matches!(w.classify(frame), Seen::Sighting(_))
-    }
-
-    #[test]
-    fn duplicate_instance_equivocation_self_slash_own_frames_the_log_lacks_are_sighted() {
-        let w = watch();
-        // A proposal for a round this log never signed: a twin's.
-        assert!(sighted(&w, &propose(vertex(3, ME, 30)).encode()));
-        // The same round as a logged one, another vertex: a twin's equivocation.
-        assert!(sighted(&w, &propose(vertex(2, ME, 21)).encode()));
-        // A vote this log never cast, and one for another digest in a cast slot.
-        assert!(sighted(&w, &vote(2, 0, [7; 32]).encode()));
-        assert!(sighted(&w, &vote(1, 0, [7; 32]).encode()));
-        // A certificate carrying this key's signature over a slot it never signed.
-        let cert = Certificate {
-            vertex: vertex(4, 1, 40),
-            votes: vec![0, 1, ME],
-            signatures: vec![vec![1]; 3],
-        };
-        let frame = Envelope {
-            epoch: 0,
-            from: 1,
-            to: BROADCAST,
-            message: Message::Cert(cert),
-        };
-        assert!(sighted(&w, &frame.encode()));
-        // An attestation by this key above the height this process started at.
-        assert!(sighted(&w, &attestation(6, ME)));
-    }
-
-    #[test]
-    fn this_processs_own_earlier_frames_and_other_validators_are_not_sighted() {
-        let w = watch();
-        // Echoes of what the log holds, as a peer may re-send them.
-        for e in logged() {
-            assert_eq!(w.classify(&e.encode()), Seen::Nothing, "{e:?}");
-        }
-        let cert = Certificate {
-            vertex: vertex(1, 0, 10),
-            votes: vec![0, 1, ME],
-            signatures: vec![vec![1]; 3],
-        };
-        let frame = Envelope {
-            epoch: 0,
-            from: 0,
-            to: BROADCAST,
-            message: Message::Cert(cert),
-        };
-        assert_eq!(w.classify(&frame.encode()), Seen::Nothing);
-        // Attestations at or below the start, or by another validator.
-        assert_eq!(w.classify(&attestation(5, ME)), Seen::Nothing);
-        assert_eq!(w.classify(&attestation(9, 1)), Seen::Nothing);
-        // Another epoch's frames are another log's business.
-        let mut other = propose(vertex(9, ME, 90));
-        other.epoch = 1;
-        assert_eq!(w.classify(&other.encode()), Seen::Nothing);
-        // Garbage is nothing, not an alarm.
-        assert_eq!(w.classify(&[0xFF, 1, 2]), Seen::Nothing);
-    }
-
-    #[test]
-    fn the_listen_ends_after_the_floor_and_enough_new_certified_rounds_or_the_window() {
-        let mut w = Watch::new(SHORT, start(Some(ME), 6), &[]);
-        assert!(!w.done(1_000));
-        assert_eq!(w.classify(&cert_frame(7, 0)), Seen::Round(7));
-        feed(&mut w, &cert_frame(7, 0));
-        // The same round again, from another author, counts once.
-        assert_eq!(w.classify(&cert_frame(7, 1)), Seen::Nothing);
-        feed(&mut w, &cert_frame(8, 1));
-        // Enough rounds, but rounds cannot cut the floor short.
-        assert!(!w.done(1_299));
-        assert!(w.done(1_300));
-        // Or the window alone, for a committee that restarts all at once.
-        let idle = Watch::new(SHORT, start(Some(ME), 0), &[]);
-        assert!(!idle.done(1_499));
-        assert!(idle.done(1_500));
-        assert!(!Listen::OFF.enabled());
-        assert!(Listen::DEFAULT.enabled());
-    }
-
-    #[test]
-    fn duplicate_instance_equivocation_self_slash_replayed_or_single_author_rounds_do_not_end_the_listen()
-     {
-        // The node knew round 20 when it started listening.
-        let mut w = Watch::new(SHORT, start(Some(ME), 20), &[]);
-        // Old certificates replayed from gossip history: all at or below it.
-        for round in 13..=20 {
-            assert_eq!(w.classify(&cert_frame(round, 0)), Seen::Nothing, "{round}");
-            feed(&mut w, &cert_frame(round, 0));
-        }
-        // One member's signed proposals for any rounds it likes count for nothing.
-        for round in 21..=40 {
-            assert_eq!(
-                w.classify(&propose(vertex(round, 1, round)).encode()),
-                Seen::Nothing
-            );
-        }
-        assert!(!w.done(1_499), "replays or proposals ended the listen");
-        // A new round, then one below it: counted rounds only go up.
-        feed(&mut w, &cert_frame(25, 0));
-        assert_eq!(w.classify(&cert_frame(24, 1)), Seen::Nothing);
-        assert!(!w.done(1_499));
-        // A log that signed up to round 30 knows round 30 too.
-        let w = Watch::new(SHORT, start(Some(ME), 0), &[propose(vertex(30, ME, 1))]);
-        assert_eq!(w.classify(&cert_frame(30, 0)), Seen::Nothing);
-        assert_eq!(w.classify(&cert_frame(31, 0)), Seen::Round(31));
-    }
-
-    #[test]
-    fn duplicate_instance_equivocation_self_slash_no_listen_runs_outside_the_committee() {
-        // A jailed or not-yet-seated key: nothing to sight, no clock.
-        let mut w = Watch::new(SHORT, start(None, 0), &[]);
-        for round in 1..=10 {
-            assert_eq!(w.classify(&cert_frame(round, 0)), Seen::Nothing);
-        }
-        assert!(!w.done(1_000_000), "a listen outside the committee ended");
-        // Seated at a later epoch: the listen starts there, from scratch.
-        let seated = |now_ms| Start {
-            epoch: 1,
-            me: Some(ME),
-            above_height: 5,
-            frontier: 0,
-            now_ms,
-            jitter_ms: 50,
-        };
-        w.rearm(seated(9_000), &[]);
-        assert!(!w.done(9_549));
-        assert!(
-            w.done(9_550),
-            "the window, 500 ms plus 50 ms of jitter, from 9,000"
-        );
-        // Seated in both epochs: the deadlines carry over.
-        let mut w = Watch::new(SHORT, start(Some(ME), 0), &[]);
-        w.rearm(seated(9_000), &[]);
-        assert!(w.done(1_500));
-    }
-
-    #[test]
-    fn duplicate_instance_equivocation_self_slash_a_live_watch_sights_a_twin_but_not_its_own_frames()
-     {
-        let mut w = watch();
-        w.go_live(&logged());
-        assert!(w.is_live());
-        // What this process signs from now on, noted before it is sent.
-        let mine = propose(vertex(3, ME, 30));
-        w.note_own(&mine);
-        let voted = vote(3, 0, vertex(3, 0, 30).digest());
-        w.note_own(&voted);
-        w.note_attestation(6, [9; 32]);
-        assert_eq!(w.classify(&mine.encode()), Seen::Nothing);
-        assert_eq!(w.classify(&voted.encode()), Seen::Nothing);
-        assert_eq!(w.classify(&attestation(6, ME)), Seen::Nothing);
-        // A twin signing beside it: another vertex, the next round, another block.
-        assert!(sighted(&w, &propose(vertex(3, ME, 31)).encode()));
-        assert!(sighted(&w, &propose(vertex(4, ME, 40)).encode()));
-        assert!(sighted(&w, &attestation(7, ME)));
-        // Live, nothing counts as a round.
-        assert_eq!(w.classify(&cert_frame(50, 0)), Seen::Nothing);
-    }
-
-    #[test]
-    fn jitter_stays_within_its_bound() {
-        assert_eq!(Listen::OFF.jitter_from(u64::MAX), 0);
-        assert!(Listen::DEFAULT.jitter_from(u64::MAX) <= Listen::DEFAULT.jitter_ms);
-        let wide = Listen {
-            jitter_ms: u64::MAX,
-            ..Listen::DEFAULT
-        };
-        assert_eq!(wide.jitter_from(7), 7);
-    }
-
-    #[test]
-    fn rearming_for_a_new_epoch_compares_with_that_epochs_log() {
-        let mut w = watch();
-        w.rearm(
-            Start {
-                epoch: 1,
-                me: Some(0),
-                ..start(Some(0), 0)
-            },
-            &[],
-        );
-        assert_eq!(w.epoch(), 1);
-        let mut frame = propose(vertex(1, 0, 10));
-        frame.epoch = 1;
-        frame.message = Message::Propose {
-            vertex: Vertex {
-                epoch: 1,
-                ..vertex(1, 0, 10)
-            },
-            signature: vec![1],
-        };
-        assert!(sighted(&w, &frame.encode()), "now validator 0, log empty");
-    }
-
-    #[test]
-    fn duplicate_instance_equivocation_self_slash_a_second_lock_on_one_directory_is_refused() {
-        let root = tempfile::TempDir::new().unwrap();
-        let dir = root.path().join("bft");
-        let first = InstanceLock::acquire(&dir).unwrap();
-        assert!(first.path().ends_with(INSTANCE_LOCK));
-        // A second handle conflicts like a second process: on Unix `flock`
-        // locks per open file description, on Windows `LockFileEx` per handle.
-        let Err(err) = InstanceLock::acquire(&dir) else {
-            panic!("a second instance locked a held directory");
-        };
-        assert!(
-            matches!(err, NodeError::DuplicateInstance(ref m) if m.contains("equivocation")),
-            "{err}"
-        );
-        drop(first);
-        // Released with its holder, so a restart after a crash just works.
-        InstanceLock::acquire(&dir).unwrap();
-    }
-}
+mod tests;

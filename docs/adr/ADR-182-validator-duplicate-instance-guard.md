@@ -65,7 +65,9 @@ rule, a message format, a state root or what any other node accepts.
    shorten. After the floor it ends once the node has seen authentic **certificates**
    for `--doppelganger-rounds` new rounds (default 8), or at
    `--doppelganger-window-ms` (default 15,000 ms), whichever comes first. Both
-   deadlines carry the same random **jitter** of up to 5,000 ms, drawn per listen.
+   deadlines carry the same random **jitter** of up to 5,000 ms, drawn per listen,
+   and so does the round ending: the listen ends on rounds only that jitter after
+   the last round it needed was seen.
    The node then boots as the validator from its own log — the restart path — and
    signs. `--doppelganger-rounds 0` turns the listen off; the node then warns.
 
@@ -84,7 +86,21 @@ rule, a message format, a state root or what any other node accepts.
    - *Why jitter.* Two instances that start together (a shared power loss, or one
      epoch boundary seating both) would otherwise end their listens together and
      sign together. With jitter one usually ends first and the other, still
-     listening, sees it.
+     listening, sees it. It is applied to the round ending as well as to the floor
+     and window because both instances see the same certificates at the same
+     moments: with one-second rounds, eight rounds finish after the floor, and a
+     jitter on the floor alone would be swallowed. Two draws within about one round
+     of each other still end together; the live watch (3.) is what stops those.
+   - *Why the vertex's epoch must be the watch's.* A proposal or certificate is
+     verified at the epoch inside its vertex, not the envelope's, and committee
+     indices and keys often carry over between epochs (order is stake, then id). A
+     previous epoch's frame re-wrapped in this epoch's envelope therefore verifies
+     as authentic and is in no log of this epoch. Old certificates are public and
+     carry a quorum, so without this check any gossip peer could stop every
+     listening or live validator from signing by replaying one, or count its round
+     toward ending a listen. The engine already ignored such frames; the watch now
+     ignores them too, before acting on anything. Votes and attestations carry no
+     such gap: they are verified at the envelope's or the attestation's own epoch.
    - *Why not outside the committee.* A key that is not in the epoch's committee
      (jailed, or not yet seated) signs nothing, and neither does its twin, so a
      listen spent there proves nothing. Its clock does not run: the listen starts
@@ -97,6 +113,15 @@ rule, a message format, a state root or what any other node accepts.
    once, report `DuplicateInstance` once, and never sign again in this process. Two
    instances that both got past their listens therefore stop at the first round in
    which both sign, instead of equivocating for as long as both run.
+
+   If booting back into an observer fails at that moment (a storage or chain
+   fault), the driver fails closed: it halts its DAG-BFT engine (the same sticky
+   halt an unimplemented protocol version causes), so the engine that holds the
+   key is fed nothing more and signs nothing more, and it keeps reporting itself
+   as listening so the binary's certificate replay does not open a signing engine
+   in its place. When the follower's certificate replay does replace a signing
+   driver after the listen, the replacement takes over the live watch
+   (`adopt_live_watch`), moved to its epoch and log.
 
 4. **A keyless observer sends no fetch.** A listening validator runs as an observer
    with no committee index, so a fetch for missing parents would leave with
@@ -149,11 +174,18 @@ rule, a message format, a state root or what any other node accepts.
   tip, would be read as a twin's. Gossip does not replay old messages after its
   short cache window, so this needs a crash and restart inside that window; the cost
   is one refused start that a second restart clears.
-- Tests: `doppelganger.rs` unit tests (what is sighted, what is not; the floor,
+- Tests: `doppelganger/tests.rs` unit tests (what is sighted, what is not; the floor,
   rounds and window; replayed certificates and one member's proposals not ending
   the listen; no listen outside the committee and a fresh one on being seated; the
-  live watch sighting a twin and not its own frames; the lock refusing a second
+  live watch sighting a twin and not its own frames; another epoch's frames
+  re-wrapped in this epoch's envelope neither sighted nor counted; the jitter
+  separating listens that end on rounds; the lock refusing a second
   holder and releasing on drop); `crates/node/tests/bft_node_tests.rs`
+  `duplicate_instance_equivocation_self_slash_another_epochs_frame_in_this_epochs_envelope_is_no_sighting`
+  (frames signed with real keys at another epoch, which the relay check judges
+  authentic, neither refuse a listening validator nor end its listen),
+  `duplicate_instance_equivocation_self_slash_a_driver_replaced_after_the_listen_keeps_watching`
+  (the replay's replacement driver keeps the live watch and stops at a sighting),
   `duplicate_instance_equivocation_self_slash_a_twin_from_a_restored_backup_never_signs`
   (a restored backup beside the live validator: forged frames ignored, one refusal,
   zero signed frames),

@@ -1174,7 +1174,15 @@ pub(super) async fn bft_loop(
                     continue;
                 }
                 match replay_certificates(&url, &chain, &setup, &data_dir) {
-                    Ok((replayed, opening)) => {
+                    Ok((mut replayed, mut opening)) => {
+                        // The replacement signs: it keeps watching for
+                        // another instance of this key (ADR-182).
+                        replayed.adopt_live_watch(
+                            &mut driver,
+                            &lock_chain(&chain),
+                            now_ms(),
+                            &mut opening,
+                        );
                         driver = replayed;
                         println!(
                             "catch-up:    replayed certificates from {url}; building again at height {}",
