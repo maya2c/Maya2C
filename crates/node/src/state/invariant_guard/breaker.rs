@@ -29,6 +29,11 @@
 //! A breaker clears by its height passing, not by a write. The record stays as
 //! the chain's own account of what tripped and when, at eighteen bytes per
 //! module and at most one record per module, and a later trip overwrites it.
+//! Its `until` is not always the guard's own: a council pause over a trip
+//! (CNL-6), or a trip over a council pause in the same block (CNL-7)
+//! ([`StateDB::trip_module`]), keeps the later end under the trip's name, so
+//! `until - tripped_at` can exceed [`BREAKER_BLOCKS`] by the council's
+//! extension. The guard's own window is always `tripped_at + BREAKER_BLOCKS`.
 //! Deleting it would cost a write on the block that clears it and lose the only
 //! on-chain evidence that anything happened.
 
@@ -205,7 +210,8 @@ impl StateDB {
     ///
     /// Overwrites any existing record, so a module that trips again while
     /// already halted has its window extended from the new block rather than
-    /// expiring on the old schedule.
+    /// expiring on the old schedule. The end-of-block checks go through
+    /// [`StateDB::trip_module`], which also keeps a council pause's later end.
     pub(crate) fn trip_breaker(
         overlay: &mut Overlay,
         module: Module,
@@ -223,6 +229,43 @@ impl StateDB {
         };
         StateDB::put_record(overlay, guard_key(module), record.encode().to_vec());
         record
+    }
+
+    /// Trips `module` at the end of a block, keeping a later end already in
+    /// force.
+    ///
+    /// The mirror of CNL-6: a council pause staged earlier in the same block
+    /// (the only way one can be in force while the module's transactions ran)
+    /// must not be cut to [`BREAKER_BLOCKS`] by the trip, or an attacker who
+    /// orders a trip-causing transaction ahead of the council's pause reopens
+    /// the module after 100 blocks while the council's cooldown runs from the
+    /// pause's own end (review of PR #627, 2026-11-30). The record carries the
+    /// trip's name, so its guard window is `tripped_at + BREAKER_BLOCKS` and
+    /// anything after that is the pause it absorbed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a read or decode failure from the existing record.
+    pub(crate) fn trip_module(
+        &self,
+        overlay: &mut Overlay,
+        module: Module,
+        invariant: Invariant,
+        height: u64,
+    ) -> Result<BreakerRecord> {
+        let held = self
+            .breaker(overlay, module)?
+            .filter(|b| b.holds_at(height))
+            .map(|b| b.until);
+        let trip = StateDB::trip_breaker(overlay, module, invariant, height);
+        match held {
+            Some(until) if until > trip.until => {
+                let kept = BreakerRecord { until, ..trip };
+                StateDB::put_record(overlay, guard_key(module), kept.encode().to_vec());
+                Ok(kept)
+            }
+            _ => Ok(trip),
+        }
     }
 
     /// Refuses an operation on a module whose breaker is still running.

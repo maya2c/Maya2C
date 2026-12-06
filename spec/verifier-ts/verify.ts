@@ -71,10 +71,24 @@ function applyTx(s: State, tx: Tx): string | null {
   return null;
 }
 
+/** STF-9, clauses in the spec's order; null when the expiry admits the action. */
+function expiryRefusal(validUntil: bigint, height: bigint, required: boolean, maxAhead: bigint): string | null {
+  if (required && validUntil === 0n) return "ExpiryMissing"; // (1)
+  if (validUntil !== 0n && height > validUntil) return "Expired"; // (2)
+  if (required && validUntil - height > maxAhead) return "ExpiryTooFar"; // (3)
+  return null;
+}
+
 function stateTransitions(keys: Map<string, string>): number {
   const addr = (n: string) => keys.get(n) ?? n;
   const doc = load("state_transitions.json");
   for (const c of doc.cases) {
+    if (c.fn === "expiry") {
+      const required = c.require === "required";
+      const got = expiryRefusal(BigInt(c.valid_until), BigInt(c.height), required, required ? BigInt(c.max_ahead) : 0n);
+      check(got === (c.expect.result === "ok" ? null : c.expect.error), `${c.id}: expiry refused by ${got}`);
+      continue;
+    }
     const pre: State = new Map(c.pre.map((a: any) => [addr(a.account), { balance: BigInt(a.balance), nonce: BigInt(a.nonce) }]));
     check(root(pre) === c.pre_root, `${c.id}: pre_root`);
     const post: State = new Map([...pre].map(([k, v]) => [k, { ...v }]));
