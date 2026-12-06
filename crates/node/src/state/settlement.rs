@@ -224,9 +224,10 @@ impl StateDB {
             }),
             TxKind::Shielded(joinsplit) => self.apply_joinsplit(overlay, &sender, joinsplit),
             // Recorded, not executed. It opens in `settle_sealed` at its
-            // reveal height — see `crate::state::sealed_exec`.
+            // reveal height — see `crate::state::sealed_exec`. The fee is
+            // stored with it as the revealed action's DEX weight (ADR-154).
             TxKind::Seal(envelope) => {
-                self.stage_envelope(overlay, &sender, nonce, envelope, context)
+                self.stage_envelope(overlay, &sender, nonce, envelope, context, fee)
             }
             TxKind::RevealShare(share) => self.stage_reveal_share(overlay, share, context),
 

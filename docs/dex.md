@@ -185,9 +185,9 @@ its identifier) takes that one's place, and the evicted swap's input goes
 straight back. A swap that paid less is a no-op: nothing taken, nonce spent. No
 sender holds more than 16 of a pair's batch, so filling a pair takes sixteen
 funded accounts, each paying for every slot it holds, and a plaintext trader
-who pays more still gets in unless the batch is full of sealed reveals. A
-sealed reveal ranks above every plaintext swap, because it was ordered blocks
-ago and cannot rebid. ADR-154.
+who pays more still gets in. A sealed reveal is weighed by what its `Seal`
+transaction paid the collector, recorded with the envelope: it cannot rebid,
+but it chose its bid when it was sealed. ADR-154.
 
 ---
 
@@ -250,7 +250,7 @@ the ready ones — a property of the set of intents, never of the block's order,
 so the state root does not depend on where a route sat. Two routes that need
 opposite orders cannot both be served while each pool clears once. Routes join
 heaviest first (the fee paid, then the smaller identifier; a sealed reveal
-first of all), and one that would close a cycle with routes already in is a
+by its `Seal` fee), and one that would close a cycle with routes already in is a
 no-op that keeps its input. Only a route ahead of it that settles can keep a
 route out: a cheaper route, or one that fails, cannot, and a ground identifier
 wins only a tie between equal fees. Opposite flows through a hub pair
@@ -258,7 +258,7 @@ wins only a tie between equal fees. Opposite flows through a hub pair
 deferred: it is refunded and consumed, its nonce spent and its fee kept, so a
 wallet must re-sign and resubmit it, or split the trade into two plain swaps.
 In one block at most one direction of each hub-routed pair settles (ADR-154
-section 1; open for Eric).
+section 1; kept for launch by Eric, 2026-11-30).
 A block carries at most 64 routes and one sender at most 4; a
 full set evicts its cheapest route for a better-paying one, as for swaps.
 ADR-154.
@@ -344,6 +344,11 @@ so every absolute figure here is inflated by load, and the ratios between them
 are the part to rely on. A budget spent entirely on fully priced rounds would
 cost about 2^17 times the per-intent cost of `clear_256`; that product is
 arithmetic, not a measurement.
+
+The budget stays at 2^17 for launch (Eric, 2026-11-30). The worst case, a
+budget spent entirely on fully priced rounds, is measured on an unloaded
+machine before the format-freeze height, and the bound is lowered if it
+exceeds the block's time budget. Until then that figure is MISSING.
 
 ---
 

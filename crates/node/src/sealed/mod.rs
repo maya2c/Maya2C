@@ -25,10 +25,12 @@
 //! transaction the committee opens, so it has to be a property of the data and
 //! not of the encoding.
 
-use crate::core::codec::ByteReader;
+use crate::core::codec::{AMOUNT_BYTES, ByteReader, put_amount};
 use crate::core::sealed_payload::MAX_SEALED_CIPHERTEXT;
 use crate::error::{NodeError, Result};
 use crate::state::account::Address;
+
+use primitive_types::U256;
 
 use maya_mev::committee::{Committee, MemberKey};
 use maya_mev::error::MevError;
@@ -103,6 +105,15 @@ pub struct EnvelopeRecord {
     /// address was computed from the keys that signed that transaction, so
     /// nothing here is taking a sender's word for who they are.
     pub sender: Address,
+    /// What the `Seal` transaction paid the fee collector.
+    ///
+    /// The revealed action's weight when it meets a full DEX batch or a full
+    /// route set (ADR-154 section 2). Recorded at sealing because the reveal
+    /// has no transaction of its own to read a fee from. A reveal used to rank
+    /// above every plaintext intent, which let an envelope paying the minimum
+    /// evict intents that paid far more; weighed by its own fee, it outbids
+    /// exactly what it paid more than, decided when it was sealed.
+    pub fee: U256,
     /// The [`maya_mev::SealedPayload`] encoding.
     pub ciphertext: Vec<u8>,
 }
@@ -307,11 +318,13 @@ impl CommitteeRecord {
 }
 
 impl EnvelopeRecord {
-    /// The encoding, as bytes.
+    /// The encoding, as bytes: sender, fee (little-endian, [`AMOUNT_BYTES`]),
+    /// ciphertext length (`u64`), ciphertext.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(32 + 8 + self.ciphertext.len());
+        let mut buf = Vec::with_capacity(32 + AMOUNT_BYTES + 8 + self.ciphertext.len());
         buf.extend_from_slice(&self.sender);
+        put_amount(&mut buf, &self.fee);
         buf.extend_from_slice(&(self.ciphertext.len() as u64).to_le_bytes());
         buf.extend_from_slice(&self.ciphertext);
         buf
@@ -321,14 +334,20 @@ impl EnvelopeRecord {
     ///
     /// # Errors
     ///
-    /// Returns [`NodeError::Decode`] if the record is truncated.
+    /// Returns [`NodeError::Decode`] if the record is truncated or has bytes
+    /// past its ciphertext. Only `stage_envelope` writes this record, so a
+    /// trailing byte is damage, not a newer layout.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut reader = ByteReader::new(bytes);
         let sender = reader.read_array::<32>()?;
+        let fee = reader.read_amount()?;
         let length = reader.read_byte_len(MAX_SEALED_CIPHERTEXT)?;
+        let ciphertext = reader.read_slice(length)?.to_vec();
+        reader.finish()?;
         Ok(Self {
             sender,
-            ciphertext: reader.read_slice(length)?.to_vec(),
+            fee,
+            ciphertext,
         })
     }
 }

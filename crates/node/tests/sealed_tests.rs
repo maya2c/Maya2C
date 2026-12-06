@@ -33,7 +33,7 @@ use custom_l1_node::crypto::hybrid::{HybridSigningKey, generate_signing_key};
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
 use custom_l1_node::error::NodeError;
 use custom_l1_node::sealed::{
-    CommitteeRecord, MAX_REVEAL_DELAY, MIN_REVEAL_DELAY, envelope_key, share_key,
+    CommitteeRecord, EnvelopeRecord, MAX_REVEAL_DELAY, MIN_REVEAL_DELAY, envelope_key, share_key,
 };
 use custom_l1_node::state::fees::{FEE_COLLECTOR, FEE_KEY, FeeRecord};
 use custom_l1_node::state::{
@@ -1145,6 +1145,8 @@ struct FullBatchReveal {
     victim_swapped: u64,
     /// Native coin the flooders spent in the reveal block.
     flood_spent: u64,
+    /// The weight the envelope record carried into the reveal block.
+    recorded_fee: U256,
 }
 
 /// Fee every plaintext intent in the full batch pays.
@@ -1240,6 +1242,12 @@ fn revealed_swap_meets_a_full_batch(seal_fee: u64) -> FullBatchReveal {
     let (sealed, id) = fixture.seal(&swap(VICTIM_IN), &victim, 0, 4);
     let envelope = paying(sealed.kind, 0, &victim, seal_fee);
     fixture.apply(vec![envelope], 2).expect("include");
+    let recorded_fee = fixture
+        .db
+        .pending_envelope(4, &id)
+        .expect("read")
+        .expect("envelope is pending")
+        .fee;
     let victim_before = fixture.balance(&victim.address());
 
     // The batch is full before the reveal runs, every plaintext intent paying
@@ -1284,12 +1292,18 @@ fn revealed_swap_meets_a_full_batch(seal_fee: u64) -> FullBatchReveal {
         victim_out,
         victim_swapped: victim_before - fixture.balance(&victim.address()),
         flood_spent,
+        recorded_fee,
     }
 }
 
 #[test]
 fn a_revealed_swap_whose_seal_paid_more_evicts_the_cheapest_plaintext_intent() {
     let outcome = revealed_swap_meets_a_full_batch(2 * FLOOD_FEE);
+    assert_eq!(
+        outcome.recorded_fee,
+        U256::from(2 * FLOOD_FEE),
+        "the envelope record carries what its Seal paid the collector"
+    );
     assert!(
         outcome.victim_out > 0,
         "the revealed swap took a place in the full batch"
@@ -1311,6 +1325,7 @@ fn a_revealed_swap_whose_seal_paid_less_is_outbid_like_any_lower_bid() {
     // `U256::MAX` an envelope paying the minimum evicted a plaintext intent
     // that paid far more, and 64 of them emptied a block's route slots.
     let outcome = revealed_swap_meets_a_full_batch(FLOOD_FEE / 2);
+    assert_eq!(outcome.recorded_fee, U256::from(FLOOD_FEE / 2));
     assert_eq!(outcome.victim_out, 0, "the outbid reveal did not trade");
     assert_eq!(
         outcome.victim_swapped, 0,
@@ -1320,5 +1335,24 @@ fn a_revealed_swap_whose_seal_paid_less_is_outbid_like_any_lower_bid() {
         outcome.flood_spent,
         BATCH * SWAP_IN + BATCH * FLOOD_FEE,
         "no plaintext intent was evicted"
+    );
+}
+
+#[test]
+fn an_envelope_record_round_trips_its_seal_fee_and_refuses_trailing_bytes() {
+    let record = EnvelopeRecord {
+        sender: [7u8; 32],
+        fee: U256::MAX - U256::from(1u8),
+        ciphertext: vec![1, 2, 3],
+    };
+    let bytes = record.encode();
+    assert_eq!(EnvelopeRecord::decode(&bytes).expect("decode"), record);
+
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(EnvelopeRecord::decode(&longer).is_err(), "trailing byte");
+    assert!(
+        EnvelopeRecord::decode(&bytes[..bytes.len() - 1]).is_err(),
+        "truncated"
     );
 }

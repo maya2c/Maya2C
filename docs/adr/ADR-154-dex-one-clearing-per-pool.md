@@ -3,6 +3,8 @@
 **Status:** Accepted, 2026-11-24. Eric decided both items on 2026-11-24
 (decisions 9 and 10 of the second round: "batch all routes into one clearing
 step per block" and "fee-weighted eviction + per-sender share cap").
+Amended 2026-11-30: Eric settled the three points the #699 review left open
+(hub-pair conflicts, the sealed reveal's weight, the work budget).
 **Date:** 2026-11-24
 **Related:** [ADR-144](ADR-144-state-and-fee-rule-hardening.md) (governed DEX
 rate), [docs/dex.md](../dex.md), invariants 6, 7, 8 and 17,
@@ -51,16 +53,19 @@ at that batch's single price.
   plain swaps, which never conflict. So in any one block at most one
   direction of each hub-routed pair settles, the direction of the heaviest
   route, and one small route that pays more than every opposite route
-  decides it. That is the stated cost of one clearing per pool. **Open for
-  Eric (#699 review):** keep it, or carry a route refunded for a conflict
-  into the head of the next block's clearing with its escrow held.
+  decides it. That is the stated cost of one clearing per pool. **Kept for
+  launch (Eric, 2026-11-30, after the #699 review).** Carrying a route
+  refunded for a conflict into the head of the next block's clearing, with
+  its escrow held, was the alternative. It was not chosen because it adds
+  state that lives across blocks to the consensus rules, and no testnet has
+  run it. A wallet that needs both directions sends two plain swaps.
 - **A route visits each pool at most once.** A revisiting route would need its
   pool to clear twice, so it is refused at staging as malformed, like a route
   whose legs do not join up.
 - **All or nothing, in fee order.** Routes join the clearing one at a time,
   heaviest first: the fee their transaction paid, then the smaller
-  identifier, the weight eviction uses (section 2), a sealed reveal above
-  every plaintext route. A route joins only if its path keeps the pool order
+  identifier, the weight eviction uses (section 2), a sealed reveal
+  weighed by the fee its `Seal` paid. A route joins only if its path keeps the pool order
   acyclic and every route already in, and itself, then settles in a clearing
   recomputed from the original pools. Otherwise it is refunded whole and the
   set is unchanged. Pools no route touches are cleared once.
@@ -79,7 +84,10 @@ at that batch's single price.
   shutting a route out by spending the budget means outbidding it. Pools no
   route touches clear once, outside the budget. *Added 2026-11-29 after
   review of #699*, which found that 64 doomed routes over one cascading pool
-  re-ran its quadratic clearing 64 times.
+  re-ran its quadratic clearing 64 times. **Kept at 2^17 for launch (Eric,
+  2026-11-30).** The worst case is measured before the format-freeze height
+  and the bound lowered if one block's passes exceed the block's time budget;
+  the bound is a compiled constant, so lowering it is a scheduled upgrade.
 - **Sealed routes** reveal before trading and join the same clearing.
 
 **The guarantee:** within a block, no trade on a pool executes before another
@@ -114,8 +122,10 @@ above).
 
 - **Weight.** An intent's weight is what its transaction paid the fee
   collector, then the reverse of its identifier as a tiebreak. A sealed
-  reveal ranks above every plaintext intent, because it was ordered blocks ago
-  and cannot rebid.
+  reveal has no transaction of its own when it executes, so its weight is
+  what the `Seal` transaction that carried it paid the collector, stored in
+  the envelope record when it was sealed. It cannot rebid, but it chose its
+  bid at sealing, as every plaintext intent chooses its bid once.
 - **Eviction.** When a pair's batch is full (256 plain swaps), a new intent
   that outranks the cheapest staged one takes its place, and the evicted
   intent's input is refunded. One that does not outrank it is a no-op: nothing
@@ -125,23 +135,24 @@ above).
   batch, 4 of a block's routes. A sender past the cap has sent a malformed
   transaction (`TooManySwaps`); a miner leaves it out.
 
-**The guarantee:** a pair's batch is never closed to a better-paying plaintext
-trader unless the batch is full of sealed reveals, and filling a pair takes at
-least sixteen funded accounts, each of which pays for every slot it holds.
-Sixteen accounts with sixteen sealed swaps each can fill a pair for one block;
-each of those swaps was committed and paid for blocks earlier.
+**The guarantee:** a pair's batch is never closed to a better-paying trader,
+sealed or plaintext, and filling a pair takes at least sixteen funded
+accounts, each of which pays for every slot it holds.
 
-**For routes the sealed exception is block-wide, not per pair.** A sealed
-reveal takes one of the block's 64 route slots when it is staged, whether or
-not it will settle, and outranks every plaintext route. Sixteen accounts with
-four sealed routes each, every one with an unattainable `min_out`, evict
-every plaintext route in the block whatever it pays, for 64 envelope fees and
-no capital (a doomed route's input is refunded). One sealed route also fixes
-a hub order (section 1) that no plaintext fee can reverse. Dormant at launch:
+*Amended 2026-11-30 (Eric, after the #699 review).* The first version ranked
+every sealed reveal above every plaintext intent. For routes that exception
+was block-wide: a reveal takes one of the block's 64 route slots when it is
+staged, whether or not it will settle, so sixteen accounts with four sealed
+routes each, every one with an unattainable `min_out`, evicted every plaintext
+route in the block whatever it paid, for 64 envelope fees and no capital, and
+one sealed route fixed a hub order (section 1) that no plaintext fee could
+reverse. Weighed by its `Seal` fee, a reveal displaces only what it outbid.
+Letting a reveal fill a free slot but never evict was the third option; it
+was not chosen because it shuts a sealed trade out of exactly the busy
+blocks it exists for. The sealed mempool is dormant at launch:
 `genesis-ceremony` and `maya2c-genesis` build `sealed: None`, and nothing
-installs a committee later. **Open for Eric (#699 review), before DEX-3 is
-frozen:** ratify this, weigh a reveal by the fee its `Seal` transaction paid,
-or let a sealed intent fill a free slot but never evict one.
+installs a committee later. The rule is fixed now so that the envelope record
+already carries the fee when a committee is installed.
 
 ## What was rejected
 
@@ -168,6 +179,10 @@ or let a sealed intent fill a free slot but never evict one.
 - **Consensus change.** State roots differ from the in-place behaviour for any
   block with a route. Pre-genesis re-freeze; the running testnet needs a
   re-genesis to carry it.
+- **Envelope record layout.** `m:env:` records gain the `Seal` fee after
+  the sender (`sealed/mod.rs` `EnvelopeRecord`), and a record with trailing
+  bytes is refused. The launch genesis installs no committee, so no launch
+  chain holds such a record.
 - **Behaviour now refused:** a route revisiting a pool; a seventeenth swap from
   one sender on one pair in one block; a fifth route from one sender in one
   block.
@@ -184,5 +199,7 @@ or let a sealed intent fill a free slot but never evict one.
   the state root, one sender filling a pair, a sixteen-account flood met by a
   better and a worse bid, a full route set met by a better and a worse bid, a
   fifth route from one sender, two settling routes in opposite pool orders),
-  and `crates/node/tests/sealed_tests.rs` (a reveal evicting the cheapest
-  plaintext intent from a full batch). Spec rules DEX-1 to DEX-4.
+  and `crates/node/tests/sealed_tests.rs` (a reveal whose `Seal` paid more
+  evicting the cheapest plaintext intent from a full batch, one whose `Seal`
+  paid less turned away as a no-op, and the envelope record carrying the
+  fee). Spec rules DEX-1 to DEX-4.

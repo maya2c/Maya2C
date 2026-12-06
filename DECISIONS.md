@@ -1128,6 +1128,13 @@ Eric 2026-11-24 chose the recommended option for both DEX items (second round, d
 
 - **`MAX_ROUTE_CLEARING_WORK` = 2^17 work units per block** (a unit is one intent priced in one round of a pool's shrink loop). Each route attempt re-clears every pool the routes cross, and a cascading batch is quadratic, so 64 doomed routes over one cascading pool re-ran its clearing 64 times. When the budget runs out, the attempt that hit it and every lighter route are refunded. Pools no route touches clear once, outside the budget. Sized at about four full 256-intent cascades. A per-block shrink-round budget was the reviewer's first option. Reusing a pool's outcome across passes was rejected: each candidate adds a leg, so the inputs change on every pass. A lower `MAX_BLOCK_ROUTES` was also rejected: one cascade still costs the same. Claude's choice inside decisions 9 and 10, at the reviewer's request; Eric may override.
 - **Open for Eric, not decided here:** (1) a route refunded for a hub-pair order conflict is consumed and its fee spent, so at most one direction of each hub-routed pair settles per block; keep that, or carry such a route into the next block. (2) A sealed reveal outranks every plaintext route block-wide, so 64 sealed doomed routes evict every plaintext route for 64 envelope fees; ratify it, weigh a reveal by its `Seal` fee, or let a reveal fill a free slot but never evict. Both are written into ADR-154.
+
+## 2026-11-30 — DEX: the three points #699 left open (Eric 2026-11-30)
+
+- **Hub-pair conflicts kept for launch.** A route refunded for a pool-order conflict is consumed, so at most one direction of each hub-routed pair settles per block. Carrying it into the next block's clearing would add cross-block state to consensus with no testnet behind it. ADR-154 section 1.
+- **A sealed reveal is weighed by its `Seal` fee.** The envelope record stores what the `Seal` transaction paid the collector, and the reveal enters a full batch or route set with that weight instead of `U256::MAX`. No free eviction: an envelope paying the minimum no longer displaces plaintext intents that paid more. The record layout changes (fee after the sender; trailing bytes refused); the launch genesis installs no committee, so no launch chain holds an old record. ADR-154 section 2, DEX-3.
+- **`MAX_ROUTE_CLEARING_WORK` stays 2^17.** Its worst case is measured before the format-freeze height and the bound lowered if it exceeds the block's time budget. That measurement is not part of this change.
+
 ## 2026-11-24 — Call depth is bounded by the wasm, not the native stack (re-freeze R-6, G4 option b)
 
 Recursion used to stop where wasmtime's native stack check fired, and that
