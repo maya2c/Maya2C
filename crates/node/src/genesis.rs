@@ -650,6 +650,9 @@ impl GenesisConfig {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        // `SuiteSunsets::new` refuses the compiled default, the hybrid `0x30`
+        // (CRY-8): a genesis that retired it would empty every block after the
+        // sunset.
         SuiteSunsets::new(&entries)
     }
 

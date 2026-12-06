@@ -3161,7 +3161,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crate:maya-crypto-pq", "crates/crypto-pq/tests/agility_migration_tests.rs", "crates/node/tests/suite_parity_tests.rs", "crates/node/tests/verify_differential_tests.rs", "crates/node/tests/suite_envelope_live_tests.rs"]
-note = "Wire v7, live from genesis (ADR-013): consensus verifies under crypto::suites::verification_policy() (genesis schedule, mainnet rules, no state read); the mempool reads DefaultSignatureSuite. 1,000,000-account emergency migration is a SIM (keyed-hash authorization); real signatures cover the same paths in unit tests."
+note = "Wire v7, live from genesis (ADR-013): consensus verifies under crypto::suites::verification_policy() (genesis schedule, mainnet rules, no state read); the mempool reads DefaultSignatureSuite. Two guarantees (ADR-082 amendments 2026-11-24 and 2026-12-06, CRY-8/CRY-9): no ordinary schedule can retire the last pure lattice suite or the last suite containing SLH-DSA, the hybrid included (an emergency may retire a broken family, never both), and the default is a family floor: DefaultSignatureSuite is pinned to the hybrid 0x30 (min = max, every proposal naming it refused; ADR-082 amendment 2026-12-07), the node refuses to read a one-family default, and 0x30 can never be sunset (owner decision 2). 1,000,000-account emergency migration is a SIM (keyed-hash authorization); real signatures cover the same paths in unit tests."
 
 [[subsystem]]
 id = "kem-suites-dualkem-xwing"
