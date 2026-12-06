@@ -58,7 +58,7 @@ const SUNSET_SIZE: usize = 1 + 8 + 1;
 /// limits require (`maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduleUpgrade {
-    /// The rules epoch. Must exceed every scheduled version.
+    /// The rules epoch. Must be the last scheduled version plus one (CON-28).
     pub version: u32,
     /// Height the epoch and its features take effect at.
     pub activation_height: u64,

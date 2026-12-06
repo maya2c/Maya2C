@@ -1,4 +1,5 @@
-//! `spec/05-consensus.md` CON-5 to CON-8, and `spec/02-transactions.md` TX-4.
+//! `spec/05-consensus.md` CON-5 to CON-8, CON-28 and CON-29, and
+//! `spec/02-transactions.md` TX-4.
 //!
 //! 256-bit arithmetic is written out here on four little-endian `u64` limbs,
 //! slowly and plainly, rather than borrowed from the node's `U256`.
@@ -324,4 +325,55 @@ pub fn decode_fair(entries: &[(u16, u64, u64)], committee: u64, budget: u64) -> 
     }
     admitted.sort_unstable();
     (admitted, budget - remaining)
+}
+
+/// The schedule bounds of CON-29, compiled into
+/// `crates/governance/src/limits.rs`: written into each vector so the node
+/// replay can check it compiles the same numbers.
+pub const MAX_SCHEDULE_HORIZON_BLOCKS: u64 = 31_536_000;
+/// Governance's upgrade lead (WIN-1), the `lead` of every governance case.
+pub const MIN_UPGRADE_LEAD_BLOCKS: u64 = 2_592_000;
+
+/// One protocol-version schedule entry and the schedule it joins (CON-28,
+/// CON-29). `last_version` is 1 and `last_height` 0 on an empty schedule.
+/// The entry may be written at any height from `earliest` to `latest` (a
+/// proposal's execution window; both equal for a write at one height).
+#[derive(Clone, Copy, Debug)]
+pub struct ScheduleEntry {
+    /// The highest version already scheduled (1 when none is).
+    pub last_version: u32,
+    /// Its activation height (0 when none is scheduled).
+    pub last_height: u64,
+    /// First height the entry can be written at.
+    pub earliest: u64,
+    /// Last height the entry can be written at.
+    pub latest: u64,
+    /// The version the entry carries.
+    pub version: u32,
+    /// The height it activates at.
+    pub activation: u64,
+}
+
+/// CON-28 and CON-29: whether a version entry is admitted. Returns the name of
+/// the first rule it breaks, checked in this order: the horizon from the
+/// earliest write height, the lead from the latest, the next version, and the
+/// height after the last version's.
+///
+/// # Errors
+///
+/// `PastHorizon`, `UnderLead`, `NotNextVersion` or `NotAfterLastVersion`.
+pub fn schedule_entry(e: &ScheduleEntry) -> Result<(), &'static str> {
+    if e.activation > e.earliest.saturating_add(MAX_SCHEDULE_HORIZON_BLOCKS) {
+        return Err("PastHorizon");
+    }
+    if e.latest.saturating_add(MIN_UPGRADE_LEAD_BLOCKS) > e.activation {
+        return Err("UnderLead");
+    }
+    if e.last_version.checked_add(1) != Some(e.version) {
+        return Err("NotNextVersion");
+    }
+    if e.activation <= e.last_height {
+        return Err("NotAfterLastVersion");
+    }
+    Ok(())
 }

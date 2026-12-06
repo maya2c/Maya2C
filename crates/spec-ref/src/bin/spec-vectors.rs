@@ -575,6 +575,165 @@ fn prune_cases() -> Vec<Value> {
         .collect()
 }
 
+/// CON-28 and CON-29: a protocol-version schedule entry. `(id, last_version,
+/// last_height, earliest, latest, version, activation)`; heights are chosen
+/// around the compiled lead and horizon so each case sits on a boundary.
+fn schedule_cases() -> Vec<Value> {
+    let lead = consensus::MIN_UPGRADE_LEAD_BLOCKS;
+    let horizon = consensus::MAX_SCHEDULE_HORIZON_BLOCKS;
+    let now = 1_000u64;
+    let pending = now + lead;
+    let cases: [(&str, u32, u64, u64, u64, u32, u64); 13] = [
+        (
+            "schedule-first-version-is-two",
+            1,
+            0,
+            now,
+            now,
+            2,
+            now + lead,
+        ),
+        (
+            "schedule-first-version-three-is-refused",
+            1,
+            0,
+            now,
+            now,
+            3,
+            now + lead,
+        ),
+        (
+            "schedule-first-version-one-is-refused",
+            1,
+            0,
+            now,
+            now,
+            1,
+            now + lead,
+        ),
+        (
+            "schedule-version-max-is-refused",
+            1,
+            0,
+            now,
+            now,
+            u32::MAX,
+            now + lead,
+        ),
+        (
+            "schedule-next-after-three-is-four",
+            3,
+            pending,
+            now,
+            now,
+            4,
+            pending + 1,
+        ),
+        (
+            "schedule-five-after-three-is-refused",
+            3,
+            pending,
+            now,
+            now,
+            5,
+            pending + 1,
+        ),
+        (
+            "schedule-same-version-is-refused",
+            3,
+            pending,
+            now,
+            now,
+            3,
+            pending + 1,
+        ),
+        (
+            "schedule-next-version-at-the-last-height-is-refused",
+            3,
+            pending,
+            now,
+            now,
+            4,
+            pending,
+        ),
+        ("schedule-at-the-horizon", 1, 0, now, now, 2, now + horizon),
+        (
+            "schedule-one-past-the-horizon-is-refused",
+            1,
+            0,
+            now,
+            now,
+            2,
+            now + horizon + 1,
+        ),
+        (
+            "schedule-one-short-of-the-lead-is-refused",
+            1,
+            0,
+            now,
+            now,
+            2,
+            now + lead - 1,
+        ),
+        (
+            "schedule-window-horizon-from-the-earliest",
+            1,
+            0,
+            now,
+            now + 100_000,
+            2,
+            now + horizon,
+        ),
+        (
+            "schedule-window-past-the-horizon-from-the-earliest-is-refused",
+            1,
+            0,
+            now,
+            now + 100_000,
+            2,
+            now + horizon + 1,
+        ),
+    ];
+    cases
+        .iter()
+        .map(
+            |&(id, last_version, last_height, earliest, latest, version, activation)| {
+                let entry = consensus::ScheduleEntry {
+                    last_version,
+                    last_height,
+                    earliest,
+                    latest,
+                    version,
+                    activation,
+                };
+                let expect = match consensus::schedule_entry(&entry) {
+                    Ok(()) => json!({"result": "ok"}),
+                    Err(e) => json!({"result": "error", "error": e}),
+                };
+                let rule = if id.contains("horizon") || id.contains("lead") {
+                    "CON-29"
+                } else {
+                    "CON-28"
+                };
+                json!({
+                    "id": id,
+                    "rules": [rule],
+                    "fn": "schedule_entry",
+                    "lead": lead.to_string(),
+                    "horizon": horizon.to_string(),
+                    "last_version": last_version,
+                    "last_height": last_height.to_string(),
+                    "earliest": earliest.to_string(),
+                    "latest": latest.to_string(),
+                    "version": version,
+                    "activation": activation.to_string(),
+                    "expect": expect
+                })
+            },
+        )
+        .collect()
+}
+
 /// CON-10: a header version other than 0 is invalid.
 fn header_version_cases() -> Vec<Value> {
     [("header-version-zero", 0u8), ("header-version-one-is-invalid", 1), ("header-version-max-is-invalid", 255)]
@@ -866,6 +1025,7 @@ fn consensus_vectors() -> Value {
         pow_cases(),
         fork_choice_cases(),
         prune_cases(),
+        schedule_cases(),
         header_version_cases(),
         median_time_cases(),
         verification_cases(),

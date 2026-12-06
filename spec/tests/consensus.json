@@ -278,6 +278,249 @@
       ]
     },
     {
+      "activation": "2593000",
+      "earliest": "1000",
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-first-version-is-two",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-28"
+      ],
+      "version": 2
+    },
+    {
+      "activation": "2593000",
+      "earliest": "1000",
+      "expect": {
+        "error": "NotNextVersion",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-first-version-three-is-refused",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-28"
+      ],
+      "version": 3
+    },
+    {
+      "activation": "2593000",
+      "earliest": "1000",
+      "expect": {
+        "error": "NotNextVersion",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-first-version-one-is-refused",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-28"
+      ],
+      "version": 1
+    },
+    {
+      "activation": "2593000",
+      "earliest": "1000",
+      "expect": {
+        "error": "NotNextVersion",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-version-max-is-refused",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-28"
+      ],
+      "version": 4294967295
+    },
+    {
+      "activation": "2593001",
+      "earliest": "1000",
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-next-after-three-is-four",
+      "last_height": "2593000",
+      "last_version": 3,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-28"
+      ],
+      "version": 4
+    },
+    {
+      "activation": "2593001",
+      "earliest": "1000",
+      "expect": {
+        "error": "NotNextVersion",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-five-after-three-is-refused",
+      "last_height": "2593000",
+      "last_version": 3,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-28"
+      ],
+      "version": 5
+    },
+    {
+      "activation": "2593001",
+      "earliest": "1000",
+      "expect": {
+        "error": "NotNextVersion",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-same-version-is-refused",
+      "last_height": "2593000",
+      "last_version": 3,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-28"
+      ],
+      "version": 3
+    },
+    {
+      "activation": "2593000",
+      "earliest": "1000",
+      "expect": {
+        "error": "NotAfterLastVersion",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-next-version-at-the-last-height-is-refused",
+      "last_height": "2593000",
+      "last_version": 3,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-28"
+      ],
+      "version": 4
+    },
+    {
+      "activation": "31537000",
+      "earliest": "1000",
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-at-the-horizon",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-29"
+      ],
+      "version": 2
+    },
+    {
+      "activation": "31537001",
+      "earliest": "1000",
+      "expect": {
+        "error": "PastHorizon",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-one-past-the-horizon-is-refused",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-29"
+      ],
+      "version": 2
+    },
+    {
+      "activation": "2592999",
+      "earliest": "1000",
+      "expect": {
+        "error": "UnderLead",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-one-short-of-the-lead-is-refused",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "1000",
+      "lead": "2592000",
+      "rules": [
+        "CON-29"
+      ],
+      "version": 2
+    },
+    {
+      "activation": "31537000",
+      "earliest": "1000",
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-window-horizon-from-the-earliest",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "101000",
+      "lead": "2592000",
+      "rules": [
+        "CON-29"
+      ],
+      "version": 2
+    },
+    {
+      "activation": "31537001",
+      "earliest": "1000",
+      "expect": {
+        "error": "PastHorizon",
+        "result": "error"
+      },
+      "fn": "schedule_entry",
+      "horizon": "31536000",
+      "id": "schedule-window-past-the-horizon-from-the-earliest-is-refused",
+      "last_height": "0",
+      "last_version": 1,
+      "latest": "101000",
+      "lead": "2592000",
+      "rules": [
+        "CON-29"
+      ],
+      "version": 2
+    },
+    {
       "expect": {
         "result": "ok"
       },
