@@ -224,3 +224,42 @@ sig_len ‖ sig`, at most 101 bytes plus the largest validator signature; the
 vertex digest the signature covers is computed from the header alone. The
 state machine still loads the named epoch's committee and keys and re-verifies
 both signatures. Layout and bounds: spec CON-18; decision: ADR-155 item 1.
+
+## Amendment 2026-12-06: a launch unbonds over 833 epochs (owner decision 23)
+
+Owner decision 2026-11-30 #23 answers the open question above: a value-bearing launch
+writes `unbonding_epochs = 833`. Of the two candidates (505 and 833) it is the longer
+evidence window. Since the third-round amendment that window is the unbonding period
+itself (STK-21), and shortening it later is a safe upgrade, while lengthening it after
+stake has left is not. At 3,600-block epochs and one block a second that is 2,998,800
+blocks, about 34.7 days (arithmetic, not a measurement).
+
+**One constant, not three copies.** `maya_staking::LAUNCH_UNBONDING_EPOCHS` holds the value.
+The ceremony's `LAUNCH_STAKING_RULES` reads it through
+`custom_l1_node::genesis::StakingRules::LAUNCH_UNBONDING_EPOCHS`. `xtask genesis-check`
+reads it directly (xtask already links `maya-staking` for the seat rule). `xtask/src/proving.rs`
+now serializes genesis-check's `LAUNCH_STAKING_RULES` instead of restating six literals. So
+the rehearsal, the gate and the ceremony cannot drift apart. `Params::DEVNET` keeps 7,
+because devnets and tests need unbonding to finish.
+
+**The light client's trusted period** follows from the same value:
+`TrustPolicy::for_unbonding(unbonding_epochs, epoch_blocks)` trusts `unbonding_epochs − 1`
+epochs of blocks, the window the node's rejoin guard uses (`rejoin::fresh_epochs`), and
+`TrustPolicy::launch(epoch_blocks)` applies it at the launch constant (832 × 3,600 blocks).
+`genesis-check`'s launch-window rule now uses the genesis's own period less one epoch,
+matching the node's time window since the third-round amendment (it used 7 whole epochs).
+
+**What the node does not do.** The node still accepts any `unbonding_epochs` in
+`1 ..= 2³²` (STK-18). Mainnet is held to 833 by the launch gate, not by consensus, as every
+other launch staking value is. The longer period also keeps 834 `k:cmt:`/`k:cmw:` committee
+records in state instead of 8 (retention is `unbonding_epochs + 1` epochs). That count is
+arithmetic; their size at mainnet committee sizes is not measured.
+
+Tests: `decision_23_evidence_of_epoch_1_lands_at_epoch_833_and_not_at_834`
+(`crates/staking/tests/offender_unbond.rs`);
+`decision_23_the_launch_unbonding_period_is_833_epochs_and_valid` (`crates/staking/src/params.rs`);
+`staking_rules_other_than_the_launch_values_fail`, which now refuses 505, 7 and 834, and
+`a_launch_past_the_unbonding_window_of_the_genesis_timestamp_is_refused` (`xtask/src/genesis_check.rs`);
+`decision_23_a_launch_unbonds_over_833_epochs` (`bins/genesis-ceremony/src/committee.rs`);
+`decision_23_the_launch_trusted_period_is_one_epoch_short_of_833`
+(`crates/light-client/tests/finality_tests.rs`).

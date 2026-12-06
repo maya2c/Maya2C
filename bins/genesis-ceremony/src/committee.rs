@@ -33,9 +33,12 @@ pub const MIN_LAUNCH_VALIDATORS: usize = custom_l1_node::genesis::MIN_VALUE_BEAR
 /// The staking rules a value-bearing genesis writes out and hashes into its
 /// id (Eric 2026-11-24): the values the node has run since ADR-028, written
 /// as literals so a change to the devnet defaults can never move a mainnet.
+/// The unbonding period is the one exception: owner decision 2026-11-30 #23
+/// set it to 833 epochs, read from the one shared constant that
+/// `xtask genesis-check` and the light client also read.
 pub const LAUNCH_STAKING_RULES: custom_l1_node::genesis::StakingRules =
     custom_l1_node::genesis::StakingRules {
-        unbonding_epochs: 7,
+        unbonding_epochs: custom_l1_node::genesis::StakingRules::LAUNCH_UNBONDING_EPOCHS,
         double_sign_slash_bps: 5_000,
         downtime_slash_bps: 100,
         downtime_threshold_bps: 5_000,
@@ -368,9 +371,22 @@ mod tests {
     #[test]
     fn the_launch_rules_are_the_values_the_node_has_always_run() {
         // Written out, not inherited: equal today, independent from now on.
+        // The unbonding period alone differs (owner decision 2026-11-30 #23).
         assert_eq!(
             LAUNCH_STAKING_RULES,
-            custom_l1_node::genesis::StakingRules::DEVNET
+            custom_l1_node::genesis::StakingRules {
+                unbonding_epochs: LAUNCH_STAKING_RULES.unbonding_epochs,
+                ..custom_l1_node::genesis::StakingRules::DEVNET
+            }
+        );
+    }
+
+    #[test]
+    fn decision_23_a_launch_unbonds_over_833_epochs() {
+        assert_eq!(LAUNCH_STAKING_RULES.unbonding_epochs, 833);
+        assert_eq!(
+            LAUNCH_STAKING_RULES.unbonding_epochs,
+            custom_l1_node::genesis::StakingRules::LAUNCH_UNBONDING_EPOCHS
         );
     }
 }

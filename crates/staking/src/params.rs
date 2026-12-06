@@ -10,8 +10,22 @@ pub const BPS: u64 = 10_000;
 /// (`bft.staking.rules`), and `epoch + unbonding_epochs` is computed at every
 /// unbond and every deferred exit: bounded here, the sum cannot overflow
 /// before the epoch counter passes 2⁶⁴ − 2³², which no chain reaches. Mainnet
-/// runs 7.
+/// runs [`LAUNCH_UNBONDING_EPOCHS`].
 pub const MAX_UNBONDING_EPOCHS: u64 = 1 << 32;
+
+/// The unbonding period a value-bearing launch writes into its genesis (owner
+/// decision 2026-11-30 #23). It is also the double-sign evidence window
+/// (STK-21: evidence of epoch `e` lands in epochs `e ..= e + 832`), so the
+/// longer of the two candidates (505 and 833) was taken: shortening a window
+/// later is a safe upgrade, lengthening one after stake has left is not. At
+/// 3,600-block epochs and one-second blocks that is 2,998,800 blocks, about
+/// 34.7 days (arithmetic, not a measurement).
+///
+/// One constant, read by the genesis ceremony's launch rules, `xtask
+/// genesis-check`, the proving rehearsal and the light client's launch
+/// trusted period, so those copies cannot drift apart. `Params::DEVNET` keeps
+/// its short period: devnets and tests need unbonding to finish.
+pub const LAUNCH_UNBONDING_EPOCHS: u64 = 833;
 
 /// Longest downtime jail a parameter set may name, for the same reason:
 /// `epoch + 1 + jail_epochs` is computed at every boundary, and an error
@@ -100,5 +114,15 @@ mod tests {
         let mut p = Params::DEVNET;
         p.unbonding_epochs = 0;
         assert!(!p.is_valid());
+    }
+
+    #[test]
+    fn decision_23_the_launch_unbonding_period_is_833_epochs_and_valid() {
+        assert_eq!(LAUNCH_UNBONDING_EPOCHS, 833);
+        let launch = Params {
+            unbonding_epochs: LAUNCH_UNBONDING_EPOCHS,
+            ..Params::DEVNET
+        };
+        assert!(launch.is_valid());
     }
 }

@@ -308,3 +308,13 @@ a consensus split, so the text is corrected rather than left aspirational:
 
 L4.1 is not complete until that choice is made and built, with a node-level test that
 runs a one-operator chain to `F - 1` and to `F`.
+
+## Amendment 2026-12-06: owner decision 21 keeps a held tombstone at zero weight
+
+Owner decision 2026-11-30 #21 confirms the third-round rule as shipped: a tombstone the
+floor holds in its seat has zero weight for as long as it is held (STK-22), so a proven
+double-signer never counts toward a quorum. Nothing changes in code. The decision is
+pinned by name in `decision_21_a_held_double_signer_never_counts_toward_a_quorum`
+(`crates/node/src/state/staking.rs`). It builds the committee from the staking state after
+a real slash, and checks that the held seat's signature completes no quorum with any two of
+the three voters, and that only all three voters make one.

@@ -16,7 +16,11 @@ fn amount(n: u64) -> Amount {
 }
 
 fn registered() -> Staking {
-    let mut s = Staking::new(Params::DEVNET).unwrap();
+    registered_with(Params::DEVNET)
+}
+
+fn registered_with(params: Params) -> Staking {
+    let mut s = Staking::new(params).unwrap();
     s.register(OPERATOR, OFFENDER, amount(BOND), 0).unwrap();
     // Four bystanders keep the committee floor without the offender, so its
     // exit starts at once (CON-07 holds an exit that would break the floor).
@@ -194,4 +198,49 @@ fn evidence_naming_an_epoch_not_yet_reached_is_refused() {
         s.report_double_sign(OFFENDER, next).unwrap_err(),
         StakeError::EvidenceOutsideWindow
     );
+}
+
+/// Owner decision 2026-11-30 #23: a launch unbonds over 833 epochs, and the
+/// evidence window is that period (STK-21). An offence in epoch 1 by a
+/// validator that leaves in epoch 1: evidence filed in epoch 833, the last of
+/// the period, lands and cuts the leaving funds; in epoch 834 the funds are
+/// out and the evidence is refused.
+#[test]
+fn decision_23_evidence_of_epoch_1_lands_at_epoch_833_and_not_at_834() {
+    let launch = Params {
+        unbonding_epochs: maya_staking::LAUNCH_UNBONDING_EPOCHS,
+        ..Params::DEVNET
+    };
+    let mut s = registered_with(launch);
+    epochs(&mut s, 1);
+    let offence = s.epoch;
+    assert_eq!(offence, 1);
+    s.unbond(OPERATOR, OFFENDER, amount(BOND)).unwrap();
+    let mut effects = epochs(&mut s, 832);
+    assert_eq!(s.epoch, 833);
+    assert_eq!(totals(&effects), (0, 0), "nothing released before 834");
+    let at_833 = s.clone();
+
+    effects.extend(
+        s.report_double_sign(OFFENDER, offence)
+            .expect("evidence filed in epoch 833 is inside the period"),
+    );
+    effects.extend(epochs(&mut s, 2));
+    let cut = u128::from(launch.double_sign_slash_bps) * u128::from(BOND) / 10_000;
+    assert_eq!(totals(&effects), (cut, u128::from(BOND) - cut));
+
+    let mut late = at_833;
+    let released = epochs(&mut late, 1);
+    assert_eq!(late.epoch, 834);
+    assert_eq!(
+        totals(&released),
+        (0, u128::from(BOND)),
+        "released whole at the boundary into 834"
+    );
+    let before = late.clone();
+    assert_eq!(
+        late.report_double_sign(OFFENDER, offence).unwrap_err(),
+        StakeError::EvidenceOutsideWindow
+    );
+    assert_eq!(late, before, "a refusal changes nothing");
 }

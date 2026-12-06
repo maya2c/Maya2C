@@ -167,20 +167,15 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
     )?;
     // Mainnet's id gets stake weighting and the written staking rules from
     // the tool; this id does not, so both are set here, the one difference
-    // from a mainnet genesis. The rules are the ceremony's
-    // `LAUNCH_STAKING_RULES`.
+    // from a mainnet genesis. The rules are genesis-check's copy of the
+    // ceremony's `LAUNCH_STAKING_RULES`, serialized rather than restated, so
+    // the rehearsal cannot drift from the gate it must pass (the unbonding
+    // period is the shared `maya_staking::LAUNCH_UNBONDING_EPOCHS`).
     let path = out.join("genesis.json");
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let mut genesis: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     genesis["bft"]["staking"]["stake_weighted"] = json!(true);
-    genesis["bft"]["staking"]["rules"] = json!({
-        "unbonding_epochs": 7,
-        "double_sign_slash_bps": 5_000,
-        "downtime_slash_bps": 100,
-        "downtime_threshold_bps": 5_000,
-        "jail_epochs": 2,
-        "max_commission_bps": 2_000,
-    });
+    genesis["bft"]["staking"]["rules"] = json!(crate::genesis_check::LAUNCH_STAKING_RULES);
     std::fs::write(&path, genesis.to_string()).map_err(|e| e.to_string())?;
     crate::genesis_check::run(&[path.to_string_lossy().into_owned()])?;
     Ok(path)

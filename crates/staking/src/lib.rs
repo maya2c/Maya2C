@@ -51,7 +51,7 @@ pub use epoch::{
     EpochOutcome, MAX_HELD_TOMBSTONES, MIN_COMMITTEE, Participation, admit, entry_limit,
     growth_limit,
 };
-pub use params::{MAX_JAIL_EPOCHS, MAX_UNBONDING_EPOCHS, Params};
+pub use params::{LAUNCH_UNBONDING_EPOCHS, MAX_JAIL_EPOCHS, MAX_UNBONDING_EPOCHS, Params};
 pub use seats::{MAX_SEATS_PER_OPERATOR, operator_seats, seat_count};
 pub use types::{
     Address, Effect, Stake, StakeError, Staking, Status, Unbonding, ValidatorId, ValidatorRecord,

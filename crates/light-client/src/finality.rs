@@ -69,6 +69,40 @@ impl TrustPolicy {
         })
     }
 
+    /// The longest trusted period a chain with these staking values allows:
+    /// `unbonding_epochs − 1` epochs of blocks. Evidence of epoch `e` lands
+    /// only in epochs `e ..= e + unbonding_epochs − 1` (STK-21), and a
+    /// checkpoint may sit anywhere in its epoch, so one epoch is kept back. It
+    /// is the window the node's own rejoin guard uses (`rejoin::fresh_epochs`).
+    ///
+    /// # Errors
+    ///
+    /// [`LightClientError::TrustConfig`] when the period is under two epochs
+    /// (no whole epoch would be left to trust) or the product overflows.
+    pub fn for_unbonding(unbonding_epochs: u64, epoch_blocks: u64) -> Result<Self> {
+        let unbonding_blocks = unbonding_epochs
+            .checked_mul(epoch_blocks)
+            .ok_or_else(|| config("the unbonding period in blocks overflows a u64"))?;
+        let trusting = unbonding_epochs
+            .saturating_sub(1)
+            .saturating_mul(epoch_blocks);
+        Self::new(trusting, unbonding_blocks)
+    }
+
+    /// The trusted period of a chain launched with the launch unbonding
+    /// period (owner decision 2026-11-30 #23, 833 epochs: the same constant
+    /// the genesis ceremony and `genesis-check` read), at `epoch_blocks`.
+    ///
+    /// # Errors
+    ///
+    /// As [`TrustPolicy::for_unbonding`].
+    pub fn launch(epoch_blocks: u64) -> Result<Self> {
+        Self::for_unbonding(
+            custom_l1_node::genesis::StakingRules::LAUNCH_UNBONDING_EPOCHS,
+            epoch_blocks,
+        )
+    }
+
     /// The trusted period, in blocks.
     #[must_use]
     pub const fn trusting_period(&self) -> u64 {
