@@ -5,7 +5,8 @@
 //! names when it expects success (or states a computed value), and as a
 //! negative vector when it expects an error. A rule is covered when it has a
 //! positive vector and, unless it is marked *(positive only: …)*, a negative
-//! one. Networking rules (`NET-*`) are not consensus and never count as gaps.
+//! one. Rules in `07-networking.md` (`NET-*`, and the off-chain beacon frame's
+//! `BCN-*`) are not consensus and never count as gaps.
 //!
 //! Default: print the table and the gap list, exit 0 — the brief allows gaps
 //! to be listed. `--strict` exits non-zero on any consensus gap.
@@ -110,6 +111,12 @@ fn count_vectors(tests: &Path, rules: &mut BTreeMap<String, Rule>) -> Result<usi
     Ok(cases)
 }
 
+/// Networking rules (spec/07) are not consensus: two nodes that disagree there
+/// fail to talk, they do not fork.
+fn is_consensus(id: &str, rule: &Rule) -> bool {
+    !id.starts_with("NET-") && rule.section != "07-networking.md"
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     let strict = args.iter().any(|a| a == "--strict");
     let quiet = args.iter().any(|a| a == "--quiet");
@@ -125,7 +132,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut gaps = Vec::new();
     let ws = crate::workspace_root();
     for (id, r) in &rules {
-        let consensus = !id.starts_with("NET-");
+        let consensus = is_consensus(id, r);
         let external_ok = r.external.as_ref().is_some_and(|p| ws.join(p).exists());
         let status = match (r.pos > 0, r.neg > 0 || r.positive_only) {
             _ if !consensus => "not consensus",
@@ -146,7 +153,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             );
         }
     }
-    let covered = rules.len() - gaps.len() - rules.keys().filter(|k| k.starts_with("NET-")).count();
+    let covered =
+        rules.len() - gaps.len() - rules.iter().filter(|(id, r)| !is_consensus(id, r)).count();
     if !quiet {
         println!(
             "\n{} rules, {cases} vectors; {covered} consensus rules covered, {} gaps: {}",
