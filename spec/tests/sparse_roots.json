@@ -1,0 +1,117 @@
+{
+  "cases": [
+    {
+      "accounts": [],
+      "expect": {
+        "result": "ok",
+        "root": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "fn": "sparse_accounts_root",
+      "id": "empty",
+      "rules": [
+        "ROOT-6"
+      ]
+    },
+    {
+      "accounts": [
+        {
+          "address": "6f3287cd13d7e1d790ece8ec6da9b2a553d1506c07351269ff230d3b1de63a44",
+          "balance": "7",
+          "nonce": "0"
+        }
+      ],
+      "expect": {
+        "result": "ok",
+        "root": "de309e2dd49cf6f539c1adff343fd4c54ec8b6a7883e06b4a6f3aef17b11bd50"
+      },
+      "fn": "sparse_accounts_root",
+      "id": "one-account",
+      "rules": [
+        "ROOT-6"
+      ]
+    },
+    {
+      "accounts": [
+        {
+          "address": "1a0d12016999e47689dae5744d2b8c1903faf7ca2886a658150083100ef2c8ee",
+          "balance": "1",
+          "nonce": "0"
+        },
+        {
+          "address": "71e0a99173564931c0b8acc52d2685a8e39c64dc52e3d02390fdac2a12b155cb",
+          "balance": "0",
+          "nonce": "0"
+        },
+        {
+          "address": "e3d5003ead1a936380020220637f7b8e1c2812992da64345e823b227195fb97c",
+          "balance": "3",
+          "nonce": "0"
+        },
+        {
+          "address": "ea21c7b3c885cf2fb547bb51016c8bbbaca21db264cc9f332769ad8dd895f0a3",
+          "balance": "2",
+          "nonce": "0"
+        }
+      ],
+      "expect": {
+        "result": "ok",
+        "root": "896c9c681e9ded06eb5e7b142fc050f240bf5e49859a6232e4cf08e920e43c2f"
+      },
+      "fn": "sparse_accounts_root",
+      "id": "four-indexed",
+      "rules": [
+        "ROOT-6"
+      ]
+    },
+    {
+      "accounts": [
+        {
+          "address": "1111111111111111111111111111111111111111111111111111111111111110",
+          "balance": "1",
+          "nonce": "0"
+        },
+        {
+          "address": "1111111111111111111111111111111111111111111111111111111111111111",
+          "balance": "2",
+          "nonce": "0"
+        }
+      ],
+      "expect": {
+        "result": "ok",
+        "root": "5f62458f3de7a6107afaae2d18ab0eac58d8eed5ad202ce9f906f71538543533"
+      },
+      "fn": "sparse_accounts_root",
+      "id": "last-bit-pair",
+      "rules": [
+        "ROOT-6"
+      ]
+    },
+    {
+      "accounts": [
+        {
+          "address": "0000000000000000000000000000000000000000000000000000000000000001",
+          "balance": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+          "nonce": "18446744073709551615"
+        },
+        {
+          "address": "80ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "balance": "1",
+          "nonce": "3"
+        }
+      ],
+      "expect": {
+        "result": "ok",
+        "root": "c8bb7c3b291afb9047f121ff5f9e90a9321f1b5e2a8150ef05108b721b257add"
+      },
+      "fn": "sparse_accounts_root",
+      "id": "split-at-the-first-bit-with-a-large-balance-and-nonce",
+      "rules": [
+        "ROOT-6"
+      ]
+    }
+  ],
+  "format": 1,
+  "generator": "maya-spec-ref spec-vectors",
+  "spec": "spec/03-state.md",
+  "u64": "decimal strings"
+}

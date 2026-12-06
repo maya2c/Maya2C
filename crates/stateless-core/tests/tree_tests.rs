@@ -265,3 +265,97 @@ fn an_opened_tree_contains_no_node_it_did_not_need() {
     let tree = sparse::open(&Blake3, &set, &[]).expect("open");
     assert!(matches!(tree.root(), Node::Opaque(_)));
 }
+
+fn to_hex(digest: &[u8; 32]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Known answers for the Blake3 sparse root (spec ROOT-6). Every other test
+/// here is relational; these pin the value itself, so a change to a domain
+/// tag, the leaf or internal encoding, the bit order or the single-child rule
+/// fails here instead of silently moving mainnet's state root and genesis id.
+/// The same cases are in `spec/tests/sparse_roots.json`, from an independent
+/// implementation in `maya-spec-ref`.
+#[test]
+fn the_blake3_sparse_root_has_its_pinned_values() {
+    assert_eq!(
+        to_hex(&sparse::root(&Blake3, &leaves(4)).expect("root")),
+        PINNED_FOUR
+    );
+    // Two keys differing only in the last bit: the shape that hashes every
+    // single-child level from the root down to depth 255.
+    let mut low: Key = [0x11; 32];
+    low[31] = 0x10;
+    let mut high = low;
+    high[31] = 0x11;
+    let pair = [(low, value(1)), (high, value(2))];
+    assert_eq!(
+        to_hex(&sparse::root(&Blake3, &pair).expect("root")),
+        PINNED_LAST_BIT_PAIR
+    );
+}
+
+// 41-byte values since ADR-155's auth-kind byte (#696); equal to the
+// `four-indexed` and `last-bit-pair` cases of spec/tests/sparse_roots.json.
+const PINNED_FOUR: &str = "896c9c681e9ded06eb5e7b142fc050f240bf5e49859a6232e4cf08e920e43c2f";
+const PINNED_LAST_BIT_PAIR: &str =
+    "5f62458f3de7a6107afaae2d18ab0eac58d8eed5ad202ce9f906f71538543533";
+
+/// Blake3, counting internal hashes.
+#[derive(Default)]
+struct Counting(std::cell::Cell<u64>);
+
+impl Compress for Counting {
+    type Digest = [u8; 32];
+    const DIGEST_BYTES: usize = 32;
+    fn empty(&self) -> Self::Digest {
+        Blake3.empty()
+    }
+    fn leaf(&self, key: &Key, value: &Value) -> Self::Digest {
+        Blake3.leaf(key, value)
+    }
+    fn internal(&self, left: &Self::Digest, right: &Self::Digest) -> Self::Digest {
+        self.0.set(self.0.get() + 1);
+        Blake3.internal(left, right)
+    }
+    fn write_digest(digest: &Self::Digest, out: &mut Vec<u8>) {
+        Blake3::write_digest(digest, out);
+    }
+    fn read_digest(bytes: &[u8]) -> Result<Self::Digest, Defect> {
+        Blake3::read_digest(bytes)
+    }
+}
+
+/// The cost a full build pays (ROOT-6 hashes every single-child level), by
+/// address layout: what the root cache's periodic confirm and `Chain::open`
+/// pay over every account (PR #703 review). Counted, not timed, so it is the
+/// same on every machine.
+#[test]
+fn a_full_build_costs_far_more_over_last_bit_pairs_than_over_random_addresses() {
+    const PAIRS: u64 = 1 << 14;
+    let internal_hashes = |set: &[(Key, Value)]| {
+        let counting = Counting::default();
+        sparse::root(&counting, set).expect("root");
+        counting.0.get()
+    };
+    let random = leaves(2 * PAIRS);
+    let mut pairs: Vec<_> = (0..PAIRS)
+        .flat_map(|index| {
+            let mut low = key(index);
+            low[31] &= 0xFE;
+            let mut high = low;
+            high[31] |= 1;
+            [(low, value(index)), (high, value(index))]
+        })
+        .collect();
+    pairs.sort_unstable_by_key(|leaf| leaf.0);
+    let accounts = 2 * PAIRS;
+    let (random_cost, pair_cost) = (internal_hashes(&random), internal_hashes(&pairs));
+    eprintln!(
+        "{accounts} accounts: random {random_cost} internal hashes, \
+         last-bit pairs {pair_cost}, ratio {}",
+        pair_cost / random_cost
+    );
+    assert!(random_cost < 3 * accounts, "{random_cost}");
+    assert!(pair_cost > 50 * accounts, "{pair_cost}");
+}

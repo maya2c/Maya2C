@@ -35,7 +35,7 @@ Disk growth per month for transaction bodies, **derived**
 | **Full node** | state, blocks since the prune horizon | every transaction | 2 cores, 4 GiB, 100 Mbit/s | 4 cores, 8 GiB |
 | **Archive node** | every block, signature and journal forever | every transaction | full node + 3.4 TB/month at 100 TPS | object storage behind it |
 | **RPC node** | a full node's state | as a full node | full node sizing; ~21k simple reads/s per node process on 4 vCPU | several behind the gateway; heavy history on the indexer |
-| **Light client** | headers only: 145 B each (0.84 MB/day at 15 s blocks) | headers, PoW, Merkle proofs; trusts no server | a phone or a browser tab | — |
+| **Light client** | headers only: 145 B each (0.84 MB/day at 15 s blocks) | headers and PoW; account Merkle proofs only on a dense-tree chain, so not on mainnet (sparse from block zero, ROOT-6) until the sparse-witness SPV path exists; trusts no server | a phone or a browser tab | — |
 | **Compute worker** | — | — | deferred (not built) | — |
 
 How the validator row is derived at 100 TPS:

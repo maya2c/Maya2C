@@ -113,6 +113,10 @@ pub const THREAT_INTEL_ACTIVATION_HEIGHT: u64 = u64::MAX;
 /// First height at which the accounts root becomes a sparse Merkle tree, so a
 /// stateless node can verify transfer blocks from witnesses: none.
 ///
+/// This governs only a chain whose genesis lacks `sparse_accounts`: every
+/// ceremony genesis sets it, so mainnet commits the sparse tree from block
+/// zero whatever this height is (spec ROOT-6, BRIEF-4).
+///
 /// The research-branch pattern. Activation is a state-root format change —
 /// every root from that block on is computed differently — so what has to be
 /// decided first is written in `docs/stateless.md`: how witnesses travel (no
