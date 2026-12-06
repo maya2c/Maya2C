@@ -158,13 +158,19 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: spec
+      # Node 26: its node:crypto has ML-DSA and SLH-DSA, so the verifier
+      # checks the successor-claim signatures through OpenSSL instead of
+      # trusting the vectors (spec/11 R15); MAYA_SCL_REQUIRE_PQ makes a
+      # runtime without them a failure, not a skipped check.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: "22"
+          node-version: "26"
           check-latest: true
       - name: Vectors match the reference
         run: cargo run -p maya-spec-ref --bin spec-vectors -- --check
       - name: Independent verifier (TypeScript, own BLAKE3)
+        env:
+          MAYA_SCL_REQUIRE_PQ: "1"
         run: node spec/verifier-ts/verify.ts
       - name: Rule coverage (gaps are listed, not fatal)
         run: cargo xtask spec-coverage

@@ -48,3 +48,7 @@ crates/spec-ref  ──►  spec/tests/{state_transitions,encoding,fees}.json
   the node, with real signatures.
 - `node spec/verifier-ts/verify.ts` replays them independently. It trusts
   each vector's signature flag and says so.
+- `spec/tests/successor_claims.json` (spec/11 R15) is written by
+  `crates/crypto-pq/tests/successor_claim_tests.rs` (`MAYA_SPEC_BLESS=1`),
+  recomputed by `crates/spec-ref` and the TS verifier, and replayed against
+  the node's decoders by `crates/node/tests/signing_domain_tests.rs`.

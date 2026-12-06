@@ -10,6 +10,7 @@
 // the fee arithmetic — is recomputed here from the spec text, with BigInt for
 // every u64 so no value is silently rounded.
 
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -425,6 +426,101 @@ function consensus(): number {
   return replayed;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
+// --------------------------------------------------------- successor claims
+// spec/11 R15 (SCL-1, SCL-2): the 193 signed bytes, the addresses a key
+// controls and the refusal order, recomputed from the spec text. Signatures
+// are checked through node:crypto (OpenSSL) when the runtime has ML-DSA and
+// SLH-DSA; otherwise the vector's verdict is trusted and the output says so.
+const SCL_DOMAIN = "maya2c.successor-claim.v1";
+const SCL_LEN = 193;
+const SCL_ADDRESS_AT = 97;
+const MAINNET_SUITES = new Set([0x10, 0x11, 0x20, 0x21, 0x30]);
+const equalBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+const taggedAddress = (suite: number, pk: Uint8Array) =>
+  deriveKey("maya2c 2026-09-21 suite-tagged account address v1", concat(Uint8Array.of(suite), pk));
+const untaggedAddress = (pk: Uint8Array) => blake3(concat(text("custom-l1-node.address.v3"), pk));
+
+const rawPublicKey = (type: string, key: Uint8Array) =>
+  createPublicKey({ key: Buffer.from(key), format: "raw-public", asymmetricKeyType: type } as any);
+// Whether this runtime's node:crypto imports each algorithm at all, probed
+// once with a well-formed key. Only this probe may fail quietly: once an
+// algorithm is known to be supported, an error verifying a vector is a
+// refusal, never a reason to trust the vector's verdict.
+const PQ_SUPPORTED = (() => {
+  try {
+    rawPublicKey("ml-dsa-65", new Uint8Array(1952));
+    rawPublicKey("ml-dsa-87", new Uint8Array(2592));
+    rawPublicKey("slh-dsa-sha2-128s", new Uint8Array(32));
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+function pqVerify(suite: number, pk: Uint8Array, msg: Uint8Array, sig: Uint8Array): boolean | null {
+  if (!PQ_SUPPORTED || (suite !== 0x11 && suite !== 0x30)) return null;
+  try {
+    if (suite === 0x11) return cryptoVerify(null, msg, rawPublicKey("ml-dsa-87", pk), sig);
+    if (pk.length !== 1952 + 32 || sig.length !== 3309 + 7856) return false;
+    return (
+      cryptoVerify(null, msg, rawPublicKey("ml-dsa-65", pk.subarray(0, 1952)), sig.subarray(0, 3309)) &&
+      cryptoVerify(null, msg, rawPublicKey("slh-dsa-sha2-128s", pk.subarray(1952)), sig.subarray(3309))
+    );
+  } catch {
+    return false; // a malformed key or signature under a supported algorithm
+  }
+}
+
+let sclUnchecked = 0;
+function successorClaims(): number {
+  const doc = load("successor_claims.json");
+  check(doc.domain === SCL_DOMAIN, "successor_claims.json: domain");
+  const keyByName = new Map<string, any>();
+  for (const k of doc.keys) {
+    const suite = Number(k.suite), pk = fromHex(k.public_key);
+    check(toHex(taggedAddress(suite, pk)) === k.tagged_address, `successor key ${k.name}: tagged address`);
+    if (suite === 0x30) check(toHex(untaggedAddress(pk)) === k.untagged_address, `successor key ${k.name}: untagged address`);
+    keyByName.set(k.name, k);
+  }
+  const byId = new Map<string, any>(doc.cases.map((c: any) => [c.id, c]));
+  for (const c of doc.cases) {
+    const claim = fromHex(c.claim_bytes);
+    if (c.fields) {
+      const f = c.fields;
+      const built = concat(text(SCL_DOMAIN), fromHex(f.chain_tag), le64(BigInt(f.finalized_height)), fromHex(f.state_root),
+        fromHex(f.address), fromHex(f.successor_id), fromHex(f.new_key_commitment));
+      check(toHex(built) === c.claim_bytes, `${c.id}: fields re-encode`);
+    }
+    const suite = Number(c.suite), pk = fromHex(keyByName.get(c.key).public_key);
+    const sig = fromHex(c.signature ?? byId.get(c.signature_of).signature);
+    let got: string | null = null;
+    if (!MAINNET_SUITES.has(suite)) got = "suite";
+    else if (claim.length !== SCL_LEN) got = "length";
+    else if (!equalBytes(claim.subarray(0, SCL_DOMAIN.length), text(SCL_DOMAIN))) got = "domain";
+    else {
+      const address = claim.subarray(SCL_ADDRESS_AT, SCL_ADDRESS_AT + 32);
+      const owns = equalBytes(taggedAddress(suite, pk), address) || (suite === 0x30 && equalBytes(untaggedAddress(pk), address));
+      if (!owns) got = "address";
+      else {
+        const verdict = pqVerify(suite, pk, claim, sig);
+        if (verdict === null) {
+          sclUnchecked++;
+          got = c.expect.result === "ok" ? null : c.expect.error; // trusted from the vector
+        } else got = verdict ? null : "signature";
+      }
+    }
+    const want = c.expect.result === "ok" ? null : c.expect.error;
+    check(got === want, `${c.id}: got ${got ?? "ok"}, want ${want ?? "ok"}`);
+  }
+  if (sclUnchecked > 0) {
+    console.log(`successor_claims.json: NOT VERIFIED here: ${sclUnchecked} signatures, node:crypto in Node ${process.version} has no ML-DSA/SLH-DSA (layout, addresses and refusal order were checked)`);
+    // CI sets this, so a runner without the algorithms fails instead of
+    // trusting the vectors' signature verdicts.
+    check(process.env.MAYA_SCL_REQUIRE_PQ !== "1", "successor_claims.json: MAYA_SCL_REQUIRE_PQ=1 but signatures went unchecked");
+  } else console.log(`successor_claims.json: ${doc.cases.length} cases, every signature reached was checked through node:crypto (Node ${process.version})`);
+  return doc.cases.length;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), successor_claims: successorClaims(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);
