@@ -613,12 +613,29 @@ fn a_proposal_that_passes_changes_a_rule_the_chain_then_reads_differently() {
 
 #[test]
 fn a_proposal_that_misses_quorum_is_rejected_and_changes_nothing() {
-    let fixture = fixture();
-    // A single small lock against a large denominator.
-    fixture.lock(0, 100, 200_000, 1);
-    fixture.lock(1, 9_000_000, 200_000, 2);
+    // The relative quorum on its own, above ADR-180's absolute floor: the
+    // voter's 1,500,000 units (150,000 coins) clear the 100,000-coin floor, but
+    // eligible weight is 19,500,000 units, so 10% of it is 1,950,000 and the
+    // vote falls short of `MIN_QUORUM_BPS` alone. Below the floor this test
+    // could not tell the two rules apart; the control proves it can.
+    let voter_lock = 1_500_000;
+    assert!(units(voter_lock) > turnout_floor());
 
-    let (id, executable) = fixture.propose(ParameterKey::DexProtocolFeeBps, 25, 3);
+    // Control: the same voter, with nobody else locked, is the whole
+    // electorate and passes. So the floor is not what rejects the vote below.
+    let control = fixture();
+    control.lock(0, voter_lock, 200_000, 1);
+    let (id, executable) = control.propose(ParameterKey::DexProtocolFeeBps, 25, 3);
+    control.vote(0, id, Choice::For, 10).expect("vote");
+    control.apply(vec![], executable).expect("settle");
+    assert_eq!(control.state_of(&id), ProposalState::Executed);
+
+    let fixture = fixture();
+    fixture.lock(0, voter_lock, 200_000, 1);
+    fixture.lock(1, 9_000_000, 200_000, 2);
+    fixture.lock(2, 9_000_000, 200_000, 3);
+
+    let (id, executable) = fixture.propose(ParameterKey::DexProtocolFeeBps, 25, 4);
     fixture.vote(0, id, Choice::For, 10).expect("vote");
 
     fixture.apply(vec![], executable).expect("settle");
@@ -701,7 +718,7 @@ fn governance_turnout_floor_the_floor_counts_turnout_across_voters() {
 }
 
 #[test]
-fn governance_suite_downgrade_a_single_family_default_cannot_be_proposed() {
+fn governance_default_suite_a_single_family_default_cannot_be_proposed() {
     // A captured majority's cheapest crypto downgrade is the default suite
     // every new account is created under. Only a suite that needs two
     // independent signature families to forge may be voted in (ADR-180); the
@@ -742,48 +759,54 @@ fn work_credit_held_by_those_who_stay_home_counts_in_the_quorum_denominator() {
     // measured against must be both. Measured against locked stake alone, one
     // miner's small credit meets quorum on a chain where a great deal more work
     // is held by miners who did not vote (audit H-2).
-    let fixture = fixture();
-    fixture
-        .act_with_claims(
-            0,
-            TxKind::ClaimWork(WorkClaim {
-                beneficiary: fixture.address(0),
-            }),
-            1,
-        )
-        .expect("claim");
-    let credit = u64::try_from(
-        fixture
-            .db
-            .work_credit(&fixture.address(0), 1)
-            .expect("credit"),
-    )
-    .expect("small");
-    assert!(credit > 0);
+    //
+    // Set at the boundary so that any work credit at all decides it, and above
+    // ADR-180's absolute floor so the floor cannot: the voter locks exactly the
+    // floor (1,000,000 units, 100,000 coins) and a non-voter locks nine times
+    // that, so turnout is exactly 10% of the locked stake. A block's work
+    // credit is far below the floor, which is why the voter's weight is stake
+    // here rather than work; what matters is only that the non-voting work
+    // lands in the denominator.
+    let voter_lock = 1_000_000;
+    assert_eq!(units(voter_lock), turnout_floor());
+    let setup = |stay_home_miner: bool| {
+        let fixture = fixture();
+        fixture.lock(0, voter_lock, 200_000, 1);
+        fixture.lock(1, voter_lock * 9, 200_000, 2);
+        if stay_home_miner {
+            // A miner earns work credit for twenty blocks and never votes.
+            for height in 3..23 {
+                fixture
+                    .act_with_claims(
+                        2,
+                        TxKind::ClaimWork(WorkClaim {
+                            beneficiary: fixture.address(2),
+                        }),
+                        height,
+                    )
+                    .expect("claim");
+            }
+            assert!(
+                fixture
+                    .db
+                    .work_credit(&fixture.address(2), 23)
+                    .expect("credit")
+                    > 0
+            );
+        }
+        let (id, executable) = fixture.propose(ParameterKey::DexProtocolFeeBps, 25, 23);
+        fixture.vote(0, id, Choice::For, 24).expect("vote");
+        fixture.apply(vec![], executable).expect("settle");
+        (fixture, id)
+    };
 
-    // Exactly the 10% quorum of the locked stake alone. In base units, so the
-    // arithmetic against the credit holds. Since ADR-180 the absolute turnout
-    // floor refuses this vote as well: a block's work credit is far below
-    // 100,000 coins, so at this level the test no longer separates the two
-    // causes. The denominator itself is still built in `settle_governance`.
-    fixture.lock_base_units(1, U256::from(credit) * U256::from(10u8), 200_000, 2);
-    // A second miner earns twenty times as much and never votes.
-    for height in 3..23 {
-        fixture
-            .act_with_claims(
-                2,
-                TxKind::ClaimWork(WorkClaim {
-                    beneficiary: fixture.address(2),
-                }),
-                height,
-            )
-            .expect("claim");
-    }
+    // Control: locked stake alone, so the quorum is met exactly and the floor
+    // is met exactly. It passes, so neither rule rejects the case below.
+    let (control, id) = setup(false);
+    assert_eq!(control.state_of(&id), ProposalState::Executed);
 
-    let (id, executable) = fixture.propose(ParameterKey::DexProtocolFeeBps, 25, 23);
-    fixture.vote(0, id, Choice::For, 24).expect("vote");
-
-    fixture.apply(vec![], executable).expect("settle");
+    // The same vote with the stay-home miner's credit in the denominator.
+    let (fixture, id) = setup(true);
     assert_eq!(fixture.state_of(&id), ProposalState::Rejected);
     assert_eq!(fixture.parameter(ParameterKey::DexProtocolFeeBps), 0);
 }

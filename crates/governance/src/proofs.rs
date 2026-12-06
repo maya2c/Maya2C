@@ -182,24 +182,41 @@ fn nothing_passes_against_an_empty_denominator() {
 }
 
 /// Nothing passes with turnout below the absolute floor (ADR-180), whatever the
-/// denominator and thresholds: the genesis capture, where the only locker is
-/// the whole electorate, stated as an unreachable state.
+/// denominator: the genesis capture, where the only locker is the whole
+/// electorate, stated as an unreachable state.
+///
+/// Bounded like the threshold harnesses above, so CBMC reaches a verdict: the
+/// tally and the denominator are single-limb (`any_bounded_amount`), the floor
+/// is a symbolic `u16` (so it ranges above the largest bounded turnout, 765),
+/// and the thresholds are the compiled ones the node passes. A fully symbolic
+/// 256-bit tally and denominator put two wide multiplications in the formula
+/// for a property that never needs them, because the floor is checked first.
+/// What this proves is the ordering in `finalize`: below the floor it rejects,
+/// whatever `passes` would say. That the node passes `MIN_QUORUM_WEIGHT` and
+/// that it is 10^29 is pinned by `the_turnout_floor_is_one_hundred_thousand_coins`
+/// and the node's `governance_turnout_floor_*` tests, not by this proof.
 #[kani::proof]
 fn nothing_passes_below_the_turnout_floor() {
-    let tally = any_tally();
-    kani::assume(tally.turnout() < MIN_QUORUM_WEIGHT);
-    let eligible = any_amount();
-    let quorum_bps: u32 = kani::any();
-    let approval_bps: u32 = kani::any();
+    let tally = any_bounded_tally();
+    let min_turnout = Amount::from_u64(u64::from(kani::any::<u16>()));
+    kani::assume(tally.turnout() < min_turnout);
+    let eligible = any_bounded_amount();
     if let Ok(proposal) = Proposal::open(0, MIN_VOTING_BLOCKS, MIN_TIMELOCK_BLOCKS) {
         let voted = Proposal { tally, ..proposal };
         let closed = voted.schedule.voting_closes.saturating_add(1);
+        // Not vacuous: without the floor some of these tallies would pass.
+        kani::cover!(
+            voted
+                .tally
+                .passes(eligible, MIN_QUORUM_BPS, MIN_APPROVAL_BPS),
+            "a tally the floor alone rejects"
+        );
         let finalized = voted.finalize(
             closed,
             eligible,
-            MIN_QUORUM_WEIGHT,
-            quorum_bps,
-            approval_bps,
+            min_turnout,
+            MIN_QUORUM_BPS,
+            MIN_APPROVAL_BPS,
         );
         assert!(finalized.is_ok_and(|p| p.state == ProposalState::Rejected));
     }

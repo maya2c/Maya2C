@@ -35,7 +35,7 @@ Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
 - **CON-17** A passed governance change to a block-validity parameter (`ParameterKey::is_validity_rule`: tags 2 to 8, 17 and 18, the DEX fill and order ceilings, the oracle and shielded per-block caps, the VM memory, module and default-gas bounds, and the per-transaction and per-block contract gas caps of ADR-142) is not in force at its proposal's execution height `E`. It is held in `g:pending:<tag>` and is in force from height `E + MIN_UPGRADE_LEAD_BLOCKS` (2,592,000): the end-of-block pass of height `E + MIN_UPGRADE_LEAD_BLOCKS − 1` writes it into `g:params`, so the committed table at that tip is the one the activation block is judged by. At most one change waits per key; a later passed change to the same key replaces it. Tags 1, 9 and 10 (protocol fee, proposal deposit, default suite) are in force from `E + 1` as before. A change whose value is outside its key's range at `E` expires the proposal and the block is valid; a waiting value outside the range at promotion is deleted and never applied. `g:params` is written at execution only when a key in force from `E + 1` changed, and at promotion only when a value was promoted (ADR-082 amendment 2026-11-15). *(external vectors: crates/node/tests/governance_tests.rs)*
 
 - **CON-26** A proposal whose voting has closed is Queued only if its turnout (for + against + abstain weight) is at least `MIN_QUORUM_WEIGHT` = 100,000 coins (10^29 base units), in addition to the relative quorum (`MIN_QUORUM_BPS` of eligible weight) and the approval floor; otherwise it is Rejected in the end-of-block pass of the first height past its close. The floor is compiled into `crates/governance/src/limits.rs` and no parameter names it (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
-- **CON-27** A proposal changing `DefaultSignatureSuite` (tag 10) is refused when made, and expires when it would execute, unless the value names a suite whose signatures need two independent signature families to forge; today that is `0x30` alone. The value the table holds before any vote (`0x11`) is not subject to this rule (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
+- **CON-27** A proposal changing `DefaultSignatureSuite` (tag 10) is refused when made, and expires when it would execute, unless the value names a suite whose signatures need two independent signature families to forge; today that is `0x30` alone. The value the table holds before any vote (`0x11`) is not subject to this rule, and a `ScheduleUpgrade` sunset of `0x30` is not governed by it (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
 
 ## Vectors and gaps
 
@@ -51,7 +51,7 @@ activation boundary, a replacement at `E + MIN_UPGRADE_LEAD_BLOCKS - 1`, a
 mixed proposal, a dropped out-of-range value, and the record being under the
 state root). CON-26 and CON-27 are the same kind of rule and are pinned there
 too (`governance_turnout_floor_*` at one base unit below the floor, at the
-floor, and summed across voters; `governance_suite_downgrade_*` for every
+floor, and summed across voters; `governance_default_suite_*` for every
 single-family suite and the hybrid).
 
 DAG construction, the commit rule, finality and fork choice under DAG-BFT

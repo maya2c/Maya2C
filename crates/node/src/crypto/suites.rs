@@ -113,7 +113,10 @@ pub fn check_parameter(
             // A captured majority's cheapest downgrade is the suite every new
             // account is created under. Moving it onto one hardness assumption
             // is a negotiated downgrade (FREAK, Logjam), so a vote may move it
-            // only to a suite a forger must break twice (ADR-180).
+            // only to a suite a forger must break twice (ADR-180). This narrows
+            // the downgrade, it does not close it: the compiled default is one
+            // family, and a sunset of the two-family suite is a schedule entry
+            // this check never sees.
             if signature_families(suite) < MIN_GOVERNED_DEFAULT_FAMILIES {
                 return Err(NodeError::SignatureSuite(format!(
                     "{suite:?} has one signature family; a vote may set the default only to a \
@@ -331,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn governance_suite_downgrade_only_a_two_family_suite_may_be_voted_default() {
+    fn governance_default_suite_only_a_two_family_suite_may_be_voted_default() {
         // Every registered suite, so a new one is judged here as soon as it
         // exists: one family is refused, two are admitted.
         for suite in SuiteId::ALL {

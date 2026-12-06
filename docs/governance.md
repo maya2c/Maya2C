@@ -233,8 +233,21 @@ built (ADR-180, "Scope").
 
 `crypto.default_signature_suite` may be voted only to a suite whose signatures need
 two independent families to forge, which today is `0x30` alone. The compiled
-default (`0x11`) stays in force until such a vote passes. A captured majority
-therefore cannot move new accounts onto a single hardness assumption (ADR-180).
+default (`0x11`) stays in force until such a vote passes.
+
+This narrows the default-suite downgrade; it does not close it (ADR-180):
+
+- The compiled default `0x11` is itself one family. The rule limits what a vote
+  may move the default *to*, not what it starts as.
+- The one move it admits, `0x11` to `0x30`, lowers the registry's recorded
+  post-quantum strength of the default from 256 to 128 bits, and it cannot be
+  voted back, because `0x11` is one family.
+- A captured vote can still schedule a sunset of `0x30` through `ScheduleUpgrade`,
+  which this rule does not touch, retiring the only two-family suite.
+- The remaining fix the pre-genesis review asked for (decide the launch default,
+  pin the governable range to it, and give tag 10 a validity-rule lead) is not in
+  this change. Keeping governance off until a written height is what stops a
+  captured vote from reaching any of the above at launch.
 
 ---
 
