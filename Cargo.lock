@@ -2706,6 +2706,7 @@ dependencies = [
  "keccak 0.1.6",
  "libp2p",
  "maya-address",
+ "maya-amount",
  "maya-archive",
  "maya-blockgraph",
  "maya-build-guard",
