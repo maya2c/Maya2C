@@ -16,14 +16,17 @@ const INTERNAL_CONTEXT: &str = "maya2c stateless-core internal v1";
 /// Bits in an address, and so the deepest level a split can happen at.
 const KEY_BITS: usize = 256;
 
-/// ROOT-6: an account's value is `balance_u256_le ‖ nonce_u64_le` (40 bytes),
-/// and its leaf is `blake3::derive_key(LEAF, address ‖ value)`.
+/// ROOT-6: an account's value is ROOT-1's stored record,
+/// `balance_u256_le ‖ nonce_u64_le ‖ auth_kind_u8` (41 bytes, ADR-155; kind 0
+/// for every account here), and its leaf is
+/// `blake3::derive_key(LEAF, address ‖ value)`.
 #[must_use]
 pub fn leaf(address: &Address, account: &Account) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new_derive_key(LEAF_CONTEXT);
     hasher.update(address);
     hasher.update(&account.balance.to_le_bytes());
     hasher.update(&account.nonce.to_le_bytes());
+    hasher.update(&[0x00]);
     *hasher.finalize().as_bytes()
 }
 

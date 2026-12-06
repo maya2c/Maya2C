@@ -22,7 +22,7 @@
       ],
       "expect": {
         "result": "ok",
-        "root": "0f820db1fa9b384c6ae35cb6afdb55b79da241bc6e2cb2a5e6f65b6b69e3de27"
+        "root": "de309e2dd49cf6f539c1adff343fd4c54ec8b6a7883e06b4a6f3aef17b11bd50"
       },
       "fn": "sparse_accounts_root",
       "id": "one-account",
@@ -55,7 +55,7 @@
       ],
       "expect": {
         "result": "ok",
-        "root": "25db92acaad7fb8340a0736668a8fb496c4b108e084dde088cde964d60f0e85b"
+        "root": "896c9c681e9ded06eb5e7b142fc050f240bf5e49859a6232e4cf08e920e43c2f"
       },
       "fn": "sparse_accounts_root",
       "id": "four-indexed",
@@ -78,7 +78,7 @@
       ],
       "expect": {
         "result": "ok",
-        "root": "0c1a300b5b2b6085588c2793eba350d1b530fed4c3cab1868dcf38036d8d9b71"
+        "root": "5f62458f3de7a6107afaae2d18ab0eac58d8eed5ad202ce9f906f71538543533"
       },
       "fn": "sparse_accounts_root",
       "id": "last-bit-pair",
@@ -101,7 +101,7 @@
       ],
       "expect": {
         "result": "ok",
-        "root": "473c01704c81689559d2369e7eb25f71196e7ea0f060141435f14968b1e6e7a3"
+        "root": "c8bb7c3b291afb9047f121ff5f9e90a9321f1b5e2a8150ef05108b721b257add"
       },
       "fn": "sparse_accounts_root",
       "id": "split-at-the-first-bit-with-a-large-balance-and-nonce",

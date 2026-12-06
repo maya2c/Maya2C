@@ -295,9 +295,11 @@ fn the_blake3_sparse_root_has_its_pinned_values() {
     );
 }
 
-const PINNED_FOUR: &str = "25db92acaad7fb8340a0736668a8fb496c4b108e084dde088cde964d60f0e85b";
+// 41-byte values since ADR-155's auth-kind byte (#696); equal to the
+// `four-indexed` and `last-bit-pair` cases of spec/tests/sparse_roots.json.
+const PINNED_FOUR: &str = "896c9c681e9ded06eb5e7b142fc050f240bf5e49859a6232e4cf08e920e43c2f";
 const PINNED_LAST_BIT_PAIR: &str =
-    "0c1a300b5b2b6085588c2793eba350d1b530fed4c3cab1868dcf38036d8d9b71";
+    "5f62458f3de7a6107afaae2d18ab0eac58d8eed5ad202ce9f906f71538543533";
 
 /// Blake3, counting internal hashes.
 #[derive(Default)]
