@@ -1,4 +1,4 @@
-# The verification sweep (Operating Protocol, proof discipline 4) on a
+# The verification sweep (docs/ENGINEERING_RULES.md, proof discipline 4) on a
 # GitHub-hosted runner instead of the development PC: `cargo xtask sweep
 # --clean` runs fmt, the unsafe audit, the workspace build, clippy, nextest,
 # the ledger, spec and readiness gates, the lint and doc ratchets and

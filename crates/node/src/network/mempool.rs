@@ -43,7 +43,7 @@
 //! Not covered: an entry that passes every state check here but fails on its
 //! payload when staged (a cancel of an unknown order, a swap on a missing
 //! pool) is still re-proposed each round. Pruning it needs the builder to
-//! tell a staging failure from an entry left out for block room; BACKLOG.md.
+//! tell a staging failure from an entry left out for block room (open).
 
 use primitive_types::U256;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -198,7 +198,7 @@ and `awk`, so it cannot break for tooling reasons.
 
 A comment rather than a baseline count, because a count rots: it drifts whenever
 an unrelated line moves, and it says nothing about whether the unsafe that
-exists is justified. The SAFETY rule is the one `CLAUDE.md` already states, and
+exists is justified. The SAFETY rule is the one `docs/ENGINEERING_RULES.md` already states, and
 it stays true as the code changes.
 
 `unsafe fn`, `unsafe extern` and `#[unsafe(...)]` are not gated. They *declare*

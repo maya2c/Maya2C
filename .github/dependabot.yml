@@ -11,7 +11,7 @@ updates:
     schedule: { interval: weekly, day: monday }
     open-pull-requests-limit: 5
     # A major bump of a Rust crate changes its API and, for the crypto
-    # crates, can change behaviour: it is a reviewed migration (BACKLOG),
+    # crates, can change behaviour: it is a reviewed migration,
     # not an automatic PR that fails to build. Security fixes still arrive.
     ignore:
       - dependency-name: "*"

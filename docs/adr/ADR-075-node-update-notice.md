@@ -21,7 +21,7 @@ Facts that bound the decision:
 - `maya2c-node` has no HTTP client. The workspace has `hyper` (no TLS) and no
   `reqwest`/`ureq` in the node's dependency set. A manifest fetch over HTTPS
   needs one, and a new dependency needs a `cargo vet` / `cargo deny` entry
-  (CLAUDE.md, Production Standing Orders).
+  (docs/ENGINEERING_RULES.md, Production Standing Orders).
 
 ## Decision
 

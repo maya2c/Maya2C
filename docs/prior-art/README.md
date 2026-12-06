@@ -1,6 +1,6 @@
 # Prior-art records
 
-Standing order (CLAUDE.md): no document, UI or announcement may call a Maya2C
+Standing Order 10 (docs/ENGINEERING_RULES.md): no document, UI or announcement may call a Maya2C
 feature "first", "only" or "unprecedented" unless the file here for that
 feature records a dated search showing who else does something similar and
 exactly how Maya2C differs. A file marked "not searched" authorizes nothing.

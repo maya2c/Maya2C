@@ -354,7 +354,7 @@ pub fn run(_args: &[String]) -> Result<(), String> {
     }
     Err(format!(
         "agent-pins: {} unpinned fetch(es). Pin each to the exact version in use \
-         (`npm view <pkg> version`, PyPI) and say why in docs/environment.md.",
+         (`npm view <pkg> version`, PyPI) and say why in docs/build.md.",
         findings.len()
     ))
 }

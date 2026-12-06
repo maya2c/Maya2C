@@ -55,10 +55,7 @@ rustc-ice-*.txt
 .vscode/
 *.swp
 
-# Claude Code workspace
-.claude/settings.local.json
-.claude/memory.json
-.serena/
+# Editor and tool backups.
 *.bak-*
 
 # The browser dashboard is its own workspace (Leptos only targets wasm32),
@@ -97,9 +94,6 @@ rustc-ice-*.txt
 # The example firmware is its own workspace.
 /hal/iot-firmware/target/
 
-# Session handoff notes are per-machine working state.
-/.claude/session-handoff.md
-
 # Written by scripts/configure_environment.sh. The .age file is encrypted, but
 # it is still per-operator state and never belongs in the repository; the two
 # generated configs carry operator-specific (non-secret) values.
@@ -119,21 +113,12 @@ __pycache__/
 # Generated at build by docs/site/scripts/gen-updates.mjs.
 docs/site/public/updates/
 
-# Skill packs and per-tool skill links created by the `skills` installer.
-# Local tooling, not part of the node; the installer recreates one folder per
-# agent tool, so ignore the lot rather than list them.
-/.agents/
-/skills-lock.json
-/.posit/
-/.tabnine/
-
-# Local agent-skill installer symlinks and the 1.8 GiB nested offsec-sandbox build dir: machine state, not source.
-/skills/
+# The 1.8 GiB nested offsec-sandbox build dir: machine state, not source.
 /offsec-sandbox/target/
 
 # Stray dev output of `maya2c-genesis` (its default --out is the cwd); never source.
 /genesis.json
 infra/monitoring/.env
 
-# Local audit working notes (findings before disclosure); never committed to this public repo.
+# Local working notes; never committed.
 /_audit/

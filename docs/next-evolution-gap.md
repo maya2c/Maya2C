@@ -1,6 +1,6 @@
 # Next-evolution brief: gap table
 
-Source: [master-prompts/next-evolution.md](master-prompts/next-evolution.md) (Eric, 2026-10-30). It is a brief, not a plan. Before any code it must pass the gate: each item reconciled against `features.toml`, `docs/architecture-vision.md`, `docs/invariants.md` and [ADR-016](adr/ADR-016-launch-scope.md). This document is that reconciliation. It builds nothing.
+Source: a requirements list (Eric, 2026-10-30). It is a brief, not a plan. Before any code it must pass the gate: each item reconciled against `features.toml`, `docs/architecture-vision.md`, `docs/invariants.md` and [ADR-016](adr/ADR-016-launch-scope.md). This document is that reconciliation. It builds nothing.
 
 **Scope.** All 69 brief rows, in the brief's own section order. Nothing here is a status claim beyond what the cited files say. Numbers and superlatives in the brief are targets (Standing Orders 2 and 10).
 

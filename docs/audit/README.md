@@ -9,7 +9,7 @@ Every packet includes the common base:
 - `spec/` v0.1.0 and `spec/README.md` (how the vectors are made)
 - `THREAT_MODEL.md` (STRIDE per component), `SECURITY.md`
 - [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
-- build and test: `CLAUDE.md` § Build & Test, `docs/build.md`, and
+- build and test: `docs/build.md`, `docs/ENGINEERING_RULES.md` § Build hazards, and
   `cargo test --workspace --profile ci`
 - the conformance suite (`spec/tests/`, `crates/node/tests/conformance.rs`,
   `node spec/verifier-ts/verify.ts`)

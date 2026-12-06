@@ -62,7 +62,7 @@ jobs:
           else
             echo "vm=false" >> "$GITHUB_OUTPUT"
           fi
-          if echo "$files" | grep -qvE '^(docs/(site|brand|master-prompts|releases)/|README\.md$)'; then
+          if echo "$files" | grep -qvE '^(docs/(site|brand|releases)/|README\.md$)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "code changed: full run"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"; echo "docs only: build and test jobs skipped"
@@ -281,7 +281,7 @@ jobs:
       #
       # `expect_used` is deliberately not denied: 73 in shipped code, and an
       # `expect("...")` that names the invariant it relies on is a different
-      # thing from a bare `unwrap()`. Tracked in PROGRESS.md.
+      # thing from a bare `unwrap()`.
       - name: No unwrap in libraries or binaries
         run: cargo clippy --profile ci --workspace --lib --bins -- -D clippy::unwrap_used
 
@@ -310,7 +310,7 @@ jobs:
 
   # ---------------------------------------------------------------------
   # Broken intra-doc links. doc-coverage runs only nightly (about 35 min), and
-  # a broken link blocked it unseen for days (BACKLOG P2). Plain rustdoc on
+  # a broken link blocked it unseen for days. Plain rustdoc on
   # the workspace libraries is a check-sized build, so it runs per PR.
   # ---------------------------------------------------------------------
   doc-links:

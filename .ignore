@@ -1,6 +1,4 @@
-# Search-tool ignore file. Honored by ripgrep AND by Claude Code's file
-# scanner (verified: the CLI binary references .ignore/.rgignore/.gitignore
-# and has no reference to .claudeignore, which is why that file was removed).
+# Search-tool ignore file, honored by ripgrep and the tools built on it.
 #
 # .gitignore already covers untracked build output. This file additionally
 # excludes paths that ARE tracked but must never be walked or read.
@@ -54,6 +52,3 @@ data/
 graphify-out/
 rustc-ice-*.txt
 
-# Tool caches.
-.serena/cache/
-.claude/memory.json

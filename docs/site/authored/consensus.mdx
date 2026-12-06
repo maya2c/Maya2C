@@ -155,9 +155,9 @@ slots; 50% and key retirement for double signing. The chain-side rules are in
 - **The assumption is the fault bound.** Safety needs at most `f` Byzantine
   validators among `n`. Liveness needs partial synchrony: the `n − f` honest
   validators must eventually exchange messages in time.
-- **No latency figure is quoted here.** The repository does not yet contain a
-  finalized-throughput or finality-latency benchmark; `CLAUDE.md` records that
-  none has been run. Read live figures from the [status page](https://status.maya2c.dev/).
+- **No latency figure is quoted here.** Every finality figure the repository
+  holds was measured on one machine, localhost, which is not a network figure
+  (`docs/ENGINEERING_RULES.md`, Production Standing Orders). Read live figures from the [status page](https://status.maya2c.dev/).
 
 ### Work-based fork choice is a devnet path
 

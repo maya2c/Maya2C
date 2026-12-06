@@ -93,7 +93,7 @@ harness the brief asks for.
   madsim stays on the table.
 - The existing simulation tests are not ported in this phase. They work;
   porting them is a change to test behaviour and belongs in its own commit.
-  `PROGRESS.md` tracks it.
+  the progress log tracks it.
 - Anything that changes a draw order in `net::deliver` or `disk::write`
   invalidates every recorded seed. Both functions say so, and both fix their
   draw order in a comment for that reason.

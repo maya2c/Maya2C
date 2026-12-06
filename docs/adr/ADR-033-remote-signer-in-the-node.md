@@ -113,7 +113,7 @@ never safety. It reconnects on the next call.
 
 ## Status of this ADR's implementation
 
-Tracked in PROGRESS.md and in `features.toml` (`remote-signer`). The tests
+Tracked in the progress log and in `features.toml` (`remote-signer`). The tests
 that pin it:
 
 - a validator whose key lives only in a signer process takes part in

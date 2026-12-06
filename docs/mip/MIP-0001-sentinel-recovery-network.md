@@ -453,7 +453,7 @@ argument the invariant guard makes about `stage_block`).
 
 ## 10. Phase 7: Economic model
 
-Economics changes are Eric's decisions (CLAUDE.md, "When to stop and ask").
+Economics changes are Eric's decisions (docs/ENGINEERING_RULES.md, "When to stop and ask").
 The values below are **proposals**, not settings.
 
 ### 10.1 Actors and incentives

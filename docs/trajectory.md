@@ -2,7 +2,7 @@
 
 The order in which the build sessions go, as prompts 1–160, grouped into
 domains. This file is the *plan*. It is not a statement of what the tree
-contains. For that, read the status table in [CLAUDE.md](../CLAUDE.md) and
+contains. For that, read the status table in [ENGINEERING_RULES.md](ENGINEERING_RULES.md) and
 [architecture-vision.md](architecture-vision.md), which tag every component
 SHIPPED, RESEARCH or PLANNED. If the two disagree, the status tags win until
 someone reconciles them in writing.

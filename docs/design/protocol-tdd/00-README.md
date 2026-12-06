@@ -1,7 +1,6 @@
 # Maya2C Protocol Technical Design Document (TDD)
 
-Answer to [docs/master-prompts/protocol-taskforce.md](../../master-prompts/protocol-taskforce.md)
-(Eric, 2026-11-08: "do all I said, we stay beyond everyone"). Written 2026-11-08.
+Written 2026-11-08.
 
 **How to read the numbers.** Every number is one of three kinds, and is labelled:
 **MEASURED** (a file in `reports/` is cited), **COMPUTED** (arithmetic from cited
@@ -22,8 +21,8 @@ for that stands today.
 | 05 | [05-economics-operations.md](05-economics-operations.md) | Economic security, upgrade, operations, monitoring, incident response, formal verification plan, remaining research |
 
 Red-team findings that describe live attack paths against a public pre-mainnet
-repository are **not** in this directory. They are in the private working file
-`.claude/plans/protocol-redteam-2026-11-08.md`; [01](01-threat-model.md) lists
+repository are **not** in this directory. They are kept in a private working file;
+[01](01-threat-model.md) lists
 their classes only.
 
 ## Executive summary
@@ -108,7 +107,7 @@ checks *known* to fail today, not a computed current score.
 each one to a form where all ten checks *can* pass; the remaining gap is work and
 one external review, which the owner has deferred until after mainnet.
 
-## Build order (band-ordered, CLAUDE.md)
+## Build order (band-ordered)
 
 | Step | What | Band | When |
 |---|---|---|---|

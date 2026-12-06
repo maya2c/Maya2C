@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-10-27). Needs Eric's decision: wiring a bridge into the
 node's state changes what a validator can be made to believe, which is a
-security decision (CLAUDE.md, "When to stop and ask Eric").
+security decision (docs/ENGINEERING_RULES.md, "When to stop and ask").
 
 ## Context
 [docs/crosschain.md](../crosschain.md) records three routes and that **none is
@@ -36,7 +36,7 @@ party to stay honest is the only one that improves on it.
 ## Recommendation
 Option 1 first (nothing new reaches consensus, and it works today up to
 operations), then option 2 behind an **activation height of `u64::MAX`** until
-Eric writes one down (CLAUDE.md order 3), with these conditions:
+Eric writes one down (docs/ENGINEERING_RULES.md, Standing Order 3), with these conditions:
 
 - the custody key set is stated publicly with its size and threshold, and the
   release path says "a key set that can refuse or steal" in every user-facing

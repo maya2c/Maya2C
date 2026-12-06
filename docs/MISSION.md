@@ -8,14 +8,14 @@ services, then others. It is owned by Eric and built in `D:\Maya2C`.
 
 A chain earns trust by **never losing funds, never forking unexpectedly, and
 publishing numbers outsiders can reproduce.** Every rule in
-[CLAUDE.md](../CLAUDE.md) serves one of those three. When a rule conflicts
+[ENGINEERING_RULES.md](ENGINEERING_RULES.md) serves one of those three. When a rule conflicts
 with speed, the rule wins.
 
 ## The milestone ladder
 
 The single source of truth for ordering. Detail, the Master Prompt mapping
 and each milestone's exit criteria: [EMPIRE.md](EMPIRE.md). Status is
-derived from evidence and recorded in [STATE.md](../STATE.md); nothing
+derived from evidence and recorded in STATE.md; nothing
 advances a milestone until the previous one's criteria are met and recorded.
 
 | | Milestone | Means |
@@ -36,8 +36,8 @@ advances a milestone until the previous one's criteria are met and recorded.
 | Question | Read |
 |---|---|
 | How every session runs | CLAUDE.md, "Operating Protocol" |
-| Where we are now | [STATE.md](../STATE.md), `cargo xtask status` |
+| Where we are now | `cargo xtask status` |
 | What was decided, and why | [DECISIONS.md](../DECISIONS.md), [docs/adr/](adr/) |
-| What is waiting | [BACKLOG.md](../BACKLOG.md) |
+| What is waiting | the backlog |
 | What could sink it | [RISKS.md](../RISKS.md) |
 | What exists and whether it works | `features.toml`, `cargo xtask coverage` |

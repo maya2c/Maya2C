@@ -26,7 +26,7 @@ use serde_json::json;
 /// The build goes to its own target directory, `target/test-bins`. Building
 /// `-p maya2c-node` into the workspace `target/` from inside a `--workspace`
 /// test run nests two different feature resolutions over one set of
-/// fingerprints, which is the wedge CLAUDE.md warns about, and it failed
+/// fingerprints, which is the wedge docs/ENGINEERING_RULES.md warns about, and it failed
 /// four devnet tests in a full run.
 ///
 /// # Errors

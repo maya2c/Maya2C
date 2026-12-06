@@ -59,7 +59,7 @@ Standard transfer `S = 13,215 B`, 24 decimals (`1 MAYA = 10^24` base units). Per
   - The ceiling is compiled in, not in the genesis record or its hash (`genesis.rs` hashes the initial and minimum fees, target and denominator only). Two binaries with different ceilings share a genesis hash and diverge at the first block that reaches the ceiling. The ceiling must therefore be fixed in the same release as genesis.
 - The Z3 model in `formal/z3/fee_market.py` now models the clamp and proves FEE-6. Z3 is not installed on this machine, so the proofs are NOT VERIFIED here.
 - The Kani harness `a_rise_is_one_denominator_share_and_stops_at_the_ceiling` (`crates/fee-market/src/proofs.rs`) is written but NOT VERIFIED: Kani runs in WSL only.
-- Two reviewers are required for a consensus change (`CLAUDE.md`, Production Standing Orders). This is not enforced by CI.
+- Two reviewers are required for a consensus change (`docs/ENGINEERING_RULES.md`, Production Standing Orders). This is not enforced by CI.
 
 ## Follow-up (not in this PR)
 

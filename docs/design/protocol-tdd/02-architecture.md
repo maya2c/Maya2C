@@ -154,7 +154,7 @@ stateDiagram-v2
 ### 5.3 Formal security invariants proposed by this TDD
 
 Proposed, not numbered: a number is given only once a test pins it
-(CLAUDE.md). Each names the test that would pin it.
+(docs/ENGINEERING_RULES.md, Critical invariants). Each names the test that would pin it.
 
 | Proposed | Statement | Pinning test |
 |---|---|---|

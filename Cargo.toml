@@ -535,8 +535,8 @@ zeroize = "1"
 #                    `ebpf-net`); `wallet` and `apps/wallet-gui/core` are on 0.11.
 #                    Unifying either direction rewrites AEAD call sites in
 #                    crypto code, which is not a workspace-layout change. The
-#                    two use sites never exchange ciphertext. Tracked in
-#                    PROGRESS.md, not fixed here. 0.11 made key zeroization
+#                    two use sites never exchange ciphertext. Left as is
+#                    here. 0.11 made key zeroization
 #                    the opt-in `zeroize` feature, so both 0.11 members
 #                    enable it; 0.10 has no such feature and always scrubs.
 # rand / rand_core   `crypto-pq` and `zk-stark` are on the 0.10 generation,

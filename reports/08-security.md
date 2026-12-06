@@ -95,7 +95,7 @@ checked proof covers it.
 **Open:** automatic Rust→Lean translation; a Kani run in this session; any
 proof over the real `apply_block` rather than a model of it.
 
-**Drift found:** `CLAUDE.md` cites *invariant 20* for "no float may enter a
+**Drift found:** The rules file cites *invariant 20* for "no float may enter a
 consensus rule", but 20 was retired with zkML. The rule itself is live and
 enforced by review and by `features.toml`; it has no numbered invariant.
 Reported here rather than silently renumbered, because numbers are never
@@ -188,7 +188,7 @@ ok: every first-party unsafe block and impl carries a SAFETY comment
 
 Largest first-party sites: `hal/ebpf-net/src/linux/xsk.rs` 20 (AF_XDP),
 `hal/ebpf-net/programs` 10, `hal/cuda-miner/src/gpu.rs` 7 — all in the
-exemptions CLAUDE.md lists. `apps/ledger-maya2c/src/main.rs` needed its
+exemptions Execution Directive 4 lists. `apps/ledger-maya2c/src/main.rs` needed its
 comment moved directly above the block for the checker; fixed here.
 
 ```

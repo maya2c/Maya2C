@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-12 (web search; sources cited below).
 
-Feature: parity row P-1 (`.claude/plans/q1-90day-roadmap.plan.md`), [ADR-103](../adr/ADR-103-native-fungible-tokens.md).
+Feature: [ADR-103](../adr/ADR-103-native-fungible-tokens.md).
 
 **Queries:** "Solana SPL Token-2022 mint authority supply; Cosmos x/bank denom; ERC-20".
 

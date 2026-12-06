@@ -8,14 +8,14 @@
 Whether a Maya2C subsystem actually works was recorded in three prose
 documents:
 
-- `CLAUDE.md` — a SHIPPED / RESEARCH / PLANNED status table;
+- the top-level rules file — a SHIPPED / RESEARCH / PLANNED status table;
 - `docs/architecture-vision.md` — the same three tags, per subsystem, with
   paths and rationale;
 - `docs/trajectory.md` — the 160-prompt plan, which is explicit that it is a
   plan and not a statement about the tree.
 
 Three copies, maintained by hand, and nothing checked any of them against the
-code. `CLAUDE.md` said "32 workspace members" when `cargo metadata` reported
+code. The rules file said "32 workspace members" when `cargo metadata` reported
 45, and "`target/` is 356 GB" when it was 316 GiB. Both were true once.
 
 The specific failure this guards against is narrower than documentation rot:
@@ -91,7 +91,7 @@ would duplicate the test job with worse reporting.
   What makes it different is that `cargo xtask coverage` fails when it rots in
   the one direction that matters.
 - Adding a subsystem now means editing `architecture-vision.md`,
-  `features.toml` and `CLAUDE.md`. That is one more step than before, and it
+  `features.toml` and the rules file. That is one more step than before, and it
   is the step that makes the claim checkable.
 
 ## Revisit when

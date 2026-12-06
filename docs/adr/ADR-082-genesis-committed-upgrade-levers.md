@@ -166,7 +166,7 @@ therefore does not learn about on-chain sunsets itself: it trusts its caller for
 them, and a stale schedule would accept a frame the chain has since refused.
 The fix the review proposed, a witness that carries a state proof of the `up:`
 records checked against the trusted root, is not built. The gap is recorded in
-`BACKLOG.md`. Until then, a light client that follows a chain with a sunset must
+the backlog. Until then, a light client that follows a chain with a sunset must
 be given the schedule from a source it trusts as much as its tip.
 
 The public `state::verify_block` remains for the stateless tests. Its doc says
@@ -325,7 +325,7 @@ Further dependents:
   when the caller supplies it. The one-shot light-client path takes it from its
   caller (above).
 - **Account migration for a sunset suite is not built.** It is a later
-  activation (`BACKLOG.md`).
+  activation (the backlog).
 
 ## Rejected alternatives
 

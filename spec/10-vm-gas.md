@@ -37,7 +37,7 @@ the gas the producer spent finding that out stays counted (GAS-2).
   DAG-BFT paths over two blocks, ADR-142 amendment 4), but two from two funded senders
   fill GAS-9's selection budget and leave every contract call after them in the
   sub-DAG untried, every block, for nothing: **a genesis blocker** (ADR-142,
-  BACKLOG.md). Closing it needs failed calls included with their fee and a
+  the backlog). Closing it needs failed calls included with their fee and a
   nonce bump, a change to STF-8 and an economics decision.
 - An envelope does not state its inner call's `gas_limit`, so a seal is
   accepted without a gas check and reveals share `sealed_gas_budget` in

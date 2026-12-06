@@ -82,11 +82,10 @@ inherits the thing it describes.
 | [ledger-feasibility.md](ledger-feasibility.md) | Whether a Ledger can sign a Maya2C transaction — no, and the obstacle is the hash-based half |
 | [pruning.md](pruning.md) | Dropping old block bodies once a verified archive exists, fetching them back, and bootstrapping a node from a state snapshot |
 
-## Production, launch and adoption (Master Prompts 11–30)
+## Production and operations
 
 | Document | What it settles |
 |---|---|
-| [master-prompts/README.md](master-prompts/README.md) | For each of the thirty briefs in `docs/master-prompts/`: whether its DONE WHEN is met, and the largest gap |
 | [NODE_TYPES.md](NODE_TYPES.md) | Measured resource requirements per node type, and what was not measured |
 | [SECOND_CLIENT.md](SECOND_CLIENT.md), [CRYPTO_WATCH.md](CRYPTO_WATCH.md) | Why a spec with an independent verifier comes first, and what cryptanalysis would trigger a migration |
 | [ECONOMIC_SECURITY.md](ECONOMIC_SECURITY.md) | Cost-of-attack tables from the economic scenarios |

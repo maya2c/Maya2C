@@ -2,8 +2,9 @@
 
 One checklist for both: the testnet re-genesis rehearses the exact steps of
 the mainnet genesis. Steps marked **APPROVED** need Eric's written
-`APPROVED: <step>` first (CLAUDE.md order 6). Nothing here is run by Claude
-against a live server on its own.
+`APPROVED: <step>` first (docs/ENGINEERING_RULES.md, Standing Order 6). Nothing
+here is run against a live server by a development or automation host on its
+own.
 
 ## 0. What this genesis carries that the old testnet did not
 

@@ -75,7 +75,7 @@ What exists today, checked in the tree on 2026-11-12:
    candidate for a later ADR.
 4. **"Hardware attestation of the device class" has no trust-free form.** A
    vendor attestation is a trusted party's signature (the open conflict in
-   ADR-079; CLAUDE.md lists TEE attestation as colliding with recorded
+   ADR-079; the engineering rules list TEE attestation as colliding with recorded
    invariants). HW-4 therefore uses a *declared* device class plus calibration
    evidence, and never the word "attested".
 5. **An automatic tuner needs an elevated helper, and the Hub cannot ship
@@ -460,12 +460,9 @@ answered "yes", that ADR adds one.
 Why this order: HW-1 touches no frozen code and gives the telemetry HW-4's
 scheduler needs; HW-2 creates the profile and status field HW-3 reports
 through; HW-3 G0 is independent but its node half needs HW-2; HW-4 needs
-ADR-129. The per-step files, red tests and commands are in
-`.claude/plans/hardware-intelligence.plan.md` (untracked). Every cargo
-command goes through the slot, one scope at a time, for example
-`bash /d/Temp/claude-locks/cargo-slot.sh hw1-tuner -- cargo test --manifest-path apps/hub/src-tauri/Cargo.toml tuner 2>&1 | tail -25`
-(the Hub is its own workspace) and
-`bash /d/Temp/claude-locks/cargo-slot.sh hw3-g0 -- cargo test -p maya-wgpu-verify 2>&1 | tail -25`.
+ADR-129. Every cargo command runs one scope at a time, for example
+`cargo test --manifest-path apps/hub/src-tauri/Cargo.toml tuner`
+(the Hub is its own workspace) and `cargo test -p maya-wgpu-verify`.
 
 **SIM and REAL.** No simulator ships. The test doubles (`FakeGpuControl`,
 the always-yes and always-no verify backends, the fake worker) are

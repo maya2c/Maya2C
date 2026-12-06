@@ -104,7 +104,7 @@ them. The rules were deliberately narrow:
 
 - `old/` as a path segment is rewritten everywhere.
 - A **bare** directory name in quotes is rewritten only in config files
-  (`.gitignore`, `.ignore`, `.claude/settings.json`, the workflows,
+  (`.gitignore`, `.ignore`, the workflows,
   `docker-compose.yml`, `xtask/src/disk.rs`). A first attempt without that
   restriction turned `Vm::new().expect("vm")` into
   `.expect("crates/vm")` in 33 places — package names did not change, so a

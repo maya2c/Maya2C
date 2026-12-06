@@ -31,8 +31,8 @@ expensive change:
   `[profile.dev.package.*]` overrides — including the `line-tables-only`
   override that is the only reason the node binary links on Windows at all
   (`LNK1140`).
-- **Paths are referenced from outside cargo**: `CLAUDE.md`, `.ignore`,
-  `.claude/settings.json`, five GitHub workflows, `scripts/`, two Dockerfiles,
+- **Paths are referenced from outside cargo**: `.ignore`, five GitHub
+  workflows, `scripts/`, two Dockerfiles,
   `docker-compose.yml`, `k8s/`, `deploy/`, `terraform/`, and the brand-asset
   deployment scripts that walk each app's `dist/`.
 
@@ -47,7 +47,7 @@ Split the foundation work in two.
 **Phase A — the governance layer, at current paths.** `[workspace.package]`,
 `[workspace.dependencies]`, `[workspace.lints]`, the profile block,
 `rust-toolchain.toml`, `.cargo/config.toml`, `xtask/`, `features.toml`, the
-ADR log, `PROGRESS.md`, the CI skeleton. All of it works regardless of where
+ADR log, the progress log, the CI skeleton. All of it works regardless of where
 the directories sit.
 
 **Phase B — the physical move, as one mechanical commit containing nothing

@@ -165,8 +165,7 @@ test. Status meanings and the reasoning behind each subsystem:
 Apps and services, wave by wave: [docs/ecosystem/ROADMAP.md](docs/ecosystem/ROADMAP.md),
 generated from the [ecosystem catalog](docs/ecosystem/CATALOG.md).
 Order: [docs/MISSION.md](docs/MISSION.md). Plan: [docs/trajectory.md](docs/trajectory.md).
-Done: [PROGRESS.md](PROGRESS.md) and [CHANGELOG.md](CHANGELOG.md), one line per
-merged pull request. Where it stands now: [STATE.md](STATE.md).
+Done: [CHANGELOG.md](CHANGELOG.md), one line per merged pull request.
 
 ## Contributing
 

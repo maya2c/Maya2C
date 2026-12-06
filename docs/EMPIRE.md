@@ -3,12 +3,12 @@
 Every Master Prompt (MP) 1–30 belongs to exactly one milestone. A milestone
 is met only when **every** exit criterion below it has evidence on disk,
 and nothing advances past a milestone whose criteria are not met and
-recorded in [STATE.md](../STATE.md). Status words: **Met** (evidence linked),
+recorded in STATE.md. Status words: **Met** (evidence linked),
 **Open** (work remains), **NOT VERIFIED** (the claim may be true but no
 evidence was checked), **Owner** (needs Eric: money, people, hardware or a
 decision).
 
-MP status is taken from [master-prompts/README.md](master-prompts/README.md)
+MP status is taken from the requirement verdicts
 and the numbered reports, as of 2026-09-28. It is re-derived at each
 verification sweep; a downgrade is recorded, not hidden.
 

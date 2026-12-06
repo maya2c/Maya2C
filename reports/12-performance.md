@@ -30,8 +30,8 @@ earlier draft of this report said otherwise, from a misreading of
 It is not built here, for two reasons:
 
 - It changes `stage_transaction`, the consensus chokepoint where TX-1 is
-  enforced. CLAUDE.md requires a `rust-reviewer` and `security-reviewer` pass
-  for that.
+  enforced. Workflow Rule 2 (docs/ENGINEERING_RULES.md) requires a Rust review
+  and a security review for that.
 - The cache's key and its bound need to be decided as a pair. v8 multisig
   ids deliberately exclude approvals, so the key there must differ.
 

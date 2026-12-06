@@ -38,7 +38,7 @@ billed anyway:
 ## Steps
 
 Each step marked **APPROVED** touches a live account and needs the owner's
-`APPROVED: <step>` first (CLAUDE.md, Standing Order 6).
+`APPROVED: <step>` first (docs/ENGINEERING_RULES.md, Standing Order 6).
 
 1. **Account (owner).** Sign up at oracle.com/cloud/free. It asks for a card
    for identity verification. Pick the home region carefully: Always Free

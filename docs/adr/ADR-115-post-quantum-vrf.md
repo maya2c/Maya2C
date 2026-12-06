@@ -200,4 +200,4 @@ fallback favours it, and the measured skew reported with the run.
    nothing); a reward changes the value of the withholding bit.
 2. No other economics here. The security choice (scheme 2's stated
    weakness, the gate for scheme 3) changes the protocol's security model
-   and is flagged under "When to stop and ask Eric".
+   and is flagged under "When to stop and ask" (docs/ENGINEERING_RULES.md).

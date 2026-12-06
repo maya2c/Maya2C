@@ -80,7 +80,7 @@ the invariant-24 apply path for a problem the target rule causes.
   binary on a **new data directory with a new genesis**. On the old data
   directory it cannot resume: the tip's total work is already saturated, so
   every block is still a side branch. Fund the new genesis with **fresh
-  keys**: transaction signatures do not commit to the chain yet (BACKLOG.md,
+  keys**: transaction signatures do not commit to the chain yet (the backlog,
   P1), so transfers signed on the old chain would replay on a new one funded
   by the same keys.
 - Lesson: a long-running property ("the chain keeps extending") needs a test

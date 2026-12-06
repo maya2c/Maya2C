@@ -121,7 +121,7 @@ mod gpu_tests {
     ///
     /// `cargo nextest run` gives each test its own process and the problem does
     /// not arise — which is fortunate, because nextest is this repository's
-    /// primary runner (see CLAUDE.md). `cargo test -- --test-threads=1` also
+    /// primary runner (see docs/build.md). `cargo test -- --test-threads=1` also
     /// works.
     ///
     /// A shared device behind a `OnceLock<Mutex<..>>` was tried and did **not**

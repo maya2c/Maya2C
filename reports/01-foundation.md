@@ -43,7 +43,7 @@ free on this volume: 85.6 GiB
 WARNING: build artifacts are 336.5 GiB , over the 30.0 GiB ceiling.
 ```
 
-CLAUDE.md had said 356 GB and the session memory 415 GB. Both were true once;
+The rules file had said 356 GB and the working notes 415 GB. Both were true once;
 neither was current. 336.5 GiB is.
 
 ### After `cargo clean`
@@ -187,13 +187,13 @@ $ time cargo build --workspace --all-targets --message-format short
 real    4m55.214s
 ```
 
-**CLAUDE.md's "52 minutes for a cold rebuild" is out by an order of
+**The rules file's "52 minutes for a cold rebuild" is out by an order of
 magnitude** at this commit. Part of that is the `line-tables-only` profile,
-part is that the 52-minute figure predates it. The figure in CLAUDE.md is now
+part is that the 52-minute figure predates it. The figure in the rules file is now
 corrected.
 
 That build also linked **every test binary at cargo's default parallelism (24
-jobs on this machine) without `LNK1102: out of memory`**. CLAUDE.md had
+jobs on this machine) without `LNK1102: out of memory`**. The rules file had
 recorded `CARGO_BUILD_JOBS=1` as mandatory for `cargo nextest run --workspace`,
 with `exploit_replays` failing even at 4. Workspace-wide
 `debug = "line-tables-only"` addressed the cause, and `.cargo/config.toml`

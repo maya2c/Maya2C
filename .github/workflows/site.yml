@@ -18,7 +18,7 @@ name: site
 on:
   push:
     branches: [master]
-    paths: ["docs/**", ".github/workflows/site.yml", "features.toml", "PROGRESS.md", "BACKLOG.md", "STATE.md", "reports/**"]
+    paths: ["docs/**", ".github/workflows/site.yml", "features.toml", "reports/**"]
   # Rebuild on a clock too, so CI status, merged PRs and releases (which change
   # nothing under docs/) reach the site without anyone touching it.
   schedule:

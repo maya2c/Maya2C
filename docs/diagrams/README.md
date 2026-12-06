@@ -169,5 +169,4 @@ flowchart LR
 ```
 
 [ADR-042](../adr/ADR-042-solo-launch-path.md) allows mainnet to launch
-labelled "external audit pending" before the M7 report lands. Where the
-project stands now: [STATE.md](../../STATE.md).
+labelled "external audit pending" before the M7 report lands.

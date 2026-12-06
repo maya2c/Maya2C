@@ -21,7 +21,7 @@
 #                       a `release` job creates a GitHub Release with the
 #                       archives and a SHA256SUMS file. Pushing that tag
 #                       publishes, so it needs `APPROVED: release`
-#                       (CLAUDE.md, Standing Order 6). How to verify a
+#                       (docs/ENGINEERING_RULES.md, Standing Order 6). How to verify a
 #                       download: docs/verify-release.md.
 #
 # `node-v*`, not `v*`: publish_sdk.yml already fires on `v*` and publishes to

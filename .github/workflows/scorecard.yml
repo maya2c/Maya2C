@@ -4,7 +4,7 @@
 #
 # publish_results is false: true would send the results to the public OpenSSF
 # API (and enable the public badge). That is publishing, so it waits for Eric's
-# APPROVED (CLAUDE.md Standing Order 6). Flip it then, and add id-token: write.
+# APPROVED (docs/ENGINEERING_RULES.md, Standing Order 6). Flip it then, and add id-token: write.
 name: scorecard
 
 on:

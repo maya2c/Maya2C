@@ -144,10 +144,10 @@ does not do.
 
 | Asked | Result |
 |---|---|
-| `CLAUDE.md` ≤ 300 lines | **300 exactly.** The invariants (197 lines), environment (171), workspace map and build detail (105) live in their own linked files |
+| The rules file ≤ 300 lines | **300 exactly.** The invariants (197 lines), tool notes (171), workspace map and build detail (105) live in their own linked files |
 | `docs/adr/`, ADR-001 now | ADR-001 through ADR-006 |
 | `PROGRESS.md` | Master Prompts 1–10 with sub-steps |
-| Standing Orders in `CLAUDE.md` | Nine, numbered |
+| Standing Orders in the rules file | Nine, numbered |
 
 ## 7. CI
 
@@ -172,7 +172,7 @@ and the `lint-debt` ratchet.
 | clippy clean for core | Yes — the denied set is clean; `pedantic` is `warn` and ratcheted at 1,205 |
 | `target/` under 30 GB after a full core build | **3.7 GiB** |
 | `features.toml` lists all 164 entries | **164**, plus 90 subsystems |
-| `CLAUDE.md`, `PROGRESS.md`, ADR-001 exist | Yes |
+| The rules file, the progress log, ADR-001 exist | Yes |
 | `reports/01-foundation.md` contains real command output | Yes, and 00, 02, 03, 04 |
 
 ## 9. Final verification

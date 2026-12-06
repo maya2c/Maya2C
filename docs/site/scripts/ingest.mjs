@@ -2,7 +2,7 @@
 //
 // # Why a copy and not a move
 //
-// `docs/*.md` is where these are read. README.md, docs/README.md, CLAUDE.md and
+// `docs/*.md` is where these are read. README.md, docs/README.md and
 // the docs' own cross-references all link to `docs/foo.md`, and GitHub renders
 // them there. Moving them into `src/content/docs/` would break every one of
 // those links to gain a site that is a second way to read the same text.

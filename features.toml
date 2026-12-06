@@ -1773,14 +1773,14 @@ note = "14 criterion targets. benches/crypto.rs covers every signature suite, ev
 [[feature]]
 id = "memory"
 name = "Memory"
-domain = "Named separately by the foundation brief"
-paths = "`CLAUDE.md`, `PROGRESS.md`, `docs/adr/`, `docs/invariants.md`, `features.toml`"
+domain = "Project records"
+paths = "`docs/adr/`, `docs/invariants.md`, `features.toml`"
 tier = "core"
 class = "REAL"
 status = "working"
 tests = []
 gate = "cargo xtask coverage --verify-targets"
-note = "Project memory. The machine-checkable half is this file and the xtask gate; the prose half is CLAUDE.md, the ADR log and docs/invariants.md."
+note = "Project memory. The machine-checkable half is this file and the xtask gate; the prose half is the ADR log and docs/invariants.md."
 
 [[subsystem]]
 id = "ml-kem-768-fips-203"
@@ -3103,18 +3103,6 @@ status = "working"
 tests = []
 gate = "cargo bench --workspace --no-run"
 note = "13 criterion targets. Numbers are measured and reported, never asserted against a target fixed in advance."
-
-[[subsystem]]
-id = "project-memory-and-session-handoff"
-name = "Project memory and session handoff"
-domain = "Supplement (not in architecture-vision.md)"
-paths = "`CLAUDE.md`, `PROGRESS.md`, `docs/adr/`"
-tier = "core"
-class = "REAL"
-status = "working"
-tests = []
-gate = "cargo xtask coverage"
-note = "The machine-readable half is this file; the prose half is CLAUDE.md and the ADR log."
 
 [[subsystem]]
 id = "deterministic-simulation-harness"

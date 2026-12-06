@@ -24,7 +24,7 @@ quality. Anything resting on S/A alone is called out.
 |---|---|---|
 | Hybrid ML-DSA-65 + SLH-DSA-SHA2-128s, both must verify, default account suite | ADR-051 context table; `features.toml` `hybrid-signature-transaction-validation` = verified, REAL | Keep |
 | P2P transport ML-KEM-1024, ML-KEM-768 fallback | `docs/pq-transport.md`; `features.toml` `p2p-mlkem-1024` = working, REAL ("not externally reviewed"; `Required` policy not wired to operator config). Layered **above** libp2p Noise (X25519), not instead of it | Keep, worded as "ML-KEM layered on Noise" |
-| DAG-BFT finality | `features.toml` `dag-bft` = verified, REAL; wired by ADR-027 | Keep. No finalized-TPS number exists (CLAUDE.md) |
+| DAG-BFT finality | `features.toml` `dag-bft` = verified, REAL; wired by ADR-027 | Keep. No finalized-TPS number exists (docs/ENGINEERING_RULES.md) |
 | GPU mining never orders or finalizes blocks | ADR-044; `mining-rewards-lane` = working, REAL, but "off on a chain whose genesis has no bft.mining; **not yet on the testnet**". ADR-068 (forever mining) "takes effect at the next re-genesis" | Keep only as "design, enabled by genesis config"; not live |
 | 256-bit amounts | `amount-256` = working; SHIPPED in architecture-vision | Keep |
 | 24 decimals | `crates/amount/src/lib.rs:52` `COIN_DECIMALS = 24` on origin/master (#272, ADR-068); `apps/wallet-gui/core/src/amount.rs` reads it. Takes effect on mainnet genesis; the stopped testnet was 18 | Kept (not a differentiator on its own) |

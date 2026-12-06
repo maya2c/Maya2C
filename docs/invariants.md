@@ -8,8 +8,8 @@ retired, its entry stays with the retirement recorded.
 An invariant earns a number only once a test pins the behaviour. A rule
 nobody checks is a comment, and it belongs beside the code it describes.
 
-Moved out of `CLAUDE.md` on 2026-09-20, verbatim and unrenumbered, so that
-file could stay short enough to be read in full. See
+Moved out of the top-level rules file on 2026-09-20, verbatim and
+unrenumbered, so that file could stay short enough to be read in full. See
 [adr/ADR-001-workspace-layout.md](adr/ADR-001-workspace-layout.md) for the
 phase that did it.
 

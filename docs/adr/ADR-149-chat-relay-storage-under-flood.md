@@ -83,7 +83,7 @@ with a GPU; what a relay controls is who pays when it is full.
   taking mail was judged the better failure; a floor that protects mailboxes
   up to a fraction of `MAX_MAILBOX_BYTES` was considered and not taken, since
   fresh addresses can sit under any floor. The real fix is size-aware postage
-  (below; [BACKLOG.md](../../BACKLOG.md), "Chat size-aware postage").
+  (below, "Not decided here").
 - Restarting a relay changes the challenge key, so challenges issued before
   the restart are refused; the client asks again (the table was lost on
   restart before as well).
@@ -94,12 +94,11 @@ with a GPU; what a relay controls is who pays when it is full.
 - **Size-aware postage.** Charging by size, or shortening the retention of
   large envelopes, would raise the price of holding the relay for long and of
   the eviction flood above; it is a wire and client change and stays open,
-  within the 24-bit mint cap. Tracked in [BACKLOG.md](../../BACKLOG.md).
+  within the 24-bit mint cap.
 - **Identity-gated mailboxes** (proof of personhood, contacts-only): ADR-031
   lists them as the stronger answer; still later decisions.
 - **Session table on the client.** The client's session table is unbounded,
-  and each stranger handshake costs one stamp; an LRU design is tracked in
-  BACKLOG.md.
+  and each stranger handshake costs one stamp; an LRU design is still open.
 
 ## Tests
 

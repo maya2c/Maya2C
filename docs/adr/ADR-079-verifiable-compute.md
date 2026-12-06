@@ -80,7 +80,7 @@ The field-extension stance is that genetics is covered by data sovereignty: the 
 This ADR does not resolve it.
 
 - The brief for this ADR refers to invariant 11 as the TEE constraint. In `docs/invariants.md` today, **invariant 11 is "The oracle is optional and absent by default"**. No numbered invariant covers TEE attestation.
-- `CLAUDE.md` (Execution Directives and the roadmap section) and `docs/architecture-vision.md` (the Maya OS row) still say that TEE attestation "collides with invariant 11". As written, those cross-references point at the oracle rule.
+- The engineering rules (Execution Directives and the roadmap section) and `docs/architecture-vision.md` (the Maya OS row) still say that TEE attestation "collides with invariant 11". As written, those cross-references point at the oracle rule.
 - Either a TEE invariant was intended and never written, or the cross-reference is stale. Both readings need a decision.
 - Until it is decided: rung (d) is not used, no TEE attestation enters a consensus or payout rule, and the stale cross-references are a separate correction. Per the invariants guide, a new invariant number is written once a test pins its behaviour.
 

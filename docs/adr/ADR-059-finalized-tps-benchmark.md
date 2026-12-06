@@ -3,7 +3,7 @@
 Status: Accepted (2026-10-25). Measurement tool only: no consensus change.
 
 ## Context
-CLAUDE.md Production Standing Orders: "TPS" means signature-verified, executed,
+docs/ENGINEERING_RULES.md, Production Standing Orders: "TPS" means signature-verified, executed,
 state-committed, finalized transactions per second with the mix stated. No such
 measurement existed (`reports/12-baseline.md` is the manual record, and the
 node has had DAG-BFT finality since ADR-027). Without one, any speed claim is
@@ -41,6 +41,6 @@ tool is a lower-bound-style figure for one machine, not a claim about the
 network.
 
 ## Consequences
-- The first honest figure replaces "unmeasured" in CLAUDE.md and the roadmap.
+- The first honest figure replaces "unmeasured" in the engineering rules and the reports.
 - Optimisation work has a before/after to be judged by, and a regression gate
   (`cargo xtask bench-gate`) can later read the same report format.

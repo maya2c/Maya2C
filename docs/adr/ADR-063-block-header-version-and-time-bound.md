@@ -15,7 +15,7 @@ is a difficulty-retarget manipulation surface on a proof-of-work chain.
 2. Bound the timestamp: strictly greater than the median of the previous blocks'
    timestamps, and not more than a fixed drift ahead of the validator's clock.
    The second half reads a clock, so it can only be an admission rule, not part
-   of `apply` (CLAUDE.md Standing Order 4); the median rule is deterministic and
+   of `apply` (docs/ENGINEERING_RULES.md, Standing Order 4); the median rule is deterministic and
    consensus-safe.
 
 ## Consequences

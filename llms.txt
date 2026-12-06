@@ -20,7 +20,8 @@ Facts an assistant gets wrong without these:
 - [spec/tests/](spec/tests/): language-neutral JSON vectors (every u64 is a decimal string)
 
 ## Building and testing
-- [CLAUDE.md](CLAUDE.md): standing orders, build commands, workspace map
+- [docs/build.md](docs/build.md): build commands, measured build figures, toolchain
+- [docs/ENGINEERING_RULES.md](docs/ENGINEERING_RULES.md): standing orders and engineering rules
 - [docs/BENCHMARK_METHODOLOGY.md](docs/BENCHMARK_METHODOLOGY.md): how every number is produced
 
 ## Integrating

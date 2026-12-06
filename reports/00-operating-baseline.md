@@ -50,7 +50,7 @@ nextest's own summary line, verbatim:
 3. **`sweep --clean` deleted its own log directory** on the first attempt
    (`os error 3`): the log directory lives in the target directory that
    `cargo clean` removes. Fixed in `71c926a`.
-4. **Documented counts had drifted.** CLAUDE.md said 143 subsystems (62
+4. **Documented counts had drifted.** The rules file said 143 subsystems (62
    working); `features.toml` has 147 (61 verified, 66 working, 20
    planned). Corrected in `c43c279`.
 5. **PROGRESS.md had stale entries**: ADR-026 unticked although accepted on

@@ -34,17 +34,17 @@ UsedGB FreeGB
 ```
 
 `target/` is **289 GB** — 93% of everything on the volume, and 9.6x the 30 GB
-ceiling this phase sets. CLAUDE.md's "356 GB" and the session memory's "415 GB"
+ceiling this phase sets. the rules file's "356 GB" and the working notes' "415 GB"
 are both stale; 289 GB is the figure as of this commit.
 
-`target/` cannot be read by the agent harness: `.claude/settings.json` denies
+`target/` is not read by the search tooling: a local settings file denies
 `Read(./target/**)` and `.ignore` excludes it from every search tool. Size is
 therefore measured with `du`, never walked.
 
 ## 2. Workspace members
 
 `cargo metadata --no-deps` reports **45 packages, 45 workspace members** — the
-root package `custom-l1-node` plus 44 directories. CLAUDE.md states "32
+root package `custom-l1-node` plus 44 directories. The rules file states "32
 workspace members"; that count is stale by 12.
 
 | Path | Package | Targets | rust-version | Non-default features |
@@ -291,10 +291,10 @@ Confirmed by direct existence check, not assumed:
 | `[workspace.lints]` | no shared lint policy; `unsafe_op_in_unsafe_fn` unenforced |
 | explicit `resolver` | inferred `"3"` from the root package's edition 2024 — correct today, unstated and therefore fragile |
 | `[profile.dev]`, `[profile.release]`, `[profile.ci]` | **release builds use cargo defaults**: no LTO, `codegen-units = 16`, no strip. The 30 `[profile.dev.package.*]` overrides at `Cargo.toml:480-605` are the only profile tuning in the tree |
-| `.cargo/config.toml` | `CARGO_BUILD_JOBS=1` is documented in CLAUDE.md as mandatory on this machine and enforced by nothing; no linker selection |
+| `.cargo/config.toml` | `CARGO_BUILD_JOBS=1` is documented in the rules file as mandatory on this machine and enforced by nothing; no linker selection |
 | `rust-toolchain.toml` | the toolchain is pinned only by a **user-global** rustup default. A fresh clone gets whatever nightly the machine has. `miri` and `llvm-tools` are available for `nightly-2026-07-15` but are not installed |
 | `xtask/` | no `cargo xtask disk`; nothing warns before the volume fills (it has filled, twice) |
-| `features.toml` | SHIPPED / RESEARCH / PLANNED status lives in prose in CLAUDE.md **and** `docs/architecture-vision.md` **and** `docs/trajectory.md`, with no machine-checkable source |
+| `features.toml` | SHIPPED / RESEARCH / PLANNED status lives in prose in the rules file **and** `docs/architecture-vision.md` **and** `docs/trajectory.md`, with no machine-checkable source |
 | `.github/workflows/ci.yml` | there is **no** fmt / clippy / nextest / deny workflow. The five that exist are `ebpf-net`, `iot-anchor`, `offsec-sandbox`, `publish_sdk`, `security-audit` |
 | `PROGRESS.md`, `docs/adr/`, `sim/`, `reports/` | absent |
 

@@ -50,7 +50,7 @@ Other facts the design uses:
 
 - Envelope bytes are CBOR via ciborium (`relay.rs:77-81`). `Vec<u8>` fields are
   written as CBOR integer arrays, so ciphertext costs about two bytes per byte
-  (`BACKLOG.md:67-72`; a 120 KiB sticker seals to 247,427 B, from the sticker
+  (the backlog; a 120 KiB sticker seals to 247,427 B, from the sticker
   work in `features.toml`).
 - Envelope ids exclude the stamp (`relay.rs:89-94`), so a re-minted stamp keeps
   the id. The relay's `seen` map dedupes by id (`relay.rs:219-224`).

@@ -19,7 +19,7 @@ The container started with no build artifacts, which is stronger than
 | `cargo xtask coverage` | `features.toml: 164 register entries + 110 subsystems, all claims backed.` |
 | clippy clean for core | see §5 (`scripts/lint_debt.sh`) |
 | target/ under 30 GiB after a full build | `target/` 8.5 GiB after check + full test build on this machine (`du -sh target`) |
-| CLAUDE.md, PROGRESS.md, ADR-001 exist | yes |
+| The rules file, the progress log, ADR-001 exist | yes |
 
 The one warning line in the test run is the known future-incompatibility
 notice for `proc-macro-error2 v2.0.1` (transitive; PROGRESS.md lists it).

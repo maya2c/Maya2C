@@ -1,14 +1,14 @@
 //! `cargo xtask status` — where the project stands, from evidence on disk.
 //!
-//! It does not build anything by default. CLAUDE.md's "one cargo scope at a
-//! time" rule means a status command that ran cargo would wedge `target/`
+//! It does not build anything by default. The "one cargo scope at a time"
+//! rule (docs/ENGINEERING_RULES.md, Build hazards) means a status command that ran cargo would wedge `target/`
 //! whenever another build was in flight, which is exactly when someone asks
 //! for status. So it reads what the last sweep recorded and prints that
 //! record's date and commit beside every figure; `--live` adds a `cargo
 //! check` for anyone who wants a fresh answer and knows the tree is idle.
 //!
 //! Anything the evidence does not contain prints as MISSING, never as a
-//! default (Operating Protocol, proof discipline 5).
+//! default (docs/ENGINEERING_RULES.md, proof discipline 5).
 
 use crate::evidence::{self, Sweep};
 use std::fmt::Write as _;

@@ -1,10 +1,8 @@
 # Building and testing Maya2C
 
 Everything in this file is measured on the development machine and dated.
-`CLAUDE.md` carries the short version and links here.
-
-Moved out of `CLAUDE.md` on 2026-09-20 to keep that file inside the 300-line
-budget the foundation brief set for it.
+[ENGINEERING_RULES.md](ENGINEERING_RULES.md) carries the short version and
+links here.
 
 Never run unfiltered cargo output — use `qb` / `qt` / `ql`, or pipe through
 `condense`.

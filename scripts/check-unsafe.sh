@@ -24,8 +24,8 @@
 #
 # A baseline count rots: it drifts every time an unrelated line moves, and it
 # says nothing about whether the unsafe that exists is justified. Requiring a
-# `// SAFETY:` note is the rule CLAUDE.md already states ("Never use `unsafe`
-# without comments"), and it is the rule that stays true as the code changes.
+# `// SAFETY:` note is the rule docs/ENGINEERING_RULES.md already states (Standing Order 4,
+# Execution Directive 4), and it is the rule that stays true as the code changes.
 #
 # ## What is checked, and what is not
 #

@@ -156,7 +156,7 @@ fn signatures(c: &mut Criterion) {
 
     // SLH-DSA-SHA2-128s signing dominates the pair and is measured in hundreds
     // of milliseconds even optimised, so the default sample size would take
-    // minutes. See CLAUDE.md invariant 2 for why the instantiating crate is
+    // minutes. See docs/invariants.md invariant 2 for why the instantiating crate is
     // the one that has to be optimised.
     group.sample_size(10);
     group.bench_function("ml-dsa-65 + slh-dsa (Maya2C)", |b| {

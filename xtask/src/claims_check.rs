@@ -1,6 +1,6 @@
 //! `cargo xtask claims-check` — the prior-art standing order, mechanised.
 //!
-//! `CLAUDE.md`: no document, UI or announcement may call a feature of this chain
+//! `docs/ENGINEERING_RULES.md`, Standing Order 10: no document, UI or announcement may call a feature of this chain
 //! "first", "only" or "unprecedented" unless `docs/prior-art/<feature>.md`
 //! records a dated search. This scans the public surfaces for superlative
 //! claims and fails on any line that does not cite a prior-art record which:

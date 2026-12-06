@@ -1,6 +1,6 @@
 # Limits baseline, limit-breaker Lane 0 (2026-11-15)
 
-Plan: `.claude/plans/limit-breaker-2026-11-15.md` section 3, Lane 0. Report with no node or consensus code change.
+Plan: an internal working plan (2026-11-15), section 3, Lane 0. Report with no node or consensus code change.
 
 Status legend: MEASURED (raw output in this report), TRACED (code read, `file:line`, no run), arithmetic (computed from a cited constant or a reported figure, labelled), MISSING (not measured, reason given), NOT VERIFIED.
 
@@ -80,7 +80,7 @@ Not verified for this report: whether commits between 2090300c, c7ecc66a and 64b
 | Approved 450,000 and 86,400 are not in code as constants | TRACED | `crates/node/src/crypto/dag/mod.rs:326-331` |
 | Meaning at 1 blk/s and 2 blk/s | arithmetic (see T2 table): 450,000 = 5.21 d / 2.60 d; 86,400 = 1.00 d / 12 h | |
 | Meaning at reported measured rates (0.964 and 0.847 blk/s) | arithmetic on reported rates, not re-run: 450,000 = 5.40 d / 6.15 d; 86,400 = 1.04 d / 1.18 d | `2026-11-09.md:39`; run-6fcfc65e.log |
-| Work rescale waits for the interval decision (Lane 0) | plan text; no measurement needed for the decision itself | `.claude/plans/limit-breaker-2026-11-15.md` line 95 |
+| Work rescale waits for the interval decision (Lane 0) | plan text; no measurement needed for the decision itself | internal working plan, line 95 |
 
 Note: 86,400 = 5,760 x 15 s, the seconds count behind the work half-life doc. As a block count it is one day at 1 blk/s.
 

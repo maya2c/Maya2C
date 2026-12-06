@@ -176,8 +176,8 @@ read base is 5,000 rather than the ~600 the in-memory host measured.
 ## Not done, and why
 
 - **No fee per unit of gas.** Gas still bounds time and state growth; it does
-  not move coin. Pricing gas in coin is an economics decision (CLAUDE.md:
-  ask Eric), and the byte-priced fee market (ADR-029) is what a call pays.
+  not move coin. Pricing gas in coin is an economics decision (docs/ENGINEERING_RULES.md,
+  "When to stop and ask"), and the byte-priced fee market (ADR-029) is what a call pays.
 - **A failing plaintext call is still free to submit.** Invariant 7 / STF-8:
   a failing transaction fails its block, so a producer drops it after a trial
   run, and it pays nothing. Since the amendment the gas it ran counts against
@@ -460,7 +460,7 @@ is not tried), and an unbounded one is unbounded builder time. Separate
 counters would have raised the builder's worst case to about twice the cap
 without letting one honest call through that the shared counter refuses.
 
-### Open, and blocking genesis (BACKLOG.md G1–G3)
+### Open, and blocking genesis (backlog G1–G3)
 
 - **G1 — a failing contract call is free.** One call naming the cap, from one
   funded sender, leaves every contract call after it in the sub-DAG out,
@@ -717,7 +717,7 @@ and exits instrumented with a counter, with a limit far enough below the native
 stack that no build or ISA reaches it first (a module rewriter: a new
 dependency in the VM crate, which needs Eric, or a hand-written one); executing
 consensus on a tier with fixed frames (Pulley) changes every price calibrated
-here. Recorded in the spec's Gaps and BACKLOG.md (G4). Until one lands,
+here. Recorded in the spec's Gaps and the backlog (G4). Until one lands,
 validators should run the one published release binary. (Amendment 6
 corrects what this paragraph left out: "x86-64 only" is not that condition,
 because Windows and Linux x86-64 builds overflow at different depths, and the

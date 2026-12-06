@@ -99,7 +99,7 @@ local-docker devnet, on Linux (4 vCPU, `reports/12-baseline.md`):
 
 - with a built binary, 12 nodes up and answering RPC in 24 s
   (`reports/10-launch.md`); one node, the same command with `NODES=1`;
-- a cold `cargo build --workspace`, 4 m 54 s as measured in `CLAUDE.md`
+- a cold `cargo build --workspace`, 4 m 54 s as measured in `docs/build.md`
   (2026-09-20), not re-measured here.
 
 So "under 5 minutes on a fresh machine" is **borderline on Linux** and

@@ -3,7 +3,7 @@
 One file per decision that would otherwise be re-litigated by whoever arrives
 next. An ADR records what was decided, what it cost, and what would have to be
 true to revisit it — not what the code does. For what the code does, read
-`CLAUDE.md` and `docs/architecture-vision.md`.
+`features.toml` and `docs/architecture-vision.md`.
 
 A record is written **when the decision is made**, not afterwards. If a
 decision turns out to be wrong it gets a new ADR that supersedes the old one;

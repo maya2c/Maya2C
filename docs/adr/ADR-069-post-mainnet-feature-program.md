@@ -5,7 +5,7 @@
 
 ## Decision
 
-Eleven features (BACKLOG.md P5, 2026-10-29) are built after mainnet, each on its own branch,
+Eleven features (backlog P5, 2026-10-29) are built after mainnet, each on its own branch,
 in this order, and each switched on by an activation height that ships at `u64::MAX` until its
 own ADR, tests, spec rules and vectors are in (the house pattern, ADR-002):
 

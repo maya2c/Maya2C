@@ -275,8 +275,8 @@ cargo xtask <command>
                         wallet path; `attack` runs one named attacknet scenario
                         (no NAME lists them). `cargo xtask kit help` for more.
   status [--live]       Where the project stands, from evidence on disk: the
-                        last sweep, the gap register, the ledger, STATE.md's
-                        milestone and next tasks. Builds nothing unless --live.
+                        last sweep, the gap register, the ledger, and the local
+                        STATE.md's milestone and next tasks, if present. Builds nothing unless --live.
   site-integrity sri <dist> | manifest <dist> <out> [--commit SHA]
                         | check <manifest> <live_dir>
                         Subresource integrity for the built site, a SHA-256
