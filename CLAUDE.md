@@ -1,6 +1,6 @@
 # Maya2C
 
-Post-quantum L1 blockchain node in Rust (edition 2024, `rust-version = 1.88`,
+Post-quantum L1 blockchain node in Rust (edition 2024, `rust-version = 1.89`,
 `nightly-2026-07-15`). A virtual workspace of 87 members plus eleven crates
 deliberately outside it; the node is `crates/node` — [ADR-001](docs/adr/ADR-001-workspace-layout.md).
 
