@@ -5,7 +5,8 @@
 //!
 //! 1. Seven validator keys, each created inside its own `maya2c-signer`
 //!    (`maya2c-signer init`) and never written anywhere else, with the
-//!    signer's channel identity and the node's (`maya2c-node
+//!    signer's channel identity (pin read by `maya2c-signer identity`) and the
+//!    node's (`maya2c-node
 //!    --generate-signer-identity`, production build); seven operator payout
 //!    addresses; three council keys (`genesis-ceremony council key`).
 //! 2. `genesis-ceremony` on `maya-mainnet` with `--supply 0`, the mining
@@ -163,7 +164,8 @@ fn signer_addr(i: u16) -> String {
 }
 
 /// Validator `i`'s key and the signer's channel identity, both created by
-/// `maya2c-signer init` in `v{i}/signer`, and the node's channel identity.
+/// `maya2c-signer init` in `v{i}/signer` (the pin read back by
+/// `maya2c-signer identity`), and the node's channel identity.
 fn signer_keys(dir: &Path, pass: &Path) -> Result<Signer> {
     let keystores = dir.join("signer");
     std::fs::create_dir_all(&keystores).map_err(|e| format!("{}: {e}", keystores.display()))?;
@@ -182,9 +184,21 @@ fn signer_keys(dir: &Path, pass: &Path) -> Result<Signer> {
             .arg("--generate-signer-identity")
             .arg(dir.join("signer-identity")),
     )?;
+    let validator_pubkey = init("validator.json")?;
+    // What `init` prints for the identity keystore is its ML-DSA-87
+    // validator-type key; the channel presents the ML-DSA-65 key, which only
+    // `identity` prints. Pinning the `init` output fails every handshake.
+    init("identity.json")?;
+    let pin = devnet::output(
+        Command::new(devnet::bin("maya2c-signer"))
+            .args(["identity", "--identity-keystore"])
+            .arg(keystores.join("identity.json"))
+            .arg("--passphrase-file")
+            .arg(pass),
+    )?;
     Ok(Signer {
-        validator_pubkey: init("validator.json")?,
-        pin: init("identity.json")?,
+        validator_pubkey,
+        pin: pin.trim().to_owned(),
         node: node.trim().to_owned(),
     })
 }

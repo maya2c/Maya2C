@@ -65,11 +65,20 @@ The two halves of the risk differ in how they can be fixed:
   value and keeps its key-file path; a mainnet start never loads one.
 - **`maya2c-signer` ships in the release archives** beside `maya2c-node`
   (`release-binaries.yml`), so the one signing path mainnet allows comes with
-  the binaries an operator downloads.
+  the binaries an operator downloads. That holds for validators named in the
+  genesis; a validator joining after genesis has no supported path yet (see
+  Consequences). `maya2c-signer identity` prints the signer's channel key, the
+  value a node passes as `--signer-pin`. `maya2c-signer init` prints the
+  keystore's ML-DSA-87 validator-type key, which is the right value for
+  `--validator-pubkey` and the genesis but never matches the ML-DSA-65 key
+  the channel presents; since the keystore moved to ML-DSA-87 (commit
+  d4938396) no command printed the channel key, and the rehearsal and
+  `cargo xtask localnet --remote-signer` pinned the wrong one.
 
 Enabling the VM on mainnet later is a protocol upgrade: a binary that appends
 a feature bit for it (bits are append-only, ADR-082) and a schedule entry at a
-height written down after the review. This ADR does not add that bit; the
+height written down once a security review of the engine and its host
+functions has been recorded. This ADR does not add that bit; the
 chain has nothing to enable until that height exists. Today no feature
 schedule can move the VM height: `BlockContext::with_features` leaves it
 alone (pinned by
@@ -78,7 +87,8 @@ alone (pinned by
 ## Consequences
 
 - Mainnet launches with no contracts. Anything planned on contracts at launch
-  (tokens, NFTs, games) waits for the review and the upgrade.
+  (tokens, NFTs, games) waits for that recorded review, a written height and
+  the upgrade.
 - Every genesis that names no VM height, every existing test and the testnet
   run as before: the compiled default is zero.
 - A mainnet operator must run `maya2c-signer`. A node given a mainnet
@@ -103,6 +113,20 @@ alone (pinned by
   and what remains is the network and RPC stack's own memory-disclosure
   surface. Whether to require and check separate accounts is a security
   decision left to the owner.
+- **Open: a validator added to mainnet after genesis cannot both register
+  and sign.** `l1-wallet register-validator` signs its proof of possession
+  with a node key file (`bins/l1-wallet/src/staking.rs`). `maya2c-signer`
+  keeps its key in its own keystore format, has no command to import a node
+  key file, and its service signs only vertices, votes and attestations, never
+  a proof of possession. So a key registered from a key file cannot sign on
+  mainnet, and a key made inside the signer cannot be registered. Validators
+  in the genesis are unaffected (they need no registration transaction). This
+  blocks the post-genesis expansion ADR-047 plans (the four-machine layout in
+  `docs/runbooks/foundation-validators.md`, which now says so). Options for a
+  follow-up: a signer request type for the proof of possession, an `l1-wallet`
+  path that reads the signer keystore, or a signer key-import command. Which
+  one is a key-handling decision left to the owner; it must land before the
+  first post-genesis mainnet validator.
 - Mempool admission does not check the gate yet. A contract transaction sent
   to a mainnet node waits in the pool and is passed over by every block, and a
   signed deployment still has its module's shape scanned at admission

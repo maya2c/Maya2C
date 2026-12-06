@@ -181,7 +181,9 @@ fn check_signer_source(chain_id: &str, key_file: bool) -> Result<(), String> {
 
 /// The ADR-181 start checks for the chain this node serves, run once the
 /// genesis is read and before the state opens or any key file is read. One
-/// function so the call in `main` is a single line the tests exercise whole.
+/// function so the call in `main` is a single line; the unit tests below cover
+/// this function, and `tests/mainnet_start_guard_tests.rs` drives the binary
+/// to pin where `main` calls it.
 fn check_chain_start(chain_id: &str, vm_activation: u64, key_file: bool) -> Result<(), String> {
     check_vm_guard(chain_id, vm_activation)?;
     check_signer_source(chain_id, key_file)

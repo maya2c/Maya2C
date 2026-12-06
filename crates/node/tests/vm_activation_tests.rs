@@ -1,8 +1,8 @@
 //! The VM activation height (ADR-181, finding `vm-sandbox-escape-key-theft`).
 //!
 //! Contract code runs inside the validator's process. Mainnet launches with
-//! deploy and call refused until a height somebody writes down after an
-//! external review; a testnet names zero, or nothing, and keeps its contracts.
+//! deploy and call refused until a reviewed activation height is written
+//! down; a testnet names zero, or nothing, and keeps its contracts.
 //! These pin the gate at every layer that decides it: the apply path, the
 //! genesis parameter and its id commitment, and the chain's block contexts.
 

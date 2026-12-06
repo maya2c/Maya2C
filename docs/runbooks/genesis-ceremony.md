@@ -64,12 +64,26 @@ Three devices by default: this PC, the MacBook, and an offline backup. Every app
    block 1 is NOT VERIFIED: the one rehearsal with a future timestamp also had
    the connection bug below, so the two were not separated. Rehearse it
    once more before mainnet.
-9. Each operator starts `maya2c-signer serve` with the key from step 2, then
-   `maya2c-node --genesis genesis.json --remote-signer <signer address>
-   --signer-pin <signer channel key> --validator-pubkey <key from step 2>
-   --signer-identity <path> --bootnode <each other operator's p2p address>`
-   (ADR-033, ADR-181; `xtask/src/ceremony_rehearsal.rs` has the full flag
-   list for both). On a testnet, `--validator-key <path>` in place of the
+9. Each operator prepares the channel between node and signer, then starts
+   both (ADR-033, ADR-181; `xtask/src/ceremony_rehearsal.rs` has the full
+   flag list):
+   - The signer's channel identity is a second keystore:
+     `maya2c-signer init --keystore <identity path> --passphrase-file <file>`.
+     Ignore the key this prints: it is the keystore's validator-type
+     (ML-DSA-87) key, not the channel key.
+   - The signer channel key, the value for `--signer-pin`, is printed by
+     `maya2c-signer identity --identity-keystore <identity path>
+     --passphrase-file <file>` (ML-DSA-65). A node pinned to anything else
+     stops at its first handshake.
+   - The node's channel key, the value for the signer's `--allow-node`, is
+     printed by `maya2c-node --generate-signer-identity <node identity path>`.
+   - `maya2c-signer serve --keystore <key from step 2> --identity-keystore
+     <identity path> --allow-node <node channel key> --protection <file>
+     --passphrase-file <file> --listen 127.0.0.1:<port>`, then
+     `maya2c-node --genesis genesis.json --remote-signer <signer address>
+     --signer-pin <signer channel key> --validator-pubkey <key from step 2>
+     --signer-identity <node identity path> --bootnode <each other
+     operator's p2p address>`. On a testnet, `--validator-key <path>` in place of the
    four signer flags still works. Starting at the same moment is fine. Before 2026-10-10 it was not: simultaneous dials
    collided and nodes could sit with no peers (fixed in the network layer:
    explicit dials use a fresh source port).
