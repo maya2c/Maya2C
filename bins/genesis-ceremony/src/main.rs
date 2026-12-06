@@ -109,6 +109,7 @@ struct Args {
     council_dir: Option<PathBuf>,
     council_threshold: Option<u8>,
     council_max_pause_blocks: Option<u64>,
+    council_expires_at_height: Option<u64>,
     /// Staking floors in base units: least self bond to register a validator,
     /// least amount one delegation adds. Absent: the devnet defaults, which a
     /// value-bearing chain refuses (they are dust at 24 decimals).
@@ -143,6 +144,7 @@ impl Default for Args {
             council_dir: None,
             council_threshold: None,
             council_max_pause_blocks: None,
+            council_expires_at_height: None,
             min_self_bond: None,
             min_delegation: None,
             keygen: entropy::KeyGenOptions::default(),
@@ -185,6 +187,8 @@ fn print_usage() {
          files from `council key`; required on a value-bearing chain\n  \
          --council-threshold <N>      approvals a pause needs, a strict majority\n  \
          --council-max-pause-blocks <N>  longest single pause, in blocks, 1 to 86400\n  \
+         --council-expires-at-height <H>  first height the council cannot act,\n                               \
+         5184000 to 31536000 (hook X16); only a vote renews it\n  \
          --min-self-bond <UNITS>      least self bond to register a validator;\n                               \
          required on a value-bearing chain\n  \
          --min-delegation <UNITS>     least one delegation adds; required on a\n                               \
@@ -255,6 +259,9 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             "--min-self-bond" => args.min_self_bond = Some(units(&value()?, "--min-self-bond")?),
             "--min-delegation" => {
                 args.min_delegation = Some(units(&value()?, "--min-delegation")?);
+            }
+            "--council-expires-at-height" => {
+                args.council_expires_at_height = Some(value()?.parse()?);
             }
             "--council-max-pause-blocks" => {
                 args.council_max_pause_blocks = Some(value()?.parse()?);
@@ -360,9 +367,9 @@ fn read_committee(args: &Args) -> Result<Option<Vec<committee::Member>>, Box<dyn
     Ok(Some(members))
 }
 
-/// The genesis security council (ADR-050), from `--council` and its two
-/// parameters; both are required with it, and neither has a default because
-/// they are Eric's to set.
+/// The genesis security council (ADR-050), from `--council` and its three
+/// parameters; all are required with it, and none has a default because they
+/// are Eric's to set.
 fn read_council(args: &Args) -> Result<Option<council::Council>, Box<dyn Error>> {
     let Some(dir) = &args.council_dir else {
         return Ok(None);
@@ -373,7 +380,10 @@ fn read_council(args: &Args) -> Result<Option<council::Council>, Box<dyn Error>>
     let max_pause = args
         .council_max_pause_blocks
         .ok_or("--council needs --council-max-pause-blocks")?;
-    Ok(Some(council::genesis(dir, threshold, max_pause)?))
+    let term = args
+        .council_expires_at_height
+        .ok_or("--council needs --council-expires-at-height")?;
+    Ok(Some(council::genesis(dir, threshold, max_pause, term)?))
 }
 
 /// A base-unit amount: plain decimal digits up to 2^256 - 1. At 24 decimals a

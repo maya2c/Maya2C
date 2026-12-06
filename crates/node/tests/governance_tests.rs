@@ -230,6 +230,7 @@ impl Fixture {
                 voting_blocks: MIN_VOTING_BLOCKS,
                 timelock_blocks: MIN_TIMELOCK_BLOCKS,
                 upgrade: None,
+                council_term: None,
                 changes: changes
                     .iter()
                     .map(|(key, value)| (key.tag(), maya_dex::Amount::from_u64(*value)))
@@ -482,6 +483,7 @@ fn a_proposal_below_the_timelock_floor_is_refused() {
                 voting_blocks: MIN_VOTING_BLOCKS,
                 timelock_blocks: MIN_TIMELOCK_BLOCKS - 1,
                 upgrade: None,
+                council_term: None,
                 changes: vec![(
                     ParameterKey::DexProtocolFeeBps.tag(),
                     maya_dex::Amount::from_u64(10),
@@ -509,6 +511,7 @@ fn no_proposal_can_name_the_quorum_or_the_timelock() {
                     voting_blocks: MIN_VOTING_BLOCKS,
                     timelock_blocks: MIN_TIMELOCK_BLOCKS,
                     upgrade: None,
+                    council_term: None,
                     changes: vec![(tag, maya_dex::Amount::from_u64(1))],
                 })),
                 1,
@@ -533,6 +536,7 @@ fn a_proposal_outside_a_parameters_hard_range_is_refused() {
                     voting_blocks: MIN_VOTING_BLOCKS,
                     timelock_blocks: MIN_TIMELOCK_BLOCKS,
                     upgrade: None,
+                    council_term: None,
                     changes: vec![(
                         ParameterKey::DexProtocolFeeBps.tag(),
                         bounds
@@ -555,6 +559,7 @@ fn a_proposal_outside_a_parameters_hard_range_is_refused() {
                 voting_blocks: MIN_VOTING_BLOCKS,
                 timelock_blocks: MIN_TIMELOCK_BLOCKS,
                 upgrade: None,
+                council_term: None,
                 changes: vec![(ParameterKey::DexProtocolFeeBps.tag(), bounds.max)],
             })),
             1,
@@ -732,6 +737,7 @@ fn governance_default_suite_a_single_family_default_cannot_be_proposed() {
                 voting_blocks: MIN_VOTING_BLOCKS,
                 timelock_blocks: MIN_TIMELOCK_BLOCKS,
                 upgrade: None,
+                council_term: None,
                 changes: vec![(
                     ParameterKey::DefaultSignatureSuite.tag(),
                     maya_dex::Amount::from_u64(suite),

@@ -7,7 +7,8 @@
 //! rest is the section. Shares the canonicality and round-trip property with
 //! `payload_decode`. The council record is a whole state value rather than a
 //! section, so its property is direct: whatever decodes re-encodes to the
-//! same bytes (one form per record, the version 2 base or version 3).
+//! same bytes (one form per record: the version 4 base or version 5 with
+//! the extended tail; versions 2 and 3 are retired and do not decode).
 
 #![no_main]
 #![allow(clippy::unwrap_used, clippy::expect_used)]

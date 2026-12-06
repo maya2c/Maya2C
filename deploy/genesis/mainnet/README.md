@@ -59,7 +59,7 @@ genesis-ceremony --chain-id maya-mainnet \
   --validators validators.txt \
   --mining deploy/genesis/mainnet/mining.json \
   --mining-reserve 122753829695359067419575633036805965021648 \
-  --council council-public --council-threshold 2 --council-max-pause-blocks 21600 \
+  --council council-public --council-threshold 2 --council-max-pause-blocks 21600   --council-expires-at-height <HEIGHT> \
   --min-self-bond <UNITS> --min-delegation <UNITS> \
   --timestamp <UNIX> --out-dir out
 cargo xtask genesis-check out/genesis.json
@@ -67,6 +67,9 @@ cargo xtask genesis-check out/genesis.json
 
 - `--council-max-pause-blocks 21600` is ADR-050's 6 hours of blocks at one block a second.
   Recompute it if the block rate is not about one a second.
+- `--council-expires-at-height` is the first height the council can no longer act (hook X16,
+  ADR-197): 5,184,000 (60 days at one block a second, twice the governance upgrade lead) to
+  31,536,000 (about a year). The figure is Eric's to set; only a governance vote renews it.
 - `--supply 0` is the only mainnet path (ADR-044, Eric 2026-11-07): no premine; genesis holds
   only the keyless mining reserve and the disclosed minimum validator bonds (7 x
   min-self-bond = 7 × 1,000 = 7,000 coins, about 0.036% of the 19.69M era issuance; DECISIONS

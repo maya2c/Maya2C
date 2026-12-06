@@ -71,10 +71,24 @@ function applyTx(s: State, tx: Tx): string | null {
   return null;
 }
 
+/** STF-9, clauses in the spec's order; null when the expiry admits the action. */
+function expiryRefusal(validUntil: bigint, height: bigint, required: boolean, maxAhead: bigint): string | null {
+  if (required && validUntil === 0n) return "ExpiryMissing"; // (1)
+  if (validUntil !== 0n && height > validUntil) return "Expired"; // (2)
+  if (required && validUntil - height > maxAhead) return "ExpiryTooFar"; // (3)
+  return null;
+}
+
 function stateTransitions(keys: Map<string, string>): number {
   const addr = (n: string) => keys.get(n) ?? n;
   const doc = load("state_transitions.json");
   for (const c of doc.cases) {
+    if (c.fn === "expiry") {
+      const required = c.require === "required";
+      const got = expiryRefusal(BigInt(c.valid_until), BigInt(c.height), required, required ? BigInt(c.max_ahead) : 0n);
+      check(got === (c.expect.result === "ok" ? null : c.expect.error), `${c.id}: expiry refused by ${got}`);
+      continue;
+    }
     const pre: State = new Map(c.pre.map((a: any) => [addr(a.account), { balance: BigInt(a.balance), nonce: BigInt(a.nonce) }]));
     check(root(pre) === c.pre_root, `${c.id}: pre_root`);
     const post: State = new Map([...pre].map(([k, v]) => [k, { ...v }]));
@@ -425,6 +439,71 @@ function consensus(): number {
   return replayed;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
+// ---------------------------------------------------------------- council (CNL-1, CNL-4, CNL-8, CNL-9)
+// Recomputed from spec/03: the member digest, the approval signing message,
+// the record bytes (versions 4 and 5, no pending rotation) and the order in
+// which an action is refused. Approvals are counted from the vector.
+function council(): number {
+  const doc = load("council.json");
+  const SUITE = Uint8Array.of(0x10); // ML-DSA-65, CRY-7
+  const TTL = 86_400n; // CNL-8 MAX_COUNCIL_ACTION_TTL_BLOCKS
+  const suiteKeys = (name: string) => {
+    const keys: string[] = doc.member_sets[name];
+    return concat(le64(BigInt(keys.length)), ...keys.flatMap((k) => [SUITE, fromHex(k)]));
+  };
+  const digest = (name: string) => deriveKey("maya2c/security-council/members/v1", suiteKeys(name));
+  let replayed = 0;
+  for (const c of doc.cases) {
+    if (c.fn === "council_member_digest") {
+      check(toHex(digest(c.members)) === c.expect.digest, `${c.id}: member digest`);
+    } else if (c.fn === "council_signing_message") {
+      const kind = c.kind.pause
+        ? concat(Uint8Array.of(0, Number(c.kind.pause.module)), le64(bigOf(c.kind.pause.blocks)))
+        : Uint8Array.of(1, Number(c.kind.resume.module));
+      const got = concat(
+        text("maya2c/security-council/v4"), fromHex(c.chain_tag), digest(c.members),
+        kind, le64(bigOf(c.nonce)), le64(bigOf(c.expires_at)),
+      );
+      check(toHex(got) === c.expect.bytes, `${c.id}: signing message`);
+    } else if (c.fn === "council_record") {
+      const ends: [number, string][] = c.last_pause_end;
+      const extended = c.last_sunset_at !== null || ends.length > 0;
+      const parts = [
+        Uint8Array.of(extended ? 5 : 4, Number(c.threshold)),
+        le64(bigOf(c.max_pause_blocks)), le64(bigOf(c.nonce)), le64(bigOf(c.expires_at_height)),
+        suiteKeys(c.members),
+      ];
+      if (extended) {
+        parts.push(
+          Uint8Array.of(c.last_sunset_at === null ? 0 : 1),
+          le64(c.last_sunset_at === null ? 0n : bigOf(c.last_sunset_at)),
+          Uint8Array.of(0), // no pending rotation
+          le64(BigInt(ends.length)),
+          ...ends.flatMap(([tag, end]) => [Uint8Array.of(tag), le64(bigOf(end))]),
+        );
+      }
+      check(toHex(concat(...parts)) === c.expect.bytes, `${c.id}: record bytes`);
+    } else if (c.fn === "council_admit") {
+      const [h, term, exp, recNonce, actNonce] = ["height", "term_end", "expires_at", "record_nonce", "action_nonce"].map((k) => bigOf(c[k]));
+      check(bigOf(c.max_ahead) === TTL, `${c.id}: max_ahead`);
+      let got = "ok";
+      if (h >= term) got = "TermEnded"; // CNL-9, before anything else is read
+      else if (exp === 0n) got = "ExpiryMissing"; // CNL-8 / STF-9 (1)
+      else if (h > exp) got = "Expired"; // STF-9 (2)
+      else if (exp > h + TTL) got = "ExpiryTooFar"; // STF-9 (3)
+      else if (actNonce !== recNonce) got = "StaleNonce"; // CNL-1
+      else if (Number(c.valid_approvals) < Number(c.threshold)) got = "TooFewApprovals"; // CNL-1
+      const want = c.expect.result === "ok" ? "ok" : c.expect.error;
+      check(got === want, `${c.id}: council admission ${got}, vector ${want}`);
+    } else {
+      check(false, `${c.id}: unknown fn ${c.fn}`);
+    }
+    replayed++;
+  }
+  check(replayed > 0, "council.json: no cases");
+  return replayed;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), council: council(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);

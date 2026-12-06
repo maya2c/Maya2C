@@ -50,6 +50,63 @@ pub const MAX_SUNSETS: usize = 8;
 /// Encoded size of one suite sunset: suite byte, sunset height, emergency flag.
 const SUNSET_SIZE: usize = 1 + 8 + 1;
 
+/// Bit of a proposal's section mask: a schedule entry follows.
+const SECTION_UPGRADE: u8 = 0b01;
+/// Bit of a proposal's section mask: a council term renewal follows
+/// (hook X16, ADR-197).
+const SECTION_COUNCIL_TERM: u8 = 0b10;
+
+/// Writes the byte after a proposal's changes: which optional sections
+/// follow, then each in bit order. The byte was the upgrade flag; 0 and 1
+/// keep that meaning, so every proposal encoded before the renewal section
+/// existed still encodes and decodes to the same bytes.
+pub(crate) fn encode_sections(
+    buf: &mut Vec<u8>,
+    upgrade: Option<&ScheduleUpgrade>,
+    council_term: Option<u64>,
+) {
+    let mut mask = 0;
+    if upgrade.is_some() {
+        mask |= SECTION_UPGRADE;
+    }
+    if council_term.is_some() {
+        mask |= SECTION_COUNCIL_TERM;
+    }
+    buf.push(mask);
+    if let Some(upgrade) = upgrade {
+        upgrade.encode_into(buf);
+    }
+    if let Some(height) = council_term {
+        buf.extend_from_slice(&height.to_le_bytes());
+    }
+}
+
+/// Reads what [`encode_sections`] wrote. Any other bit is refused, so each
+/// proposal has one wire form.
+///
+/// # Errors
+///
+/// [`NodeError::Decode`] for an unknown section bit or truncation.
+pub(crate) fn read_sections(
+    reader: &mut ByteReader<'_>,
+) -> Result<(Option<ScheduleUpgrade>, Option<u64>)> {
+    let mask = reader.read_u8()?;
+    if mask & !(SECTION_UPGRADE | SECTION_COUNCIL_TERM) != 0 {
+        return Err(NodeError::Decode(format!("upgrade flag {mask}")));
+    }
+    let upgrade = if mask & SECTION_UPGRADE != 0 {
+        Some(ScheduleUpgrade::decode(reader)?)
+    } else {
+        None
+    };
+    let council_term = if mask & SECTION_COUNCIL_TERM != 0 {
+        Some(reader.read_u64()?)
+    } else {
+        None
+    };
+    Ok((upgrade, council_term))
+}
+
 /// A protocol upgrade proposal (ADR-082): a rules epoch at a height, the
 /// dark features it switches on, and the suites it retires.
 ///
@@ -154,6 +211,9 @@ pub struct ProposalSubmission {
     pub changes: Vec<(u16, maya_dex::Amount)>,
     /// A protocol upgrade or suite sunset to schedule (ADR-082), if any.
     pub upgrade: Option<ScheduleUpgrade>,
+    /// A new end of the security council's term (`expires_at_height`), if
+    /// any: the only way a council's term moves (hook X16, CNL-9, ADR-197).
+    pub council_term: Option<u64>,
 }
 
 /// Casting a vote.
@@ -231,13 +291,7 @@ impl ProposalSubmission {
             buf.extend_from_slice(&tag.to_le_bytes());
             buf.extend_from_slice(&value.to_le_bytes());
         }
-        match &self.upgrade {
-            Some(upgrade) => {
-                buf.push(1);
-                upgrade.encode_into(buf);
-            }
-            None => buf.push(0),
-        }
+        encode_sections(buf, self.upgrade.as_ref(), self.council_term);
     }
 
     /// Decodes a proposal.
@@ -267,17 +321,13 @@ impl ProposalSubmission {
             ));
         }
 
-        let upgrade = match reader.read_u8()? {
-            0 => None,
-            1 => Some(ScheduleUpgrade::decode(reader)?),
-            flag => return Err(NodeError::Decode(format!("upgrade flag {flag}"))),
-        };
+        let (upgrade, council_term) = read_sections(reader)?;
         // A proposal that changes nothing and schedules nothing is a vote about
         // nothing, and it would still consume a deposit, a voting window, and
         // everyone's attention.
-        if changes.is_empty() && upgrade.is_none() {
+        if changes.is_empty() && upgrade.is_none() && council_term.is_none() {
             return Err(NodeError::Decode(
-                "a proposal must carry a change or a schedule entry".to_string(),
+                "a proposal must carry a change, a schedule entry or a council term".to_string(),
             ));
         }
 
@@ -286,6 +336,7 @@ impl ProposalSubmission {
             timelock_blocks,
             changes,
             upgrade,
+            council_term,
         })
     }
 }

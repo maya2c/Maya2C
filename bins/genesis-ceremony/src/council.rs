@@ -5,7 +5,7 @@
 //! genesis-ceremony council key      --label pc --passphrase-file F [--out-dir D]
 //!                                   [--dice-entropy -] [--i-am-offline-confirmed]
 //! genesis-ceremony council approve  --key pc.council.sealed --passphrase-file F
-//!                                   --council D --genesis G --nonce N
+//!                                   --council D --genesis G --nonce N --expires-at H
 //!                                   (--pause MODULE --blocks N | --resume MODULE
 //!                                    | --rotate NEW_DIR --threshold T --activation H
 //!                                      [--confirm] ACCEPTANCE...)
@@ -16,6 +16,13 @@
 //! `--council D` is the council in force: after a rotation takes over, it is
 //! the rotation's `NEW_DIR`, because member indices are the new set's, and
 //! every approval signs the digest of that set.
+//!
+//! `--expires-at H` is the last height the action may land at, and every
+//! approval signs it (owner decision 2026-11-30 #7, CNL-8): the chain refuses
+//! the action after `H`, and also while `H` is more than
+//! `MAX_COUNCIL_ACTION_TTL_BLOCKS` (one day of blocks) ahead, so name a height
+//! within a day of when the quorum will submit it. Every member must sign the
+//! same `H`, or `combine` refuses the approvals as different actions.
 //!
 //! `approve` prints what it is about to sign before it signs. For a rotation
 //! that summary lists each new member's label and key commitment, the same
@@ -101,6 +108,7 @@ struct Flags {
     passphrase_file: Option<PathBuf>,
     council: Option<PathBuf>,
     nonce: Option<u64>,
+    expires_at: Option<u64>,
     pause: Option<String>,
     blocks: Option<u64>,
     resume: Option<String>,
@@ -132,6 +140,7 @@ impl Flags {
                 "--passphrase-file" => f.passphrase_file = Some(value()?.into()),
                 "--council" => f.council = Some(value()?.into()),
                 "--nonce" => f.nonce = Some(value()?.parse()?),
+                "--expires-at" => f.expires_at = Some(value()?.parse()?),
                 "--pause" => f.pause = Some(value()?),
                 "--blocks" => f.blocks = Some(value()?.parse()?),
                 "--resume" => f.resume = Some(value()?),
@@ -288,9 +297,15 @@ fn load_members(dir: &Path, refuse_sealed: bool) -> Res<Vec<Member>> {
     Ok(members)
 }
 
-/// The genesis council from `dir`. A zero-length pause and a threshold that
-/// is not a strict majority are both refused before a genesis is written.
-pub fn genesis(dir: &Path, threshold: u8, max_pause_blocks: u64) -> Res<Council> {
+/// The genesis council from `dir`. A zero-length pause, a threshold that is
+/// not a strict majority and a term outside the compiled bounds (hook X16)
+/// are all refused before a genesis is written.
+pub fn genesis(
+    dir: &Path,
+    threshold: u8,
+    max_pause_blocks: u64,
+    expires_at_height: u64,
+) -> Res<Council> {
     if max_pause_blocks == 0 {
         return Err("--council-max-pause-blocks must be non-zero".into());
     }
@@ -299,6 +314,7 @@ pub fn genesis(dir: &Path, threshold: u8, max_pause_blocks: u64) -> Res<Council>
         members: members.iter().map(|m| hex::encode(m.key)).collect(),
         threshold,
         max_pause_blocks,
+        expires_at_height,
     };
     council.record()?;
     Ok((council, members))
@@ -335,7 +351,8 @@ fn module(name: &str) -> Res<u8> {
 
 /// What `approve` is about to sign, in words a member can check: the module
 /// by name, and for a rotation each new member's label and key commitment.
-fn summary(kind: &CouncilKind, nonce: u64, new_members: &[Member]) -> String {
+fn summary(action: &CouncilAction, new_members: &[Member]) -> String {
+    let (kind, nonce, expires_at) = (&action.kind, action.nonce, action.expires_at);
     let name = |tag: u8| {
         Module::from_tag(tag).map_or_else(|| format!("module {tag}"), |m| format!("{m:?}"))
     };
@@ -371,7 +388,7 @@ fn summary(kind: &CouncilKind, nonce: u64, new_members: &[Member]) -> String {
             )
         }
     };
-    format!("council action, nonce {nonce}: {what}")
+    format!("council action, nonce {nonce}, valid until height {expires_at}: {what}")
 }
 
 fn requested_kind(f: &Flags, chain: &ChainTag) -> Res<CouncilKind> {
@@ -464,6 +481,9 @@ fn approve(f: &Flags) -> Res<()> {
         nonce: f
             .nonce
             .ok_or("--nonce is required: the council's current nonce")?,
+        expires_at: f
+            .expires_at
+            .ok_or("--expires-at is required: the last height the action may land at")?,
         approvals: Vec::new(),
     };
     let new_members = match &f.rotate {
@@ -472,7 +492,7 @@ fn approve(f: &Flags) -> Res<()> {
     };
     // Shown before any signature exists: the member compares it with the
     // commitment sheet, not with what a coordinator says the files hold.
-    println!("{}", summary(&action.kind, action.nonce, &new_members));
+    println!("{}", summary(&action, &new_members));
     if matches!(action.kind, CouncilKind::Rotate { .. }) && !f.confirm {
         return Err(
             "nothing signed: compare every new member's commitment above with the sheet, then re-run with --confirm"
@@ -565,7 +585,7 @@ pub fn combine_approvals(
     let keys: Vec<_> = members.iter().map(|m| m.key).collect();
     let body = message
         .strip_prefix(COUNCIL_DOMAIN)
-        .ok_or("not a council message (or one from before the v3 domain)")?
+        .ok_or("not a council message (or one from before the v4 domain)")?
         .strip_prefix(chain.as_bytes().as_slice())
         .ok_or("these approvals are for another chain")?
         .strip_prefix(council_digest(&keys).as_slice())
@@ -612,7 +632,7 @@ fn combine(f: &Flags) -> Res<()> {
     };
     println!(
         "{}\nwith {} approvals: {}",
-        summary(&action.kind, action.nonce, &new_members),
+        summary(&action, &new_members),
         action.approvals.len(),
         out.display()
     );
@@ -645,6 +665,7 @@ mod tests {
         let msg = CouncilAction {
             kind,
             nonce: 7,
+            expires_at: 100,
             approvals: vec![],
         }
         .signing_message(&TEST_CHAIN, &set);
@@ -737,6 +758,7 @@ mod tests {
         let mut msg = CouncilAction {
             kind: PAUSE,
             nonce: 7,
+            expires_at: 100,
             approvals: vec![],
         }
         .signing_message(&TEST_CHAIN, &set);
@@ -1038,8 +1060,12 @@ mod tests {
         );
         // The summary a member reads before signing names every new key.
         let text = summary(
-            &kind,
-            7,
+            &CouncilAction {
+                kind: kind.clone(),
+                nonce: 7,
+                expires_at: 100,
+                approvals: Vec::new(),
+            },
             &new.iter()
                 .map(|(_, m)| Member {
                     label: m.label.clone(),
@@ -1047,6 +1073,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>(),
         );
+        // ... and the last height it may land at, which every member signs.
+        assert!(text.contains("valid until height 100"), "{text}");
         for (_, m) in &new {
             assert!(text.contains(&commitment(&m.key)), "{text}");
             assert!(text.contains(&m.label), "{text}");

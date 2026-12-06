@@ -24,8 +24,8 @@ use custom_l1_node::state::BlockContext;
 use custom_l1_node::state::db::StateDB;
 use custom_l1_node::state::invariant_guard::Module;
 use maya_governance::limits::{
-    COUNCIL_RENEWAL_COOLDOWN_BLOCKS, COUNCIL_ROTATION_LEAD_BLOCKS, MAX_COUNCIL_PAUSE_BLOCKS,
-    MAX_SCHEDULE_HORIZON_BLOCKS,
+    COUNCIL_RENEWAL_COOLDOWN_BLOCKS, COUNCIL_ROTATION_LEAD_BLOCKS, MAX_COUNCIL_ACTION_TTL_BLOCKS,
+    MAX_COUNCIL_PAUSE_BLOCKS, MAX_COUNCIL_TERM_BLOCKS, MAX_SCHEDULE_HORIZON_BLOCKS,
 };
 use tempfile::TempDir;
 
@@ -62,6 +62,9 @@ fn config() -> GenesisConfig {
                 .collect(),
             threshold: 2,
             max_pause_blocks: MAX_PAUSE,
+            // The longest term, so no test here outlives it by accident;
+            // council_expiry_tests.rs tests the term itself.
+            expires_at_height: MAX_COUNCIL_TERM_BLOCKS,
         }),
         bft: None,
         shielded_activation_height: None,
@@ -98,17 +101,52 @@ fn keys_of(seeds: &[u8]) -> Vec<[u8; keys::PUBLIC_KEY_LEN]> {
         .collect()
 }
 
+/// A council action for the early heights the chain-driven tests mine at: it
+/// expires at `MAX_COUNCIL_ACTION_TTL_BLOCKS`, so it lands at any height up
+/// to that and is never too far ahead (CNL-8).
 fn council(kind: CouncilKind, nonce: u64, signers: &[u8], sender_nonce: u64) -> Transaction {
     let pairs: Vec<(u8, u8)> = signers.iter().map(|i| (*i, *i)).collect();
-    council_with(kind, nonce, &pairs, &GENESIS_SET, sender_nonce)
+    signed_action(
+        kind,
+        nonce,
+        MAX_COUNCIL_ACTION_TTL_BLOCKS,
+        &pairs,
+        &GENESIS_SET,
+        sender_nonce,
+    )
 }
 
-/// A council action approved by `(member index, key seed)` pairs, each
-/// signing under the member set `set` (key seeds): after a rotation, index 0
-/// is a different key from `member(0)`, and the set signed is the new one.
-fn council_with(
+/// A council action applied at `height`: it expires at that height, the last
+/// one it may land at.
+fn council_at(
+    height: u64,
     kind: CouncilKind,
     nonce: u64,
+    signers: &[u8],
+    sender_nonce: u64,
+) -> Transaction {
+    let pairs: Vec<(u8, u8)> = signers.iter().map(|i| (*i, *i)).collect();
+    signed_action(kind, nonce, height, &pairs, &GENESIS_SET, sender_nonce)
+}
+
+/// As [`council_at`], approved by `(member index, key seed)` pairs, each
+/// signing under the member set `set` (key seeds): after a rotation, index 0
+/// is a different key from `member(0)`, and the set signed is the new one.
+fn council_with_at(
+    height: u64,
+    kind: CouncilKind,
+    nonce: u64,
+    approvals: &[(u8, u8)],
+    set: &[u8],
+    sender_nonce: u64,
+) -> Transaction {
+    signed_action(kind, nonce, height, approvals, set, sender_nonce)
+}
+
+fn signed_action(
+    kind: CouncilKind,
+    nonce: u64,
+    expires_at: u64,
     approvals: &[(u8, u8)],
     set: &[u8],
     sender_nonce: u64,
@@ -116,6 +154,7 @@ fn council_with(
     let mut action = CouncilAction {
         kind,
         nonce,
+        expires_at,
         approvals: vec![],
     };
     let message = action.signing_message(&common::test_chain(), &keys_of(set));
@@ -304,6 +343,7 @@ fn approvals_signed_for_another_chain_are_refused() {
     let mut action = CouncilAction {
         kind: kind.clone(),
         nonce: 0,
+        expires_at: MAX_COUNCIL_ACTION_TTL_BLOCKS,
         approvals: vec![],
     };
     let elsewhere = custom_l1_node::core::ChainTag::from_genesis([0xEE; 32]);
@@ -494,17 +534,28 @@ fn the_council_can_neither_pause_nor_resume_governance() {
 fn a_council_pause_cannot_be_renewed_within_the_cooldown() {
     let dir = TempDir::new().unwrap();
     let db = bare(&dir);
-    at(&db, 1, vec![council(pause(Module::Dex, 3), 0, &[0, 1], 0)]).unwrap();
+    at(
+        &db,
+        1,
+        vec![council_at(1, pause(Module::Dex, 3), 0, &[0, 1], 0)],
+    )
+    .unwrap();
 
     // While it holds: no extension.
-    let renewed = at(&db, 2, vec![council(pause(Module::Dex, 3), 1, &[0, 1], 1)]).unwrap_err();
+    let renewed = at(
+        &db,
+        2,
+        vec![council_at(2, pause(Module::Dex, 3), 1, &[0, 1], 1)],
+    )
+    .unwrap_err();
     assert!(renewed.contains("cooldown"), "{renewed}");
 
     // Lifted early: the cooldown runs from the lift.
     at(
         &db,
         2,
-        vec![council(
+        vec![council_at(
+            2,
             CouncilKind::Resume {
                 module: Module::Dex.tag(),
             },
@@ -518,7 +569,13 @@ fn a_council_pause_cannot_be_renewed_within_the_cooldown() {
     let early = at(
         &db,
         open_again - 1,
-        vec![council(pause(Module::Dex, 3), 2, &[0, 1], 2)],
+        vec![council_at(
+            open_again - 1,
+            pause(Module::Dex, 3),
+            2,
+            &[0, 1],
+            2,
+        )],
     )
     .unwrap_err();
     assert!(early.contains("cooldown"), "{early}");
@@ -527,7 +584,13 @@ fn a_council_pause_cannot_be_renewed_within_the_cooldown() {
     at(
         &db,
         open_again - 1,
-        vec![council(pause(Module::Vm, 3), 2, &[0, 1], 2)],
+        vec![council_at(
+            open_again - 1,
+            pause(Module::Vm, 3),
+            2,
+            &[0, 1],
+            2,
+        )],
     )
     .unwrap();
 
@@ -535,7 +598,7 @@ fn a_council_pause_cannot_be_renewed_within_the_cooldown() {
     at(
         &db,
         open_again,
-        vec![council(pause(Module::Dex, 3), 3, &[0, 1], 3)],
+        vec![council_at(open_again, pause(Module::Dex, 3), 3, &[0, 1], 3)],
     )
     .unwrap();
     let record = db.stored_breaker(Module::Dex).unwrap().unwrap();
@@ -564,7 +627,7 @@ fn a_council_sunset_cannot_follow_another_within_the_cooldown() {
     at(
         &db,
         1,
-        vec![council(sunset(1, SuiteId::MlDsa65), 0, &[0, 1], 0)],
+        vec![council_at(1, sunset(1, SuiteId::MlDsa65), 0, &[0, 1], 0)],
     )
     .unwrap();
 
@@ -572,7 +635,8 @@ fn a_council_sunset_cannot_follow_another_within_the_cooldown() {
     let early = at(
         &db,
         next - 1,
-        vec![council(
+        vec![council_at(
+            next - 1,
             sunset(next - 1, SuiteId::SlhDsaSha2_128s),
             1,
             &[0, 1],
@@ -584,7 +648,8 @@ fn a_council_sunset_cannot_follow_another_within_the_cooldown() {
     at(
         &db,
         next,
-        vec![council(
+        vec![council_at(
+            next,
             sunset(next, SuiteId::SlhDsaSha2_128s),
             1,
             &[0, 1],
@@ -599,10 +664,10 @@ fn a_rotation_with_too_few_approvals_is_refused() {
     let dir = TempDir::new().unwrap();
     let db = bare(&dir);
     let kind = rotation(1 + COUNCIL_ROTATION_LEAD_BLOCKS, 2, &[3, 4, 5]);
-    let lone = at(&db, 1, vec![council(kind.clone(), 0, &[0], 0)]).unwrap_err();
+    let lone = at(&db, 1, vec![council_at(1, kind.clone(), 0, &[0], 0)]).unwrap_err();
     assert!(lone.contains("approvals"), "{lone}");
     // A member's approval counted twice is still one approval.
-    let twice = at(&db, 1, vec![council(kind, 0, &[0, 0], 0)]).unwrap_err();
+    let twice = at(&db, 1, vec![council_at(1, kind, 0, &[0, 0], 0)]).unwrap_err();
     assert!(twice.contains("approvals"), "{twice}");
     let record = db.committed_council(1).unwrap().unwrap();
     assert_eq!((record.nonce, record.pending), (0, None));
@@ -620,7 +685,7 @@ fn a_rotation_must_clear_the_lead_and_name_a_sound_set() {
         (rotation(lead, 2, &[3, 3, 4]), "repeats"),
         (rotation(lead, 0, &[]), "strict majority"),
     ] {
-        let err = at(&db, 1, vec![council(kind, 0, &[0, 1], 0)]).unwrap_err();
+        let err = at(&db, 1, vec![council_at(1, kind, 0, &[0, 1], 0)]).unwrap_err();
         assert!(err.contains(why), "wanted {why}: {err}");
     }
     assert_eq!(db.committed_council(1).unwrap().unwrap().pending, None);
@@ -634,7 +699,13 @@ fn a_rotation_takes_effect_at_its_height_and_not_before() {
     at(
         &db,
         1,
-        vec![council(rotation(activation, 2, &[3, 4, 5]), 0, &[0, 2], 0)],
+        vec![council_at(
+            1,
+            rotation(activation, 2, &[3, 4, 5]),
+            0,
+            &[0, 2],
+            0,
+        )],
     )
     .unwrap();
     // Scheduled, and public in the record from the block that carried it.
@@ -652,21 +723,52 @@ fn a_rotation_takes_effect_at_its_height_and_not_before() {
     let early = at(
         &db,
         activation - 1,
-        vec![council_with(resume(), 1, &new_set[..2], &[3, 4, 5], 1)],
+        vec![council_with_at(
+            activation - 1,
+            resume(),
+            1,
+            &new_set[..2],
+            &[3, 4, 5],
+            1,
+        )],
     )
     .unwrap_err();
     assert!(early.contains("approvals"), "{early}");
-    at(&db, activation - 1, vec![council(resume(), 1, &[0, 1], 1)]).unwrap();
+    // A pause, so the resumes below have a halt in force to end (CNL-3).
+    at(
+        &db,
+        activation - 1,
+        vec![council_at(
+            activation - 1,
+            pause(Module::Vm, 3),
+            1,
+            &[0, 1],
+            1,
+        )],
+    )
+    .unwrap();
 
     // At the height: the old members are no longer the council; the new are.
     // The handover advances the nonce (2 to 3), so nothing signed before it
     // counts after it.
-    let old = at(&db, activation, vec![council(resume(), 3, &[0, 1], 2)]).unwrap_err();
+    let old = at(
+        &db,
+        activation,
+        vec![council_at(activation, resume(), 3, &[0, 1], 2)],
+    )
+    .unwrap_err();
     assert!(old.contains("approvals"), "{old}");
     at(
         &db,
         activation,
-        vec![council_with(resume(), 3, &new_set[1..], &[3, 4, 5], 2)],
+        vec![council_with_at(
+            activation,
+            resume(),
+            3,
+            &new_set[1..],
+            &[3, 4, 5],
+            2,
+        )],
     )
     .unwrap();
     let record = db.committed_council(activation).unwrap().unwrap();
@@ -685,20 +787,31 @@ fn a_rotation_takes_effect_at_its_height_and_not_before() {
 fn a_council_pause_that_expires_unresumed_cools_down_from_its_end() {
     let dir = TempDir::new().unwrap();
     let db = bare(&dir);
-    at(&db, 1, vec![council(pause(Module::Dex, 3), 0, &[0, 1], 0)]).unwrap();
+    at(
+        &db,
+        1,
+        vec![council_at(1, pause(Module::Dex, 3), 0, &[0, 1], 0)],
+    )
+    .unwrap();
     // Nobody resumes; the pause ends at 4 on its own.
     let open_at = 1 + 3 + COUNCIL_RENEWAL_COOLDOWN_BLOCKS;
     let early = at(
         &db,
         open_at - 1,
-        vec![council(pause(Module::Dex, 3), 1, &[0, 1], 1)],
+        vec![council_at(
+            open_at - 1,
+            pause(Module::Dex, 3),
+            1,
+            &[0, 1],
+            1,
+        )],
     )
     .unwrap_err();
     assert!(early.contains("cooldown"), "{early}");
     at(
         &db,
         open_at,
-        vec![council(pause(Module::Dex, 3), 1, &[0, 1], 1)],
+        vec![council_at(open_at, pause(Module::Dex, 3), 1, &[0, 1], 1)],
     )
     .unwrap();
 }
@@ -711,7 +824,13 @@ fn a_rotation_past_the_schedule_horizon_is_refused() {
     let err = at(
         &db,
         1,
-        vec![council(rotation(beyond, 2, &[3, 4, 5]), 0, &[0, 1], 0)],
+        vec![council_at(
+            1,
+            rotation(beyond, 2, &[3, 4, 5]),
+            0,
+            &[0, 1],
+            0,
+        )],
     )
     .unwrap_err();
     assert!(err.contains("horizon"), "{err}");
@@ -719,7 +838,13 @@ fn a_rotation_past_the_schedule_horizon_is_refused() {
     at(
         &db,
         1,
-        vec![council(rotation(beyond - 1, 2, &[3, 4, 5]), 0, &[0, 1], 0)],
+        vec![council_at(
+            1,
+            rotation(beyond - 1, 2, &[3, 4, 5]),
+            0,
+            &[0, 1],
+            0,
+        )],
     )
     .unwrap();
 }
@@ -747,7 +872,7 @@ fn a_rotation_naming_a_key_nobody_signed_for_is_refused() {
         rotation: set.clone(),
         acceptances: acceptances.clone(),
     };
-    let err = at(&db, 1, vec![council(kind, 0, &[0, 1], 0)]).unwrap_err();
+    let err = at(&db, 1, vec![council_at(1, kind, 0, &[0, 1], 0)]).unwrap_err();
     assert!(err.contains("acceptance"), "{err}");
     // An acceptance for another chain is not one for this chain.
     let elsewhere = custom_l1_node::core::ChainTag::from_genesis([0xEE; 32]);
@@ -756,7 +881,7 @@ fn a_rotation_naming_a_key_nobody_signed_for_is_refused() {
         rotation: set.clone(),
         acceptances: acceptances.clone(),
     };
-    let err = at(&db, 1, vec![council(kind, 0, &[0, 1], 0)]).unwrap_err();
+    let err = at(&db, 1, vec![council_at(1, kind, 0, &[0, 1], 0)]).unwrap_err();
     assert!(err.contains("acceptance"), "{err}");
     // One acceptance short.
     acceptances.pop();
@@ -764,7 +889,7 @@ fn a_rotation_naming_a_key_nobody_signed_for_is_refused() {
         rotation: set,
         acceptances,
     };
-    let err = at(&db, 1, vec![council(kind, 0, &[0, 1], 0)]).unwrap_err();
+    let err = at(&db, 1, vec![council_at(1, kind, 0, &[0, 1], 0)]).unwrap_err();
     assert!(err.contains("acceptance"), "{err}");
     assert_eq!(db.committed_council(1).unwrap().unwrap().pending, None);
 }
@@ -778,7 +903,7 @@ fn a_later_rotation_replaces_a_pending_one_and_clears_the_lead_again() {
     at(
         &db,
         1,
-        vec![council(rotation(first, 2, &[3, 4, 5]), 0, &[0, 1], 0)],
+        vec![council_at(1, rotation(first, 2, &[3, 4, 5]), 0, &[0, 1], 0)],
     )
     .unwrap();
     // The replacement must clear the lead from its own block, 10, so the
@@ -786,7 +911,7 @@ fn a_later_rotation_replaces_a_pending_one_and_clears_the_lead_again() {
     let early = at(
         &db,
         10,
-        vec![council(rotation(first, 1, &[6]), 1, &[0, 1], 1)],
+        vec![council_at(10, rotation(first, 1, &[6]), 1, &[0, 1], 1)],
     )
     .unwrap_err();
     assert!(early.contains("lead"), "{early}");
@@ -794,7 +919,7 @@ fn a_later_rotation_replaces_a_pending_one_and_clears_the_lead_again() {
     at(
         &db,
         10,
-        vec![council(rotation(second, 1, &[6]), 1, &[0, 1], 1)],
+        vec![council_at(10, rotation(second, 1, &[6]), 1, &[0, 1], 1)],
     )
     .unwrap();
     let record = db.committed_council(10).unwrap().unwrap();
@@ -818,7 +943,13 @@ fn the_committed_council_read_after_activation_is_the_new_one() {
     at(
         &db,
         1,
-        vec![council(rotation(activation, 2, &[3, 4, 5]), 0, &[0, 1], 0)],
+        vec![council_at(
+            1,
+            rotation(activation, 2, &[3, 4, 5]),
+            0,
+            &[0, 1],
+            0,
+        )],
     )
     .unwrap();
     let before = db.committed_council(activation - 1).unwrap().unwrap();
@@ -840,13 +971,20 @@ fn an_approval_given_before_a_rotation_does_not_count_after_it() {
     at(
         &db,
         1,
-        vec![council(rotation(activation, 2, &[0, 3, 4]), 0, &[0, 1], 0)],
+        vec![council_at(
+            1,
+            rotation(activation, 2, &[0, 3, 4]),
+            0,
+            &[0, 1],
+            0,
+        )],
     )
     .unwrap();
     let carried = at(
         &db,
         activation,
-        vec![council_with(
+        vec![council_with_at(
+            activation,
             pause(Module::Dex, 3),
             1,
             &[(0, 0), (1, 3)],
@@ -861,7 +999,8 @@ fn an_approval_given_before_a_rotation_does_not_count_after_it() {
     at(
         &db,
         activation,
-        vec![council_with(
+        vec![council_with_at(
+            activation,
             pause(Module::Dex, 3),
             2,
             &[(0, 0), (1, 3)],
@@ -884,13 +1023,20 @@ fn an_old_set_approval_for_the_post_handover_nonce_does_not_count_after_it() {
     at(
         &db,
         1,
-        vec![council(rotation(activation, 2, &[0, 3, 4]), 0, &[0, 1], 0)],
+        vec![council_at(
+            1,
+            rotation(activation, 2, &[0, 3, 4]),
+            0,
+            &[0, 1],
+            0,
+        )],
     )
     .unwrap();
     let kind = pause(Module::Dex, 3);
     let mut action = CouncilAction {
         kind: kind.clone(),
         nonce: 2,
+        expires_at: activation,
         approvals: vec![],
     };
     let chain = common::test_chain();
@@ -912,7 +1058,14 @@ fn an_old_set_approval_for_the_post_handover_nonce_does_not_count_after_it() {
     at(
         &db,
         activation,
-        vec![council_with(kind, 2, &[(0, 0), (1, 3)], &[0, 3, 4], 1)],
+        vec![council_with_at(
+            activation,
+            kind,
+            2,
+            &[(0, 0), (1, 3)],
+            &[0, 3, 4],
+            1,
+        )],
     )
     .unwrap();
 }
@@ -938,14 +1091,25 @@ fn the_renewal_cooldowns_survive_a_rotation() {
     at(
         &db,
         1,
-        vec![council(rotation(activation, 2, &[3, 4, 5]), 0, &[0, 1], 0)],
+        vec![council_at(
+            1,
+            rotation(activation, 2, &[3, 4, 5]),
+            0,
+            &[0, 1],
+            0,
+        )],
     )
     .unwrap();
-    at(&db, 2, vec![council(pause(Module::Dex, 3), 1, &[0, 1], 1)]).unwrap();
     at(
         &db,
         2,
-        vec![council(sunset(2, SuiteId::MlDsa65), 2, &[0, 1], 2)],
+        vec![council_at(2, pause(Module::Dex, 3), 1, &[0, 1], 1)],
+    )
+    .unwrap();
+    at(
+        &db,
+        2,
+        vec![council_at(2, sunset(2, SuiteId::MlDsa65), 2, &[0, 1], 2)],
     )
     .unwrap();
     // Both cooldowns run past the activation: the pause's to 5 + a day, the
@@ -954,7 +1118,8 @@ fn the_renewal_cooldowns_survive_a_rotation() {
     let paused = at(
         &db,
         activation,
-        vec![council_with(
+        vec![council_with_at(
+            activation,
             pause(Module::Dex, 3),
             4,
             &new_set,
@@ -967,7 +1132,8 @@ fn the_renewal_cooldowns_survive_a_rotation() {
     let sunset_again = at(
         &db,
         activation,
-        vec![council_with(
+        vec![council_with_at(
+            activation,
             sunset(activation, SuiteId::SlhDsaSha2_128s),
             4,
             &new_set,
@@ -997,6 +1163,7 @@ fn a_genesis_council_of_more_than_32_members_is_refused() {
             .collect(),
         threshold: n / 2 + 1,
         max_pause_blocks: MAX_PAUSE,
+        expires_at_height: MAX_COUNCIL_TERM_BLOCKS,
     };
     council(32).record().unwrap();
     let err = council(33).record().unwrap_err().to_string();

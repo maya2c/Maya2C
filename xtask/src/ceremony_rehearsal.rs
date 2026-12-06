@@ -41,6 +41,9 @@ const CHAIN_ID: &str = "maya-mainnet";
 const EPOCH_BLOCKS: u64 = 3_600;
 /// ADR-050: six hours of blocks at about one block a second.
 const MAX_PAUSE_BLOCKS: &str = "21600";
+/// The council's term in the rehearsal: the compiled floor, 60 days of blocks
+/// (`MIN_COUNCIL_TERM_BLOCKS`, hook X16). The real figure is Eric's to set.
+const COUNCIL_TERM: &str = "5184000";
 /// Clear of the live testnet ports and Windows' reserved 31249-31448.
 const P2P_BASE: u16 = 36_100;
 const RPC_BASE: u16 = 36_200;
@@ -221,6 +224,7 @@ fn ceremony(work: &Path, validators: &Path, bond: u128) -> Result<String> {
                 "2",
             ])
             .args(["--council-max-pause-blocks", MAX_PAUSE_BLOCKS])
+            .args(["--council-expires-at-height", COUNCIL_TERM])
             .args(["--min-self-bond", &bond.to_string()])
             .args(["--min-delegation", &maya_amount::ONE_COIN.to_string()])
             .args([

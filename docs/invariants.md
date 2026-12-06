@@ -205,7 +205,7 @@ phase that did it.
     block-level `InvariantViolation`, refused like a wrong state root, with no
     breaker written because there is no committed state to protect; an anomaly
     is a *judgement*, so the block commits and only the module halts, for
-    `BREAKER_BLOCKS` = 100. `Module::of(TxKind::Transfer)` is `None` and the
+    `BREAKER_BLOCKS` = 3,600 (one hour at one block per second, ADR-190). `Module::of(TxKind::Transfer)` is `None` and the
     match has no wildcard arm, so peer-to-peer payments are ungated by
     construction and adding a `TxKind` is a compile error until somebody
     assigns it. The guard reads only committed state and the block — no clock,
@@ -267,15 +267,16 @@ phase that did it.
     already written.** Governance's `ScheduleUpgrade` needs
     `MIN_UPGRADE_LEAD_BLOCKS` (30 days at one block per second) between the last
     height its proposal can execute at and its activation. The security council's
-    `SunsetSuites` needs `COUNCIL_SUNSET_LEAD_BLOCKS` (1,172,800 blocks, about
-    13.6 days) and may schedule nothing else. Neither can move funds or mint: a
+    `SunsetSuites` needs `COUNCIL_SUNSET_LEAD_BLOCKS` (3,592,000 blocks, about
+    41.6 days at one block per second) and may schedule nothing else. Neither can move funds or mint: a
     schedule entry switches on a dark feature or retires a suite. Both leads are
     compiled, so no proposal shortens them: `MIN_UPGRADE_LEAD_BLOCKS` in
     `crates/governance/src/limits.rs` (invariant 12), and
     `COUNCIL_SUNSET_LEAD_BLOCKS` in `crates/node/src/state/upgrades.rs`, derived
     as `vault::MAX_DELAY_BLOCKS + agility::MIN_MIGRATION_WINDOW`
-    (1,000,000 + 172,800) so a vault withdrawal a sunset announcement starts can
-    finish before the sunset height (ADR-082).
+    (1,000,000 + 2,592,000) so a vault withdrawal a sunset announcement starts can
+    finish before the sunset height (ADR-082). The figure was 1,172,800 until the
+    migration window was resized for one-second blocks (DECISIONS 2026-12-05).
     The council's own levers are bounded the same way (ADR-082 amendment,
     2026-11-14): it can neither pause nor resume Governance; a council pause
     of a module is refused within `COUNCIL_RENEWAL_COOLDOWN_BLOCKS` (86,400)
@@ -295,11 +296,25 @@ phase that did it.
     cooldowns. Every member key, rotation key, approval and acceptance
     carries its council suite byte (CRY-7). A
     genesis council's `max_pause_blocks` is 1 to `MAX_COUNCIL_PAUSE_BLOCKS`
-    (86,400), or the cooldown bounds nothing. Not covered: a council resume
-    can still lift an automatic invariant trip on a module until #627. The
-    three constants are compiled in `crates/governance/src/limits.rs`.
+    (86,400), or the cooldown bounds nothing. The three constants are compiled
+    in `crates/governance/src/limits.rs`. A council action never lifts or
+    shortens an automatic breaker trip still in force: a pause keeps the later
+    end under the trip's name (2026-11-17), and a resume is refused while the
+    height is inside the trip's own window, `tripped_at + BREAKER_BLOCKS`,
+    after which it may end what remains, the council's own absorbed pause
+    (owner decisions 2026-11-30 #19 option B and #20, CNL-6); a resume with
+    no breaker record in force is refused, and a trip at the end of the block
+    that carried a council pause keeps the pause's later end (2026-11-30,
+    CNL-3 and CNL-7). Every council action names, inside its signed bytes, the
+    last height it may land at, at most `MAX_COUNCIL_ACTION_TTL_BLOCKS`
+    (86,400) ahead (owner decision 2026-11-30 #7, CNL-8), and the council acts
+    only before its term, `expires_at_height`, which a genesis sets from
+    `MIN_COUNCIL_TERM_BLOCKS` (5,184,000, twice the governance lead) to
+    `MAX_COUNCIL_TERM_BLOCKS` (31,536,000) and only a governance vote extends
+    (hook X16, CNL-9, ADR-197).
     Pinned by `crates/node/tests/upgrade_schedule_tests.rs`
-    (`a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
+    (`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window`,
+    `a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
     `a_new_entry_must_lie_after_every_entry_already_written`) and
     `crates/node/tests/council_pause_tests.rs`
     (`a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version`,
@@ -313,9 +328,13 @@ phase that did it.
     `a_rotation_naming_a_key_nobody_signed_for_is_refused`,
     `a_later_rotation_replaces_a_pending_one_and_clears_the_lead_again`,
     `a_rotation_takes_effect_at_its_height_and_not_before`) and the
-    `state::council` unit test
-    `an_automatic_trip_does_not_reset_the_council_renewal_cooldown`
-    — ADR-082.
+    `state::council` unit tests
+    `an_automatic_trip_does_not_reset_the_council_renewal_cooldown`,
+    `a_council_resume_does_not_lift_an_automatic_trip_in_force`,
+    `a_council_pause_neither_shortens_nor_relabels_an_automatic_trip` and
+    `a_council_resume_ends_its_absorbed_pause_only_after_the_trip_window`,
+    and `crates/node/tests/council_expiry_tests.rs` (every test)
+    — ADR-082, ADR-197.
     A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
     tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
     (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block

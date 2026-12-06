@@ -3,7 +3,7 @@
 //! rotate the council's own keys (ADR-082 amendment, 2026-11-14).
 //!
 //! ```text
-//! action   = kind nonce:u64 n:u64 (member:u8 suite:u8 sig[3309])*n
+//! action   = kind nonce:u64 expires_at:u64 n:u64 (member:u8 suite:u8 sig[3309])*n
 //! kind     = 0 module:u8 blocks:u64      pause
 //!          | 1 module:u8                 resume
 //!          | 2 announced_at:u64 n:u64 (suite:u8 sunset:u64 emergency:u8)*n
@@ -22,10 +22,12 @@
 //! ML-DSA-65 signatures over [`CouncilAction::signing_message`], which binds
 //! the council's current nonce so an approval cannot be replayed, the
 //! chain's genesis (ADR-036 tag) so it cannot be replayed on another chain
-//! whose council shares a key (ADR-050 review finding, 2026-10-19), and the
+//! whose council shares a key (ADR-050 review finding, 2026-10-19), the
 //! member set in force ([`council_digest`]) so an approval given under one
 //! set never counts under another after a rotation (review of PR #544,
-//! 2026-11-30).
+//! 2026-11-30), and the last height the action may land at
+//! ([`CouncilAction::expires_at`]) so an approval withheld for months does
+//! not land months later (owner decision 2026-11-30 #7, STF-9, ADR-197).
 //!
 //! A rotation also carries one acceptance per new member: that member's
 //! signature over [`Rotation::acceptance_message`]. It proves each new key has
@@ -41,9 +43,11 @@ use crate::state::upgrades::SunsetSpec;
 /// Domain of the council's signatures.
 ///
 /// v2 since 2026-10-19: the message gained the chain tag. v3 since
-/// 2026-11-30: it gained the digest of the member set in force. Each a new
-/// domain, not only a longer message, so no older approval reads as a newer.
-pub const COUNCIL_DOMAIN: &[u8] = b"maya2c/security-council/v3";
+/// 2026-11-30: it gained the digest of the member set in force. v4 since
+/// 2026-12-06: it gained the action's expiry height (ADR-197). Each a new
+/// domain, not only a longer message, so no older approval reads as a newer;
+/// v3 is retired with its layout and never names another (spec/11).
+pub const COUNCIL_DOMAIN: &[u8] = b"maya2c/security-council/v4";
 
 /// Key-derivation context of [`council_digest`].
 const MEMBERS_DIGEST_CONTEXT: &str = "maya2c/security-council/members/v1";
@@ -200,6 +204,10 @@ pub struct CouncilAction {
     pub kind: CouncilKind,
     /// Must equal the council record's nonce; it advances on every action.
     pub nonce: u64,
+    /// Last height the action may land at, signed with it: non-zero, and at
+    /// most `MAX_COUNCIL_ACTION_TTL_BLOCKS` past the applying height (STF-9,
+    /// `core::expiry`, owner decision 2026-11-30 #7).
+    pub expires_at: u64,
     /// `(member index, signature)`, distinct members.
     pub approvals: Vec<(u8, Box<[u8; SIGNATURE_LENGTH]>)>,
 }
@@ -242,11 +250,12 @@ impl CouncilAction {
             }
         }
         buf.extend_from_slice(&self.nonce.to_le_bytes());
+        buf.extend_from_slice(&self.expires_at.to_le_bytes());
     }
 
     /// What every approving member signs: domain, the chain's tag, the
-    /// [`council_digest`] of the member set in force, then the action and
-    /// nonce. The digest is what makes a rotation's handover final: an
+    /// [`council_digest`] of the member set in force, then the action, nonce
+    /// and expiry height. The digest is what makes a rotation's handover final: an
     /// approval a kept member gave under the old set, even for a nonce the
     /// new set will reach, names the old set and does not verify under the
     /// new one.
@@ -328,6 +337,7 @@ impl CouncilAction {
             t => return Err(NodeError::Decode(format!("council action kind {t}"))),
         };
         let nonce = r.read_u64()?;
+        let expires_at = r.read_u64()?;
         let n = r.read_collection_len(2 + SIGNATURE_LENGTH)?;
         if n > MAX_APPROVALS {
             return Err(NodeError::Decode(format!("{n} council approvals")));
@@ -342,6 +352,7 @@ impl CouncilAction {
         Ok(Self {
             kind,
             nonce,
+            expires_at,
             approvals,
         })
     }
@@ -366,6 +377,7 @@ mod tests {
                 }],
             },
             nonce: 1,
+            expires_at: 100,
             approvals: vec![],
         };
         let mut buf = Vec::new();
@@ -377,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn actions_round_trip_and_the_nonce_is_signed() {
+    fn actions_round_trip_and_the_nonce_and_expiry_are_signed() {
         for kind in [
             CouncilKind::Pause {
                 module: 2,
@@ -400,6 +412,7 @@ mod tests {
             let a = CouncilAction {
                 kind,
                 nonce: 7,
+                expires_at: 100,
                 approvals: vec![
                     (0, Box::new([1; SIGNATURE_LENGTH])),
                     (2, Box::new([2; SIGNATURE_LENGTH])),
@@ -417,6 +430,14 @@ mod tests {
             assert_ne!(
                 a.signing_message(&chain, &set),
                 later.signing_message(&chain, &set)
+            );
+            // The expiry is signed: an approval for one deadline is not an
+            // approval for a later one (owner decision 2026-11-30 #7).
+            let mut extended = a.clone();
+            extended.expires_at += 1;
+            assert_ne!(
+                a.signing_message(&chain, &set),
+                extended.signing_message(&chain, &set)
             );
             // The same action on another chain is another message.
             let other = crate::core::ChainTag::from_genesis([2; 32]);
@@ -465,6 +486,7 @@ mod tests {
                 acceptances: vec![],
             },
             nonce: 0,
+            expires_at: 100,
             approvals: vec![],
         };
         let mut buf = Vec::new();
@@ -496,6 +518,7 @@ mod tests {
                 acceptances: vec![Box::new([5; SIGNATURE_LENGTH])],
             },
             nonce: 0,
+            expires_at: 100,
             approvals: vec![],
         };
         let mut buf = Vec::new();
@@ -518,12 +541,14 @@ mod tests {
         }
     }
 
-    // Known answers for the byte layouts CNL-1 and CNL-4 freeze at genesis.
-    // Every other test here goes through the same encoder on both sides, so
-    // a reordered field or a dropped suite byte would pass them. These values
-    // were computed by a separate model written from spec/03 (Python,
-    // `blake3` package), not by these encoders; a change to any of them is a
-    // consensus change and needs a new domain or record version.
+    // Known answers for the byte layouts CNL-1, CNL-4 and CNL-8 freeze at
+    // genesis. Every other test here goes through the same encoder on both
+    // sides, so a reordered field or a dropped suite byte would pass them.
+    // These values were computed by a separate model written from spec/03
+    // (Python, `blake3` package), not by these encoders; a change to any of
+    // them is a consensus change and needs a new domain or record version.
+    // The model first reproduced the v3 answers these replace (2026-12-06,
+    // domain v4 and the expiry height, ADR-197).
 
     /// The member set the known answers use, in member order.
     fn kat_members() -> [[u8; PUBLIC_KEY_LEN]; 3] {
@@ -563,19 +588,21 @@ mod tests {
                 blocks: 50,
             },
             nonce: 7,
+            expires_at: 100,
             approvals: vec![],
         };
-        // domain, chain tag, member-set digest, kind 0, module 2,
-        // blocks 50 (u64 LE), nonce 7 (u64 LE).
+        // domain v4, chain tag, member-set digest, kind 0, module 2,
+        // blocks 50 (u64 LE), nonce 7 (u64 LE), expires_at 100 (u64 LE).
         assert_eq!(
             hex::encode(action.signing_message(&kat_chain(), &kat_members())),
             concat!(
-                "6d61796132632f73656375726974792d636f756e63696c2f7633",
+                "6d61796132632f73656375726974792d636f756e63696c2f7634",
                 "0101010101010101010101010101010101010101010101010101010101010101",
                 "f754ef039d6c643e8a77da901d63222bc77130ba58da2c43d7a72255d86d82b3",
                 "0002",
                 "3200000000000000",
                 "0700000000000000",
+                "6400000000000000",
             )
         );
     }
@@ -588,13 +615,14 @@ mod tests {
                 acceptances: vec![Box::new([0x55; SIGNATURE_LENGTH])],
             },
             nonce: 7,
+            expires_at: 100,
             approvals: vec![],
         };
         let m = action.signing_message(&kat_chain(), &kat_members());
-        assert_eq!(m.len(), 5379);
+        assert_eq!(m.len(), 5387);
         assert_eq!(
             blake3::hash(&m).to_hex().as_str(),
-            "23968b2a63445f97d84a91d9282bf25bc89f0eeb6a878ea145be24a74890df03"
+            "3e7a8789d8709d527870fdecc10bc2bc857cb3274ac1f0f669a81a7b29e0813f"
         );
     }
 

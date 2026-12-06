@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 
 use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
-use maya_spec_ref::stf::{Account, Transfer, apply_block};
+use maya_spec_ref::stf::{Account, ExpiryRule, Transfer, apply_block, check_expiry};
 use maya_spec_ref::wire::{self, Frame};
-use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
+use maya_spec_ref::{Address, consensus, council, fees, header, mining, root, signing};
 use serde_json::{Value, json};
 
 fn hex(bytes: &[u8]) -> String {
@@ -297,8 +297,106 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
             &json!([tx("k0", 0, &[("k1", 10)])]),
         ),
     ];
-    let cases: Vec<Value> = cases.into_iter().chain(declared_root_cases(k)).collect();
+    let cases: Vec<Value> = cases
+        .into_iter()
+        .chain(declared_root_cases(k))
+        .chain(expiry_cases())
+        .collect();
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
+
+/// STF-9: the expiry comparison alone, `"fn": "expiry"`. No frame carries the
+/// field yet, so these pin the rule the transaction and council paths will
+/// call, at its boundaries: the last valid height, one past it, zero, the
+/// required-expiry horizon, and the horizon's extremes (`max_ahead` of 0 and
+/// `u64::MAX`, where a plain-u64 `h + max_ahead` would diverge from the
+/// subtracting and widening forms).
+///
+/// The two `presigned-far-future` cases pin what the horizon does *not* do: it
+/// is measured from the applying height, so an action pre-signed with a far
+/// expiry is refused early and accepted once the chain is within `max_ahead`
+/// of it. Bounding a signature's age needs a signed anchor (spec/03 STF-9).
+fn expiry_cases() -> Vec<Value> {
+    const H: u64 = 1_000;
+    const TTL: u64 = 50;
+    const FAR: u64 = H + 1_000_000;
+    let optional = ExpiryRule::Optional;
+    let required = ExpiryRule::Required { max_ahead: TTL };
+    let unbounded = ExpiryRule::Required {
+        max_ahead: u64::MAX,
+    };
+    let same_block = ExpiryRule::Required { max_ahead: 0 };
+    let table: [(&str, u64, u64, ExpiryRule); 16] = [
+        ("expiry-at-last-height-valid", H, H, optional),
+        ("expiry-one-past-refused", H, H + 1, optional),
+        ("expiry-zero-means-never", 0, H, optional),
+        ("expiry-zero-at-max-height", 0, u64::MAX, optional),
+        ("expiry-max-never-passes", u64::MAX, u64::MAX, optional),
+        ("expiry-ahead-valid", H + 1, H, optional),
+        ("expiry-required-zero-refused", 0, H, required),
+        ("expiry-required-at-horizon-valid", H + TTL, H, required),
+        (
+            "expiry-required-past-horizon-refused",
+            H + TTL + 1,
+            H,
+            required,
+        ),
+        ("expiry-required-one-past-refused", H, H + 1, required),
+        (
+            "expiry-required-max-past-horizon",
+            u64::MAX,
+            u64::MAX - TTL - 1,
+            required,
+        ),
+        (
+            "expiry-required-unbounded-max-valid",
+            u64::MAX,
+            0,
+            unbounded,
+        ),
+        (
+            "expiry-required-zero-horizon-same-height-valid",
+            H,
+            H,
+            same_block,
+        ),
+        (
+            "expiry-required-zero-horizon-next-height-refused",
+            H + 1,
+            H,
+            same_block,
+        ),
+        (
+            "expiry-required-presigned-far-future-refused-early",
+            FAR,
+            H,
+            required,
+        ),
+        (
+            "expiry-required-presigned-far-future-lands-in-window",
+            FAR,
+            FAR - TTL,
+            required,
+        ),
+    ];
+    table
+        .iter()
+        .map(|(id, valid_until, height, rule)| {
+            let (kind, max_ahead) = match rule {
+                ExpiryRule::Optional => ("optional", Value::Null),
+                ExpiryRule::Required { max_ahead } => ("required", json!(max_ahead.to_string())),
+            };
+            let expect = match check_expiry(*valid_until, *height, *rule) {
+                Ok(()) => json!({"result": "ok"}),
+                Err(why) => json!({"result": "error", "error": why.name()}),
+            };
+            let mut case = json!({"id": id, "rules": ["STF-9"], "fn": "expiry", "valid_until": valid_until.to_string(), "height": height.to_string(), "require": kind, "expect": expect});
+            if !max_ahead.is_null() {
+                case["max_ahead"] = max_ahead;
+            }
+            case
+        })
+        .collect()
 }
 
 fn fee_vectors() -> Value {
@@ -1240,6 +1338,182 @@ fn share_header_and_target_cases(cases: &mut Vec<Value>) {
     }
 }
 
+/// The ML-DSA-65 public-key length (FIPS 204): the council's key bytes are
+/// patterns of this length, since no case here verifies a signature.
+const COUNCIL_KEY_LEN: usize = 1952;
+
+/// CNL-1, CNL-4, CNL-8, CNL-9: the council's member digest, signing message,
+/// record bytes and refusal order. Member key lists are held once, under
+/// `member_sets`, and named by each case.
+fn council_vectors() -> Value {
+    let a = pattern(COUNCIL_KEY_LEN, 0x21);
+    let b = pattern(COUNCIL_KEY_LEN, 0x7E);
+    let sets: [(&str, Vec<Vec<u8>>); 2] = [
+        ("pair", vec![a.clone(), b.clone()]),
+        ("pair-swapped", vec![b, a]),
+    ];
+    let set = |name: &str| sets.iter().find(|(n, _)| *n == name).unwrap().1.clone();
+    let member_sets: serde_json::Map<String, Value> = sets
+        .iter()
+        .map(|(n, keys)| {
+            (
+                (*n).to_string(),
+                json!(keys.iter().map(|k| hex(k)).collect::<Vec<_>>()),
+            )
+        })
+        .collect();
+    let mut cases = Vec::new();
+
+    for (id, members) in [
+        ("council-member-digest-pair", "pair"),
+        ("council-member-digest-order-matters", "pair-swapped"),
+    ] {
+        let digest = council::member_digest(&set(members));
+        cases.push(json!({"id": id, "rules": ["CNL-1"], "fn": "council_member_digest", "members": members, "expect": {"result": "ok", "digest": hex(&digest)}}));
+    }
+
+    let chain = [0x11; 32];
+    let kind_json = |kind: council::Kind| match kind {
+        council::Kind::Pause { module, blocks } => {
+            json!({"pause": {"module": module, "blocks": blocks.to_string()}})
+        }
+        council::Kind::Resume { module } => json!({"resume": {"module": module}}),
+    };
+    let pause = council::Kind::Pause {
+        module: 1,
+        blocks: 0x0A0B_0C0D,
+    };
+    let messages: [(&str, council::Kind, u64, u64); 3] = [
+        (
+            "council-sign-pause-layout",
+            pause,
+            0x0102_0304_0506_0708,
+            0x1112_1314_1516_1718,
+        ),
+        (
+            "council-sign-pause-expiry-is-signed",
+            pause,
+            0x0102_0304_0506_0708,
+            0x1112_1314_1516_1719,
+        ),
+        (
+            "council-sign-resume-layout",
+            council::Kind::Resume { module: 2 },
+            7,
+            1_000,
+        ),
+    ];
+    let mut signed = Vec::new();
+    for (id, kind, nonce, expires_at) in messages {
+        let bytes = council::signing_message(&chain, &set("pair"), kind, nonce, expires_at);
+        signed.push(bytes.clone());
+        cases.push(json!({"id": id, "rules": ["CNL-1", "CNL-8"], "fn": "council_signing_message", "chain_tag": hex(&chain), "members": "pair", "kind": kind_json(kind), "nonce": nonce.to_string(), "expires_at": expires_at.to_string(), "expect": {"result": "ok", "bytes": hex(&bytes)}}));
+    }
+    // The expiry is signed: one more block of validity is another message.
+    assert_ne!(signed[0], signed[1]);
+
+    let base = council::Record {
+        threshold: 2,
+        max_pause_blocks: 20,
+        nonce: 0,
+        expires_at_height: 5_184_000,
+        members: set("pair"),
+        last_sunset_at: None,
+        last_pause_end: Vec::new(),
+    };
+    let records = [
+        ("council-record-version-4", base.clone()),
+        (
+            "council-record-version-5-pause-ends",
+            council::Record {
+                nonce: 3,
+                last_pause_end: vec![(1, 13), (2, 40)],
+                ..base.clone()
+            },
+        ),
+        (
+            "council-record-version-5-sunset",
+            council::Record {
+                nonce: 1,
+                expires_at_height: 31_536_000,
+                last_sunset_at: Some(77),
+                ..base
+            },
+        ),
+    ];
+    for (id, r) in records {
+        let ends: Vec<Value> = r
+            .last_pause_end
+            .iter()
+            .map(|(tag, end)| json!([tag, end.to_string()]))
+            .collect();
+        cases.push(json!({"id": id, "rules": ["CNL-4", "CNL-9"], "fn": "council_record", "threshold": r.threshold, "max_pause_blocks": r.max_pause_blocks.to_string(), "nonce": r.nonce.to_string(), "expires_at_height": r.expires_at_height.to_string(), "members": "pair", "last_sunset_at": r.last_sunset_at.map(|h| h.to_string()), "last_pause_end": ends, "expect": {"result": "ok", "bytes": hex(&council::record_bytes(&r))}}));
+    }
+
+    const TERM: u64 = 5_184_000;
+    const TTL: u64 = council::MAX_COUNCIL_ACTION_TTL_BLOCKS;
+    // (id, height, expires_at, action nonce, valid approvals); the record has
+    // nonce 0, threshold 2 and term `TERM`. Each refusal case also breaks
+    // every later check, so it pins which one runs first.
+    let admissions: [(&str, u64, u64, u64, u8); 10] = [
+        ("council-admit-lands", 100, 100, 0, 2),
+        (
+            "council-admit-last-height-of-term",
+            TERM - 1,
+            TERM - 1,
+            0,
+            2,
+        ),
+        ("council-admit-term-ended-before-everything", TERM, 0, 5, 0),
+        (
+            "council-admit-term-ended-with-a-valid-action",
+            TERM,
+            TERM,
+            0,
+            2,
+        ),
+        ("council-admit-expiry-missing-before-nonce", 100, 0, 5, 0),
+        ("council-admit-expired-before-nonce", 101, 100, 5, 0),
+        (
+            "council-admit-too-far-before-nonce",
+            100,
+            100 + TTL + 1,
+            5,
+            0,
+        ),
+        ("council-admit-at-horizon", 100, 100 + TTL, 0, 2),
+        ("council-admit-stale-nonce-before-approvals", 100, 100, 1, 0),
+        ("council-admit-too-few-approvals", 100, 100, 0, 1),
+    ];
+    for (id, height, expires_at, action_nonce, valid_approvals) in admissions {
+        let result = council::admit(council::Admission {
+            height,
+            term_end: TERM,
+            expires_at,
+            record_nonce: 0,
+            action_nonce,
+            valid_approvals,
+            threshold: 2,
+        });
+        let (rules, expect) = match result {
+            Ok(()) => (vec!["CNL-1", "CNL-8", "CNL-9"], json!({"result": "ok"})),
+            Err(why) => {
+                let rule = match why {
+                    council::Refusal::TermEnded => "CNL-9",
+                    council::Refusal::ExpiryMissing
+                    | council::Refusal::Expired
+                    | council::Refusal::ExpiryTooFar => "CNL-8",
+                    council::Refusal::StaleNonce | council::Refusal::TooFewApprovals => "CNL-1",
+                };
+                (vec![rule], json!({"result": "error", "error": why.name()}))
+            }
+        };
+        cases.push(json!({"id": id, "rules": rules, "fn": "council_admit", "height": height.to_string(), "term_end": TERM.to_string(), "expires_at": expires_at.to_string(), "record_nonce": "0", "action_nonce": action_nonce.to_string(), "valid_approvals": valid_approvals, "threshold": 2, "max_ahead": TTL.to_string(), "expect": expect}));
+    }
+
+    json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "member_sets": member_sets, "cases": cases})
+}
+
 fn main() {
     let check = std::env::args().any(|a| a == "--check");
     let k = keys();
@@ -1250,6 +1524,7 @@ fn main() {
         ("headers.json", header_vectors(&k)),
         ("consensus.json", consensus_vectors()),
         ("mining.json", mining_vectors()),
+        ("council.json", council_vectors()),
     ];
     let mut stale = Vec::new();
     for (name, doc) in outputs {

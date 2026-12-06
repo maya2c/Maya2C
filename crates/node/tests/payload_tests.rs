@@ -343,9 +343,10 @@ fn every_payload_kind_has_distinct_signing_bytes() {
             amount: primitive_types::U256::from(1_000),
         }),
         TxKind::Propose(Box::new(ProposalSubmission {
-            voting_blocks: 480,
-            timelock_blocks: 960,
+            voting_blocks: 7_200,
+            timelock_blocks: 14_400,
             upgrade: None,
+            council_term: None,
             changes: vec![(1, maya_dex::Amount::from_u64(25))],
         })),
         TxKind::CastVote(Ballot {
@@ -837,6 +838,7 @@ fn every_governance_kind_survives_a_round_trip_unchanged() {
             voting_blocks: 500,
             timelock_blocks: 1_000,
             upgrade: None,
+            council_term: None,
             changes: (1..=MAX_CHANGES as u16)
                 .map(|tag| (tag, maya_dex::Amount::from_u64(u64::from(tag))))
                 .collect(),
@@ -865,6 +867,7 @@ fn a_proposal_with_no_changes_is_rejected() {
             voting_blocks: 500,
             timelock_blocks: 1_000,
             upgrade: None,
+            council_term: None,
             changes: vec![(1, maya_dex::Amount::from_u64(25))],
         })),
         0,
@@ -888,6 +891,7 @@ fn a_proposal_above_the_bundling_ceiling_is_rejected() {
             voting_blocks: 500,
             timelock_blocks: 1_000,
             upgrade: None,
+            council_term: None,
             changes: vec![(1, maya_dex::Amount::from_u64(25))],
         })),
         0,

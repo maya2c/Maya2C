@@ -66,7 +66,7 @@ another (ADR-050). Still, give each chain its own keys.
 5. ```
    genesis-ceremony assemble --chain-id <id> --supply <units> \
        --contributions <dir> --validators validators.txt \
-       --timestamp <launch unix time> --out-dir coord        --council <dir of *.council.public> --council-threshold 2        --council-max-pause-blocks <Eric's number>
+       --timestamp <launch unix time> --out-dir coord        --council <dir of *.council.public> --council-threshold 2        --council-max-pause-blocks <Eric's number>        --council-expires-at-height <Eric's number, 5184000 to 31536000>
    ```
    A value-bearing chain id refuses to assemble without `--council`, and the
    tool refuses a council directory that holds a `.council.sealed` file.
@@ -128,12 +128,19 @@ one more when a rotation takes over, with no action). The council cannot
 pause or resume `governance`: the tool refuses it before anyone signs, as the
 chain does. A council pause of a module cannot be renewed until
 `COUNCIL_RENEWAL_COOLDOWN_BLOCKS` (86,400) after the council's last pause of
-that module ended, and a resume ends it at the resume's height.
+that module ended, and a resume ends it at the resume's height. The council
+acts only before its term (`--council-expires-at-height` at assembly) ends;
+after that every action is refused until a governance vote renews the term
+(CNL-9).
 
 1. On each of two member devices:
    `genesis-ceremony council approve --key <label>.council.sealed
    --passphrase-file <file> --council <dir of the three .public files> --genesis genesis.json
-   --nonce <n> --pause <module> --blocks <n>` (or `--resume <module>`).
+   --nonce <n> --expires-at <h> --pause <module> --blocks <n>` (or
+   `--resume <module>`). `<h>` is the last height the action may land at;
+   every member signs the same one, and the chain refuses the action after
+   it and while it is more than a day of blocks
+   (`MAX_COUNCIL_ACTION_TTL_BLOCKS`, 86,400) ahead.
    It writes `<label>.approval`: a signature, no secret. Modules are named as
    in `invariant_guard::Module`: `dex`, `vm`, `oracle`, and so on.
 2. On any machine: `genesis-ceremony council combine --council <dir> --genesis genesis.json
@@ -156,8 +163,8 @@ that module ended, and a resume ends it at the resume's height.
    `COUNCIL_ROTATION_LEAD_BLOCKS` (86,400) after the block that will carry
    the rotation.
 3. Each approving member of the council in force: `council approve ...
-   --nonce <n> --rotate NEW_DIR --threshold <t> --activation <h>
-   *.acceptance`. It prints every new member's label and key commitment and
+   --nonce <n> --expires-at <h> --rotate NEW_DIR --threshold <t>
+   --activation <h> *.acceptance`. It prints every new member's label and key commitment and
    signs nothing. Compare each commitment with the new members' own sheet
    entries, then re-run with `--confirm`.
 4. `council combine` and `l1-wallet council-action` as for a pause.

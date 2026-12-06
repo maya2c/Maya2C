@@ -158,6 +158,12 @@ pub struct CouncilGenesis {
     pub threshold: u8,
     /// Longest pause one action may impose, in blocks.
     pub max_pause_blocks: u64,
+    /// First height at which the council can no longer act (hook X16,
+    /// ADR-197): from `MIN_COUNCIL_TERM_BLOCKS` (twice the governance upgrade
+    /// lead) to `MAX_COUNCIL_TERM_BLOCKS`. Required, with no default: a
+    /// genesis states how long the powers it grants last. Only a governance
+    /// vote moves it afterwards (CNL-9).
+    pub expires_at_height: u64,
 }
 
 impl CouncilGenesis {
@@ -167,9 +173,11 @@ impl CouncilGenesis {
     ///
     /// A malformed key, a duplicate member, a `max_pause_blocks` of zero or
     /// above `MAX_COUNCIL_PAUSE_BLOCKS` (2026-11-17), a threshold that is not
-    /// a strict majority (a minority could pause over the majority's head), or more
+    /// a strict majority (a minority could pause over the majority's head), more
     /// than `MAX_COUNCIL_MEMBERS` (32) members: a new bound since 2026-11-14,
-    /// because a strict majority of 33 would not fit in `MAX_APPROVALS`.
+    /// because a strict majority of 33 would not fit in `MAX_APPROVALS`, or a
+    /// term outside `MIN_COUNCIL_TERM_BLOCKS` to `MAX_COUNCIL_TERM_BLOCKS`
+    /// (hook X16, 2026-12-06).
     pub fn record(&self) -> Result<crate::state::council::CouncilRecord> {
         let mut members = Vec::with_capacity(self.members.len());
         for (i, m) in self.members.iter().enumerate() {
@@ -193,10 +201,13 @@ impl CouncilGenesis {
                 self.max_pause_blocks
             )));
         }
+        crate::state::council::check_term(0, self.expires_at_height)
+            .map_err(|why| NodeError::Decode(format!("security_council: {why}")))?;
         Ok(crate::state::council::CouncilRecord {
             threshold: self.threshold,
             max_pause_blocks: self.max_pause_blocks,
             nonce: 0,
+            expires_at_height: self.expires_at_height,
             members,
             pending: None,
             last_sunset_at: None,

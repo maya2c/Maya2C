@@ -372,7 +372,8 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c/work-block/v1` | work block id | live | `dag-bft/nakamoto.rs` |
 | `maya2c signer handshake v1` | remote signer channel | live | `signer/channel.rs` |
 | `maya2c/security-council/v2` | council action signing, without the member-set digest | retired | replaced by v3 (spec/03 CNL-1) |
-| `maya2c/security-council/v3` | council action signing over the member-set digest | live | `node/core/council_payload.rs` |
+| `maya2c/security-council/v3` | council action signing over the member-set digest, without the expiry height | retired | replaced by v4 (spec/03 CNL-1, ADR-197) |
+| `maya2c/security-council/v4` | council action signing over the member-set digest and the expiry height | live | `node/core/council_payload.rs` |
 | `maya2c/security-council/members/v1` | council member-set digest (spec/03 CNL-1) | live | `node/core/council_payload.rs` |
 | `maya2c/security-council/rotation-accept/v1` | council rotation acceptance signing (spec/03 CNL-4) | live | `node/core/council_payload.rs` |
 | `maya2c.agility.rotate.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |
@@ -477,7 +478,7 @@ launch gate's "no consensus rule without vectors" check stays green.
 - CNS-2 (planned): No suite whose signatures are classical-only is ever added to the suites allowed for accounts or for consensus keys.
 - CNS-3 (planned): At least two signature families stay allowed for accounts at every height; an entry or sunset that would leave fewer is refused.
 - CNS-4 (planned): No governable parameter change raises issuance above the compiled emission schedule.
-- CNS-5 (planned): Every council power carries an expiry height, and an action at or after it is refused.
+- CNS-5 (planned): Every council power carries an expiry height, and an action at or after it is refused. Enforced since spec/03 0.4.1 by CNL-9 (the term) and CNL-8 (each action's own expiry), ADR-197; it takes the rule form with the constitution module.
 
 The rest are written promises. No admission check can see what code does,
 only what an entry names, so these are held by pinned vectors that only grow,
