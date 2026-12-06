@@ -237,6 +237,9 @@ struct Args {
     /// `--generate-validator-key` / `--seal-validator-key`, run once every
     /// flag is parsed, so the passphrase flag may come before or after it.
     key_command: Option<validator_key::KeyCommand>,
+    /// `--clear-halt`: remove `<data-dir>/bft/halt.json` and exit (ADR-184).
+    /// Run after parsing, so `--data-dir` may come before or after it.
+    clear_halt: bool,
     /// The validator key lives in `maya2c-signer` at this address instead
     /// (ADR-033). Needs `signer_pin`, `validator_pubkey` and `signer_identity`.
     remote_signer: Option<SocketAddr>,
@@ -304,6 +307,7 @@ impl Default for Args {
             validator_key: None,
             validator_passphrase_file: None,
             key_command: None,
+            clear_halt: false,
             remote_signer: None,
             signer_pin: None,
             validator_pubkey: None,
@@ -377,10 +381,31 @@ fn print_usage() {
          --validator-pubkey <HEX>  the validator public key the signer holds\n  \
          --signer-identity <PATH>  this node's channel identity\n  \
          --generate-signer-identity <PATH>  write one, print the public key to pin\n  \
+         --clear-halt         remove this node's halt flag (<data-dir>/bft/halt.json) and exit. Only after\n                           \
+         reviewing the evidence beside it: the node halted because it saw two quorums sign\n                           \
+         conflicting history (ADR-184). Evidence files are kept\n  \
          --mine               mine blocks on this node (proof-of-work devnets only)\n  \
          --threads <N>        mining threads (default: available parallelism, max 8)\n  \
          -h, --help           show this message"
     );
+}
+
+/// The operator's half of the halt flag (ADR-184): nothing in the node clears
+/// it, and nothing a peer sends can. Says what it cleared, so the decision is
+/// on the record in the operator's terminal and logs.
+fn clear_halt(data_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let dir = data_dir.join(bft::BFT_DIR);
+    match custom_l1_node::consensus::halt::clear(&dir)? {
+        Some(record) => println!(
+            "halt cleared in {}: was {} ({}); evidence kept: {}",
+            dir.display(),
+            record.reason,
+            record.detail,
+            record.evidence.as_deref().unwrap_or("none")
+        ),
+        None => println!("no halt flag in {}; nothing to clear", dir.display()),
+    }
+    Ok(())
 }
 
 fn parse_args() -> Result<Args, Box<dyn Error>> {
@@ -482,6 +507,7 @@ fn parse_args_from(arguments: impl Iterator<Item = String>) -> Result<Args, Box<
                 args.key_command = Some(validator_key::KeyCommand::Seal(input, output));
             }
             "--threads" => args.threads = value()?.parse()?,
+            "--clear-halt" => args.clear_halt = true,
             "-h" | "--help" => {
                 print_usage();
                 std::process::exit(0);
@@ -492,6 +518,10 @@ fn parse_args_from(arguments: impl Iterator<Item = String>) -> Result<Args, Box<
 
     if let Some(command) = args.key_command.take() {
         command.run(args.validator_passphrase_file.as_deref())?;
+        std::process::exit(0);
+    }
+    if args.clear_halt {
+        clear_halt(&args.data_dir)?;
         std::process::exit(0);
     }
     // An anchor nothing uses is worse than none: the operator believes the
@@ -1144,6 +1174,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Some((_, driver, opening)) => (driver, opening),
             None => bft::open(&setup, &args.data_dir, &chain)?,
         };
+        // Before the follow loop starts: a node that boots halted (ADR-184)
+        // must not import a block before the engine's first step reports it.
+        *status_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = driver.status();
         let mut rescue_requests = None;
         if let Some(first) = args.catch_up_from.first() {
             let url = match synced {

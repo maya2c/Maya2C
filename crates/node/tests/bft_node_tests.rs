@@ -103,6 +103,11 @@ fn signers() -> (Vec<Arc<SigningKey>>, Arc<[VerifyingKey]>) {
 }
 
 fn open_chain(state_dir: &PathBuf, fund: bool) -> Chain {
+    open_chain_running(state_dir, fund, SUPPORTED_PROTOCOL_VERSION)
+}
+
+/// [`open_chain`] for a node that runs protocol versions up to `version`.
+fn open_chain_running(state_dir: &PathBuf, fund: bool, version: u32) -> Chain {
     let state = Arc::new(StateDB::open(state_dir).unwrap());
     if fund {
         state
@@ -115,19 +120,27 @@ fn open_chain(state_dir: &PathBuf, fund: bool) -> Chain {
             )
             .unwrap();
     }
-    common::open_chain(state, genesis(), ChainConfig::dag_bft()).unwrap()
+    let config = ChainConfig::dag_bft().running_up_to(version);
+    common::open_chain(state, genesis(), config).unwrap()
 }
 
-/// The height a version newer than this binary activates at, for an old member.
+/// The height the scheduled version activates at, which an old member lacks.
 const HALT_AT: u64 = 4;
 
-/// Writes a genesis schedule entry for a version this binary does not
-/// implement, before the chain opens. One binary cannot run as two, so an
-/// "old binary" is a member whose schedule names a version above
-/// `SUPPORTED_PROTOCOL_VERSION`; the halt makes that same comparison. Its state
-/// root therefore differs from the upgraded members', so its blocks below the
-/// halt are its own, which the DAG does not care about.
-fn seed_newer_version(state_dir: &PathBuf) {
+/// The version an old member runs: one below the scheduled one.
+const OLD_VERSION: u32 = SUPPORTED_PROTOCOL_VERSION - 1;
+const _: () = assert!(OLD_VERSION >= 1, "a version below the scheduled one exists");
+
+/// Writes the genesis schedule entry for [`SUPPORTED_PROTOCOL_VERSION`] at
+/// [`HALT_AT`], before the chain opens. Every member holds it, so every member
+/// has one state root, as on a real network; an "old binary" is a member whose
+/// chain runs only up to [`OLD_VERSION`] (`ChainConfig::running_up_to`), and the
+/// halt makes exactly that comparison. Until ADR-184 only the old member held
+/// the entry, so its blocks had a state root of their own; the
+/// conflicting-checkpoint tripwire now halts such a member at the first
+/// checkpoint, which is right for a node whose history differs and wrong as a
+/// model of an upgrade.
+fn seed_scheduled_version(state_dir: &PathBuf) {
     let config = GenesisConfig {
         chain_id: "bft-upgrade-halt".to_string(),
         timestamp: 1_000_000,
@@ -138,7 +151,7 @@ fn seed_newer_version(state_dir: &PathBuf) {
         sealed: None,
         treasury: None,
         protocol_upgrades: vec![ProtocolUpgrade {
-            version: SUPPORTED_PROTOCOL_VERSION + 1,
+            version: SUPPORTED_PROTOCOL_VERSION,
             activation_height: HALT_AT,
             features: FeatureSet::default(),
         }],
@@ -186,10 +199,15 @@ impl Mesh {
             };
             let state_dir = root.path().join(format!("state-{i}"));
             let bft_dir = root.path().join(format!("bft-{i}"));
-            if old.contains(&i) {
-                seed_newer_version(&state_dir);
+            let version = if old.contains(&i) {
+                OLD_VERSION
+            } else {
+                SUPPORTED_PROTOCOL_VERSION
+            };
+            if !old.is_empty() {
+                seed_scheduled_version(&state_dir);
             }
-            let mut chain = open_chain(&state_dir, true);
+            let mut chain = open_chain_running(&state_dir, true, version);
             let (driver, step) = BftDriver::open(&setup, &bft_dir, &mut chain, 0).unwrap();
             members.push(Member {
                 driver: Some(driver),

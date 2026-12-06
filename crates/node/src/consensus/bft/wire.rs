@@ -265,7 +265,13 @@ fn read_addr(r: &mut ByteReader<'_>) -> Result<ValidatorId> {
 /// A four-byte validator id, refused when it is all ones (never an id) or
 /// wider than this build's committee index can hold.
 fn read_id(r: &mut ByteReader<'_>) -> Result<ValidatorId> {
-    let id = u32::from_le_bytes(r.read_array()?);
+    id_from_wire(u32::from_le_bytes(r.read_array()?))
+}
+
+/// The rule [`read_id`] applies to a four-byte id already read, shared with
+/// the tripwire's evidence frame so every validator id on the DAG-BFT topic
+/// is judged alike (CON-19).
+pub(crate) fn id_from_wire(id: u32) -> Result<ValidatorId> {
     if id == WIRE_BROADCAST {
         return Err(NodeError::Decode(
             "validator id 0xFFFFFFFF is reserved".into(),

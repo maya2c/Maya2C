@@ -13,7 +13,8 @@
 
 use maya_dag_bft::{Authenticator, Message};
 
-use super::{ATTEST_FRAME, Attestation, BftDriver, Envelope};
+use super::{ATTEST_FRAME, Attestation, BftDriver, Envelope, TRIPWIRE_FRAME};
+use crate::consensus::bft::tripwire::Evidence;
 use crate::network::FrameCheck;
 
 impl BftDriver {
@@ -22,6 +23,11 @@ impl BftDriver {
     /// one.
     #[must_use]
     pub fn check_frame(&self, bytes: &[u8]) -> FrameCheck {
+        // Judged even on a halted node: evidence is what it exists to pass on
+        // (ADR-184).
+        if bytes.first() == Some(&TRIPWIRE_FRAME) {
+            return self.check_evidence(bytes);
+        }
         if self.halted {
             return FrameCheck::Unjudged;
         }
@@ -86,6 +92,24 @@ impl BftDriver {
             Message::Fetch(_) => envelope.from < self.checked_committee.size(),
         };
         if authentic {
+            FrameCheck::Authentic
+        } else {
+            FrameCheck::Forged
+        }
+    }
+
+    /// Conflicting-quorum evidence (ADR-184), checked against the committee
+    /// of its epoch alone: valid evidence halts every node that verifies it,
+    /// whatever its own history, so it is relayed as soon as it verifies. An
+    /// epoch this node does not hold is not judged.
+    fn check_evidence(&self, bytes: &[u8]) -> FrameCheck {
+        let Ok(evidence) = Evidence::decode(bytes) else {
+            return FrameCheck::Forged;
+        };
+        let Some((keys, weights)) = self.committee_at(evidence.epoch()) else {
+            return FrameCheck::Unjudged;
+        };
+        if evidence.verify(self.tag, keys, weights).is_ok() {
             FrameCheck::Authentic
         } else {
             FrameCheck::Forged

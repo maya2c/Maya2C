@@ -96,3 +96,35 @@ is acted on: a new genesis that carries over the last finalised state root
 and a committee without the missing seats, signed off by the remaining
 validators and announced. The owner decides it; Claude prepares the state
 export and the announcement, and nothing more.
+
+## A node reports `halted` after seeing conflicting quorums (ADR-184)
+
+`get_bft_status` says `"halted": true` and the log has a line starting
+`bft: HALTED:`. The node saw two quorums of the committee sign conflicting
+history (two certificates for one DAG slot with different vertices) and
+stopped on purpose: it proposes, votes, attests and imports nothing, and keeps
+serving reads. Restarting does not change that.
+
+1. Do not clear it to "get the chain moving". Two valid quorums mean more than
+   a third of the committee's keys signed both sides, or a safety bug. Treat
+   it as a key compromise (`key-compromise.md`) until shown otherwise.
+2. The evidence is in `<data-dir>/bft/`: `halt.json` (reason, one line,
+   evidence file name) and `halt-evidence-*.bin`. Copy both off the host
+   before anything else.
+3. Other nodes that verify the evidence halt too, whatever their own
+   history. A follower whose certificate-replay rescue found the conflict
+   halts at once, with `catch-up: certificate replay ... failed` just before
+   the `HALTED` line.
+4. A node whose own blocks differ from what a quorum checkpoint finalized is
+   **not** halted by this mechanism: one quorum against one local history
+   means this node diverged (a determinism bug, a damaged data directory),
+   not that the committee signed both sides. It shows as a node whose
+   blocks the others do not attest. Stop it, move its state directory aside
+   (keep it for the investigation), and resync from a healthy peer; open a
+   determinism-split issue with both histories.
+5. Only after the cause is understood, and the committee keys are safe or
+   replaced, the operator runs `maya2c-node --data-dir <dir> --clear-halt`
+   and restarts. Evidence files are kept. If the conflicting certificate is
+   still in circulation the node halts again.
+6. A halted node gossips its evidence every minute. Peers that verify it halt
+   too; that is the mechanism working, not a second incident.

@@ -88,4 +88,34 @@ page, a page that makes no progress, and any certificate without a quorum
 epoch's committee. A page must end where its records end, and a finished epoch
 is complete only if the replayed history contains its attested end (the epoch's
 final checkpoint, a quorum-signed block id at a height). A peer's `done` is not
-evidence of completeness. Vectors: NOT YET (gap). Node: `crates/node/src/consensus/bft/certsync.rs`.
+evidence of completeness. A valid certificate for a slot the node already
+logged, certifying another vertex, halts the node (below). Vectors: NOT YET (gap). Node: `crates/node/src/consensus/bft/certsync.rs`.
+
+The conflicting-quorum tripwire (ADR-184) is node policy, not a validity rule:
+no block or state root depends on it, and it has no rule ID. A node halts, by a
+flag that persists across restarts and that only an operator clears, when it
+holds two certificates for one `(epoch, round, author)` slot with different
+vertex digests, each with a quorum of valid signatures from the epoch's
+committee. Only two quorum-valid artifacts for one slot with different
+content trigger it: a single quorum checkpoint naming another block than the
+node's own at its height is not a trigger (that node diverged and resyncs from
+the attested blocks; it does not halt). A halt found by a
+certificate replay that runs beside a live engine stops that engine at once,
+not at the next restart. A halted node proposes, votes,
+attests, builds and imports nothing, and serves reads. The evidence is gossiped
+as a frame whose first byte is `0xA9`: kind 1 is two length-prefixed (u32 LE)
+certificates in the certificate-log encoding, kind 2 is reserved (a pair of
+quorum checkpoints for one `(epoch, height)`, not built) and refused at
+decode, kind 3 is the compact form
+of kind 1 (epoch u64, round u64, author u32, then per side the 32-byte vertex
+digest, a u16 vote count and per vote its u32 voter index and u16
+length-prefixed signature, all LE), after a version byte of 1. Every validator
+id in the frame is four bytes and follows CON-19: `0xFFFFFFFF` and any id above
+this build's 16-bit index are refused at decode. A vote signs only the slot
+(epoch, round, author) and the digest (CON-21), so
+kind 3 verifies exactly as kind 1 does; a node gossips kind 3 when kind 1
+exceeds the 5 MiB frame bound. A receiver verifies the evidence against the
+committee of its epoch and halts on a certificate or vote pair that verifies,
+whatever its own history. A halted node gossips its
+evidence again every 60 s of its ticks. Vectors: NOT YET (gap). Node:
+`crates/node/src/consensus/bft/tripwire.rs`, `crates/node/src/consensus/halt.rs`.

@@ -594,6 +594,11 @@ pub(super) async fn catch_up(
     driver: &mut BftDriver,
     anchor: Anchor,
 ) -> Result<u64, Box<dyn Error>> {
+    // A halted node takes no new finality from anyone (ADR-184).
+    if driver.is_halted() {
+        println!("catch-up:    this node is halted; importing nothing from {url}");
+        return Ok(0);
+    }
     // Where this node's own engine and DAG log stand, before any import:
     // what `within_engine_window` must measure the network against.
     let (height, tip, nonce) = {
@@ -734,10 +739,17 @@ pub(super) async fn follow_loop(
         // node a permanent load on its source (KNOWN_ISSUES 20); it still
         // looks now and then, so a builder that fell behind is overtaken and
         // rescued.
-        let following = status
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .follower;
+        let (following, halted) = {
+            let s = status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (s.follower, s.halted)
+        };
+        // A halted node imports no attested block (ADR-184); the engine has
+        // already said why, once.
+        if halted {
+            continue;
+        }
         if !following {
             idle += 1;
             if idle < BUILDER_FOLLOW_EVERY {
@@ -1180,10 +1192,20 @@ pub(super) async fn bft_loop(
                         );
                         Ok(opening)
                     }
-                    Err(e) => {
-                        eprintln!("catch-up: certificate replay from {url} failed: {e}; still following");
-                        continue;
-                    }
+                    // A conflicting copy found by the replay halts the node
+                    // on disk (ADR-184). This engine keeps running beside it,
+                    // so it must adopt the flag now: otherwise it signs on
+                    // until the next restart.
+                    Err(e) => match driver.adopt_halt() {
+                        Some(halted) => {
+                            eprintln!("catch-up: certificate replay from {url} failed: {e}");
+                            Ok(halted)
+                        }
+                        None => {
+                            eprintln!("catch-up: certificate replay from {url} failed: {e}; still following");
+                            continue;
+                        }
+                    },
                 }
             },
             _ = ticker.tick() => {
