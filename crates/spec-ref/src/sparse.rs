@@ -17,16 +17,18 @@ const INTERNAL_CONTEXT: &str = "maya2c stateless-core internal v1";
 const KEY_BITS: usize = 256;
 
 /// ROOT-6: an account's value is ROOT-1's stored record,
-/// `balance_u256_le ‖ nonce_u64_le ‖ auth_kind_u8` (41 bytes, ADR-155; kind 0
-/// for every account here), and its leaf is
-/// `blake3::derive_key(LEAF, address ‖ value)`.
+/// `balance_u256_le ‖ nonce_u64_le ‖ auth_kind_u8` (41 bytes, ADR-155), and
+/// its leaf is `blake3::derive_key(LEAF, address ‖ value)`. Kind 0 is the
+/// only one a node executes today, but the byte is in every leaf, so the
+/// vectors carry other kinds too: a node that dropped or misplaced it would
+/// agree with kind 0 alone (PR #764 review).
 #[must_use]
-pub fn leaf(address: &Address, account: &Account) -> [u8; 32] {
+pub fn leaf(address: &Address, account: &Account, auth_kind: u8) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new_derive_key(LEAF_CONTEXT);
     hasher.update(address);
     hasher.update(&account.balance.to_le_bytes());
     hasher.update(&account.nonce.to_le_bytes());
-    hasher.update(&[0x00]);
+    hasher.update(&[auth_kind]);
     *hasher.finalize().as_bytes()
 }
 
@@ -48,10 +50,10 @@ fn bit(address: &Address, depth: usize) -> bool {
 /// zero bytes; one is its leaf, at whatever depth; two or more split on bit
 /// `depth`, and the node is `internal(left, right)` even when one side is
 /// empty, so every level down to the split is hashed.
-fn subtree(accounts: &[(&Address, &Account)], depth: usize) -> [u8; 32] {
+fn subtree(accounts: &[(&Address, &(Account, u8))], depth: usize) -> [u8; 32] {
     match accounts {
         [] => [0; 32],
-        [(address, account)] => leaf(address, account),
+        [(address, (account, kind))] => leaf(address, account, *kind),
         _ => {
             debug_assert!(depth < KEY_BITS, "distinct addresses split above 256 bits");
             let (right, left): (Vec<_>, Vec<_>) = accounts
@@ -63,9 +65,27 @@ fn subtree(accounts: &[(&Address, &Account)], depth: usize) -> [u8; 32] {
     }
 }
 
-/// ROOT-6: the sparse accounts root of `accounts`.
+/// ROOT-6: the sparse accounts root of `accounts`, each with its auth kind.
 #[must_use]
-pub fn accounts_root(accounts: &BTreeMap<Address, Account>) -> [u8; 32] {
+pub fn accounts_root(accounts: &BTreeMap<Address, (Account, u8)>) -> [u8; 32] {
     let all: Vec<_> = accounts.iter().collect();
     subtree(&all, 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Account, accounts_root, leaf};
+    use crate::balance::Balance;
+
+    #[test]
+    fn the_auth_kind_byte_is_in_the_leaf_and_the_root() {
+        let account = Account {
+            balance: Balance::from(5),
+            nonce: 1,
+        };
+        let address = [0x42; 32];
+        assert_ne!(leaf(&address, &account, 0), leaf(&address, &account, 1));
+        let root = |kind| accounts_root(&[(address, (account, kind))].into());
+        assert_ne!(root(0), root(0xFF));
+    }
 }

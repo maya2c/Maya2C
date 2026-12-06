@@ -565,7 +565,10 @@ fn to_amount(v: primitive_types::U256) -> maya_ledger_math::Amount {
 /// ROOT-6: the sparse accounts root the node commits from a sparse genesis
 /// (`state::stateless::sparse_accounts_root`: each account under its address,
 /// `Account::encode` as the value, `maya_stateless_core`'s Blake3 tree),
-/// against the reference's independent implementation.
+/// against the reference's independent implementation. A case with a
+/// non-zero `auth_kind` puts that byte at the record's last offset: this
+/// build encodes and executes kind 0 only (`Account::decode` refuses any
+/// other), but the tree must hash the whole 41-byte record.
 #[test]
 fn sparse_root_vectors() {
     use maya_stateless_core::{Blake3, sparse};
@@ -585,7 +588,18 @@ fn sparse_root_vectors() {
                     balance: amount(&a["balance"]),
                     nonce: num(&a["nonce"]),
                 };
-                (address, account.encode())
+                let kind = u8::try_from(a["auth_kind"].as_u64().expect("auth_kind")).unwrap();
+                let mut value = account.encode();
+                if kind == 0 {
+                    assert_eq!(Account::decode(&value).unwrap(), account, "{id}");
+                } else {
+                    *value.last_mut().unwrap() = kind;
+                    assert!(
+                        Account::decode(&value).is_err(),
+                        "{id}: kind {kind} refused"
+                    );
+                }
+                (address, value)
             })
             .collect();
         leaves.sort_unstable_by_key(|leaf| leaf.0);

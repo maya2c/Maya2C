@@ -16,6 +16,7 @@
       "accounts": [
         {
           "address": "6f3287cd13d7e1d790ece8ec6da9b2a553d1506c07351269ff230d3b1de63a44",
+          "auth_kind": 0,
           "balance": "7",
           "nonce": "0"
         }
@@ -34,21 +35,25 @@
       "accounts": [
         {
           "address": "1a0d12016999e47689dae5744d2b8c1903faf7ca2886a658150083100ef2c8ee",
+          "auth_kind": 0,
           "balance": "1",
           "nonce": "0"
         },
         {
           "address": "71e0a99173564931c0b8acc52d2685a8e39c64dc52e3d02390fdac2a12b155cb",
+          "auth_kind": 0,
           "balance": "0",
           "nonce": "0"
         },
         {
           "address": "e3d5003ead1a936380020220637f7b8e1c2812992da64345e823b227195fb97c",
+          "auth_kind": 0,
           "balance": "3",
           "nonce": "0"
         },
         {
           "address": "ea21c7b3c885cf2fb547bb51016c8bbbaca21db264cc9f332769ad8dd895f0a3",
+          "auth_kind": 0,
           "balance": "2",
           "nonce": "0"
         }
@@ -67,11 +72,13 @@
       "accounts": [
         {
           "address": "1111111111111111111111111111111111111111111111111111111111111110",
+          "auth_kind": 0,
           "balance": "1",
           "nonce": "0"
         },
         {
           "address": "1111111111111111111111111111111111111111111111111111111111111111",
+          "auth_kind": 0,
           "balance": "2",
           "nonce": "0"
         }
@@ -90,11 +97,13 @@
       "accounts": [
         {
           "address": "0000000000000000000000000000000000000000000000000000000000000001",
+          "auth_kind": 0,
           "balance": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
           "nonce": "18446744073709551615"
         },
         {
           "address": "80ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "auth_kind": 0,
           "balance": "1",
           "nonce": "3"
         }
@@ -105,6 +114,31 @@
       },
       "fn": "sparse_accounts_root",
       "id": "split-at-the-first-bit-with-a-large-balance-and-nonce",
+      "rules": [
+        "ROOT-6"
+      ]
+    },
+    {
+      "accounts": [
+        {
+          "address": "1111111111111111111111111111111111111111111111111111111111111110",
+          "auth_kind": 1,
+          "balance": "1",
+          "nonce": "0"
+        },
+        {
+          "address": "1111111111111111111111111111111111111111111111111111111111111111",
+          "auth_kind": 255,
+          "balance": "2",
+          "nonce": "0"
+        }
+      ],
+      "expect": {
+        "result": "ok",
+        "root": "d969659ceda72b3fc4c54e56106789b84786a48e0b8081da8dc74acf630ac6d6"
+      },
+      "fn": "sparse_accounts_root",
+      "id": "last-bit-pair-with-nonzero-auth-kinds",
       "rules": [
         "ROOT-6"
       ]

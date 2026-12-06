@@ -1240,6 +1240,9 @@ fn share_header_and_target_cases(cases: &mut Vec<Value>) {
     }
 }
 
+/// An account under its address, with the auth kind byte of its record.
+type KindedAccount = (Address, (Account, u8));
+
 /// ROOT-6: the sparse accounts root over fixed account sets. The `four-*` and
 /// `last-bit-pair` cases are the ones `maya-stateless-core`'s
 /// `the_blake3_sparse_root_has_its_pinned_values` pins (`blake3(index_le)` as
@@ -1305,13 +1308,45 @@ fn sparse_vectors() -> Value {
             ],
         ),
     ];
+    // Every case above is auth kind 0. The kind byte is in every leaf
+    // (ADR-155), so one case carries others: a node that dropped, moved or
+    // re-encoded it would pass the kind-0 cases alone (PR #764 review).
+    let mut sets: Vec<(&str, Vec<KindedAccount>)> = sets
+        .into_iter()
+        .map(|(id, set)| (id, set.into_iter().map(|(a, acc)| (a, (acc, 0))).collect()))
+        .collect();
+    sets.push((
+        "last-bit-pair-with-nonzero-auth-kinds",
+        vec![
+            (
+                low,
+                (
+                    Account {
+                        balance: Balance::from(1),
+                        nonce: 0,
+                    },
+                    1,
+                ),
+            ),
+            (
+                high,
+                (
+                    Account {
+                        balance: Balance::from(2),
+                        nonce: 0,
+                    },
+                    0xFF,
+                ),
+            ),
+        ],
+    ));
     let cases: Vec<Value> = sets
         .into_iter()
         .map(|(id, set)| {
-            let accounts: BTreeMap<Address, Account> = set.into_iter().collect();
+            let accounts: BTreeMap<Address, (Account, u8)> = set.into_iter().collect();
             let listed: Vec<Value> = accounts
                 .iter()
-                .map(|(a, acc)| json!({"address": hex(a), "balance": acc.balance.to_string(), "nonce": acc.nonce.to_string()}))
+                .map(|(a, (acc, kind))| json!({"address": hex(a), "balance": acc.balance.to_string(), "nonce": acc.nonce.to_string(), "auth_kind": kind}))
                 .collect();
             json!({"id": id, "rules": ["ROOT-6"], "fn": "sparse_accounts_root", "accounts": listed, "expect": {"result": "ok", "root": hex(&sparse::accounts_root(&accounts))}})
         })

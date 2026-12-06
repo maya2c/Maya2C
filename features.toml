@@ -1999,6 +1999,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crates/node/tests/chaos_simulator.rs", "crates/node/tests/consensus_tests.rs", "crates/node/tests/state_tests.rs"]
+note = "ADR-142 amendment 5 (2026-11-21): the contracts layer of every non-full root comes from an in-memory cache of its leaves (state/contracts_root.rs), equal to the full fold, which stays the reference (state_root, check_declared_root); unit tests in crates/node/src/state/contracts_root_tests.rs. Still one pass over all contract leaves per contract-writing block; contract-state growth is unbounded and unpriced (open, Eric)."
 
 [[subsystem]]
 id = "undo-journal-and-reorg-safety"
@@ -2146,7 +2147,7 @@ tier = "core"
 class = "REAL"
 status = "working"
 tests = ["crates/stateless-core/tests/tree_tests.rs", "crates/node/tests/root_cache_chain_tests.rs", "crates/node/tests/genesis_tests.rs", "crates/node/tests/conformance.rs"]
-note = "Split from stateless-transfer-verification (PR #703 review): mainnet's accounts root is the keyed sparse tree from block zero (`sparse_accounts = true`, Eric 2026-11-24, BRIEF-4, spec ROOT-6), so this half is in consensus. Pinned by known answers (tree_tests `the_blake3_sparse_root_has_its_pinned_values`, spec/tests/sparse_roots.json from crates/spec-ref/src/sparse.rs, genesis_tests and genesis-ceremony pinned ids). The `smt:` root cache (ADR-062a) keeps it incremental. Open: the periodic confirm (`root_cache::holds`, every 256 heights on the preview and follow paths) and Chain::open each run a full build whose cost grows with single-child levels, which addresses chosen as last-bit pairs inflate; not yet measured or moved off the consensus path. The hash-migration rehearsal covers ROOT-1..4 only."
+note = "Split from stateless-transfer-verification (PR #703 review): mainnet's accounts root is the keyed sparse tree from block zero (`sparse_accounts = true`, Eric 2026-11-24, BRIEF-4, spec ROOT-6), so this half is in consensus. Pinned by known answers (tree_tests `the_blake3_sparse_root_has_its_pinned_values`, spec/tests/sparse_roots.json from crates/spec-ref/src/sparse.rs, genesis_tests and genesis-ceremony pinned ids). The `smt:` root cache (ADR-062a) keeps it incremental. The periodic confirm (`root_cache::check`, every 256 heights) runs on its own thread over one snapshot, off the preview and apply paths, and its verdict is acted on at a fixed height 128 blocks later, not when the thread finishes (owner decision 9, ADR-062 amendment 2026-12-07; `root_cache_tests::a_blocks_validity_does_not_depend_on_the_periodic_check`, `a_follower_that_never_previews_accepts_a_damaged_cache_root_then_stops_at_the_settle_height`). Open: it and Chain::open each run a full build whose cost grows with single-child levels, which addresses chosen as last-bit pairs inflate; not yet measured. The hash-migration rehearsal covers ROOT-1..4 only."
 
 [[subsystem]]
 id = "universal-evm-svm-move-transpilation"
@@ -2195,9 +2196,9 @@ domain = "Kernel, networking and transport"
 paths = "`crates/light-client`"
 tier = "core"
 class = "REAL"
-status = "verified"
+status = "working"
 tests = ["crates/light-client/tests/spv_tests.rs", "crates/light-client/tests/stateless_memory.rs", "crates/node/tests/consensus_tests.rs"]
-note = "Verified on dense-tree states only. Every ceremony genesis is sparse from block zero (BRIEF-4, spec ROOT-6), and there `StateDB::account_proof` is refused, so `LightClient::verify_account` has no proof to check: on mainnet as built no light client can verify a balance until the sparse-witness SPV path exists (genesis-train G20; owner decision open on whether that path is required before genesis). Header and PoW checks are unaffected."
+note = "Working, not verified, on the launch configuration (PR #764 review): the tests verify balance proofs on dense-tree states only. Every ceremony genesis is sparse from block zero (BRIEF-4, spec ROOT-6), and there `StateDB::account_proof` is refused, so `LightClient::verify_account` has no proof to check: on mainnet as built no light client can verify a balance until the sparse-witness SPV path exists (genesis-train G20, which owner decision 8 requires before the format-freeze height). Header and PoW checks are unaffected. Back to verified when G20's tests pass on a sparse state."
 
 [[subsystem]]
 id = "finality-light-client"
