@@ -14,8 +14,10 @@
 //! - `timestamp` is the **median** certified proposal time of the sub-DAG's
 //!   vertices, in seconds, clamped to never run behind the parent. Read from
 //!   signed vertices, not from anyone's clock, so it is the same on every
-//!   node; a median over vertices from at least 2f + 1 authors, so no f
-//!   faulty clocks can move it. (The first version used the anchor's own
+//!   node. The median runs over every certified vertex in the sub-DAG, several
+//!   per author across rounds, not one per author: faulty authors can move it
+//!   within the range of honest vertex times but not outside it, while honest
+//!   vertices are a majority of the sub-DAG. (The first version used the anchor's own
 //!   time: the clock-drift rehearsal showed one validator ten minutes fast
 //!   leaving the chain's clock ten minutes ahead for good.)
 //! - `difficulty_target` is whatever the retarget rule yields at the chain's

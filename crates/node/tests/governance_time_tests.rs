@@ -18,7 +18,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use custom_l1_node::core::governance_payload::{
-    Ballot, ProposalSubmission, StakeLock, StakeUnlock,
+    Ballot, ProposalSubmission, ScheduleUpgrade, StakeLock, StakeUnlock,
 };
 use custom_l1_node::core::{Block, BlockHeader, Transaction, TxKind};
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, generate_signing_key};
@@ -27,7 +27,10 @@ use custom_l1_node::error::NodeError;
 use custom_l1_node::governance::derive_proposal_id;
 use custom_l1_node::state::shielded::FEE_SINK;
 use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
-use maya_governance::limits::{MIN_TIMELOCK_BLOCKS, MIN_VOTING_BLOCKS};
+use custom_l1_node::upgrade::{FeatureSet, SUPPORTED_PROTOCOL_VERSION};
+use maya_governance::limits::{
+    MAX_VOTING_BLOCKS, MIN_TIMELOCK_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS, MIN_VOTING_BLOCKS,
+};
 use maya_governance::proposal::ProposalState;
 use maya_governance::tally::Choice;
 use primitive_types::U256;
@@ -51,6 +54,16 @@ const LONG_LOCK: u64 = 100 * EXECUTABLE;
 /// Certified time at `height` when blocks come twice a second.
 const fn fast(height: u64) -> u64 {
     ORIGIN + height / 2
+}
+
+/// Certified time at `height` when blocks come three times a second.
+const fn triple(height: u64) -> u64 {
+    ORIGIN + height / 3
+}
+
+/// The first height whose certified time on the triple clock reaches `time`.
+const fn triple_height_reaching(time: u64) -> u64 {
+    (time - ORIGIN) * 3
 }
 
 /// Certified time at `height` when a block comes every two seconds.
@@ -160,6 +173,23 @@ impl Fixture {
         derive_proposal_id(&self.address(0), nonce)
     }
 
+    /// Opens a proposal from holder 0 at `OPENED` with the longest vote and the
+    /// shortest timelock, scheduling `upgrade`.
+    fn propose_long_upgrade(&self, upgrade: ScheduleUpgrade) -> Result<[u8; 32], NodeError> {
+        let nonce = self.db.get_account(&self.address(0)).expect("a").nonce;
+        self.act(
+            0,
+            TxKind::Propose(Box::new(ProposalSubmission {
+                voting_blocks: MAX_VOTING_BLOCKS,
+                timelock_blocks: MIN_TIMELOCK_BLOCKS,
+                upgrade: Some(upgrade),
+                changes: Vec::new(),
+            })),
+            OPENED,
+        )?;
+        Ok(derive_proposal_id(&self.address(0), nonce))
+    }
+
     fn vote(&self, index: usize, id: [u8; 32], height: u64) -> Result<[u8; 32], NodeError> {
         self.act(
             index,
@@ -263,7 +293,8 @@ fn a_vote_holds_the_stake_until_the_execution_time_when_blocks_come_twice_as_fas
     assert!(fast(EXECUTABLE) - fast(OPENED) < MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS);
     let refused = f.act(0, unlock(), EXECUTABLE);
     assert!(
-        refused.is_err(),
+        matches!(&refused, Err(NodeError::Governance { reason })
+            if reason.contains("held by a vote until certified time")),
         "the stake is held until the execution's certified time, got {refused:?}"
     );
 
@@ -296,4 +327,232 @@ fn the_storage_fee_is_not_refunded_when_the_proposal_is_cancelled() {
         sink_before + fee,
         "the fee is burned to the sink: supply is unchanged"
     );
+}
+
+/// Invariant 34 under a fast clock. With the longest vote and blocks three
+/// times a second, the time bound holds the vote open to about 3 x
+/// `MAX_VOTING_BLOCKS`, past `executable_from` (`OPENED + V + T`). A lead counted
+/// from `executable_from` alone would admit an activation one block after the
+/// predicted execution height, about 3 x `MIN_TIMELOCK_BLOCKS` blocks (four
+/// hours) after the pass became public. The block that closes the vote counts
+/// the lead from its own height. `activation` maps the predicted close and
+/// execution heights to the activation proposed; this returns the proposal's
+/// final state and the number of schedule entries written.
+fn run_late_closing_upgrade(activation: impl Fn(u64, u64) -> u64) -> (ProposalState, usize) {
+    let f = fixture(triple);
+    let executable_from = OPENED + MAX_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS;
+    f.lock(0, 4 * executable_from, 1);
+    f.lock(1, 4 * executable_from, 2);
+
+    // The opening block's time plus each window, one second a block.
+    let voting_closes_at = triple(OPENED) + MAX_VOTING_BLOCKS;
+    let executable_at = voting_closes_at + MIN_TIMELOCK_BLOCKS;
+    let closes = triple_height_reaching(voting_closes_at + 1);
+    let executes = triple_height_reaching(executable_at);
+    assert!(
+        closes > executable_from,
+        "the time bound holds the close past executable_from"
+    );
+
+    let id = f
+        .propose_long_upgrade(ScheduleUpgrade {
+            version: SUPPORTED_PROTOCOL_VERSION,
+            activation_height: activation(closes, executes),
+            features: FeatureSet(FeatureSet::DVP),
+            sunsets: Vec::new(),
+        })
+        .expect("admitted at proposal: the lead from executable_from holds");
+    f.vote(0, id, OPENED + 1).expect("vote");
+    f.vote(1, id, OPENED + 1).expect("vote");
+
+    // The height bound has passed; the certified close has not.
+    f.apply(Vec::new(), closes - 1).expect("block");
+    assert_eq!(f.state_of(&id), ProposalState::Voting);
+    f.apply(Vec::new(), closes).expect("block");
+    f.apply(Vec::new(), executes).expect("block");
+    let entries =
+        f.db.effective_schedule()
+            .expect("schedule")
+            .upgrades
+            .entries()
+            .len();
+    (f.state_of(&id), entries)
+}
+
+#[test]
+fn an_upgrade_whose_vote_closes_late_under_a_fast_clock_cannot_shrink_the_lead() {
+    // The reviewer's case: activation one block after the predicted execution.
+    let (state, entries) = run_late_closing_upgrade(|_, executes| executes + 1);
+    assert_eq!(
+        state,
+        ProposalState::Expired,
+        "a lead counted from executable_from alone would have executed this"
+    );
+    assert_eq!(entries, 0, "no schedule entry is written");
+}
+
+#[test]
+fn the_lead_from_the_block_that_closes_the_vote_is_exact_to_the_block() {
+    let (state, entries) =
+        run_late_closing_upgrade(|closes, _| closes + MIN_UPGRADE_LEAD_BLOCKS - 1);
+    assert_eq!(state, ProposalState::Expired, "one block short of the lead");
+    assert_eq!(entries, 0);
+
+    let (state, entries) = run_late_closing_upgrade(|closes, _| closes + MIN_UPGRADE_LEAD_BLOCKS);
+    assert_eq!(
+        state,
+        ProposalState::Executed,
+        "exactly the lead from the close"
+    );
+    assert_eq!(entries, 1);
+}
+
+#[test]
+fn a_proposer_cannot_withdraw_a_vote_whose_window_is_over() {
+    let f = fixture(fast);
+    f.lock(0, LONG_LOCK, 1);
+    f.lock(1, LONG_LOCK, 2);
+    let id = f.propose();
+    f.vote(1, id, OPENED + 1).expect("vote");
+
+    // Past both bounds, in the block before the end-of-block pass closes it.
+    let closes_by_time = fast_height_past(MIN_VOTING_BLOCKS);
+    let refused = f.act(0, TxKind::CancelProposal(id), closes_by_time);
+    assert!(
+        matches!(&refused, Err(NodeError::Governance { reason })
+            if reason.contains("cancel after voting closed")),
+        "a decided vote is not withdrawn, got {refused:?}"
+    );
+}
+
+/// A one-vertex sub-DAG at `round` carrying `txs`, proposed at `seconds`.
+fn sub_dag_at(round: u64, seconds: u64, txs: &[Transaction]) -> maya_dag_bft::SubDag {
+    use maya_dag_bft::{Certificate, Vertex};
+    let anchor = Certificate {
+        vertex: Vertex {
+            epoch: 0,
+            round,
+            author: 0,
+            timestamp_ms: seconds * 1_000,
+            parents: Vec::new(),
+            batch: txs.iter().map(Transaction::to_bytes).collect(),
+        },
+        votes: Vec::new(),
+        signatures: Vec::new(),
+    };
+    maya_dag_bft::SubDag {
+        anchor: anchor.clone(),
+        certificates: vec![anchor],
+    }
+}
+
+/// Selection and import agree on a time-dependent transaction (ADR-158 §1).
+/// The BFT builder judges an unlock against the certified time the block will
+/// carry, the median of its sub-DAG, and import judges it against the header:
+/// one second short of the hold the builder drops it and the block imports
+/// empty; at the hold it keeps it and the block imports with it. A builder that
+/// selected at time zero would drop it at both.
+#[test]
+fn the_bft_builder_and_import_agree_on_an_unlock_either_side_of_its_hold() {
+    use custom_l1_node::consensus::bft::build_block;
+    use custom_l1_node::consensus::chain::ChainConfig;
+    use custom_l1_node::governance::{LockRecord, lock_key};
+    use std::sync::Arc;
+
+    const GENESIS_TIME: u64 = 1_000_000;
+    const HOLD: u64 = GENESIS_TIME + 100;
+    const LOCKED: u64 = 4_000_000;
+    let dir = TempDir::new().unwrap();
+    let state = Arc::new(StateDB::open(dir.path()).unwrap());
+    let genesis = Block::new(
+        BlockHeader {
+            version: 0,
+            prev_hash: [0u8; 32],
+            state_root: [0u8; 32],
+            timestamp: GENESIS_TIME,
+            nonce: 0,
+            difficulty_target: target_from_leading_zero_bits(0),
+            tx_root: [0; 32],
+        },
+        Vec::new(),
+    );
+    let mut chain = common::open_chain(state, genesis, ChainConfig::dag_bft()).unwrap();
+    let key = generate_signing_key().unwrap();
+    let address = key.address();
+    chain
+        .state()
+        .put_account(
+            &address,
+            &Account {
+                balance: U256::from(BALANCE) + U256::exp10(27),
+                nonce: 0,
+            },
+        )
+        .unwrap();
+
+    let mut round = 1;
+    let mut seal = |chain: &mut custom_l1_node::consensus::chain::Chain,
+                    seconds: u64,
+                    txs: &[Transaction]|
+     -> Block {
+        let block = build_block(chain, &sub_dag_at(round, seconds, txs), 1).unwrap();
+        round += 1;
+        chain
+            .insert_block(block.clone())
+            .expect("the built block imports");
+        block
+    };
+
+    // Height 1: lock until height 3.
+    let lock = signed(
+        TxKind::LockStake(StakeLock {
+            amount: U256::from(LOCKED),
+            unlock_height: 3,
+        }),
+        0,
+        &key,
+    );
+    assert_eq!(
+        seal(&mut chain, GENESIS_TIME + 1, &[lock])
+            .transactions
+            .len(),
+        1
+    );
+    // A vote's hold, as `cast_vote` raises it: the amount and height stay.
+    chain
+        .state()
+        .raw_put_for_test(
+            &lock_key(&address),
+            &LockRecord {
+                amount: U256::from(LOCKED),
+                unlock_height: 3,
+                hold_until: HOLD,
+            }
+            .encode(),
+        )
+        .unwrap();
+    seal(&mut chain, GENESIS_TIME + 2, &[]);
+    seal(&mut chain, GENESIS_TIME + 3, &[]);
+
+    let unlock = signed(
+        TxKind::UnlockStake(StakeUnlock {
+            amount: U256::from(LOCKED),
+        }),
+        1,
+        &key,
+    );
+    // Height 4, past `unlock_height`, one second short of the hold.
+    let early = seal(&mut chain, HOLD - 1, std::slice::from_ref(&unlock));
+    assert_eq!(early.header.timestamp, HOLD - 1);
+    assert!(early.transactions.is_empty(), "dropped short of the hold");
+    assert_eq!(
+        chain.state().stake_lock(&address).unwrap().amount,
+        U256::from(LOCKED)
+    );
+
+    // Height 5, at the hold.
+    let on_time = seal(&mut chain, HOLD, std::slice::from_ref(&unlock));
+    assert_eq!(on_time.header.timestamp, HOLD);
+    assert_eq!(on_time.transactions, vec![unlock], "kept at the hold");
+    assert!(chain.state().stake_lock(&address).unwrap().amount.is_zero());
 }

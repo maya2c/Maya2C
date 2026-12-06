@@ -869,6 +869,12 @@ impl StateDB {
     /// the tombstones of keys already deleted under the prefix until RocksDB
     /// compacts them, so the read is not strictly bounded by the answer.
     ///
+    /// At most `limit` live keys, the smallest first. The committed read stops
+    /// once `limit` live keys are in hand, so a caller that bounds its work per
+    /// block bounds this read with it (plus whatever keys the overlay itself
+    /// deleted). The cut depends only on committed state and the overlay, so
+    /// every node draws it at the same key.
+    ///
     /// # Errors
     ///
     /// Returns [`NodeError::Storage`] on an iteration failure.
@@ -877,12 +883,14 @@ impl StateDB {
         overlay: &Overlay,
         prefix: &[u8],
         end: &[u8],
+        limit: usize,
     ) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
         let mut merged = BTreeMap::new();
         // `BTreeMap::range` panics on an inverted range.
         if end <= prefix {
             return Ok(merged);
         }
+        let mut full = false;
         for item in self
             .db
             .iterator(IteratorMode::From(prefix, rocksdb::Direction::Forward))
@@ -891,16 +899,42 @@ impl StateDB {
             if !key.starts_with(prefix) || &*key >= end {
                 break;
             }
-            merged.insert(key.to_vec(), value.to_vec());
+            if merged.len() == limit {
+                full = true;
+                break;
+            }
+            // A key this block deleted does not count against `limit`, or a
+            // run of deletions could hide every live key behind it.
+            match overlay.records.get(&*key) {
+                Some(None) => {}
+                Some(Some(bytes)) => {
+                    merged.insert(key.to_vec(), bytes.clone());
+                }
+                None => {
+                    merged.insert(key.to_vec(), value.to_vec());
+                }
+            }
         }
+        // When the committed read stopped at `limit`, a committed key past the
+        // last one read was never seen, so an overlay key above that point
+        // could sort after it. Leaving such keys out keeps the answer a prefix
+        // of the live keys in order.
+        let upper = if full {
+            merged.keys().next_back().cloned()
+        } else {
+            None
+        };
         for (key, value) in overlay.records.range(prefix.to_vec()..end.to_vec()) {
-            if !key.starts_with(prefix) {
+            if !key.starts_with(prefix) || upper.as_ref().is_some_and(|upper| key > upper) {
                 break;
             }
             match value {
                 Some(bytes) => merged.insert(key.clone(), bytes.clone()),
                 None => merged.remove(key),
             };
+        }
+        while merged.len() > limit {
+            merged.pop_last();
         }
         Ok(merged)
     }

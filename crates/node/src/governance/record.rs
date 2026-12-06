@@ -393,7 +393,7 @@ impl ProposalRecord {
     /// Hashes the record into a Merkle leaf.
     #[must_use]
     pub fn leaf(&self, id: &[u8; 32]) -> [u8; 32] {
-        let mut hasher = blake3::Hasher::new_derive_key("maya-governance proposal leaf v2");
+        let mut hasher = blake3::Hasher::new_derive_key("maya-governance proposal leaf v3");
         hasher.update(id);
         hasher.update(&self.encode());
         *hasher.finalize().as_bytes()

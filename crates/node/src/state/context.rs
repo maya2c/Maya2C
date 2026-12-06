@@ -17,8 +17,8 @@ use crate::upgrade::FeatureActivations;
 ///
 /// The one exception is governance's windows (decision 15, ADR-158), which
 /// read [`Self::timestamp`] *as well as* the height: a window ends only once
-/// both have passed, so a nudged timestamp can lengthen a window and never
-/// shorten it below its height.
+/// both have passed. A timestamp nudged forward can at worst collapse a window
+/// to its height bound; it can never shorten it below that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockContext {
     /// Height of the block being executed.
@@ -29,7 +29,10 @@ pub struct BlockContext {
     /// Under DAG-BFT the header timestamp is the median proposal time of the
     /// committed sub-DAG's certified vertices, clamped never to run behind
     /// the parent (`consensus::bft::builder`), and the checkpoint that attests
-    /// the block signs it. Every apply path sets it from the header
+    /// the block signs it. The median runs over every certificate in the
+    /// sub-DAG, not one per author, so faulty authors can move it within the
+    /// range of honest vertex times but not outside it, while honest
+    /// certificates are a majority of the sub-DAG. Every apply path sets it from the header
     /// (`StateDB::stage_block`), and the block builder from the timestamp it
     /// will seal, so selection and import agree. Zero in a context built
     /// without a header: a governance window then never reads as over, which

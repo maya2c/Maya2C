@@ -77,6 +77,21 @@ pub const MAX_GOVERNANCE_TX_PER_BLOCK: usize = 32;
 /// one block.
 pub const MAX_PROPOSALS_DUE_PER_HEIGHT: usize = 64;
 
+/// Most settlement-index keys, height and certified-time indexes together,
+/// one block's end-of-block pass reads and settles.
+///
+/// The per-height cap bounds the height index, but the time index has no
+/// per-key cap: proposals whose heights were spread apart can share one
+/// certified close time, and a header time can jump many seconds in one
+/// block. This bounds the pass itself. Twice the per-height cap, so a full
+/// height always settles in its own block with room left for the time index,
+/// and the measured cost of 64 executing proposals
+/// (`reports/sessions/2026-11-13-governance-settle-index.md`, 1.7 ms) puts a
+/// full pass at a few milliseconds. A key past the budget waits for the next
+/// block; a proposal settled a block late closes or executes a block late,
+/// which errs long, never short.
+pub const MAX_SETTLED_PER_BLOCK: usize = 2 * MAX_PROPOSALS_DUE_PER_HEIGHT;
+
 /// The heights at which `proposal` can change state: the first block after
 /// its vote closes, and the first it may execute at. Its `expires_after` is
 /// not one: a proposal still queued then was already due at
@@ -504,6 +519,9 @@ impl StateDB {
         // whole grace period, 17.4 days, to every governance upgrade. Execution
         // re-checks against the same height (`admitted`), so an entry admitted
         // here is not refused later for having been executed late in its grace.
+        // The block that closes the vote re-checks the lead from its own height
+        // (`lead_runs_from`), which binds only when blocks ran faster than one
+        // a second and the time bound held the close back.
         if let Some(upgrade) = &submission.upgrade {
             let schedule = self.effective_schedule_through(overlay)?;
             let request = schedule_request(upgrade);
@@ -657,6 +675,17 @@ impl StateDB {
             });
         }
 
+        // The state alone is not enough: a vote whose window is over stays
+        // `Voting` until the end-of-block pass closes it, which is the end of
+        // that block, or later when the pass ran out of budget
+        // (`MAX_SETTLED_PER_BLOCK`). Its author must not withdraw a vote that
+        // has already been decided.
+        if record.proposal.voting_closed(context.clock()) {
+            return Err(governance_error(GovernanceError::WrongState {
+                action: "cancel after voting closed",
+                state: record.proposal.state,
+            }));
+        }
         record.proposal = record.proposal.cancel().map_err(governance_error)?;
         // A cancelled proposal must not keep holding the per-height cap: the
         // deposit returns now, so a held slot would cost nothing to hold.
@@ -761,11 +790,20 @@ impl StateDB {
     ) -> Result<()> {
         // shortcut: a key due at `u64::MAX` is never read; no chain reaches that height.
         let end = due_height_prefix(context.height.saturating_add(1));
-        let due = self.merged_records_before(overlay, DUE_PREFIX, &end)?;
+        let due = self.merged_records_before(overlay, DUE_PREFIX, &end, MAX_SETTLED_PER_BLOCK)?;
         // A proposal filed under a certified time is due once the block's time
         // reaches it; its height bound had already passed when it was filed.
+        // The time index has no per-key cap and a timestamp can jump many
+        // seconds at once, so both indexes share one budget: the height index
+        // first, in key order, then the time index with what is left. Keys
+        // beyond the budget stay where they are and the next block reads them.
         let time_end = time_due_prefix(context.timestamp.saturating_add(1));
-        let time_due = self.merged_records_before(overlay, TIME_DUE_PREFIX, &time_end)?;
+        let time_due = self.merged_records_before(
+            overlay,
+            TIME_DUE_PREFIX,
+            &time_end,
+            MAX_SETTLED_PER_BLOCK - due.len(),
+        )?;
         if !due.is_empty() || !time_due.is_empty() {
             let mut ids: Vec<[u8; 32]> = Vec::with_capacity(due.len() + time_due.len());
             for (prefix, keys) in [(DUE_PREFIX, due), (TIME_DUE_PREFIX, time_due)] {
@@ -880,6 +918,22 @@ impl StateDB {
             )
             .unwrap_or(record.proposal);
 
+        // The lead runs from the moment the pass is public, and that is this
+        // block, the one that closes the vote. Under the height bound alone the
+        // close comes before `executable_from`, so the lead `propose` checked
+        // from `executable_from` is the binding one. When blocks run faster
+        // than one a second the time bound holds the close back, possibly past
+        // `executable_from`, and a lead counted from there could leave
+        // operators hours instead of the 30 days invariant 34 promises. The
+        // activation height is fixed and the close height only grows, so a
+        // pass that fails here could never execute: it expires now.
+        if before.state == ProposalState::Voting
+            && record.proposal.state == ProposalState::Queued
+            && !Self::lead_runs_from(&record, context.height)
+        {
+            record.proposal.state = ProposalState::Expired;
+        }
+
         // Apply it if the timelock has run. A schedule entry whose lead has
         // run out is not applied, and the proposal expires: refusing the
         // block instead would stop the chain on a vote that passed.
@@ -942,11 +996,14 @@ impl StateDB {
     /// here. A failure expires the proposal: a block that refused it would
     /// stop the chain over a vote that passed (ADR-082).
     ///
-    /// The upgrade lead is measured from `executable_from`, as `propose`
-    /// measured it (decision 16(b), ADR-158): the lead is the time operators
-    /// have from the first height the decision could bind, and a proposal
-    /// executed later only because certified time had not caught up must not
-    /// expire for it. The entry must still lie after the block executing it.
+    /// The upgrade lead is measured here from `executable_from`, as `propose`
+    /// measured it (decision 16(b), ADR-158), and `settle_one` measured it
+    /// again from the block that closed the vote ([`Self::lead_runs_from`]).
+    /// Together: activation is at least the lead after the later of the two,
+    /// so operators always have the full lead from the moment the pass became
+    /// public, and a proposal executed late only because certified time had
+    /// not caught up does not expire for that alone. The entry must still lie
+    /// after the block executing it.
     fn admitted(&self, overlay: &Overlay, record: &ProposalRecord, height: u64) -> Result<bool> {
         let schedule_ok = match &record.upgrade {
             Some(upgrade) => {
@@ -976,6 +1033,19 @@ impl StateDB {
             })
         });
         Ok(schedule_ok && changes_ok)
+    }
+
+    /// Whether a passed proposal's schedule entry, if it has one, activates at
+    /// least [`MIN_UPGRADE_LEAD_BLOCKS`](maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS)
+    /// after `closed_at`, the height whose block closed its vote (invariant 34).
+    fn lead_runs_from(record: &ProposalRecord, closed_at: u64) -> bool {
+        match &record.upgrade {
+            Some(upgrade) => {
+                closed_at.saturating_add(maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS)
+                    <= upgrade.activation_height
+            }
+            None => true,
+        }
     }
 
     /// The pass as it was before the index: every proposal record, every

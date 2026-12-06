@@ -128,8 +128,10 @@ impl ProposalState {
 /// `time` is the block header's timestamp in seconds. Under DAG-BFT it is the
 /// median proposal time of the committed sub-DAG's certified vertices, clamped
 /// never to run behind the parent: read from signed vertices, so it is the
-/// same on every node, and a median over at least 2f + 1 authors, so no f
-/// faulty clocks move it. It is never a local clock.
+/// same on every node. The median runs over every certificate in the sub-DAG,
+/// several per author, so faulty authors can move it within the range of
+/// honest vertex times but not outside it, while honest certificates are a
+/// majority of the sub-DAG. It is never a local clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Clock {
     /// Height of the block.

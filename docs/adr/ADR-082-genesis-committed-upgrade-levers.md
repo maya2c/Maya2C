@@ -126,7 +126,11 @@ ADR-158 (decision 16(b)) then measures the lead from `executable_from`, so the
 grace drops out of the sum: the shortest governance upgrade becomes 2,613,600
 blocks (30.25 days; 7,200 + 14,400 + 2,592,000), an emergency suite sunset
 through governance at least 2,872,800 (about 33.3 days), and the test pins the
-first figure.
+first figure. The block that closes the vote also requires the lead from its own
+height, so when fast blocks hold the close past `executable_from` the lead still
+runs from the moment the pass is public. And since execution waits for certified
+time too, a queued proposal can wait inside the grace when blocks come faster
+than one a second (ADR-158, Consequences).
 
 **No exit-only mode.** An exit a broken suite can still sign would let an attacker
 exit a victim's funds too. Users migrate by transferring to an address under

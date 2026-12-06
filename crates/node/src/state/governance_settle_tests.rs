@@ -20,7 +20,7 @@ use crate::core::{Block, BlockHeader};
 use crate::governance::work::WorkRecord;
 use crate::governance::{
     DUE_PREFIX, MAX_PRUNED_RECORDS_PER_BLOCK, ProposalRecord, TIME_DUE_PREFIX, TOTALS_KEY, Totals,
-    ballot_key, ballot_prefix, due_key, proposal_key, prune_key,
+    ballot_key, ballot_prefix, due_key, proposal_key, prune_key, time_due_key,
 };
 use crate::state::context::BlockContext;
 use crate::state::db::{Overlay, StateDB};
@@ -406,6 +406,69 @@ fn a_settled_proposal_is_pruned_after_its_window_in_bounded_steps() {
     assert_eq!(ballots(), 0);
     assert!(!present(), "the record is pruned with its last ballot");
     assert!(db.raw_get(&prune_key(at, &id)).unwrap().is_none());
+}
+
+/// The end-of-block pass settles at most `MAX_SETTLED_PER_BLOCK` index keys.
+/// The certified-time index has no per-key cap, so more proposals than the
+/// budget can share one close time; the pass settles the smallest keys and
+/// leaves the rest in place, and the next block settles them.
+#[test]
+fn more_proposals_than_the_budget_under_one_time_settle_over_several_blocks() {
+    use crate::state::governance_exec::MAX_SETTLED_PER_BLOCK;
+    const EXTRA: usize = 40;
+    let (db, _dir) = open();
+    let proposal = Proposal::open(Clock::new(0, 0), 7_200, 14_400).unwrap();
+    let close_time = proposal.schedule.voting_closes_at + 1;
+    let mut ids: Vec<[u8; 32]> = (0..(MAX_SETTLED_PER_BLOCK + EXTRA) as u64)
+        .map(|index| id_of(5_000 + index))
+        .collect();
+    for id in &ids {
+        // As `index_next_event` leaves it: the close height has passed and
+        // only the time key remains.
+        db.raw_put(&proposal_key(id), &record(proposal, Vec::new()).encode())
+            .unwrap();
+        db.raw_put(&time_due_key(close_time, id), &[]).unwrap();
+    }
+    ids.sort_unstable();
+
+    let settled = |overlay: &Overlay| -> Vec<[u8; 32]> {
+        ids.iter()
+            .filter(|id| {
+                overlay.records.get(&proposal_key(id)).is_some_and(|bytes| {
+                    ProposalRecord::decode(bytes.as_ref().unwrap())
+                        .unwrap()
+                        .proposal
+                        .state
+                        .is_settled()
+                })
+            })
+            .copied()
+            .collect()
+    };
+    // Far past every height bound, at the shared close time.
+    let context = |height| BlockContext::at_height(height).with_timestamp(close_time);
+    let mut overlay = Overlay::default();
+    db.settle_governance(&mut overlay, context(100_000))
+        .unwrap();
+    assert_eq!(
+        settled(&overlay),
+        ids[..MAX_SETTLED_PER_BLOCK].to_vec(),
+        "one block settles the budget, smallest keys first"
+    );
+    assert_eq!(
+        db.merged_records(&overlay, TIME_DUE_PREFIX).unwrap().len(),
+        EXTRA,
+        "the rest keep their keys"
+    );
+
+    db.settle_governance(&mut overlay, context(100_001))
+        .unwrap();
+    assert_eq!(settled(&overlay), ids, "the next block settles the rest");
+    assert!(
+        db.merged_records(&overlay, TIME_DUE_PREFIX)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 // --------------------------------------------------------------- measurement

@@ -255,8 +255,14 @@ phase that did it.
 34. **A scheduled protocol version or suite sunset takes effect no sooner than its
     compiled lead, and no entry is moved earlier, removed, or placed before one
     already written.** Governance's `ScheduleUpgrade` needs
-    `MIN_UPGRADE_LEAD_BLOCKS` (30 days at one block per second) between the last
-    height its proposal can execute at and its activation. The security council's
+    `MIN_UPGRADE_LEAD_BLOCKS` (30 days at one block per second) between its
+    activation and the later of `executable_from` (the first height its proposal
+    can execute at) and the height of the block that closed its vote, so the lead
+    always runs from a block at which the passed vote was public; the activation
+    must also lie after the block that executes it (spec/03 GOV-4, ADR-158).
+    Pinned by `upgrade_schedule_tests.rs` and, for a vote closed late by a fast
+    clock, `governance_time_tests.rs`
+    (`an_upgrade_whose_vote_closes_late_under_a_fast_clock_cannot_shrink_the_lead`). The security council's
     `SunsetSuites` needs `COUNCIL_SUNSET_LEAD_BLOCKS` (3,592,000 blocks, about
     41.6 days at one block per second) and may schedule nothing else. Neither can move funds or mint: a
     schedule entry switches on a dark feature or retires a suite. Both leads are

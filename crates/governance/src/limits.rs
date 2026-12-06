@@ -88,13 +88,18 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// nobody executed stays executable forever, and a stale change lands years
 /// later into a chain nobody expected it in.
 ///
-/// 100,000 blocks, about 27.8 hours at one block per second. Deliberately *not*
-/// rescaled with the 2026-12-05 windows (DECISIONS.md): the node's end-of-block
-/// pass (`settle_governance`) executes a queued proposal, or expires it, at
-/// exactly `executable_from`, so no proposal ever waits inside this window on
-/// chain. Since ADR-158 (decision 16(b)) a `ScheduleUpgrade` lead is measured
-/// from `executable_from`, not from the end of this window, so its length no
-/// longer adds to the shortest governance upgrade or governance suite sunset.
+/// 100,000 blocks, about 27.8 hours at one block per second. Not rescaled with
+/// the 2026-12-05 windows (DECISIONS.md). At one block a second or slower the
+/// node's end-of-block pass (`settle_governance`) executes a queued proposal, or
+/// expires it, at `executable_from`. Since ADR-158 execution also waits for
+/// the certified time `executable_at`, so when blocks come faster a queued
+/// proposal does wait inside this window, possibly past `expires_after` in
+/// height, while certified time catches up; and it expires only once both the
+/// height and the time bound of the grace have passed. A `ScheduleUpgrade`
+/// lead is measured from `executable_from` (decision 16(b)), and again from
+/// the block that closed the vote, never from the end of this window, so its
+/// length does not add to the shortest governance upgrade or governance suite
+/// sunset.
 pub const EXECUTION_GRACE_BLOCKS: u64 = 100_000;
 
 /// Seconds of certified time one block of a window stands for (decision 15,

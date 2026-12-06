@@ -244,7 +244,8 @@ impl StateDB {
         let earliest_sunset = context.height.saturating_add(COUNCIL_SUNSET_LEAD_BLOCKS);
         if let Some(early) = sunsets.iter().find(|s| s.sunset_height < earliest_sunset) {
             return Err(NodeError::Network(format!(
-                "council action refused: suite {:#04x} sunsets at {}, under the                  {COUNCIL_SUNSET_LEAD_BLOCKS}-block lead from height {}",
+                "council action refused: suite {:#04x} sunsets at {}, under the \
+                 {COUNCIL_SUNSET_LEAD_BLOCKS}-block lead from height {}",
                 early.suite, early.sunset_height, context.height
             )));
         }

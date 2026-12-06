@@ -407,7 +407,8 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya-flash revocation commitment v1` | channel revocation | live | `node/core/payload.rs` |
 | `maya-governance parameters leaf v2` | state leaf | live | `node/governance/record.rs` |
 | `maya-governance proposal id v1` | proposal id | live | `node/governance/mod.rs` |
-| `maya-governance proposal leaf v2` | state leaf | live | `node/governance/record.rs` |
+| `maya-governance proposal leaf v2` | state leaf | retired | replaced by v3 pre-genesis: the record gained its certified-time schedule (ADR-158) |
+| `maya-governance proposal leaf v3` | state leaf | live | `node/governance/record.rs` |
 | `maya-oracle.feed-observation.v1` | oracle observation signing | live | `node/oracle/feed.rs` |
 | `maya-oracle.registry-rotation.v1` | oracle registry rotation signing | live | `node/oracle/registry.rs` |
 | `maya-oracle feed id v1` | feed id | live | `node/oracle/feed.rs` |
