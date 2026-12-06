@@ -196,6 +196,15 @@ impl StateDB {
             }
             TxKind::CastVote(ballot) => self.cast_vote(overlay, &sender, ballot, context),
             TxKind::CancelProposal(id) => self.cancel_proposal(overlay, &sender, id),
+            // Checked before any contract work (ADR-181): with the VM off no
+            // module is scanned, compiled or run, and no gas is counted, so a
+            // refused contract transaction costs block selection nothing (GAS-9).
+            TxKind::DeployContract(_) | TxKind::CallContract(_) if !context.vm_active() => {
+                Err(NodeError::VmInactive {
+                    height: context.height,
+                    activation: context.vm_activation,
+                })
+            }
             TxKind::DeployContract(deploy) => self
                 .deploy_contract(overlay, &sender, nonce, deploy)
                 .map(|_| ()),

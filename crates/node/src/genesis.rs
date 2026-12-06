@@ -30,7 +30,7 @@ use maya_vrf::keys::VrfPublicKey;
 use crate::crypto::suites::{SuiteSunset, SuiteSunsets};
 use crate::oracle::registry::{OracleAuthority, OracleRegistry};
 use crate::sealed::CommitteeRecord;
-use crate::state::context::SHIELDED_NEVER;
+use crate::state::context::{SHIELDED_NEVER, VM_ACTIVATION_HEIGHT};
 use crate::state::{Account, Address, StateDB};
 use crate::upgrade::{ProtocolUpgrade, UpgradeSchedule};
 
@@ -133,6 +133,17 @@ pub struct GenesisConfig {
     /// names `0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shielded_activation_height: Option<u64>,
+    /// First height at which contracts deploy and run (ADR-181).
+    ///
+    /// Contract code runs inside the validator's process, so a sandbox escape
+    /// there reaches whatever that process holds. A value-bearing genesis
+    /// names `u64::MAX` ([`crate::state::context::VM_NEVER`]) until a reviewed
+    /// activation height is written down. Absent means block zero, what every genesis
+    /// before ADR-181 meant, and leaves the genesis id as it was; present, it
+    /// is committed into the id (`chain_id_commitment`), so two operators who
+    /// disagree about whether contracts run disagree about block zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vm_activation_height: Option<u64>,
 }
 
 /// One suite deprecation as a genesis file names it (ADR-082).
@@ -676,7 +687,9 @@ impl GenesisConfig {
         // The upgrade schedule and suite sunsets are seeded into state
         // (`seeded_records`), not carried here: every reader takes them from
         // the committed records (ADR-082).
-        Ok(base.with_shielded_activation(self.shielded_activation()))
+        Ok(base
+            .with_shielded_activation(self.shielded_activation())
+            .with_vm_activation(self.vm_activation()))
     }
 
     /// Validates the configuration.
@@ -1098,6 +1111,7 @@ impl GenesisConfig {
     pub fn chain_id_commitment(&self) -> [u8; 32] {
         let base = self.weighting_commitment(self.committee_commitment());
         let base = self.shielded_commitment(base);
+        let base = self.vm_commitment(base);
         let base = self.pow_limit_commitment(base);
         let base = self.upgrade_commitment(base);
         self.suite_sunset_commitment(base)
@@ -1110,6 +1124,18 @@ impl GenesisConfig {
             return base;
         };
         let mut h = blake3::Hasher::new_derive_key("maya2c genesis shielded activation v1");
+        h.update(&base);
+        h.update(&activation.to_le_bytes());
+        *h.finalize().as_bytes()
+    }
+
+    /// Folds an explicit VM activation into the id (ADR-181). Only when the
+    /// field is present, so every genesis written before it keeps its id.
+    fn vm_commitment(&self, base: [u8; 32]) -> [u8; 32] {
+        let Some(activation) = self.vm_activation_height else {
+            return base;
+        };
+        let mut h = blake3::Hasher::new_derive_key("maya2c genesis vm activation v1");
         h.update(&base);
         h.update(&activation.to_le_bytes());
         *h.finalize().as_bytes()
@@ -1207,6 +1233,13 @@ impl GenesisConfig {
     #[must_use]
     pub fn shielded_activation(&self) -> u64 {
         self.shielded_activation_height.unwrap_or(SHIELDED_NEVER)
+    }
+
+    /// First height at which contracts deploy and run on this network: block
+    /// zero where the genesis names none (ADR-181).
+    #[must_use]
+    pub fn vm_activation(&self) -> u64 {
+        self.vm_activation_height.unwrap_or(VM_ACTIVATION_HEIGHT)
     }
 
     /// The chain id, and the DAG-BFT committee where there is one.
@@ -1385,6 +1418,7 @@ mod tests {
             suite_deprecations: Vec::new(),
             security_council: None,
             shielded_activation_height: None,
+            vm_activation_height: None,
             bft: Some(BftGenesis {
                 validators: vec![hex::encode(validator.verifying_key().to_bytes())],
                 anchor_timeout_ms: 1_000,
@@ -1430,6 +1464,7 @@ mod tests {
             suite_deprecations: Vec::new(),
             security_council: None,
             shielded_activation_height: None,
+            vm_activation_height: None,
             bft: Some(BftGenesis {
                 validators: vec!["00".repeat(32)],
                 anchor_timeout_ms,
@@ -1481,6 +1516,7 @@ mod tests {
             suite_deprecations: Vec::new(),
             security_council: None,
             shielded_activation_height: None,
+            vm_activation_height: None,
             bft: Some(BftGenesis {
                 validators: vec!["00".repeat(32)],
                 anchor_timeout_ms: 1_000,

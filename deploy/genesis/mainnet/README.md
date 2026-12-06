@@ -102,6 +102,8 @@ cargo xtask genesis-check out/genesis.json
   - **Bonds:** every bond equals `min_self_bond` exactly.
   - **Operator cap:** no operator holds more than 20% of the bonded stake.
   - **Shielded pool:** off (`shielded_activation_height` = `u64::MAX`, ADR-037).
+  - **Contract VM:** off (`vm_activation_height` = `u64::MAX`, ADR-181). Absent fails the check:
+    it means contracts run from block zero.
   - **Voting:** stake-weighted.
   - **Proof of work:** `difficulty_bits` is non-zero, or `bft.mining` is present.
   - **Fees:** `bft.fees` is present and `min_base_fee` is at least 10^6 (S-007).
@@ -114,11 +116,16 @@ cargo xtask genesis-check out/genesis.json
 
 ## Dry run (2026-11-08, throwaway keys, nothing published)
 
-`cargo xtask ceremony-rehearsal` repeats the whole run in one command: 7 sealed validator keys
-from the production node, 7 operator addresses, 3 council keys, the ceremony with the values
-above (`--supply 0`, 1,000-coin bonds, reserve priced from `mining.json`), `genesis-check`, then
-7 validators from that genesis on this machine. Rehearse it before the real ceremony. Results and
-real output: `reports/sessions/2026-11-08-ceremony-dry-run.md`.
+`cargo xtask ceremony-rehearsal` repeats the whole run in one command: 7 validator keys, 7
+operator addresses, 3 council keys, the ceremony with the values above (`--supply 0`, 1,000-coin
+bonds, reserve priced from `mining.json`), `genesis-check`, then 7 production-build validators
+from that genesis on this machine. Rehearse it before the real ceremony. Results and real output
+of the 2026-11-08 run: `reports/sessions/2026-11-08-ceremony-dry-run.md`.
+
+That run made sealed key files and started each validator with `--validator-key`. Since
+ADR-181 a mainnet node refuses `--validator-key`, so the rehearsal now creates each key inside
+its own `maya2c-signer` and starts each validator with `--remote-signer`. **That version has not
+been run yet**; run it before the real ceremony and record the output beside the 2026-11-08 one.
 
 - The ceremony prints `total supply 122753829695366067419575633036805965021648`, which is the reserve
   plus 7 × 10^27 (seven 1,000-coin bonds), exactly. `genesis-check`: **PASS** (it prints only

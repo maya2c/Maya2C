@@ -397,8 +397,10 @@ jobs:
       # to write or load a plaintext validator key. Those tests are
       # cfg(feature = "production"), so no default-feature run above compiles
       # them, and release-binaries.yml builds the feature without testing it.
+      # The ADR-181 start checks run in both builds: they read the chain id,
+      # not the feature, and this step shows the production build agrees.
       - name: Test (production feature, validator keys)
-        run: cargo nextest run --cargo-profile ci -p maya2c-node --no-default-features --features production --no-fail-fast -E 'test(validator_key::)'
+        run: cargo nextest run --cargo-profile ci -p maya2c-node --no-default-features --features production --no-fail-fast -E 'test(validator_key::) | test(vm_sandbox_escape_key_theft)'
 
       # RESEARCH features no default build enables. Compiled and tested here
       # so their contract cannot rot while nobody turns them on (ADR-011).

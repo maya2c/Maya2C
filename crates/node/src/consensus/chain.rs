@@ -34,7 +34,7 @@ use crate::core::{Block, BlockHeader, Transaction};
 use crate::crypto::dag::registry::{CacheRegistry, DagConfig};
 use crate::crypto::pow::meets_target;
 use crate::error::{NodeError, Result};
-use crate::state::context::SHIELDED_ACTIVATION_HEIGHT;
+use crate::state::context::{SHIELDED_ACTIVATION_HEIGHT, VM_ACTIVATION_HEIGHT};
 use crate::state::{BlockContext, StateDB};
 
 /// Opening a stored chain, importing headers ahead of bodies, and pruning.
@@ -97,6 +97,10 @@ pub struct ChainConfig {
     /// `shielded_activation_height` (ADR-037). Every block context the chain
     /// builds carries it ([`Chain::context_at`]).
     pub shielded_activation: u64,
+    /// First height at which contracts deploy and run: the genesis's
+    /// `vm_activation_height` (ADR-181), carried into every block context
+    /// the chain builds ([`Chain::context_at`]).
+    pub vm_activation: u64,
 }
 
 impl Default for ChainConfig {
@@ -107,6 +111,7 @@ impl Default for ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            vm_activation: VM_ACTIVATION_HEIGHT,
         }
     }
 }
@@ -127,6 +132,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            vm_activation: VM_ACTIVATION_HEIGHT,
         }
     }
 
@@ -157,6 +163,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            vm_activation: VM_ACTIVATION_HEIGHT,
         }
     }
 
@@ -165,6 +172,14 @@ impl ChainConfig {
     #[must_use]
     pub fn with_shielded_activation(mut self, height: u64) -> Self {
         self.shielded_activation = height;
+        self
+    }
+
+    /// The same configuration with contract deploys and calls active from
+    /// `height` ([`crate::state::context::VM_NEVER`] keeps the VM off).
+    #[must_use]
+    pub fn with_vm_activation(mut self, height: u64) -> Self {
+        self.vm_activation = height;
         self
     }
 
@@ -338,7 +353,7 @@ impl Chain {
     }
 
     /// The execution context of a block at `height`: the compiled-in defaults,
-    /// the genesis's shielded height, and the dark-feature heights and suite
+    /// the genesis's shielded and VM heights, and the dark-feature heights and suite
     /// sunsets the committed upgrade schedule gives it (ADR-082). Read from the
     /// state the block executes on, so a schedule written by an earlier block
     /// takes effect here and no entry can apply to the block that wrote it.
@@ -350,6 +365,7 @@ impl Chain {
         let schedule = self.state.effective_schedule()?;
         Ok(BlockContext::at_height(height)
             .with_shielded_activation(self.config.shielded_activation)
+            .with_vm_activation(self.config.vm_activation)
             .with_features(schedule.features())
             .with_suite_sunsets(schedule.sunsets))
     }

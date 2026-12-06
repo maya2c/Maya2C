@@ -197,6 +197,7 @@ fn a_witness_from_a_state_holding_stateless_and_upgrade_records_verifies() {
         suite_deprecations: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
+        vm_activation_height: None,
         bft: None,
     };
     config.seed_state(&db).expect("seed");

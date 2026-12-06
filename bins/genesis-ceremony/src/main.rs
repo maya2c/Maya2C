@@ -327,7 +327,8 @@ fn shielded_activation_for(chain_id: &str, circuit_audited: bool) -> u64 {
 ///
 /// Any name containing "mainnet" counts, so `maya2c-mainnet` or `maya-mainnet-1`
 /// cannot skip the premine, council and shielded guards by spelling. The node's
-/// startup guard still matches only the exact names it lists (not changed here).
+/// start guards (`bins/maya2c-node`, `is_value_bearing`) apply the same rule
+/// (ADR-181).
 fn is_value_bearing(chain_id: &str) -> bool {
     chain_id.trim().to_ascii_lowercase().contains("mainnet")
 }
@@ -466,7 +467,29 @@ fn launch_config(
                 maya_zk_stark::pool::circuit_is_audited(),
             ))
         },
+        vm_activation_height: vm_activation_for(&args.chain_id),
         bft,
+    }
+}
+
+/// The `vm_activation_height` a genesis for `chain_id` gets (ADR-181).
+///
+/// A value-bearing chain gets "never": contract code runs in the validator's
+/// process, and no reviewed activation height is written down. Any other
+/// genesis names none, which is block zero, so a testnet keeps its contracts
+/// and its id.
+/// A reviewed mainnet height is a deliberate change here and in
+/// `cargo xtask genesis-check`, never a flag an operator can pass by mistake.
+fn vm_activation_for(chain_id: &str) -> Option<u64> {
+    is_value_bearing(chain_id).then_some(u64::MAX)
+}
+
+/// How the commitment sheet states the VM's setting.
+fn vm_line(config: &GenesisConfig) -> &'static str {
+    match config.vm_activation_height {
+        Some(u64::MAX) => "off (ADR-181: a later upgrade may turn it on)",
+        Some(0) | None => "on from block zero",
+        Some(_) => "on from a scheduled height",
     }
 }
 
@@ -739,6 +762,7 @@ fn run() -> Result<(), Box<dyn Error>> {
          total supply   {total}\n\
          treasury       {} units ({} bps)\n\
          shielded pool  {}\n\
+         contract VM    {}\n\
          \n\
          state root     {}\n\
          genesis block  {}\n\
@@ -758,6 +782,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         treasury_balance,
         args.treasury_share_bps,
         shielded_line(&config),
+        vm_line(&config),
         hex::encode(state_root),
         hex::encode(block.header.id()),
         public_lines.join("\n"),
@@ -1133,6 +1158,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
          total supply   {total}\n\
          treasury       {} units ({} bps)\n\
          shielded pool  {}\n\
+         contract VM    {}\n\
          \n\
          state root     {}\n\
          genesis block  {}\n\
@@ -1155,6 +1181,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
         treasury_balance,
         args.treasury_share_bps,
         shielded_line(&config),
+        vm_line(&config),
         hex::encode(state_root),
         hex::encode(block.header.id()),
         public_lines.join("\n"),
@@ -1222,6 +1249,17 @@ mod shielded_tests {
         // Named, not left out: an unnamed pool is off (P4).
         assert_eq!(shielded_activation_for("maya-testnet-1", false), 0);
         assert_eq!(shielded_activation_for("maya-genesis-rc1", false), 0);
+    }
+
+    #[test]
+    fn vm_sandbox_escape_key_theft_only_a_value_bearing_genesis_keeps_the_vm_off() {
+        use super::vm_activation_for;
+        for chain in ["maya-mainnet", "MAINNET", " mainnet ", "maya2c-mainnet"] {
+            assert_eq!(vm_activation_for(chain), Some(u64::MAX), "{chain:?}");
+        }
+        for chain in ["maya-testnet-1", "maya-genesis-rc1", "maya-devnet"] {
+            assert_eq!(vm_activation_for(chain), None, "{chain:?}");
+        }
     }
 
     #[test]

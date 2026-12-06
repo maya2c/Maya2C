@@ -8,8 +8,12 @@ machines. No secret key ever leaves the machine it was made on.
 1. `genesis-ceremony contribute --label <name> --out-dir <fresh dir>`: makes a
    root key and keeps the secret local. Send the `<name>.public` file and
    note the `commitment` the tool prints.
-2. `maya2c-node --generate-validator-key <path>`: send the public key it
-   prints, and nothing else.
+2. The validator key. On a mainnet chain id, create it inside the signer:
+   `maya2c-signer init --keystore <path> --passphrase-file <file>`, and send
+   the public key it prints, and nothing else. A mainnet node refuses
+   `--validator-key` (ADR-181), so a key made with
+   `maya2c-node --generate-validator-key` cannot sign on mainnet. A testnet
+   or rehearsal chain may still use `--generate-validator-key`.
 3. `l1-wallet --keystore <path> generate`: the operator address that will hold
    the bond. Send the address.
 
@@ -60,9 +64,27 @@ Three devices by default: this PC, the MacBook, and an offline backup. Every app
    block 1 is NOT VERIFIED: the one rehearsal with a future timestamp also had
    the connection bug below, so the two were not separated. Rehearse it
    once more before mainnet.
-9. Each operator starts `maya2c-node --genesis genesis.json --validator-key
-   <path> --bootnode <each other operator's p2p address>`. Starting at the
-   same moment is fine. Before 2026-10-10 it was not: simultaneous dials
+9. Each operator prepares the channel between node and signer, then starts
+   both (ADR-033, ADR-181; `xtask/src/ceremony_rehearsal.rs` has the full
+   flag list):
+   - The signer's channel identity is a second keystore:
+     `maya2c-signer init --keystore <identity path> --passphrase-file <file>`.
+     Ignore the key this prints: it is the keystore's validator-type
+     (ML-DSA-87) key, not the channel key.
+   - The signer channel key, the value for `--signer-pin`, is printed by
+     `maya2c-signer identity --identity-keystore <identity path>
+     --passphrase-file <file>` (ML-DSA-65). A node pinned to anything else
+     stops at its first handshake.
+   - The node's channel key, the value for the signer's `--allow-node`, is
+     printed by `maya2c-node --generate-signer-identity <node identity path>`.
+   - `maya2c-signer serve --keystore <key from step 2> --identity-keystore
+     <identity path> --allow-node <node channel key> --protection <file>
+     --passphrase-file <file> --listen 127.0.0.1:<port>`, then
+     `maya2c-node --genesis genesis.json --remote-signer <signer address>
+     --signer-pin <signer channel key> --validator-pubkey <key from step 2>
+     --signer-identity <node identity path> --bootnode <each other
+     operator's p2p address>`. On a testnet, `--validator-key <path>` in place of the
+   four signer flags still works. Starting at the same moment is fine. Before 2026-10-10 it was not: simultaneous dials
    collided and nodes could sit with no peers (fixed in the network layer:
    explicit dials use a fresh source port).
 

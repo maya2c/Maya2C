@@ -6,8 +6,12 @@
 > four-machine layout below stays the target, and replaces the single-PC
 > set without a new genesis once machines or money arrive.
 
-Rehearsed on maya-testnet-1 first. The mainnet genesis ceremony repeats
-the same steps with mainnet keys.
+Rehearsed on maya-testnet-1 first. These steps are the testnet procedure:
+steps 4, 7 and 8 use `--validator-key`, which a mainnet node refuses
+(ADR-181). Mainnet validators named in the genesis follow
+[genesis-ceremony.md](genesis-ceremony.md) (key made inside `maya2c-signer`,
+node started with `--remote-signer`). A validator added to mainnet after
+genesis has no supported path yet; see "When it counts" below.
 
 ## The layout, and what it survives
 
@@ -90,5 +94,21 @@ bootnode (`p2p.maya2c.dev`) outward. Leave the cloud firewalls at
 
 Gate 5 is met on testnet when four validators on these four machines have
 committed for seven days with none halting, as measured by
-status.maya2c.dev. The mainnet ceremony then repeats steps 4–9 against the
-mainnet genesis.
+status.maya2c.dev.
+
+On mainnet these steps do not carry over as written. A mainnet node refuses
+`--validator-key` (ADR-181), so steps 4, 7 and 8 stop working there:
+
+- **Validators in the mainnet genesis** use the ceremony instead
+  ([genesis-ceremony.md](genesis-ceremony.md), steps 2 and 9): the key is
+  made inside `maya2c-signer` and the node signs through `--remote-signer`.
+  They need no registration transaction.
+- **A validator added after genesis** (the four-machine layout above
+  replacing the single-PC set) cannot both register and sign yet. Step 7's
+  `l1-wallet register-validator` signs the proof of possession with a node
+  key file; `maya2c-signer` cannot import that file and does not sign a
+  proof of possession, and a key made inside the signer cannot be
+  registered. Until a follow-up adds a signer request for the proof of
+  possession, a wallet path that reads the signer keystore, or a signer
+  key-import command (ADR-181, Consequences), do not plan a post-genesis
+  mainnet validator on this runbook.

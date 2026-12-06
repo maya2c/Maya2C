@@ -1,8 +1,45 @@
 # Validator start guards
 
-Two start-up checks that protect a validator from its own machine and its own
-network. Neither changes consensus: they decide whether a node starts, and
-what it dials.
+Start-up checks that protect a validator from its own machine, its own
+network and its own process. None changes consensus: they decide whether a
+node starts, and what it dials.
+
+## Key outside the node (mainnet)
+
+A node whose genesis names a value-bearing chain id (any id containing
+"mainnet", case and spaces ignored) refuses `--validator-key`, in every build,
+and stops before it opens the state or reads the file (ADR-181). The node runs
+contract code, the RPC server and the network stack; a key loaded into that
+process is one sandbox escape or memory disclosure away from theft. A mainnet
+validator signs through `maya2c-signer` (in the release archives beside
+`maya2c-node`) with `--remote-signer <ADDR>`, `--signer-pin`,
+`--validator-pubkey` and `--signer-identity` (ADR-033). With neither flag the
+node starts as an observer. The `--signer-pin` value is the signer's channel
+key, printed by `maya2c-signer identity --identity-keystore <path>
+--passphrase-file <file>`; it is not the key `maya2c-signer init` prints
+(that one is the keystore's ML-DSA-87 validator-type key, and a node pinned to
+it stops at its first handshake). The ceremony runbook has the full sequence
+(`docs/runbooks/genesis-ceremony.md`, step 9).
+
+This covers validators named in the genesis. A validator that joins mainnet
+after genesis cannot yet both register and sign: `l1-wallet
+register-validator` signs its proof of possession with a node key file, and
+`maya2c-signer` neither imports that file nor signs a proof of possession.
+Until a follow-up adds one of those paths, a post-genesis mainnet validator
+has no supported route (ADR-181, Consequences).
+
+Testnets, devnets and the localnet and proving harnesses keep
+`--validator-key`, release binaries included: the check reads the chain id,
+not the build. `cargo xtask ceremony-rehearsal` is written to start seven
+mainnet validators through their signers; that version has not been run yet.
+
+The signer is a separate process, not a separate account: nothing checks
+that it runs as another OS user, so a local privilege escalation after a
+node compromise still reaches it. Run it under its own account.
+
+The same check refuses to serve a mainnet genesis whose contract VM can run
+(`vm_activation_height` other than `u64::MAX`). Mainnet launches with the VM
+off until a reviewed activation height is written down.
 
 ## Windows power plan
 

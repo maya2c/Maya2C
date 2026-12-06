@@ -74,6 +74,7 @@ fn config(mining: Option<MiningGenesis>) -> GenesisConfig {
         suite_deprecations: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
+        vm_activation_height: None,
         bft: Some(BftGenesis {
             validators: vec![hex::encode(validator.verifying_key().to_bytes())],
             anchor_timeout_ms: 1_000,

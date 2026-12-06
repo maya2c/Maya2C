@@ -384,6 +384,7 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c genesis shielded activation v1` | genesis id component | live | `node/genesis.rs` |
 | `maya2c genesis stake-weighted committee v1` | genesis id component | live | `node/genesis.rs` |
 | `maya2c genesis suite deprecations v1` | genesis id component | live | `node/genesis.rs` |
+| `maya2c genesis vm activation v1` | genesis id component | live | `node/genesis.rs` |
 | `maya batch identifier v1` | batch id | live | `node/core/batch.rs` |
 | `maya aux record leaf v1` | state leaf | live | `node/state/db.rs` |
 | `maya nullifier leaf v1` | state leaf | live | `node/state/commitments.rs` |

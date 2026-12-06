@@ -93,7 +93,8 @@ const ROTATION_HEIGHT_SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
 /// network stalling on the same block.
 const DAG_PREPARE_LOOKAHEAD: u64 = 100;
 
-/// Chain ids treated as carrying real value.
+/// Chain ids treated as carrying real value, beyond any id containing
+/// "mainnet" (which [`is_value_bearing`] matches on its own).
 ///
 /// A node serving one of these refuses to start while the shielded pool's
 /// circuit is unaudited, because a missing constraint lets anyone mint hidden
@@ -101,12 +102,16 @@ const DAG_PREPARE_LOOKAHEAD: u64 = 100;
 const VALUE_BEARING_CHAINS: &[&str] = &["maya-mainnet", "mainnet"];
 
 /// Whether `chain_id` names a value-bearing network. Case and surrounding
-/// space are ignored: `Maya-Mainnet` is not a way around the guard.
+/// space are ignored: `Maya-Mainnet` is not a way around the guard. Any id
+/// containing "mainnet" counts, the rule `genesis-ceremony` applies, so
+/// `maya2c-mainnet` cannot pass the node's guards while the ceremony treats
+/// it as mainnet (ADR-181).
 fn is_value_bearing(chain_id: &str) -> bool {
     let id = chain_id.trim();
-    VALUE_BEARING_CHAINS
-        .iter()
-        .any(|v| v.eq_ignore_ascii_case(id))
+    id.to_ascii_lowercase().contains("mainnet")
+        || VALUE_BEARING_CHAINS
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(id))
 }
 
 /// Refuses to serve a value-bearing chain whose shielded pool can run on an
@@ -130,6 +135,58 @@ fn check_shielded_guard(
         });
     }
     Ok(())
+}
+
+/// Refuses to serve a value-bearing chain whose contracts can run (ADR-181).
+///
+/// Contract code executes inside this process. Until a reviewed activation
+/// height is written down, a sandbox escape is assumed possible, and on a
+/// chain that holds value it would reach everything the process holds. A
+/// genesis that keeps the VM off for good (`vm_activation_height` =
+/// `u64::MAX`) is the one configuration allowed; a later written height is a
+/// deliberate change here, as the shielded guard's audit flag is.
+fn check_vm_guard(chain_id: &str, vm_activation: u64) -> Result<(), String> {
+    if is_value_bearing(chain_id) && vm_activation != custom_l1_node::state::context::VM_NEVER {
+        return Err(format!(
+            "{chain_id} is a value-bearing network and its genesis lets contracts run from \
+             height {vm_activation}; mainnet launches with the VM off \
+             (vm_activation_height = 18446744073709551615, ADR-181)"
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a validator key file on a value-bearing chain (ADR-181): a mainnet
+/// validator signs through `maya2c-signer` (`--remote-signer`, ADR-033), so the
+/// key never shares a process with the network stack, the RPC server or
+/// contract execution. A key loaded here would be one memory-disclosure or
+/// sandbox-escape bug away from theft, and a stolen validator key signs
+/// equivocations that slash its bond. Without either flag the node observes,
+/// which holds no key and is allowed.
+///
+/// Keyed to the chain id, not the build: the published release binaries are
+/// production builds, and testnet validators start them with
+/// `--validator-key` (`scripts/join-testnet.sh`). A testnet holds no value,
+/// so its key-file path stays; every build refuses it on mainnet.
+fn check_signer_source(chain_id: &str, key_file: bool) -> Result<(), String> {
+    if key_file && is_value_bearing(chain_id) {
+        return Err(format!(
+            "{chain_id} is a value-bearing network: --validator-key would load the validator \
+             key into this process; a mainnet validator signs through maya2c-signer with \
+             --remote-signer (ADR-033, ADR-181)"
+        ));
+    }
+    Ok(())
+}
+
+/// The ADR-181 start checks for the chain this node serves, run once the
+/// genesis is read and before the state opens or any key file is read. One
+/// function so the call in `main` is a single line; the unit tests below cover
+/// this function, and `tests/mainnet_start_guard_tests.rs` drives the binary
+/// to pin where `main` calls it.
+fn check_chain_start(chain_id: &str, vm_activation: u64, key_file: bool) -> Result<(), String> {
+    check_vm_guard(chain_id, vm_activation)?;
+    check_signer_source(chain_id, key_file)
 }
 
 /// `HEIGHT:HEX` (64 hex characters) for `--trusted-block`.
@@ -366,7 +423,8 @@ fn print_usage() {
          on a recent chain. Only for a key that signed nothing this epoch: otherwise it can sign\n                           \
          a round twice, which is equivocation and is slashed\n  \
          --allow-sleep        Windows: start a validator even if the AC power plan can sleep the PC\n  \
-         --validator-key <PATH>  DAG-BFT validator key; without it the node observes\n  \
+         --validator-key <PATH>  DAG-BFT validator key; without it the node observes.\n                           \
+         Refused on a mainnet chain id (ADR-181): a mainnet validator uses --remote-signer\n  \
          --generate-validator-key <PATH>  write a new validator key, print its public key;\n                           \
          sealed when a passphrase file is set (ADR-049)\n  \
          --validator-passphrase-file <PATH>  passphrase of a sealed validator key,\n                           \
@@ -875,6 +933,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         config.shielded_activation(),
         maya_zk_stark::pool::circuit_is_audited(),
     )?;
+    // Before the state opens and before the key file is read (further down).
+    check_chain_start(
+        &config.chain_id,
+        config.vm_activation(),
+        args.validator_key.is_some(),
+    )?;
 
     // Tuned from the configuration rather than `Options::default()`, whose
     // 8 MiB block cache makes almost every account read reach the disk.
@@ -1336,7 +1400,10 @@ async fn redial_bootnodes(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::{check_shielded_guard, parse_trusted_block};
+    use super::{
+        check_chain_start, check_shielded_guard, check_signer_source, check_vm_guard,
+        parse_trusted_block,
+    };
     use custom_l1_node::state::context::{SHIELDED_ACTIVATION_HEIGHT, SHIELDED_NEVER};
 
     #[test]
@@ -1392,6 +1459,87 @@ mod tests {
             assert!(check_shielded_guard(name, 0, false).is_err(), "{name:?}");
             assert!(check_shielded_guard(name, SHIELDED_NEVER, false).is_ok());
         }
+    }
+
+    /// Mainnet spellings the ceremony treats as value-bearing; the node must
+    /// agree on every one, or a renamed mainnet skips the start guards.
+    const MAINNET_SPELLINGS: [&str; 6] = [
+        "maya-mainnet",
+        "MAINNET",
+        " maya-mainnet ",
+        "maya2c-mainnet",
+        "maya-mainnet-1",
+        "Maya-MainNet-Beta",
+    ];
+
+    /// Finding `vm-sandbox-escape-key-theft`, node half: a mainnet node never
+    /// loads a validator key file into its own process, in any build.
+    #[test]
+    fn vm_sandbox_escape_key_theft_mainnet_refuses_a_key_file() {
+        for name in MAINNET_SPELLINGS {
+            assert!(check_signer_source(name, true).is_err(), "{name:?}");
+            // An observer holds no key; a remote signer holds it elsewhere.
+            assert!(check_signer_source(name, false).is_ok(), "{name:?}");
+        }
+    }
+
+    /// The release binaries are production builds and testnet validators
+    /// start them with `--validator-key` (`scripts/join-testnet.sh`): a
+    /// testnet keeps the key-file path, whatever the build.
+    #[test]
+    fn vm_sandbox_escape_key_theft_a_testnet_keeps_the_key_file() {
+        for name in [
+            "maya-testnet-1",
+            "maya-testnet-2",
+            "maya-proving-1",
+            "devnet",
+        ] {
+            assert!(check_signer_source(name, true).is_ok(), "{name:?}");
+            assert!(check_signer_source(name, false).is_ok(), "{name:?}");
+        }
+    }
+
+    /// Finding `vm-sandbox-escape-key-theft`, genesis half: a value-bearing
+    /// chain whose VM can run is refused at start; one that keeps it off for
+    /// good starts.
+    #[test]
+    fn vm_sandbox_escape_key_theft_mainnet_refuses_a_running_vm() {
+        use custom_l1_node::state::context::{VM_ACTIVATION_HEIGHT, VM_NEVER};
+        for name in MAINNET_SPELLINGS {
+            for activation in [VM_ACTIVATION_HEIGHT, 1, 1_000_000, VM_NEVER - 1] {
+                assert!(
+                    check_vm_guard(name, activation).is_err(),
+                    "{name:?} at {activation}"
+                );
+            }
+            assert!(check_vm_guard(name, VM_NEVER).is_ok(), "{name:?}");
+        }
+        assert!(check_vm_guard("maya-testnet-1", VM_ACTIVATION_HEIGHT).is_ok());
+    }
+
+    /// The one call `main` makes: both halves, in order, on the chain id the
+    /// genesis names.
+    #[test]
+    fn vm_sandbox_escape_key_theft_the_start_check_applies_both_halves() {
+        use custom_l1_node::state::context::{VM_ACTIVATION_HEIGHT, VM_NEVER};
+        // Mainnet as it launches: VM off, key in the signer.
+        assert!(check_chain_start("maya-mainnet", VM_NEVER, false).is_ok());
+        // Either half alone stops it.
+        assert!(check_chain_start("maya-mainnet", VM_NEVER, true).is_err());
+        assert!(check_chain_start("maya-mainnet", VM_ACTIVATION_HEIGHT, false).is_err());
+        assert!(check_chain_start("maya-mainnet", VM_ACTIVATION_HEIGHT, true).is_err());
+        // The testnet as it runs today: VM on from block zero, key file.
+        assert!(check_chain_start("maya-testnet-1", VM_ACTIVATION_HEIGHT, true).is_ok());
+    }
+
+    /// Aligning the node with the ceremony made the shielded guard stricter
+    /// too: a renamed mainnet cannot run the unaudited pool either.
+    #[test]
+    fn a_mainnet_spelling_outside_the_list_is_refused_the_unaudited_pool() {
+        for name in MAINNET_SPELLINGS {
+            assert!(check_shielded_guard(name, 0, false).is_err(), "{name:?}");
+        }
+        assert!(check_shielded_guard("maya-testnet-1", 0, false).is_ok());
     }
 
     #[test]
