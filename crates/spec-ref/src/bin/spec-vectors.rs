@@ -300,6 +300,15 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
             &json!([tx("k0", 0, &[("k1", 10)]), tx("k0", 0, &[("k1", 10)])]),
         ),
         stf_case(k, "empty-state", &["ROOT-3"], &json!([]), &json!([])),
+        stf_case(
+            k,
+            "untouched-record-does-not-change-the-outcome",
+            // transfer-basic plus a record the transfer never reads: k0's and
+            // k1's post records are transfer-basic's, and k2 is unchanged.
+            &["STF-10"],
+            &json!([acct("k0", 1000, 0), acct("k1", 0, 0), acct("k2", 555, 4)]),
+            &json!([tx("k0", 0, &[("k1", 10)])]),
+        ),
     ];
     let cases: Vec<Value> = cases.into_iter().chain(declared_root_cases(k)).collect();
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/03-state.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
@@ -692,6 +701,177 @@ fn verification_cases() -> Vec<Value> {
     .collect()
 }
 
+/// CON-18 (vertex digest over parents and batch roots) and CON-19 (the
+/// versioned certificate record with four-byte ids), ADR-155.
+fn bft_format_cases() -> Vec<Value> {
+    use maya_spec_ref::bft::{self, Vertex};
+    let parents = [[1u8; 32], [2; 32], [4; 32]];
+    let batch = vec![vec![0xaa; 10], vec![], vec![0xbb; 3]];
+    let full = Vertex {
+        epoch: 5,
+        round: 3,
+        author: 2,
+        timestamp_ms: 11,
+        parents: &parents,
+        batch: &batch,
+    };
+    let empty = Vertex {
+        epoch: 0,
+        round: 0,
+        author: 0,
+        timestamp_ms: 0,
+        parents: &[],
+        batch: &[],
+    };
+    let vertex_json = |v: &Vertex<'_>| {
+        json!({
+            "epoch": v.epoch.to_string(),
+            "round": v.round.to_string(),
+            "author": v.author.to_string(),
+            "timestamp_ms": v.timestamp_ms.to_string(),
+            "parents": v.parents.iter().map(|p| hex(p)).collect::<Vec<_>>(),
+            "batch": v.batch.iter().map(|t| hex(t)).collect::<Vec<_>>(),
+        })
+    };
+    let digest = |id: &str, v: &Vertex<'_>| {
+        json!({"id": id, "rules": ["CON-18"], "fn": "vertex_digest", "vertex": vertex_json(v),
+            "expect": {"result": "ok", "parents_root": hex(&bft::parents_root(v.parents)),
+                "batch_root": hex(&bft::batch_root(v.batch)), "digest": hex(&bft::vertex_digest(v))}})
+    };
+    let votes = vec![(0u32, vec![1u8; 5]), (1, vec![2; 5]), (3, vec![3; 5])];
+    let record = bft::certificate_record(&full, &votes);
+    let mut unknown_version = record.clone();
+    unknown_version[0] = 2;
+    // The author follows the version byte, epoch and round.
+    let mut wide_author = record.clone();
+    wide_author[17..21].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+    // All ones is the wire's broadcast / no-sender value, never a validator.
+    let mut all_ones_author = record.clone();
+    all_ones_author[17..21].copy_from_slice(&u32::MAX.to_le_bytes());
+    // 0x0000FFFF is the ordinary id 65,535, not the broadcast value.
+    let votes_65535 = vec![(0xFFFFu32, vec![4u8; 5])];
+    let record_65535 = bft::certificate_record(&full, &votes_65535);
+    let bad = |id: &str, bytes: &[u8]| {
+        json!({"id": id, "rules": ["CON-19"], "fn": "certificate_record", "bytes": hex(bytes),
+            "expect": {"result": "error", "error": "Decode"}})
+    };
+    let mut cases = vec![
+        digest("vertex-digest-genesis", &empty),
+        digest("vertex-digest-with-parents-and-batch", &full),
+        json!({"id": "certificate-record-v1", "rules": ["CON-19"], "fn": "certificate_record",
+            "vertex": vertex_json(&full),
+            "votes": votes.iter().map(|(v, s)| json!({"voter": v.to_string(), "signature": hex(s)})).collect::<Vec<_>>(),
+            "bytes": hex(&record), "expect": {"result": "ok"}}),
+        bad("certificate-record-unknown-version", &unknown_version),
+        bad("certificate-record-id-wider-than-u16", &wide_author),
+        bad(
+            "certificate-record-author-all-ones-is-not-an-id",
+            &all_ones_author,
+        ),
+        json!({"id": "certificate-record-voter-0x0000ffff-is-ordinary", "rules": ["CON-19"],
+            "fn": "certificate_record", "vertex": vertex_json(&full),
+            "votes": votes_65535.iter().map(|(v, s)| json!({"voter": v.to_string(), "signature": hex(s)})).collect::<Vec<_>>(),
+            "bytes": hex(&record_65535), "expect": {"result": "ok"}}),
+    ];
+    cases.extend(signed_header_cases(&full, &vertex_json));
+    cases.extend(account_record_cases());
+    cases
+}
+
+/// CON-18: one half of an equivocation report, and each way it is refused.
+fn signed_header_cases(
+    full: &maya_spec_ref::bft::Vertex<'_>,
+    vertex_json: &dyn Fn(&maya_spec_ref::bft::Vertex<'_>) -> Value,
+) -> Vec<Value> {
+    use maya_spec_ref::bft::{self, MAX_HEADER_SIGNATURE_BYTES};
+    let good = |id: &str, v: &bft::Vertex<'_>, sig: &[u8]| {
+        json!({"id": id, "rules": ["CON-18"], "fn": "signed_header", "vertex": vertex_json(v),
+            "signature": hex(sig), "bytes": hex(&bft::signed_header(v, sig)), "expect": {"result": "ok"}})
+    };
+    let bad = |id: &str, bytes: &[u8]| {
+        json!({"id": id, "rules": ["CON-18"], "fn": "signed_header", "bytes": hex(bytes),
+            "expect": {"result": "error", "error": "Decode"}})
+    };
+    let sig = vec![0x5a; 7];
+    let header = bft::signed_header(full, &sig);
+    let mut version_2 = header.clone();
+    version_2[0] = 2;
+    let mut trailing = header.clone();
+    trailing.push(0);
+    // The author follows the version byte, epoch and round.
+    let author_at = 1 + 8 + 8;
+    let mut all_ones = header.clone();
+    all_ones[author_at..author_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut wide = header;
+    wide[author_at..author_at + 4].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+    let at_bound = vec![0xa5; MAX_HEADER_SIGNATURE_BYTES];
+    let over_bound = bft::signed_header(full, &vec![0xa5; MAX_HEADER_SIGNATURE_BYTES + 1]);
+    let mut cases = vec![
+        good("signed-header-v1", full, &sig),
+        good("signed-header-signature-at-the-bound", full, &at_bound),
+        bad("signed-header-version-2", &version_2),
+        bad("signed-header-trailing-byte", &trailing),
+        bad("signed-header-author-all-ones", &all_ones),
+        bad("signed-header-author-wider-than-u16", &wide),
+        bad("signed-header-signature-one-over-the-bound", &over_bound),
+    ];
+    cases.extend(evidence_action_cases(full));
+    cases
+}
+
+/// CON-18: the evidence action's kind byte. Kind 0 files two signed headers
+/// as before; reserved kinds 1 and 2 and an unknown kind are refused.
+fn evidence_action_cases(full: &maya_spec_ref::bft::Vertex<'_>) -> Vec<Value> {
+    use maya_spec_ref::bft;
+    let later = bft::Vertex {
+        timestamp_ms: full.timestamp_ms + 1,
+        ..*full
+    };
+    let first = bft::signed_header(full, &[0x5a; 7]);
+    let second = bft::signed_header(&later, &[0x6b; 7]);
+    let case = |id: &str, kind: u8| {
+        let result = if kind == 0 {
+            json!({"result": "ok"})
+        } else {
+            json!({"result": "error", "error": "Decode"})
+        };
+        json!({"id": id, "rules": ["CON-18"], "fn": "evidence_action", "kind": kind,
+            "first": hex(&first), "second": hex(&second),
+            "bytes": hex(&bft::evidence_action(kind, &first, &second)), "expect": result})
+    };
+    vec![
+        case("evidence-kind-0-equivocation", 0),
+        case("evidence-kind-1-invalid-transition-reserved", 1),
+        case("evidence-kind-2-single-voice-reserved", 2),
+        case("evidence-kind-255-unknown", 0xFF),
+    ]
+}
+
+/// ROOT-1: the 41-byte account record; another kind or length is refused.
+fn account_record_cases() -> Vec<Value> {
+    let account = Account {
+        balance: Balance::from(77u64),
+        nonce: 9,
+    };
+    let record = root::account_record(&account, 0);
+    let bad = |id: &str, bytes: &[u8]| {
+        json!({"id": id, "rules": ["ROOT-1"], "fn": "account_record", "bytes": hex(bytes),
+            "expect": {"result": "error", "error": "Decode"}})
+    };
+    let mut long = record.clone();
+    long.push(0);
+    vec![
+        json!({"id": "account-record-auth-kind-0", "rules": ["ROOT-1"], "fn": "account_record",
+            "bytes": hex(&record), "balance": "77", "nonce": "9", "expect": {"result": "ok"}}),
+        bad(
+            "account-record-auth-kind-1",
+            &root::account_record(&account, 1),
+        ),
+        bad("account-record-40-bytes", &record[..40]),
+        bad("account-record-42-bytes", &long),
+    ]
+}
+
 fn consensus_vectors() -> Value {
     let cases: Vec<Value> = [
         retarget_cases(),
@@ -704,6 +884,7 @@ fn consensus_vectors() -> Value {
         verification_cases(),
         block_size_cases(),
         decode_fair_cases(),
+        bft_format_cases(),
         signed_bytes_cases(),
     ]
     .into_iter()
