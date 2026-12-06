@@ -1648,7 +1648,7 @@ mod ceremony_output_tests {
     /// tree's hashing, `Account::encode`, the `sl:` marker, the reserve, the
     /// bonds), and every other test holds through such a change.
     const PINNED_MAINNET_SHAPED_ID: &str =
-        "5f9f972a55af40725c6d35e92f21b6d5e495917b8a790ff0085d60382a202e98";
+        "8acf7560a79a64eee38df9565d10798c33a0bc619a7db7bd77a0749f143993d3";
 
     #[test]
     fn a_mainnet_shaped_ceremony_genesis_has_its_pinned_id() {

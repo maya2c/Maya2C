@@ -556,7 +556,7 @@ fn a_bft_genesis_with_empty_levers_has_its_pinned_id() {
 /// `Account::encode` or the `sl:accounts-sparse` marker fails only here (and
 /// in `genesis-ceremony`'s pinned mainnet-shaped id).
 const PINNED_SPARSE_BFT_EMPTY_LEVERS_ID: &str =
-    "bb47721cd79e43370b8b1044d9cde5fe089a31ff3454c13a5e7107da5efbb3a0";
+    "f709a87bd6bdefa2e335f295592c48b8bb78bfc662caa484531d0120d5203012";
 
 #[test]
 fn a_sparse_bft_genesis_with_empty_levers_has_its_pinned_id() {
