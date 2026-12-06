@@ -151,6 +151,7 @@ fn every_numeric_table_covers_its_space_once() {
         ("hashid", 15),
         ("txflag", 7),
         ("annex", 255),
+        ("extension", 255),
     ] {
         statuses(name, max);
     }
@@ -252,6 +253,74 @@ fn hash_ids_decode_exactly_when_live() {
         if let Ok(hash) = decoded {
             assert_eq!(hash.to_byte(), byte, "hash id {id} round trip");
         }
+    }
+}
+
+/// The value a named constant holds, looked up in its table: the row's status
+/// and the cell in `column`.
+fn row_of(name: &str, max: u32, value: u8, column: usize) -> (String, String) {
+    let (_, status, row) = statuses(name, max)
+        .into_iter()
+        .find(|(v, _, _)| *v == u32::from(value))
+        .unwrap_or_else(|| panic!("registry:{name} has no row for {value}"));
+    (status, row[column].clone())
+}
+
+/// The numbers the code names as reservations are the ones the registry
+/// holds for them, so a constant and its row cannot drift apart.
+#[test]
+fn named_reservations_in_the_code_match_their_rows() {
+    use custom_l1_node::core::hash_id::{MAX_HASH_ID, RESERVED_SHA3_256};
+    use custom_l1_node::core::transaction::{WIRE_VERSION_ACCESS_LIST, WIRE_VERSION_ANNEX};
+
+    let (status, function) = row_of("hashid", u32::from(MAX_HASH_ID), RESERVED_SHA3_256, 1);
+    assert_eq!(
+        (status.as_str(), function.as_str()),
+        ("reserved", "SHA3-256")
+    );
+
+    let (status, frame) = row_of("wire", 255, WIRE_VERSION_ACCESS_LIST, 1);
+    assert_eq!(
+        (status.as_str(), frame.as_str()),
+        ("dormant", "access list")
+    );
+    let (status, frame) = row_of("wire", 255, WIRE_VERSION_ANNEX, 1);
+    assert_eq!(
+        (status.as_str(), frame.as_str()),
+        ("reserved", "annex frame")
+    );
+
+    // A frame the code refuses by name says which frame holds the number.
+    for (version, word) in [
+        (WIRE_VERSION_ACCESS_LIST, "access-list"),
+        (WIRE_VERSION_ANNEX, "annex"),
+    ] {
+        let refused = Transaction::from_bytes(&[version]).unwrap_err().to_string();
+        assert!(refused.contains(word), "wire {version}: {refused}");
+    }
+}
+
+/// The header's extension root stays zero until an activation defines the
+/// record it commits to (ADR-155 §4); the registry names that record's
+/// entries now, and none of them is live, because the header decoder refuses
+/// every non-zero root.
+#[test]
+fn no_header_extension_entry_is_live_while_the_root_must_be_zero() {
+    let entries = statuses("extension", 255);
+    assert!(
+        entries.iter().all(|(_, status, _)| status != "live"),
+        "an extension entry is live but BlockHeader::from_bytes refuses any non-zero root"
+    );
+    let named: Vec<String> = entries
+        .iter()
+        .filter(|(_, status, _)| status == "reserved" || status == "claimed")
+        .map(|(_, _, row)| row[1].clone())
+        .collect();
+    for root in ["snapshot root", "witness-proof root", "history shard root"] {
+        assert!(
+            named.iter().any(|n| n == root),
+            "no entry for {root}: {named:?}"
+        );
     }
 }
 

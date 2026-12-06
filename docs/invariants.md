@@ -239,7 +239,11 @@ phase that did it.
     (`WIRE_VERSION_SUITE`, `WIRE_VERSION_MULTISIG`). A signature made under
     one version's reading therefore never verifies another's (TX-6, ADR-143;
     all four versions pinned by `crates/node/tests/signed_header_tests.rs`).
-    Pinned by `crates/node/tests/suite_parity_tests.rs` and
+    Wire version 14 is reserved for access lists and 15 for the two-part
+    annex frame; each is refused at decode by name until the rule that
+    defines its layout activates, so the number can never mean anything else
+    (ADR-155 §6; ENC-1; `spec/11-registry.md` R5;
+    `crates/node/tests/header_slot_tests.rs`). Pinned by `crates/node/tests/suite_parity_tests.rs` and
     `crates/node/tests/suite_envelope_live_tests.rs` — ADR-007, ADR-013.
 32. **A vault account moves at most its `limit` per window of `delay_blocks`
     without a delayed, guardian-cancellable request, and by no door but a

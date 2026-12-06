@@ -298,8 +298,9 @@ evidence. Owner-only steps are marked as such.
 8. **OPEN. `cuda-miner` has no telemetry export.** `hal/cuda-miner` contains no
    `telemetry` symbol or metering. Unchanged.
 9. **OPEN, unreleased hard fork. Header and state-root changes.** Number
-   corrected: `HEADER_LEN` is **145** bytes (`crates/node/src/core/block.rs:174`;
-   the extra byte is the ADR-063 header version), not 144. Not released; the
+   corrected: `HEADER_LEN` is **177** bytes (`crates/node/src/core/block.rs`:
+   145 bytes of fields, the last the ADR-063 header version, then ADR-155's
+   32-byte reserved extension root), not 144 or 145. Not released; the
    genesis block id above predates it. See invariants 24 and 25.
 10. **HOLDS, by design. Pruning off by default; Arweave upload left open.**
     An archive node prunes nothing by default (`docs/pruning.md`). Arweave upload

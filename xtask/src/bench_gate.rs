@@ -15,8 +15,15 @@
 //! is a baseline, not a verdict. A PR that regresses on purpose names the
 //! metric in `benchmarks/OVERRIDES.md`; the gate reports it but does not fail.
 //!
-//! Exit codes: 0 pass, 1 regression or I/O failure, 2 usage error or no
-//! tracked metric in the logs.
+//! `--report-only` is for a runner that is not a fixed machine (a standard
+//! GitHub-hosted one, where nightly.yml runs it until a dedicated
+//! `BENCH_RUNNER` exists). The table is printed as usual and a regression is
+//! named, but it never fails the run: a shared runner's noise is not a
+//! regression signal. It cannot be combined with `--record`, so a hosted
+//! runner's figures never enter the history a dedicated runner is gated on.
+//!
+//! Exit codes: 0 pass (or a regression under `--report-only`), 1 regression
+//! or I/O failure, 2 usage error or no tracked metric in the logs.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -71,12 +78,31 @@ const PATTERNS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const USAGE: &str = "usage: cargo xtask bench-gate --runner NAME [--record] LOG [LOG ...]";
+const USAGE: &str =
+    "usage: cargo xtask bench-gate --runner NAME [--record | --report-only] LOG [LOG ...]";
 
 struct Args {
     runner: String,
     record: bool,
+    report_only: bool,
     logs: Vec<PathBuf>,
+}
+
+/// What a run concluded, before it becomes an exit code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Pass,
+    /// A regression beyond the threshold, reported but not failed.
+    RegressionReported,
+    Fail,
+}
+
+fn verdict(regressed: bool, report_only: bool) -> Verdict {
+    match (regressed, report_only) {
+        (false, _) => Verdict::Pass,
+        (true, true) => Verdict::RegressionReported,
+        (true, false) => Verdict::Fail,
+    }
 }
 
 /// `(metric, value, better)`, keyed by metric so output is sorted by name.
@@ -99,22 +125,25 @@ pub fn run(args: &[String]) -> ExitCode {
 fn parse_args(args: &[String]) -> Option<Args> {
     let mut runner = None;
     let mut record = false;
+    let mut report_only = false;
     let mut logs = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--runner" => runner = Some(it.next()?.clone()),
             "--record" => record = true,
+            "--report-only" => report_only = true,
             flag if flag.starts_with('-') => return None,
             log => logs.push(PathBuf::from(log)),
         }
     }
-    if logs.is_empty() {
+    if logs.is_empty() || (record && report_only) {
         return None;
     }
     Some(Args {
         runner: runner?,
         record,
+        report_only,
         logs,
     })
 }
@@ -134,6 +163,12 @@ fn gate(a: &Args) -> Result<ExitCode, String> {
     let history = root.join("benchmarks").join("history.csv");
     let prior = last_values(&history, &a.runner)?;
     let skip = overridden(&root.join("benchmarks").join("OVERRIDES.md"))?;
+    if a.report_only {
+        println!(
+            "bench_gate: REPORT ONLY on {}: not a dedicated bench machine, so a regression is printed and does not fail",
+            a.runner
+        );
+    }
 
     let mut failed = false;
     for (name, (value, better)) in &current {
@@ -178,12 +213,23 @@ fn gate(a: &Args) -> Result<ExitCode, String> {
             a.runner
         );
     }
-    if failed {
-        eprintln!("bench_gate: FAIL — a tracked metric regressed more than 5%");
-        return Ok(ExitCode::FAILURE);
+    match verdict(failed, a.report_only) {
+        Verdict::Fail => {
+            eprintln!("bench_gate: FAIL — a tracked metric regressed more than 5%");
+            Ok(ExitCode::FAILURE)
+        }
+        Verdict::RegressionReported => {
+            println!(
+                "bench_gate: REGRESSED beyond 5% (report only, not failing: {} is not a fixed machine)",
+                a.runner
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Verdict::Pass => {
+            println!("bench_gate: pass");
+            Ok(ExitCode::SUCCESS)
+        }
     }
-    println!("bench_gate: pass");
-    Ok(ExitCode::SUCCESS)
 }
 
 fn parse(texts: &[String]) -> Result<Metrics, String> {
@@ -340,7 +386,31 @@ fn parse_csv(text: &str) -> Vec<Vec<String>> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use super::{parse, parse_csv, regression};
+    use super::{Verdict, parse, parse_args, parse_csv, regression, verdict};
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn report_only_never_turns_a_regression_into_a_failure() {
+        assert_eq!(verdict(true, true), Verdict::RegressionReported);
+        assert_eq!(verdict(true, false), Verdict::Fail);
+        assert_eq!(verdict(false, true), Verdict::Pass);
+        assert_eq!(verdict(false, false), Verdict::Pass);
+    }
+
+    #[test]
+    fn report_only_is_parsed_and_refuses_to_record() {
+        let hosted = args(&["--runner", "gh", "--report-only", "a.log"]);
+        let parsed = parse_args(&hosted).expect("valid arguments");
+        assert!(parsed.report_only && !parsed.record);
+        // A hosted runner's figures must never enter the history.
+        let both = args(&["--runner", "gh", "--report-only", "--record", "a.log"]);
+        assert!(parse_args(&both).is_none());
+        let plain = parse_args(&args(&["--runner", "bench-01", "a.log"])).expect("valid arguments");
+        assert!(!plain.report_only);
+    }
 
     #[test]
     fn regression_is_positive_in_the_bad_direction() {
