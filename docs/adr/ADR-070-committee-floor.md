@@ -171,8 +171,8 @@ STK-17 was to invent four more operator addresses, and then the genesis would mi
 runs the chain. Decision 3 refuses that: the floor binds at the format-freeze height
 (CON-22, ADR-082 amendment 2026-12-01), and the genesis names the single operator.
 
-- At and after the freeze height the floor is five distinct operators, as before.
-- Before it, a value-bearing genesis may bond exactly one operator, and then
+- A genesis with `F = 0` must bond five distinct operators, as before.
+- A genesis with `F > 0` may instead bond exactly one operator, and then
   `bft.staking.single_operator` must name that address. Naming it is the disclosure: it
   is in the file, in the genesis id, and on the ceremony's commitment sheet
   ("launch phase ... one operator, <address>, runs every seat").
@@ -201,3 +201,34 @@ more), `crates/node/tests/bft_staking_tests.rs`
 (`a_one_operator_launch_names_its_operator_and_its_freeze_height`) and `xtask`
 (`one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap`,
 `a_genesis_without_a_format_freeze_height_fails`).
+
+## Amendment 2026-12-06: decision 3 is half built, and the spec now says which half
+
+Review of #704. Decision 3 has two halves: allow the disclosed one-operator launch at
+genesis, and enforce the five-operator floor at the format-freeze height. Only the first
+is built. The earlier spec text (CON-22 "binds at heights `h ≥ F`", STK-25 "binds at and
+after `F`") described the second as if it were a rule. A client built from that text
+would refuse blocks at `h ≥ F` under one operator while this node accepts them, which is
+a consensus split, so the text is corrected rather than left aspirational:
+
+- STK-25 now says the floor is judged on the genesis only, at height 0; that no rule
+  checks the operator count at a running height; and that a client must not refuse a
+  block for it. CON-22 says the same of `F` in general.
+- The in-run check is NOT BUILT. It is the open half of decision 3 and needs an owner
+  choice of behaviour, because each option changes liveness:
+  1. *Refuse blocks* at `h ≥ F` while the epoch's committee has fewer than five distinct
+     operators. Bonds land only in blocks, so a chain that reaches `F` short of
+     operators halts and cannot recover in-run; recovery is a coordinated restart with a
+     new `F`, which the launch phase already allows (halt, never corrupt).
+  2. *Refuse the epoch boundary* at the first boundary at or after `F` that would seat
+     fewer than five operators, keeping the previous committee: liveness holds, but the
+     one operator keeps the vote, so the floor is not enforced.
+  3. *Warn only* (node-local, not consensus): an operator-visible alarm ahead of `F`.
+  Recommendation: 1, preceded by 3 from `F - MIN_UPGRADE_LEAD_BLOCKS`, so the shortfall
+  is public a month ahead. It is the only option in which the floor binds, and the halt
+  it risks is the recoverable kind.
+- `F` is now bounded above (ADR-082 amendment 2026-12-06), so the exception cannot be
+  made permanent by the choice of `F`.
+
+L4.1 is not complete until that choice is made and built, with a node-level test that
+runs a one-operator chain to `F - 1` and to `F`.

@@ -47,6 +47,7 @@ use custom_l1_node::core::codec::ByteReader;
 use custom_l1_node::crypto::hybrid;
 use custom_l1_node::genesis::{
     Allocation, BPS_DENOMINATOR, GenesisConfig, MAX_TREASURY_SHARE_BPS, TreasuryGenesis,
+    launch_phase,
 };
 use custom_l1_node::state::mining::{DagProfile, MINING_RESERVE, MiningGenesis};
 
@@ -298,10 +299,13 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
     {
         return Err("a value-bearing chain needs --min-self-bond and --min-delegation".into());
     }
-    // CON-22: the genesis says where its launch phase ends. The node refuses
-    // a value-bearing genesis without it; this says so before a ceremony.
-    if is_value_bearing(&args.chain_id) && args.format_freeze_height == 0 {
-        return Err("a value-bearing chain needs --format-freeze-height (CON-22)".into());
+    // CON-22: the genesis says where its launch phase ends, within the
+    // schedule horizon. The node refuses a value-bearing genesis outside the
+    // same rule (one function, so the two cannot drift); this says so before
+    // a ceremony.
+    if is_value_bearing(&args.chain_id) {
+        launch_phase::check_format_freeze_height(args.format_freeze_height)
+            .map_err(|e| format!("--format-freeze-height: {e}"))?;
     }
     Ok(args)
 }
@@ -1351,6 +1355,14 @@ mod mining_tests {
         let unfrozen = launch_config(&args, Vec::new(), None, Some(&one));
         let err = unfrozen.validate().unwrap_err().to_string();
         assert!(err.contains("format_freeze_height"), "{err}");
+
+        // A launch phase that never ends would keep the one-operator
+        // exception for ever; the ceiling refuses it.
+        args.format_freeze_height = launch_phase::MAX_FORMAT_FREEZE_HEIGHT + 1;
+        let endless = launch_config(&args, Vec::new(), None, Some(&one));
+        let err = endless.validate().unwrap_err().to_string();
+        assert!(err.contains("schedule horizon"), "{err}");
+        assert!(launch_phase::check_format_freeze_height(u64::MAX).is_err());
     }
 
     #[test]

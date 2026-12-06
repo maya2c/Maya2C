@@ -37,6 +37,11 @@ const MINING_RESERVE_TAG: &[u8] = b"maya2c/mining/reserve/v1";
 const MAX_GENESIS_AGE_SECS: u64 = 365 * 86_400;
 /// Signing happens weeks before launch, so the timestamp may lead the check.
 const MAX_GENESIS_LEAD_SECS: u64 = 90 * 86_400;
+/// Highest format-freeze height a mainnet genesis may name (CON-22): the node's
+/// `launch_phase::MAX_FORMAT_FREEZE_HEIGHT`, which is governance's
+/// `MAX_SCHEDULE_HORIZON_BLOCKS`. Copied because xtask does not link the node;
+/// moving one without the other makes the gate and the node disagree.
+const MAX_FORMAT_FREEZE_HEIGHT: u64 = 31_536_000;
 
 #[derive(Deserialize)]
 struct Genesis {
@@ -496,6 +501,12 @@ fn launch_phase_rules(g: &Genesis) -> Vec<String> {
             "format_freeze_height is unset: a mainnet genesis states the height its launch phase ends (CON-22)"
                 .to_string(),
         );
+    } else if g.format_freeze_height > MAX_FORMAT_FREEZE_HEIGHT {
+        out.push(format!(
+            "format_freeze_height {} is above {MAX_FORMAT_FREEZE_HEIGHT}: a launch phase may not \
+             outlast the schedule horizon (CON-22)",
+            g.format_freeze_height
+        ));
     }
     if let Some(named) = &g.bft.staking.single_operator {
         let named = normalized_address(named);
@@ -719,6 +730,22 @@ mod tests {
         )
         .unwrap();
         assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+    }
+
+    #[test]
+    fn a_format_freeze_height_above_the_schedule_horizon_fails() {
+        let at = |f: u64| {
+            genesis(20, true, &EVEN).replace(
+                "\"format_freeze_height\":1000,",
+                &format!("\"format_freeze_height\":{f},"),
+            )
+        };
+        let horizon = |found: &[String]| found.iter().any(|p| p.contains("schedule horizon"));
+        assert!(!horizon(&check(&at(MAX_FORMAT_FREEZE_HEIGHT)).unwrap()));
+        for f in [MAX_FORMAT_FREEZE_HEIGHT + 1, u64::MAX] {
+            let found = check(&at(f)).unwrap();
+            assert!(horizon(&found), "{f}: {found:?}");
+        }
     }
 
     #[test]

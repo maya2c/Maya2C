@@ -140,10 +140,11 @@ pub struct GenesisConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shielded_activation_height: Option<u64>,
     /// The format-freeze height (CON-22, owner decision 2026-11-30 #1): the
-    /// end of the launch phase, from which rules marked "from freeze" bind
-    /// (`launch_phase`). Zero, the default, means no launch phase: every such
-    /// rule binds from genesis, as it did before the field existed. Non-zero
-    /// is folded into the genesis id; a value-bearing genesis must name one.
+    /// end of the launch phase (`launch_phase`). Zero, the default, means no
+    /// launch phase, as before the field existed. Non-zero is folded into the
+    /// genesis id; a value-bearing genesis must name one, at most
+    /// `launch_phase::MAX_FORMAT_FREEZE_HEIGHT`. Only genesis validation
+    /// reads it today (STK-25 at height 0); no in-run rule binds at it yet.
     #[serde(default, skip_serializing_if = "launch_phase::is_unset")]
     pub format_freeze_height: u64,
 }
@@ -342,7 +343,8 @@ pub struct StakingGenesis {
     /// Hex address of the one operator that bonds every genesis seat, named
     /// so the file says plainly who runs the chain (owner decision 2026-11-30
     /// #3). A value-bearing genesis bonded by one operator must name it, and
-    /// may do so only before its format-freeze height (STK-25). Folded into
+    /// may do so only when its format-freeze height is above zero (STK-25,
+    /// judged at genesis; nothing re-checks it at the freeze). Folded into
     /// the genesis id when named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub single_operator: Option<String>,
@@ -723,13 +725,10 @@ impl GenesisConfig {
         if self.chain_id.is_empty() {
             return Err(NodeError::Decode("chain_id must not be empty".to_string()));
         }
-        // CON-22: a value-bearing chain states where its launch phase ends.
-        if is_value_bearing(&self.chain_id) && self.format_freeze_height == 0 {
-            return Err(NodeError::Decode(
-                "a value-bearing chain must name format_freeze_height, the height at which \
-                 its launch phase ends (CON-22)"
-                    .to_string(),
-            ));
+        // CON-22: a value-bearing chain states where its launch phase ends,
+        // and that end is within the schedule horizon.
+        if is_value_bearing(&self.chain_id) {
+            launch_phase::check_format_freeze_height(self.format_freeze_height)?;
         }
         // The certificate-log bound (consensus/bft/store.rs) is derived from these
         // limits. A genesis above them could produce a record the log refuses.
