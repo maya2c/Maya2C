@@ -21,8 +21,20 @@ talk over libp2p with an ML-KEM-768 layer over Noise.
 ## Why an audit matters now
 
 Mainnet is planned with four project-run validators, to start the record a
-public chain needs. It will be labelled "external audit pending" until an
-independent report exists. The project has not yet commissioned one. Post-quantum signing in consensus is recent
+public chain needs. Until an independent report exists, its stated audit
+status is: "Reviewed by the founder and independent AI security reviewers,
+with every test, proof and drill published; no independent human audit."
+The AI reviewers are Anthropic models (the coding models' vendor): separate
+AI reviewer agents, each with its own context, that did not write the change;
+they are started and briefed by the same automated workflow, under the same
+account, as the author agent. Verdicts are recorded on pull requests from
+2026-12-06 KST (2026-12-05 UTC); before that, most pull requests have no
+recorded review, and only a few review comments name the reviewing model. They
+are not an outside party; there is no outside security review by people or
+firms (CodeQL runs on pull requests, and a third-party review bot, Graphify,
+reviewed 42 pull requests from 2026-09-28 to 2026-11-01) and no code review on
+record identified as written by a person (`SECURITY.md`, Audit status).
+The project has not yet commissioned an external audit. Post-quantum signing in consensus is recent
 territory, and a flaw in this code would be paid for by users, not by
 the project.
 

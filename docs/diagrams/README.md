@@ -133,7 +133,9 @@ flowchart LR
   Cons --> Keys
 ```
 
-External audit: pending. `CIRCUIT_IS_AUDITED = false` in
+Audit status: reviewed by the founder and independent AI security reviewers,
+with every test, proof and drill published; no independent human audit.
+`CIRCUIT_IS_AUDITED = false` in
 `crates/zk-stark/src/pool/mod.rs`.
 
 ## Ecosystem map
@@ -168,6 +170,8 @@ flowchart LR
   M4 --> M5[M5 Operable] --> M6[M6 Public testnet] --> M7[M7 Audited] --> M8[M8 Mainnet] --> M9[M9 Ecosystem]
 ```
 
-[ADR-042](../adr/ADR-042-solo-launch-path.md) allows mainnet to launch
-labelled "external audit pending" before the M7 report lands. Where the
+[ADR-042](../adr/ADR-042-solo-launch-path.md) (amended 2026-12-06) has
+mainnet launch before any M7 report, with the status "Reviewed by the founder
+and independent AI security reviewers, with every test, proof and drill
+published; no independent human audit." Where the
 project stands now: [STATE.md](../../STATE.md).

@@ -34,8 +34,15 @@
 > **Status.** Mainnet is **not live**. The public testnet is **paused**: it ran
 > 7 days 15 hours with zero halts and was stopped on purpose on 2026-10-28
 > ([proof](reports/sessions/2026-10-28-testnet-stopped.md)).
-> **Pre-audit:** no external audit yet. Validators are run by one operator at
-> launch; an external audit is planned after funding
+> **Audit status:** reviewed by the founder and independent AI security
+> reviewers, with every test, proof and drill published; no independent human
+> audit. The AI reviewers are Anthropic models (the coding models' vendor):
+> separate AI reviewer agents, each with its own context, that did not write
+> the change; they are started and briefed by the same automated workflow,
+> under the same account, as the author agent. Verdicts are recorded on pull
+> requests from 2026-12-06 KST (2026-12-05 UTC); not an outside party
+> ([SECURITY.md](SECURITY.md#audit-status)). Validators are run
+> by one operator at launch
 > ([ADR-042](docs/adr/ADR-042-solo-launch-path.md)). Shielded transfers stay
 > off at genesis until their circuit is externally audited
 > ([docs/mainnet-v1-plan.md](docs/mainnet-v1-plan.md)). The testnet coin has no value.
@@ -150,10 +157,20 @@ test. Status meanings and the reasoning behind each subsystem:
 
 ## Security
 
-<p align="center"><img src="docs/diagrams/trust-boundaries.svg" width="100%" alt="Trust boundaries: untrusted input crosses the public edge, the peer edge and consensus checks before anything touches keys, which sit in a separate signer process. External audit pending."></p>
+<p align="center"><img src="docs/diagrams/trust-boundaries.svg" width="100%" alt="Trust boundaries: untrusted input crosses the public edge, the peer edge and consensus checks before anything touches keys, which sit in a separate signer process. Reviewed by the founder and independent AI security reviewers, with every test, proof and drill published; no independent human audit."></p>
 
-- **No external audit yet.** Fuzzing, Kani checks and self-run attack rounds
-  are not independent review ([docs/security-audit.md](docs/security-audit.md)).
+- **Reviewed by the founder and independent AI security reviewers, with every
+  test, proof and drill published; no independent human audit.** The AI
+  reviewers are Anthropic models (the coding models' vendor): separate AI
+  reviewer agents, each with its own context, that did not write the change;
+  they are started and briefed by the same automated workflow, under the same
+  account, as the author agent. Verdicts are recorded on pull requests from
+  2026-12-06 KST (2026-12-05 UTC); before that, most pull requests have no
+  recorded review, and only a few review comments name the reviewing model.
+  They are not an outside party ([SECURITY.md](SECURITY.md#audit-status)).
+  Fuzzing, Kani checks and
+  self-run attack rounds are not independent review
+  ([docs/security-audit.md](docs/security-audit.md)).
 - Thirty active invariants, each pinned by a test: [docs/invariants.md](docs/invariants.md).
 - Threats and known gaps: [THREAT_MODEL.md](THREAT_MODEL.md).
 - Found a vulnerability? Report it privately: [SECURITY.md](SECURITY.md).

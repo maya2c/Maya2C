@@ -1,6 +1,13 @@
 # ADR-042: The launch path for a project with one operator
 
 **Status:** Accepted (2026-10-05, Eric).
+Amended 2026-12-06 (Eric): the "external audit pending" label below is
+retired. No outside reviewers are engaged before mainnet, so a label implying
+one is under way would not be true. The public audit status is now exactly:
+"Reviewed by the founder and independent AI security reviewers, with every
+test, proof and drill published; no independent human audit." Unchanged:
+`CIRCUIT_IS_AUDITED = false` keeps the shielded pool off. The body below is
+kept as decided on 2026-10-05; see DECISIONS.md, 2026-12-06.
 
 **Date:** 2026-10-05
 

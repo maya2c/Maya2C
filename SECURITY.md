@@ -15,7 +15,55 @@ Include what you found, the steps to reproduce it, the commit or release you
 tested, and what you think an attacker could do with it. A proof of concept
 helps, but a clear description without one is still accepted.
 
-## Audit status: external audit pending
+## Audit status
+
+Reviewed by the founder and independent AI security reviewers, with every
+test, proof and drill published; no independent human audit.
+
+"Independent AI security reviewers" means only this, and nothing more:
+
+- **From 2026-12-06 KST (2026-12-05 UTC),** security changes are reviewed by
+  separate AI reviewer agents, each with its own context, that did not write
+  the change; they are started and briefed by the same automated workflow,
+  under the same account, as the author agent. The reviews are a second-key
+  review (Claude Opus) and an assurance review (Claude Fable, a different
+  model tier), and the verdicts are recorded as a "Security review record"
+  comment on the pull request. The first records:
+  [#736](https://github.com/maya2c/Maya2C/pull/736) and
+  [#751](https://github.com/maya2c/Maya2C/pull/751) had both reviews;
+  [#714](https://github.com/maya2c/Maya2C/pull/714) had the Fable review only
+  (BLOCK, then APPROVE after the fixes).
+- **Before 2026-12-06,** most pull requests have no recorded review. Some
+  carry review comments, and a few of those name the reviewing model (for
+  example #489 and #493, 2026-11-12, name Opus). A third-party
+  automated review bot (Graphify) also posted reviews on 42 pull requests
+  between 2026-09-28 and 2026-11-01; it is an automated tool, not a security
+  audit.
+- **They are not an outside party.** They come from the same vendor
+  (Anthropic) as the models that write the code. There is no outside security
+  review by people or firms (CodeQL runs on pull requests, and a third-party
+  review bot, Graphify, reviewed 42 pull requests from 2026-09-28 to
+  2026-11-01) and no code review on record that is identified as written by a
+  person. The project's pull-request comments and reviews are posted under the
+  founder's GitHub account, which the AI agents also post through, so an entry
+  under that account does not show that a person reviewed the code (for
+  example, the 2026-11-12 (UTC) review on #500 is marked "Generated with Claude
+  Code", and eleven replies to CodeQL alerts on #446, #481, #482 and #515 carry
+  no author mark). The founder approves decisions; the record does not say
+  whether he reviews code line by line.
+- **Where findings go.** Fixed findings are recorded in
+  [docs/audit/FINDINGS.md](docs/audit/FINDINGS.md), whose rows are labelled
+  "self" or "self (not independent)" because the project found them itself,
+  and in dated [DECISIONS.md](DECISIONS.md) entries. Some open and deferred
+  findings are public:
+  [docs/audit/FINDINGS.md](docs/audit/FINDINGS.md),
+  [docs/audit/KNOWN_ISSUES.md](docs/audit/KNOWN_ISSUES.md) and
+  [docs/audit/pending-consensus-decisions-2026-11-24.md](docs/audit/pending-consensus-decisions-2026-11-24.md).
+  Others are kept in private working notes before disclosure: `.gitignore`
+  keeps `/_audit/` out of this public repository as "findings before
+  disclosure".
+
+[RISKS.md](RISKS.md) R8 stays open for this reason.
 
 No independent firm has audited Maya2C's cryptography, consensus or
 contracts. What exists instead, and what it does not prove, is in
@@ -23,8 +71,10 @@ contracts. What exists instead, and what it does not prove, is in
 of ledger arithmetic, an unsafe-code survey, a self-review of the committee
 code, and self-run attack rounds. None of those is independent review.
 
-Mainnet is to launch labelled "external audit pending" until a report lands
-([ADR-042](docs/adr/ADR-042-solo-launch-path.md)). Shielded transfers stay
+Mainnet launches with that status: no outside reviewers are engaged before
+mainnet, by the owner's decision recorded in [DECISIONS.md](DECISIONS.md)
+"2026-10-25 — Launch without an external audit", reaffirmed 2026-12-06
+([ADR-042](docs/adr/ADR-042-solo-launch-path.md), amended). Shielded transfers stay
 off until their circuit is externally audited (`CIRCUIT_IS_AUDITED = false`).
 
 ## Response targets

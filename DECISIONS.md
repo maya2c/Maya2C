@@ -1178,3 +1178,59 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too. `apps/dashboard`, `apps/hub/src-tauri` and `apps/wallet-gui/ui` take only pin-project-lite 0.2.19 (none of them resolves snow or wasmtime).
 - **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) passed unchanged on 48.0.11 in CI run 47543636236 at fe748fa7: job `nextest (core)` (ubuntu-26.04; `gas_golden_tests` 2/2 and `compiler_pin_tests` 5/5 PASS) and job `vm gas (aarch64)` (ubuntu-24.04-arm). Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
 - **Native code changes, fuel does not:** upstream 48.0.11 turns Cranelift LICM off whenever fuel metering is on (`wasmtime-internal-cranelift` `builder.rs` `set_tunables`: hoisted code in an untaken block was unmetered work, advisory 0638). `crates/vm` sets `consume_fuel(true)`, so fuel counts per instruction are unchanged (the golden vectors above), but the machine code Cranelift emits for loops differs from 48.0.10. The ADR-142 ns-per-fuel calibration was measured on the earlier compiler; on 48.0.11 it is MISSING until re-measured.
+
+## 2026-12-06 — The audit label states what happened: no independent human audit (Eric)
+
+Eric retired the label "external audit pending" (ADR-042 gate 7, entry of
+2026-10-05 above). Every current-state document that carried that label
+(SECURITY.md, README.md, `trust-boundaries.svg` and the diagrams README, the
+site FAQ, EXCHANGES.md, the OSTIF application) now says exactly, and llms.txt
+and the announcement draft add it where they state audit status:
+"Reviewed by the founder and independent AI security reviewers, with every
+test, proof and drill published; no independent human audit."
+The trust-boundaries diagram box uses the short form "Founder + independent
+AI reviewers; every test, proof, drill published." The roadmap diagram
+(`roadmap.svg`) carries only the short form "no independent human audit".
+
+"Independent AI security reviewers" means only this (SECURITY.md § Audit
+status states it in full): from 2026-12-06 KST (2026-12-05 UTC), security
+changes are reviewed by separate AI reviewer agents, each with its own
+context, that did not write the change; they are started and briefed by the
+same automated workflow, under the same account, as the author agent. The
+reviews are a second-key review (Claude Opus) and an assurance review (Claude
+Fable, a different model tier), with the verdicts recorded as a "Security
+review record" comment on the pull request (first records: #736 and #751 had
+both; #714 had the Fable review only, BLOCK then APPROVE). Before that, most
+pull requests have no recorded review; a few review comments name the model
+(#489 and #493 name Opus). The reviewers are not an outside party and
+come from the same vendor (Anthropic) as the coding models; there is no
+outside security
+review by people or firms (CodeQL runs on pull requests, and a third-party
+review bot, Graphify, reviewed 42 pull requests from 2026-09-28 to
+2026-11-01) and no code review on record identified as written by a person
+(SECURITY.md explains why entries under the founder's account do not show it). Fixed findings are recorded in
+`docs/audit/FINDINGS.md` (rows labelled "self" or "self (not independent)")
+and in dated entries here. Some open and deferred findings are public
+(`docs/audit/FINDINGS.md`, `docs/audit/KNOWN_ISSUES.md`,
+`docs/audit/pending-consensus-decisions-2026-11-24.md`); others are kept in
+private working notes before disclosure (`.gitignore`: `/_audit/`, "findings
+before disclosure"). RISKS.md R8 stays Open.
+
+Dates: launching without an external audit was decided in the entry
+"2026-10-25 — Launch without an external audit" above and reaffirmed on
+2026-12-06; the wording above was decided on 2026-12-06.
+
+Supersedes, for this one sentence, its diagram short forms and its defining
+paragraph only, the 2026-10-25 entry's "never 'audited' or 'independent'".
+Rule 8 of `docs/agents/COLLABORATION.md` names the same exception and lists
+the older files that call the November AI audit "independent"; everywhere
+else both words stay barred until an external audit exists.
+
+Why: no outside reviewers are engaged before mainnet, by Eric's decision.
+"Pending" implied an audit under way, and the label must be true. The facts
+that stay: no independent firm has audited the cryptography, consensus or
+contracts (SECURITY.md); the evidence that exists is published in
+`docs/security-audit.md`, `docs/audit/` and `reports/`; and
+`CIRCUIT_IS_AUDITED = false` keeps the shielded pool off. Historical records
+(this file's earlier entries, ADR bodies, `reports/`) are not rewritten;
+ADR-042 carries an "Amended 2026-12-06" note.

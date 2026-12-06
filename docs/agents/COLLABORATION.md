@@ -33,7 +33,28 @@ the start of a session.
 7. Claude never signs off its own consensus/crypto change; it gets the
    rust-reviewer + security-reviewer pass and Eric's review.
 8. The word "audited" or "independent" is not used until an external audit
-   exists (Standing Order 10).
+   exists (Standing Order 10). One exception, Eric's decision of 2026-12-06
+   (DECISIONS.md): the audit-status sentence "Reviewed by the founder and
+   independent AI security reviewers, with every test, proof and drill
+   published; no independent human audit." is used verbatim. The exception
+   covers that sentence, its diagram short forms in `trust-boundaries.svg`
+   (the box heading "NO INDEPENDENT HUMAN AUDIT" and the line "Founder +
+   independent AI reviewers; every test, proof, drill published.") and in
+   `roadmap.svg` ("no independent human audit"), and the defining paragraph
+   (SECURITY.md § Audit status, with its short forms and RISKS.md R8). Those
+   AI reviewers are same-vendor models run as separate reviewer agents, each
+   with its own context, started and briefed by the same automated workflow,
+   under the same account, as the author agent; not an outside party. No other new use of either word is allowed.
+   Known older uses call the November 2026 AI audit an "independent audit";
+   each must be reworded to "AI audit" when its file is next edited:
+   `crates/node/src/network/mempool.rs` (module doc, "independent audit
+   CT-01, CT-04"), `crates/node/tests/mempool_resubmission_tests.rs` (module
+   doc, "independent audit finding CT-01"),
+   `docs/audit/pending-consensus-decisions-2026-11-24.md` (line 3, "the
+   independent audit") and `docs/adr/ADR-147-node-local-network-bounds.md`
+   (amendment note, "the independent AI review's CON-04"). The 2026-11-22
+   DECISIONS.md heading ("independent AI audit") is a dated record and keeps
+   its wording.
 
 ## Task queue (Gemini)
 
