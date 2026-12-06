@@ -726,6 +726,33 @@ fn absent_cheap_seats_join_one_per_epoch_beside_a_one_operator_weighted_genesis(
     absent_seats_join_one_per_epoch_and_the_chain_goes_on(true, true);
 }
 
+/// Owner decision 2026-11-30 #22 on the chain (STK-23, strict): refill slots
+/// go only to newcomers with proven liveness, and no newcomer has it (only
+/// members attest). A committee of one seat once admitted
+/// `entry_limit(1)` = 3 newcomers at its first boundary, so three that never
+/// came online held three of four seats; now one newcomer takes the growth
+/// slot and the two refill slots stay empty. Keys 5, 6 and 7 belong to no
+/// running node. A newcomer that is live cannot be told apart here: the
+/// chain has no liveness record for validators outside the committee.
+#[test]
+fn a_never_online_newcomer_takes_no_refill_slot_on_the_chain() {
+    let config = genesis_funding_registrants(true, &[(0, genesis_operator(0), 10_000)]);
+    let mut mesh = Mesh::running(&config, &[0]);
+    register_absent_seats(&mut mesh);
+    let keys: Vec<[u8; 32]> = (5..8)
+        .map(|i| validator_id(&validator_key(i).verifying_key().to_bytes()))
+        .collect();
+    mesh.run_until(|m| m.all_in_epoch(1));
+    assert!(mesh.all_in_epoch(1), "no boundary into epoch 1");
+    let committee = mesh.committee(0);
+    let joined = committee.iter().filter(|v| keys.contains(v)).count();
+    assert_eq!(
+        (committee.len(), joined),
+        (2, 1),
+        "one growth slot, no refill slot: {committee:?}"
+    );
+}
+
 #[test]
 fn an_absent_cheap_seat_within_a_third_of_the_seats_cannot_halt_a_weighted_chain() {
     // Normal finality under the dual quorum: one absent seat of five is
@@ -902,6 +929,65 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
     weighted.validate().expect("seven operators, seven seats");
     // A testnet keeps its four seats and its defaults.
     genesis().validate().expect("a testnet genesis");
+}
+
+/// STK-17 and STK-25 together (owner decision 2026-11-30 #3): a
+/// stake-weighted value-bearing genesis run by one disclosed operator before
+/// the format-freeze height is accepted, although the seat floor gives its
+/// seven validators four seats, not the seven STK-24 counts. Undisclosed, the
+/// same genesis is refused and told to name its operator; and the launch
+/// phase still has to be named. Before the waiver the disclosed genesis was
+/// refused with "operators hold 4".
+#[test]
+fn a_disclosed_one_operator_weighted_launch_is_not_refused_for_its_seats() {
+    let mut single = genesis();
+    single.chain_id = "maya-mainnet".to_string();
+    single.format_freeze_height = 1_000;
+    let op = hex::encode(operator().address());
+    let bft = single.bft.as_mut().unwrap();
+    for i in GENESIS_VALIDATORS..MIN_VALUE_BEARING_VALIDATORS {
+        bft.validators
+            .push(hex::encode(validator_key(i).verifying_key().to_bytes()));
+        bft.staking.as_mut().unwrap().bonds.push(GenesisBond {
+            operator: op.clone(),
+            bond: primitive_types::U256::from(10_000),
+            commission_bps: 0,
+        });
+    }
+    let staking = bft.staking.as_mut().unwrap();
+    staking.rules = Some(StakingRules::DEVNET);
+    staking.stake_weighted = true;
+    for bond in &mut staking.bonds {
+        bond.operator = op.clone();
+    }
+
+    let err = single.validate().unwrap_err().to_string();
+    assert!(err.contains("must name it"), "undisclosed: {err}");
+
+    single
+        .bft
+        .as_mut()
+        .unwrap()
+        .staking
+        .as_mut()
+        .unwrap()
+        .single_operator = Some(format!("0x{}", op.to_uppercase()));
+    single
+        .validate()
+        .expect("one disclosed operator, before the freeze height, in any spelling");
+
+    // Six validators are still too few: the waiver is of seats, not of C5.
+    let mut six = single.clone();
+    let bft = six.bft.as_mut().unwrap();
+    bft.validators.pop();
+    bft.staking.as_mut().unwrap().bonds.pop();
+    let err = six.validate().unwrap_err().to_string();
+    assert!(err.contains("at least 7"), "{err}");
+
+    // No launch phase, no exception.
+    single.format_freeze_height = 0;
+    let err = single.validate().unwrap_err().to_string();
+    assert!(err.contains("format_freeze_height"), "{err}");
 }
 
 #[test]
@@ -1201,7 +1287,7 @@ fn cheap_seats_added_to_capped_stake_reach_no_quorum_in_one_epoch() {
                 rounds: 10,
                 expected: s.active.iter().map(|v| (*v, 10)).collect(),
                 authored,
-                proven_live: None,
+                proven_live: Some(std::collections::BTreeSet::new()),
             },
             Amount::ZERO,
         )
@@ -1419,7 +1505,7 @@ fn finalized_epoch(s: &mut maya_staking::Staking, online: impl Fn(&[u8; 32]) -> 
             rounds: 10,
             expected,
             authored,
-            proven_live: None,
+            proven_live: Some(std::collections::BTreeSet::new()),
         },
         maya_staking::Amount::ZERO,
     )

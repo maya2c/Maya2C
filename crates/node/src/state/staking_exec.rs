@@ -8,6 +8,7 @@
 //! the next committee chosen.
 
 use maya_stateless_core::amount::{to_amount, to_u256};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use maya_dag_bft::Equivocation;
@@ -356,10 +357,16 @@ impl StateDB {
             rounds: 0,
             expected: std::mem::take(&mut record.expected),
             authored: std::mem::take(&mut record.authored),
-            // Owner decision 2026-11-30 #22 is not wired: no consensus-visible
-            // liveness record exists for validators outside the committee, so
-            // STK-23's refill stays ungated (maya_staking::Participation).
-            proven_live: None,
+            // Owner decision 2026-11-30 #22, strict (STK-23): refill slots
+            // go only to newcomers with proven liveness, meaning they attested
+            // through the last epoch. Only members of the ending committee
+            // sign checkpoints, and a member is never a newcomer, so no
+            // newcomer can meet that and the set is empty: newcomers take
+            // growth slots only. A liveness source for validators outside
+            // the committee (a probation seat, or a signed liveness action)
+            // would fill this set; that relaxes the rule and is an owner
+            // decision with its own activation height.
+            proven_live: Some(BTreeSet::new()),
         };
         // The epoch's tips (ADR-029); zero where fees are off. Taken out of
         // the collector here and fully paid out or burned by `end_epoch`.

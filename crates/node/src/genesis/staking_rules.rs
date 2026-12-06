@@ -157,30 +157,6 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis, format_freeze_height: u
              this genesis names {seats}"
         )));
     }
-    // STK-24: a stake-weighted chain counts seats per operator, so its
-    // seven are seven seats. Seven validators under fewer operators survive
-    // fewer faults by seat, whatever their number; the seat floor fills a
-    // committee to four seats, never to seven, so this needs seven
-    // operators. Operators are compared as decoded addresses, so spelling
-    // one address two ways is one operator.
-    if let Some(staking) = &bft.staking
-        && staking.stake_weighted
-    {
-        let operators = staking
-            .bonds
-            .iter()
-            .map(|b| super::decode_address(&b.operator))
-            .collect::<Result<Vec<_>>>()?;
-        let operator_seats =
-            maya_staking::seat_count(operators, maya_staking::MAX_SEATS_PER_OPERATOR);
-        if operator_seats < MIN_VALUE_BEARING_VALIDATORS {
-            return Err(NodeError::Decode(format!(
-                "a value-bearing chain starts with at least {MIN_VALUE_BEARING_VALIDATORS} seats \
-                 (STK-24: at most {} per operator); this genesis's operators hold {operator_seats}",
-                maya_staking::MAX_SEATS_PER_OPERATOR
-            )));
-        }
-    }
     let staking = match &bft.staking {
         Some(staking) if staking.rules.is_some() => staking,
         Some(_) => {
@@ -215,5 +191,40 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis, format_freeze_height: u
         format_freeze_height,
         &operators,
         disclosed.as_ref(),
-    )
+    )?;
+    // STK-24: a stake-weighted chain counts seats per operator, so its
+    // seven are seven seats. Seven validators under fewer operators survive
+    // fewer faults by seat, whatever their number; the seat floor fills a
+    // committee to four seats, never to seven, so this needs seven
+    // operators.
+    //
+    // Waived, like the operator floor just above, in a disclosed one-operator
+    // launch before the format-freeze height (STK-25, owner decision
+    // 2026-11-30 #3): the seat floor gives one operator four seats, never
+    // seven, and seats under one party protect nothing. The validator count
+    // (C5) still binds. Checked after the floor so an undisclosed
+    // one-operator genesis is told to name its operator.
+    if staking.stake_weighted
+        && !super::launch_phase::one_operator_launch(
+            0,
+            format_freeze_height,
+            &operators,
+            disclosed.as_ref(),
+        )
+    {
+        let bonded = staking
+            .bonds
+            .iter()
+            .map(|b| super::decode_address(&b.operator))
+            .collect::<Result<Vec<_>>>()?;
+        let operator_seats = maya_staking::seat_count(bonded, maya_staking::MAX_SEATS_PER_OPERATOR);
+        if operator_seats < MIN_VALUE_BEARING_VALIDATORS {
+            return Err(NodeError::Decode(format!(
+                "a value-bearing chain starts with at least {MIN_VALUE_BEARING_VALIDATORS} seats \
+                 (STK-24: at most {} per operator); this genesis's operators hold {operator_seats}",
+                maya_staking::MAX_SEATS_PER_OPERATOR
+            )));
+        }
+    }
+    Ok(())
 }

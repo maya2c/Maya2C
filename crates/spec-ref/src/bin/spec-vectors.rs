@@ -1082,6 +1082,99 @@ fn seat_floor_cases() -> Vec<Value> {
     ]
 }
 
+/// STK-23: the next committee from the eligible validators in rank order,
+/// each a member of the ending committee (`m`) or a newcomer (`n`), given the
+/// seats the staying members hold and `max_validators`. Ids are `[k; 32]`.
+fn entry_case(id: &str, ranked: &[(u8, char)], seats: usize, max: usize) -> Value {
+    let walk: Vec<([u8; 32], bool)> = ranked.iter().map(|(k, m)| ([*k; 32], *m == 'm')).collect();
+    let next = consensus::committee_entry(&walk, seats, max);
+    json!({
+        "id": id,
+        "rules": ["STK-23"],
+        "fn": "committee_entry",
+        "ranked": ranked.iter().map(|(k, _)| hex(&[*k; 32])).collect::<Vec<_>>(),
+        "members": ranked.iter().map(|(_, m)| *m == 'm').collect::<Vec<_>>(),
+        "seats": seats.to_string(),
+        "max_validators": max.to_string(),
+        "expect": {"result": "ok", "committee": next.iter().map(|v| hex(v.as_slice())).collect::<Vec<_>>()}
+    })
+}
+
+/// STK-23 with owner decision 2026-11-30 #22: newcomers take growth slots
+/// only, so a committee below four seats is not refilled at once.
+fn entry_cases() -> Vec<Value> {
+    let case = entry_case;
+    vec![
+        case(
+            "entry-one-seat-admits-one-newcomer-not-three",
+            &[(5, 'n'), (6, 'n'), (7, 'n'), (1, 'm')],
+            1,
+            100,
+        ),
+        case(
+            "entry-two-seats-admit-one-newcomer",
+            &[(3, 'n'), (4, 'n'), (1, 'm'), (2, 'm'), (5, 'n')],
+            2,
+            100,
+        ),
+        case(
+            "entry-no-staying-seat-admits-one-newcomer",
+            &[(5, 'n'), (6, 'n'), (7, 'n'), (8, 'n')],
+            0,
+            100,
+        ),
+        case(
+            "entry-four-seats-admit-one",
+            &[(1, 'm'), (9, 'n'), (2, 'm'), (8, 'n'), (3, 'm'), (4, 'm')],
+            4,
+            100,
+        ),
+        case(
+            "entry-thirteen-seats-admit-two",
+            &[
+                (40, 'n'),
+                (1, 'm'),
+                (41, 'n'),
+                (2, 'm'),
+                (42, 'n'),
+                (3, 'm'),
+                (4, 'm'),
+                (5, 'm'),
+                (6, 'm'),
+                (7, 'm'),
+                (8, 'm'),
+                (9, 'm'),
+                (10, 'm'),
+                (11, 'm'),
+                (12, 'm'),
+                (13, 'm'),
+            ],
+            13,
+            100,
+        ),
+        case(
+            "entry-members-are-never-skipped-whatever-their-rank",
+            &[
+                (9, 'n'),
+                (8, 'n'),
+                (7, 'n'),
+                (1, 'm'),
+                (2, 'm'),
+                (3, 'm'),
+                (4, 'm'),
+            ],
+            4,
+            100,
+        ),
+        case(
+            "entry-an-admitted-newcomer-can-outrank-a-member-out-of-a-full-committee",
+            &[(9, 'n'), (1, 'm'), (2, 'm'), (3, 'm'), (4, 'm')],
+            4,
+            4,
+        ),
+    ]
+}
+
 /// CON-18 (vertex digest over parents and batch roots) and CON-19 (the
 /// versioned certificate record with four-byte ids), ADR-155.
 fn bft_format_cases() -> Vec<Value> {
@@ -1268,6 +1361,7 @@ fn consensus_vectors() -> Value {
         quorum_cases(),
         seat_cases(),
         seat_floor_cases(),
+        entry_cases(),
         bft_format_cases(),
         signed_bytes_cases(),
     ]

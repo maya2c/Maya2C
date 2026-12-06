@@ -349,7 +349,8 @@ function mining(): number {
 // in order, a member holds a seat when its weight is positive and fewer than
 // max_per_operator earlier members of its operator hold one; then the seat
 // floor seats further voters until four hold seats or every voter does: each
-// operator's next voter in committee order, round by round.
+// operator's next voter in committee order, round by round. STK-23: who
+// joins the next committee (case `committee_entry`).
 const SEAT_FLOOR = 4;
 // CON-21: the bytes a validator signs, `domain ‖ epoch ‖ round ‖ author:u32 ‖
 // digest`, recomputed from the spec text; CON-18's vertex digest, signed
@@ -446,6 +447,27 @@ function consensus(): number {
         }
       }
       check(JSON.stringify(seats) === JSON.stringify(c.expect.seats), `${c.id}: seats`);
+    } else if (c.fn === "committee_entry") {
+      // STK-23 from spec/06-staking.md: members of the ending committee always
+      // join; the refill slots (MIN_COMMITTEE - seats past the growth term)
+      // need proven liveness, which no newcomer has on the chain (decision
+      // 22), so newcomers join while fewer than max(1, floor(floor((seats -
+      // 1) / 3) / 2)) have; the first max_validators that join, in rank order.
+      replayed++;
+      const seats = Number(c.seats);
+      const limit = Math.max(1, Math.floor(Math.floor(Math.max(seats - 1, 0) / 3) / 2));
+      const max = Number(c.max_validators);
+      const out: string[] = [];
+      let newcomers = 0;
+      (c.ranked as string[]).forEach((id, i) => {
+        if (out.length === max) return;
+        if (c.members[i]) out.push(id);
+        else if (newcomers < limit) {
+          newcomers++;
+          out.push(id);
+        }
+      });
+      check(JSON.stringify(out) === JSON.stringify(c.expect.committee), `${c.id}: committee`);
     } else if (c.fn === "quorum" || c.fn === "validity") {
       replayed++;
       // A member of weight 0 is no voter and holds no seat; a voter without a

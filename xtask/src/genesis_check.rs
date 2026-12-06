@@ -473,11 +473,20 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         *entry = entry.saturating_add(b.bond);
         total = total.saturating_add(b.bond);
     }
+    // A disclosed one-operator launch before the freeze height (owner
+    // decision 2026-11-30 #3, STK-25); `launch_phase_rules` has already
+    // checked the disclosure names the operator of every bond.
+    let one_operator_launch = g.format_freeze_height != 0
+        && per_operator.len() == 1
+        && g.bft.staking.single_operator.is_some();
     // STK-24: the dual quorum counts at most MAX_SEATS_PER_OPERATOR seats per
     // operator, so the seven validators are seven seats only when no
-    // operator runs more than its seats' worth of them.
+    // operator runs more than its seats' worth of them. Waived in a
+    // one-operator launch, as the node waives it (STK-17): the seat floor
+    // gives one operator four seats, and seats under one party protect
+    // nothing. The seven-validator count still binds.
     let seats = maya_staking::seat_count(operators, maya_staking::MAX_SEATS_PER_OPERATOR);
-    if seats < MIN_VALIDATORS {
+    if !one_operator_launch && seats < MIN_VALIDATORS {
         out.push(format!(
             "{seats} seats (at most {} per operator, STK-24), need at least {MIN_VALIDATORS}",
             maya_staking::MAX_SEATS_PER_OPERATOR
@@ -488,12 +497,8 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         return Ok(out);
     }
     // A disclosed one-operator launch holds all the stake by design until the
-    // freeze height (owner decision 2026-11-30 #3); `launch_phase_rules` has
-    // already checked the disclosure is true.
-    if g.format_freeze_height != 0
-        && per_operator.len() == 1
-        && g.bft.staking.single_operator.is_some()
-    {
+    // freeze height.
+    if one_operator_launch {
         return Ok(out);
     }
     for (operator, stake) in per_operator {
@@ -734,11 +739,11 @@ mod tests {
     fn one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap() {
         let found = check(&one_operator()).unwrap();
         assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+        let spelled = format!("0x{}", address_of("aaaaaaaaaaaaaaaa").to_uppercase());
+        let found = check(&disclosed(&one_operator(), &spelled)).unwrap();
         assert!(
-            check(&disclosed(&one_operator(), "0xAAAAAAAAAAAAAAAA"))
-                .unwrap()
-                .is_empty(),
-            "named, in any spelling of the address"
+            found.is_empty(),
+            "named, in any spelling of the address: {found:?}"
         );
         let found = check(&disclosed(&one_operator(), "bbbbbbbbbbbbbbbb")).unwrap();
         assert!(
@@ -757,6 +762,21 @@ mod tests {
         );
     }
 
+    /// The one-operator launch waives STK-24's seven seats only inside the
+    /// launch phase: a disclosed one-operator genesis with no freeze height
+    /// is refused on its seats (and on the cap), not just on the missing
+    /// height.
+    #[test]
+    fn the_seat_waiver_needs_the_launch_phase() {
+        let named = disclosed(&one_operator(), &address_of("aaaaaaaaaaaaaaaa"));
+        let found = check(&named).unwrap();
+        assert!(!found.iter().any(|p| p.contains("seats")), "{found:?}");
+        let unfrozen = named.replace("\"format_freeze_height\":1000,", "");
+        let found = check(&unfrozen).unwrap();
+        assert!(found.iter().any(|p| p.contains("seats")), "{found:?}");
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+    }
+
     #[test]
     fn a_genesis_without_a_format_freeze_height_fails() {
         let unset = genesis(20, true, &EVEN).replace("\"format_freeze_height\":1000,", "");
@@ -769,7 +789,7 @@ mod tests {
         );
         // Without a launch phase the one-operator excuse is gone as well.
         let found = check(
-            &disclosed(&one_operator(), "aaaaaaaaaaaaaaaa")
+            &disclosed(&one_operator(), &address_of("aaaaaaaaaaaaaaaa"))
                 .replace("\"format_freeze_height\":1000,", ""),
         )
         .unwrap();

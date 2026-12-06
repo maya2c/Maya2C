@@ -341,6 +341,40 @@ fn check(case: &Value) {
                 assert_eq!(max, maya_staking::MAX_SEATS_PER_OPERATOR, "{id}");
             }
         }
+        // STK-23 against the walk the node's epoch boundary runs, with the
+        // arguments `staking_exec` gives it: no newcomer proven live (owner
+        // decision 2026-11-30 #22).
+        "committee_entry" => {
+            let ranked: Vec<[u8; 32]> = case["ranked"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(bytes32)
+                .collect();
+            let members: Vec<bool> = case["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m.as_bool().unwrap())
+                .collect();
+            assert_eq!(ranked.len(), members.len(), "{id}");
+            let seats = usize::try_from(num(&case["seats"])).unwrap();
+            let max = usize::try_from(num(&case["max_validators"])).unwrap();
+            let next = maya_staking::admit(
+                ranked.into_iter().zip(members),
+                maya_staking::entry_limit(seats),
+                maya_staking::growth_limit(seats),
+                max,
+                Some(&std::collections::BTreeSet::new()),
+            );
+            let want: Vec<[u8; 32]> = expect["committee"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(bytes32)
+                .collect();
+            assert_eq!(next, want, "{id}");
+        }
         "vertex_digest" => {
             let v = vertex(&case["vertex"]);
             let header = v.header();

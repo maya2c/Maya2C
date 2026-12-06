@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use maya_staking::{Amount, Params, Participation, Staking, entry_limit, growth_limit};
+use maya_staking::{Amount, Params, Participation, Staking, admit, entry_limit, growth_limit};
 
 fn a(n: u64) -> Amount {
     Amount::from_u64(n)
@@ -132,4 +132,44 @@ fn a_full_committee_is_not_changed_by_the_gate() {
     assert_eq!(entry_limit(7), growth_limit(7));
     let next = boundary(&mut s, Some(BTreeSet::new()));
     assert!(next.contains(&id(8)), "{next:?}");
+}
+
+#[test]
+fn the_cap_limits_how_many_unproven_newcomers_join_not_where_they_rank() {
+    // Live 3, unproven 4, unproven 5, in rank order, at seated = 2: 3 takes a
+    // slot without spending the growth slot, so unproven 4 may still take
+    // the one left after it; unproven 5 is the second unproven newcomer and
+    // is refused. A walk that let live newcomers spend the unproven budget
+    // would refuse 4 as well.
+    let mut s = shrunk_committee();
+    let next = boundary(&mut s, Some(BTreeSet::from([id(3)])));
+    assert_eq!(sorted(next), vec![id(1), id(2), id(3), id(4)]);
+    assert!(!s.active.contains(&id(5)));
+}
+
+#[test]
+fn an_unproven_newcomer_ranked_first_still_leaves_the_refill_slot_to_a_live_one() {
+    // The walk over ranked candidates directly: unproven 3 takes the growth
+    // slot, unproven 4 is refused, live 5 refills, member 1 always stays.
+    let ranked = [
+        (id(3), false),
+        (id(4), false),
+        (id(5), false),
+        (id(1), true),
+    ];
+    let live = BTreeSet::from([id(5)]);
+    let next = admit(ranked, entry_limit(1), growth_limit(1), 100, Some(&live));
+    assert_eq!(next, vec![id(3), id(5), id(1)]);
+    // The node's call: no newcomer proven live, so one joins, not three.
+    let next = admit(
+        ranked,
+        entry_limit(1),
+        growth_limit(1),
+        100,
+        Some(&BTreeSet::new()),
+    );
+    assert_eq!(next, vec![id(3), id(1)]);
+    // Without the gate all three refill slots fill.
+    let next = admit(ranked, entry_limit(1), growth_limit(1), 100, None);
+    assert_eq!(next, vec![id(3), id(4), id(5), id(1)]);
 }

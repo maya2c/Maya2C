@@ -93,6 +93,25 @@ pub const fn operator_floor_binds(height: u64, format_freeze_height: u64) -> boo
     height >= format_freeze_height
 }
 
+/// Whether `height` falls in a disclosed one-operator launch (STK-25): before
+/// the format-freeze height, exactly one distinct operator bonded, and
+/// `disclosed` names it. The seat count STK-17 requires of a value-bearing
+/// genesis (seven seats, STK-24) is waived exactly here, as the operator floor
+/// is: one operator is one party whatever seats the seat floor gives it, so
+/// seven seats would protect nothing, and asking for them would only make the
+/// genesis invent operators.
+#[must_use]
+pub fn one_operator_launch(
+    height: u64,
+    format_freeze_height: u64,
+    operators: &BTreeSet<Address>,
+    disclosed: Option<&Address>,
+) -> bool {
+    !operator_floor_binds(height, format_freeze_height)
+        && operators.len() == 1
+        && disclosed.is_some_and(|named| operators.first() == Some(named))
+}
+
 /// Checks a value-bearing chain's distinct bond operators at `height`
 /// (STK-25).
 ///
@@ -201,6 +220,21 @@ mod tests {
             .to_string();
         assert!(err.contains("at least 5 distinct"), "{err}");
         assert!(check_operator_floor(FREEZE + 1, FREEZE, &one, Some(&named)).is_err());
+    }
+
+    #[test]
+    fn the_one_operator_launch_holds_before_the_freeze_height_and_ends_at_it() {
+        let one = ops(1);
+        let named = [1u8; 32];
+        assert!(one_operator_launch(0, FREEZE, &one, Some(&named)));
+        assert!(one_operator_launch(FREEZE - 1, FREEZE, &one, Some(&named)));
+        assert!(!one_operator_launch(FREEZE, FREEZE, &one, Some(&named)));
+        assert!(!one_operator_launch(FREEZE + 1, FREEZE, &one, Some(&named)));
+        // No launch phase, no disclosure, a wrong name, or more operators.
+        assert!(!one_operator_launch(0, 0, &one, Some(&named)));
+        assert!(!one_operator_launch(0, FREEZE, &one, None));
+        assert!(!one_operator_launch(0, FREEZE, &one, Some(&[9u8; 32])));
+        assert!(!one_operator_launch(0, FREEZE, &ops(2), Some(&named)));
     }
 
     #[test]
