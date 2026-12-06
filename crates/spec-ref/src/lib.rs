@@ -15,11 +15,13 @@
 //! are specified by FIPS 204/205 and checked by their own KATs.
 
 pub mod balance;
+pub mod bft;
 pub mod consensus;
 pub mod fees;
 pub mod header;
 pub mod mining;
 pub mod root;
+pub mod signing;
 pub mod stf;
 pub mod wire;
 

@@ -5,8 +5,10 @@
       "args": [
         "/c",
         "uvx",
+        "--exclude-newer",
+        "2026-12-06T00:00:00Z",
         "--from",
-        "serena-agent",
+        "serena-agent==1.7.0",
         "serena",
         "start-mcp-server",
         "--context",
@@ -24,6 +26,10 @@
       "args": [
         "/c",
         "uvx",
+        "--exclude-newer",
+        "2026-12-06T00:00:00Z",
+        "--from",
+        "mcp-server-fetch==2026.11.27",
         "mcp-server-fetch"
       ],
       "env": {
@@ -36,10 +42,11 @@
         "/c",
         "npx",
         "-y",
-        "@upstash/context7-mcp"
+        "@upstash/context7-mcp@4.9.2"
       ],
       "env": {
-        "NPM_CONFIG_CACHE": "D:\\Caches\\npm_cache"
+        "NPM_CONFIG_CACHE": "D:\\Caches\\npm_cache",
+        "NPM_CONFIG_BEFORE": "2026-12-06T00:00:00Z"
       }
     },
     "headroom": {
