@@ -71,9 +71,13 @@
 //! - a commit whose post-state is not sparse deletes it;
 //! - `verify_root_cache`, run when a chain opens, compares it with a full
 //!   rebuild and rebuilds on any difference;
-//! - a block preview (what a producer, and every DAG-BFT validator, puts in a
-//!   header) runs the same comparison once at every height that is a multiple
-//!   of [`CONFIRM_EVERY`], and stages a rebuild on a difference;
+//! - once at every height that is a multiple of [`CONFIRM_EVERY`], the first
+//!   preview or apply of that height starts the same comparison on its own
+//!   thread, over one snapshot (`check`, module `background`). The block
+//!   goes on without it: the comparison never decides a block (owner
+//!   decision 9). On a difference the next plan is a rebuild; when the wrong
+//!   root is one a header this node committed carries, the node stops, as
+//!   `StateDB::cache_refuted` does;
 //! - a block whose declared root matches the full rebuild but not the cache
 //!   is accepted on the full rebuild, and the cache is withdrawn
 //!   (`StateDB::check_declared_root`).
@@ -110,12 +114,13 @@ const NODE_KEY_LEN: usize = PREFIX_LEN + KEY_BYTES + 1;
 /// The marker's value: the root, then the account count, little-endian.
 const MARKER_LEN: usize = HASH_LEN + 8;
 
-/// Heights between two checks of the cache against a full rebuild on the
-/// preview path. A wrong cache there puts a wrong root in this node's own
+/// Heights between two starts of the background check of the cache against
+/// a full rebuild. A wrong cache puts a wrong root in this node's own
 /// headers, which no later check of its own refutes, so the check bounds how
 /// long that lasts. It detects, it does not prevent: blocks committed before
-/// it keep their roots. Each check is a `holds` (O(N) reads, hashes and
-/// memory, a little more than one rebuild), paid once per 256 heights.
+/// it keep their roots. Each check is a [`check`] (O(N) reads, hashes and
+/// memory, a little more than one rebuild), paid once per 256 heights off
+/// the consensus path, one at a time (owner decision 9, 2026-11-30).
 pub(crate) const CONFIRM_EVERY: u64 = 256;
 
 type Digest = [u8; HASH_LEN];
@@ -129,6 +134,7 @@ pub(crate) type Change = (Key, Option<Value>);
 /// A cache write: `None` deletes the branch.
 type Write = (NodeKey, Option<Children>);
 
+mod background;
 mod walk;
 
 use walk::{Walk, WalkError, WalkResult, node_key, storage_err, to_u64};
@@ -204,6 +210,8 @@ pub(crate) struct Counters {
     /// Set once a repair found that blocks this node committed carry roots
     /// the full rebuild refutes; never cleared in this process.
     diverged: AtomicBool,
+    /// The background check's state (module `background`).
+    pub(crate) checks: background::Checks,
 }
 
 impl Counters {
@@ -235,9 +243,9 @@ impl Counters {
         self.diverged.load(Ordering::SeqCst)
     }
 
-    /// Whether a preview at `height` checks the cache: once per height that
-    /// is a multiple of [`CONFIRM_EVERY`], however many times a builder
-    /// previews it.
+    /// Whether a preview or apply at `height` starts the background check:
+    /// once per height that is a multiple of [`CONFIRM_EVERY`], however many
+    /// times a builder previews it.
     pub(crate) fn confirm_due(&self, height: u64) -> bool {
         height.is_multiple_of(CONFIRM_EVERY)
             && self.confirmed.swap(height, Ordering::Relaxed) != height
@@ -377,21 +385,36 @@ pub(crate) fn stage(batch: &mut WriteBatch, plan: &Plan) {
     batch.put(MARKER, marker_value(&plan.root, plan.accounts));
 }
 
+/// What a full check of the cache in one snapshot finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// No marker: the cache claims nothing.
+    Absent,
+    /// Exactly what a from-scratch build would store.
+    Holds,
+    /// Not what a build would store. `claimed` is the marker's root and
+    /// `actual` the build's: they are equal when only branches or the count
+    /// are wrong, so the roots this node committed from it were right.
+    Wrong { claimed: Digest, actual: Digest },
+}
+
 /// Whether the stored cache is exactly what a from-scratch build over every
 /// committed account would store: the same root and count, the same children
 /// at every branch, and no other branch. O(N) reads and hashes, and O(N)
 /// memory for the accounts (about 72 B each), all read from one snapshot.
-pub(crate) fn holds(db: &DB) -> Result<bool> {
-    let snapshot = db.snapshot();
-    let Some((claimed, accounts)) = read_marker(&snapshot)? else {
-        return Ok(false);
+pub(crate) fn check(snapshot: &SnapshotWithThreadMode<'_, DB>) -> Result<Verdict> {
+    #[cfg(test)]
+    HOLDS_ON_THIS_THREAD.with(|calls| calls.set(calls.get() + 1));
+    let Some((claimed, accounts)) = read_marker(snapshot)? else {
+        return Ok(Verdict::Absent);
     };
-    let leaves = snapshot_leaves(&snapshot)?;
-    let mut walk = Walk::new(&snapshot);
+    let leaves = snapshot_leaves(snapshot)?;
+    let mut walk = Walk::new(snapshot);
     walk.mismatches = Some(0);
-    let root = walk.build(&leaves).at(0);
-    if root != claimed || accounts != to_u64(leaves.len()) || walk.mismatches != Some(0) {
-        return Ok(false);
+    let actual = walk.build(&leaves).at(0);
+    let wrong = Verdict::Wrong { claimed, actual };
+    if actual != claimed || accounts != to_u64(leaves.len()) || walk.mismatches != Some(0) {
+        return Ok(wrong);
     }
     let start = node_key(0, &[0; KEY_BYTES]);
     let mut stored = 0_u64;
@@ -402,7 +425,17 @@ pub(crate) fn holds(db: &DB) -> Result<bool> {
         }
         stored += 1;
     }
-    Ok(stored == walk.branches)
+    Ok(if stored == walk.branches {
+        Verdict::Holds
+    } else {
+        wrong
+    })
+}
+
+/// [`check`] on a fresh snapshot: `true` only when the cache holds. What a
+/// chain runs when it opens (`StateDB::verify_root_cache`), never per block.
+pub(crate) fn holds(db: &DB) -> Result<bool> {
+    Ok(check(&db.snapshot())? == Verdict::Holds)
 }
 
 /// Stages the cache's withdrawal: the next commit rebuilds it.
@@ -459,6 +492,10 @@ thread_local! {
     /// Set by tests that hand the walk a damaged cache on purpose, so the
     /// debug cross-check in `StateDB::root_from` lets the repair path run.
     pub(crate) static UNCHECKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+
+    /// Full checks of the cache (`holds`) run on this thread: what the
+    /// decision 9 test counts on the thread that previews and applies.
+    pub(crate) static HOLDS_ON_THIS_THREAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether debug builds compare every planned root with the full rebuild.

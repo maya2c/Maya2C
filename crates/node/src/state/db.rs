@@ -219,18 +219,15 @@ fn diverged() -> NodeError {
 }
 
 /// Where `StateDB::root_from` takes a sparse accounts root from (ADR-062a).
-/// Every source gives the same value; they differ in cost and in what checks
-/// the cache.
+/// Both sources give the same value; they differ in cost. The periodic
+/// node-by-node check of the cache is not a source: it runs on its own
+/// thread (`root_cache::background`, owner decision 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RootSource {
     /// A build over every account: the reference.
     Full,
     /// The root cache when it is valid.
     Cache,
-    /// The root cache, after checking it node by node against a full
-    /// rebuild: a preview at a height `root_cache::Counters::confirm_due`
-    /// picks.
-    Confirmed,
 }
 
 /// `overlay`'s account writes as root-cache changes, in address order.
@@ -329,8 +326,9 @@ pub struct StateDB {
     /// DAG caches for mining shares (ADR-044), built on the first share so a
     /// chain that does not mine never pays for one.
     pub(crate) mining_dag: OnceLock<std::sync::Arc<crate::crypto::dag::registry::CacheRegistry>>,
-    /// What the sparse root cache did since open (ADR-062a).
-    root_cache: root_cache::Counters,
+    /// What the sparse root cache did since open (ADR-062a). Shared with
+    /// the background check's thread (`root_cache::background`).
+    root_cache: Arc<root_cache::Counters>,
     /// The root the last checked block this process committed declared, and
     /// the write generation its commit left: committed state is that block's
     /// post-state while the generation has not moved since. What a cache
@@ -401,7 +399,7 @@ impl StateDB {
             preview: crate::state::preview::PreviewCache::default(),
             chain_tag: OnceLock::new(),
             mining_dag: OnceLock::new(),
-            root_cache: root_cache::Counters::default(),
+            root_cache: Arc::default(),
             declared_tip: std::sync::Mutex::new(None),
             share_proofs: std::sync::atomic::AtomicU64::new(0),
         })
@@ -687,7 +685,7 @@ impl StateDB {
             if source == RootSource::Full {
                 crate::state::stateless::sparse_accounts_root(&self.merged_accounts(overlay)?)?
             } else {
-                let made = self.checked_plan(overlay, source == RootSource::Confirmed)?;
+                let made = self.checked_plan(overlay)?;
                 let root = made.root();
                 plan = Some(made);
                 root
@@ -722,12 +720,13 @@ impl StateDB {
         Ok((root, plan))
     }
 
-    /// The root-cache plan for `overlay`, checked against a full rebuild when
-    /// `confirm` (the cache, node by node) or in a debug build (the root), and
-    /// rebuilt from every account on a difference (ADR-062a). Unit tests panic
-    /// on a root difference instead, so a cache bug fails them; a debug node
-    /// repairs, as a release node does at its periodic check.
-    fn checked_plan(&self, overlay: &Overlay, confirm: bool) -> Result<root_cache::Plan> {
+    /// The root-cache plan for `overlay`: rebuilt from every account when the
+    /// last background check refuted the cache, and checked against a full
+    /// rebuild in a debug build (the root), rebuilt on a difference
+    /// (ADR-062a). Unit tests panic on a root difference instead, so a cache
+    /// bug fails them; a debug node repairs, as a release node does after its
+    /// periodic check.
+    fn checked_plan(&self, overlay: &Overlay) -> Result<root_cache::Plan> {
         if self.root_cache.diverged() {
             return Err(diverged());
         }
@@ -740,11 +739,16 @@ impl StateDB {
             account_changes(overlay),
             &self.root_cache,
         )?;
+        // Taken whatever the plan: a build replaces the whole cache anyway.
+        let refuted = self.root_cache.take_refuted();
         if !made.walked() {
             return Ok(made);
         }
-        if confirm && !root_cache::holds(&self.db)? {
-            self.cache_refuted("failed its periodic check against a full rebuild")?;
+        if refuted {
+            // The check already stopped the node if a committed header
+            // carries the wrong root (`root_cache::background`).
+            self.root_cache
+                .note_repair("failed its periodic check against a full rebuild");
             return made.rebuilt(&self.db, &self.root_cache);
         }
         // Every debug build, so every test that runs the sparse tree, checks
@@ -822,6 +826,9 @@ impl StateDB {
     /// `changes` is called only for a sparse post-state: on the dense genesis
     /// chain the change list (every touched account re-encoded) would be
     /// built under the write guard and dropped (PR #540 review).
+    ///
+    /// Returns the root the staged marker claims, `None` when it withdraws
+    /// the cache.
     fn stage_root_cache(
         &self,
         batch: &mut WriteBatch,
@@ -829,32 +836,33 @@ impl StateDB {
         sparse_after: bool,
         planned: Option<&root_cache::Plan>,
         generation: u64,
-    ) -> Result<()> {
+    ) -> Result<Option<[u8; HASH_LEN]>> {
         if !sparse_after {
             root_cache::stage_invalidate(batch);
-            return Ok(());
+            return Ok(None);
         }
         let changes = changes();
         if let Some(plan) = planned
             && plan.fits(generation, &changes)
         {
             root_cache::stage(batch, plan);
-            return Ok(());
+            return Ok(Some(plan.root()));
         }
         let plan = root_cache::plan(&self.db, generation, changes, &self.root_cache)?;
         root_cache::stage(batch, &plan);
-        Ok(())
+        Ok(Some(plan.root()))
     }
 
     /// Stages `overlay`'s writes and the root cache that follows them: what
     /// every apply path commits, besides its own journal. `generation` is what
-    /// the caller's write guard advanced from.
+    /// the caller's write guard advanced from. Returns the root the staged
+    /// cache marker claims, as [`Self::stage_root_cache`].
     fn stage_commit(
         &self,
         batch: &mut WriteBatch,
         overlay: &Overlay,
         generation: u64,
-    ) -> Result<()> {
+    ) -> Result<Option<[u8; HASH_LEN]>> {
         self.write_overlay(batch, overlay);
         self.stage_root_cache(
             batch,
@@ -897,6 +905,22 @@ impl StateDB {
     #[must_use]
     pub fn root_cache_stats(&self) -> root_cache::RootCacheStats {
         self.root_cache.stats()
+    }
+
+    /// Starts the periodic full check of the root cache on its own thread
+    /// when `height` is due for one (`root_cache::Counters::confirm_due`).
+    /// Returns at once: the check never decides the block being previewed
+    /// or applied (owner decision 9, 2026-11-30).
+    pub(crate) fn start_root_cache_check(&self, height: u64) {
+        if self.root_cache.confirm_due(height) {
+            self.root_cache.start_check(&self.db);
+        }
+    }
+
+    /// Waits for the last background check of the root cache to finish.
+    #[cfg(test)]
+    pub(crate) fn await_root_cache_check(&self) {
+        self.root_cache.await_check();
     }
 
     /// Compares the root a block declares with the one staging computed. When
@@ -1751,15 +1775,13 @@ impl StateDB {
         let staging = self.preview.begin_preview();
         let generation = self.preview.generation();
         let mut overlay = self.stage_block(block, context)?;
+        let root = self.root_into(&mut overlay, RootSource::Cache)?;
         // The root this node puts in its own header: nothing it does later
-        // refutes it, so the cache is checked here every `CONFIRM_EVERY`
-        // heights (ADR-062a).
-        let source = if self.root_cache.confirm_due(context.height) {
-            RootSource::Confirmed
-        } else {
-            RootSource::Cache
-        };
-        let root = self.root_into(&mut overlay, source)?;
+        // refutes it, so the cache is checked every `CONFIRM_EVERY` heights
+        // (ADR-062a), on its own thread and only once the root is computed,
+        // so the check never decides the block that started it (owner
+        // decision 9).
+        self.start_root_cache_check(context.height);
         drop(staging);
         self.preview.keep(block, context, generation, overlay, root);
         Ok(root)
@@ -1842,7 +1864,12 @@ impl StateDB {
 
         let (writing, generation) = self.preview.begin_write_from();
         let mut batch = WriteBatch::default();
-        self.stage_commit(&mut batch, overlay, generation)?;
+        let staged = self.stage_commit(&mut batch, overlay, generation)?;
+        if declared.is_some() {
+            // Before the write: a background check whose snapshot holds this
+            // marker must find it noted (`root_cache::background`).
+            self.root_cache.note_declared(staged);
+        }
         batch.put(undo_key(block_id), undo.encode());
         batch.put(
             balance_changes::balance_changes_key(block_id),
@@ -2042,7 +2069,8 @@ impl StateDB {
 
         let (writing, generation) = self.preview.begin_write_from();
         let mut batch = WriteBatch::default();
-        self.stage_commit(&mut batch, &overlay, generation)?;
+        let staged = self.stage_commit(&mut batch, &overlay, generation)?;
+        self.root_cache.note_declared(staged);
         let written = self.db.write(batch).map_err(storage_err);
         if written.is_ok() {
             self.note_declared(generation, new_root);
@@ -2068,13 +2096,10 @@ impl StateDB {
             kept
         } else {
             let mut overlay = self.stage_block(block, context)?;
-            // A follower never previews, so the periodic check runs here too.
-            let source = if self.root_cache.confirm_due(context.height) {
-                RootSource::Confirmed
-            } else {
-                RootSource::Cache
-            };
-            let root = self.root_into(&mut overlay, source)?;
+            let root = self.root_into(&mut overlay, RootSource::Cache)?;
+            // A follower never previews, so the periodic check starts here
+            // too, after the root as in `preview_root`.
+            self.start_root_cache_check(context.height);
             (overlay, root)
         };
         let new_root =
