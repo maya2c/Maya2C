@@ -1217,6 +1217,21 @@ the proposed council-term ceiling (the schedule horizon). The same review
 moved the floor onto the genesis path (a genesis that breaks it is refused)
 and made only an entry that adds a sunset subject to it.
 
+## 2026-12-06 — No vote or council act takes the emergency sunset window (ADR-172, CON-25)
+
+Owner decision 2026-11-30 16(c) asks for an emergency path that can only
+sunset a broken suite, evidenced by a canary (hook X1). The council path
+already refused the emergency flag; governance's `ScheduleUpgrade` did not, so
+any passed proposal could cut a suite's migration window to the emergency
+minimum with nothing on chain showing a break. `EffectiveSchedule::admit` now
+refuses an entry carrying an emergency sunset (CON-25), so both writers are
+held by one check at the proposal and at execution, and the council keeps its
+own earlier refusal as a second wall. Genesis sunsets are unchanged. The
+window is left to the keyless canary proof (TxKind 69, feature bit 47), which
+is not built in this change: the canary key list (L8.2) does not exist yet,
+and which canary semantics to build, and the lead a canary sunset waits for,
+are open for Eric in ADR-172.
+
 ## 2026-12-05 — Wasmtime 48.0.11 and snow 0.10.2 ride the mainnet genesis (RUSTSEC-2026-0626; wasmtime 0633..0643 and 0646..0648)
 
 - **Why now:** the required `cargo-deny` check went red on master and on every queued PR. RUSTSEC-2026-0626 (snow 0.10.0, the P2P Noise handshake: crafted input can stall a connection, and a limited disclosure of a sealed public key in the XX pattern) and a yanked pin-project-lite 0.2.17 stopped the merge queue from 2026-12-01; on 2026-12-04, 14 advisories were published against wasmtime 48.0.10, all fixed in 48.0.11.

@@ -158,7 +158,9 @@ impl EffectiveSchedule {
     /// and any sunset the genesis policy would refuse (a duplicate, the default
     /// suite, or a window shorter than the minimum) or, for an entry that adds
     /// a sunset, the constitution's family floor would refuse (CNS-3,
-    /// [`crate::state::constitution::admit_suite_change`]).
+    /// [`crate::state::constitution::admit_suite_change`]), and any sunset
+    /// marked emergency (CON-25: the short window is not for a vote or a
+    /// council act; genesis sunsets do not pass through here).
     ///
     /// On a chain that does not carry value, feature bits this binary does not
     /// implement (undefined ones, and zkML) are admitted on a version entry:
@@ -297,7 +299,25 @@ impl EffectiveSchedule {
         SuiteSunsets::new(&sunsets).map_err(|e| NodeError::Governance {
             reason: e.to_string(),
         })?;
-        Ok(())
+        // Last only so that the rules above still name themselves; the verdict
+        // does not depend on the order, since every rule here refuses.
+        Self::refuse_emergency(request)
+    }
+
+    /// CON-25: neither a vote nor a council quorum is evidence that a suite is
+    /// broken, so no schedule entry takes the emergency window. It is left to
+    /// the keyless canary proof (hook X1, ADR-172).
+    fn refuse_emergency(request: &ScheduleRequest) -> Result<()> {
+        match request.sunsets.iter().find(|s| s.emergency) {
+            Some(spec) => Err(NodeError::Governance {
+                reason: format!(
+                    "CON-25: the sunset of suite {:#04x} is marked emergency; no vote or \
+                     council act takes the emergency window",
+                    spec.suite
+                ),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// The `up:v` record `request` writes for `version`.

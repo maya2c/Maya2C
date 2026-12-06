@@ -217,10 +217,10 @@ impl Family {
 /// entries, never their order, so a node replaying the schedule in key order
 /// reaches the verdict admission did.
 ///
-/// The `emergency` flag does not count. On the governance path any passed
-/// proposal can set it, with no evidence that the family is broken, so an
-/// exception for it would let one vote retire a whole family, which is the
-/// thing the floor exists to stop. Whether a canary-evidenced sunset (build
+/// The `emergency` flag does not count. Nothing that sets it proves the family
+/// is broken: a genesis document can carry it, and before CON-25 any passed
+/// proposal could, so an exception for it would let one vote retire a whole
+/// family, which is the thing the floor exists to stop. Whether a canary-evidenced sunset (build
 /// item L5.5, hook X1) may ever retire a family is an owner decision
 /// (ADR-170 §Open 1); until a binary records that evidence, the floor wins,
 /// as the build map's L5.5 item already states.
