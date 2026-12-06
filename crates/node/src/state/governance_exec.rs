@@ -449,6 +449,11 @@ impl StateDB {
                 self.default_after(overlay, &submission.changes)?,
             )?;
         }
+        // A council renewal (CNL-9) is checked from the height the proposal
+        // executes at, as execution will check it again.
+        if let Some(term) = submission.council_term {
+            self.renewed_council(overlay, proposal.schedule.executable_from, term)?;
+        }
 
         let id = derive_proposal_id(sender, nonce);
         if self.record(overlay, &proposal_key(&id))?.is_some() {
@@ -477,6 +482,7 @@ impl StateDB {
                 proposal,
                 changes: submission.changes.clone(),
                 upgrade: submission.upgrade.clone(),
+                council_term: submission.council_term,
             }
             .encode(),
         );
@@ -645,9 +651,23 @@ impl StateDB {
                         })
                     })
                 };
-                let admitted = schedule_ok && changes_ok;
+                // A renewal the state no longer admits (no council, a term
+                // already moved past it) expires the proposal like the rest.
+                let renewed = match record.council_term {
+                    Some(term) => self.renewed_council(overlay, context.height, term).ok(),
+                    None => None,
+                };
+                let term_ok = record.council_term.is_none() || renewed.is_some();
+                let admitted = schedule_ok && changes_ok && term_ok;
                 if admitted {
                     self.apply_changes(overlay, &record, context.height)?;
+                    if let Some(council) = renewed {
+                        Self::put_record(
+                            overlay,
+                            crate::state::council::COUNCIL_KEY.to_vec(),
+                            council.encode(),
+                        );
+                    }
                     if let Some(upgrade) = &record.upgrade {
                         let (entry, sunsets) = crate::state::upgrades::EffectiveSchedule::entry_for(
                             &schedule_request(upgrade),

@@ -436,18 +436,20 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    is refused, and a council pause writes the trip's record with the later
    of the two ends, keeping the trip's name so no later council resume lifts
    it early. The council record still keeps the pause's own end for the
-   cooldown. Spec CNL-5.
+   cooldown. Spec CNL-6 (numbered CNL-5 until 2026-12-06).
    *Follow-ups (review of PR #627, 2026-11-30):* a signed council action has
    no expiry and a refused one stays pooled, so a resume refused during a
    trip used to land by itself when the trip ended: it ended nothing, spent
    the nonce and started the council's cooldown on the module. A council
    resume is now refused when no breaker record of the module holds (CNL-3).
-   The mirror of CNL-5: a trip at the end of the block that carried a council
+   The mirror of CNL-6: a trip at the end of the block that carried a council
    pause used to overwrite it with a 100-block record while the cooldown ran
    from the pause's own end; the trip now keeps the later end under its own
-   name (CNL-6, `StateDB::trip_module`). *Residual:* a council action still
-   has no expiry height, so a cooldown-refused pause can land by itself when
-   the cooldown ends, and anyone holding the public approvals can carry it.
+   name (CNL-7, `StateDB::trip_module`). *Residual, closed 2026-12-06
+   (ADR-197):* a council action had no expiry height, so a cooldown-refused
+   pause could land by itself when the cooldown ended, and anyone holding the
+   public approvals could carry it. Every action now names the last height
+   it may land at, inside the signed bytes (CNL-8).
 3. **The council could not rotate.** If a key was lost or compromised, the
    only way to recover was re-genesis. **Decision:** a new action,
    `CouncilKind::Rotate` (wire kind 3). A quorum of the council *in force*

@@ -159,6 +159,9 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
                 "2",
                 "--council-max-pause-blocks",
                 "7200",
+                // The compiled floor, 60 days of blocks (hook X16).
+                "--council-expires-at-height",
+                "5184000",
             ])
             .args(["--min-self-bond", &MIN_SELF_BOND.to_string()])
             .args(["--min-delegation", &MIN_DELEGATION.to_string()])

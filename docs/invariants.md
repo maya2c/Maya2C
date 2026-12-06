@@ -298,11 +298,20 @@ phase that did it.
     genesis council's `max_pause_blocks` is 1 to `MAX_COUNCIL_PAUSE_BLOCKS`
     (86,400), or the cooldown bounds nothing. The three constants are compiled
     in `crates/governance/src/limits.rs`. A council action never lifts or
-    shortens an automatic breaker trip still in force: a resume is refused,
-    and a pause keeps the later end under the trip's name (2026-11-17); a
-    resume with no breaker record in force is refused, and a trip at the end
-    of the block that carried a council pause keeps the pause's later end
-    (2026-11-30, CNL-3 and CNL-6).
+    shortens an automatic breaker trip still in force: a pause keeps the later
+    end under the trip's name (2026-11-17), and a resume is refused while the
+    height is inside the trip's own window, `tripped_at + BREAKER_BLOCKS`,
+    after which it may end what remains, the council's own absorbed pause
+    (owner decisions 2026-11-30 #19 option B and #20, CNL-6); a resume with
+    no breaker record in force is refused, and a trip at the end of the block
+    that carried a council pause keeps the pause's later end (2026-11-30,
+    CNL-3 and CNL-7). Every council action names, inside its signed bytes, the
+    last height it may land at, at most `MAX_COUNCIL_ACTION_TTL_BLOCKS`
+    (86,400) ahead (owner decision 2026-11-30 #7, CNL-8), and the council acts
+    only before its term, `expires_at_height`, which a genesis sets from
+    `MIN_COUNCIL_TERM_BLOCKS` (5,184,000, twice the governance lead) to
+    `MAX_COUNCIL_TERM_BLOCKS` (31,536,000) and only a governance vote extends
+    (hook X16, CNL-9, ADR-197).
     Pinned by `crates/node/tests/upgrade_schedule_tests.rs`
     (`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window`,
     `a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
@@ -321,9 +330,11 @@ phase that did it.
     `a_rotation_takes_effect_at_its_height_and_not_before`) and the
     `state::council` unit tests
     `an_automatic_trip_does_not_reset_the_council_renewal_cooldown`,
-    `a_council_resume_does_not_lift_an_automatic_trip_in_force` and
-    `a_council_pause_neither_shortens_nor_relabels_an_automatic_trip`
-    — ADR-082.
+    `a_council_resume_does_not_lift_an_automatic_trip_in_force`,
+    `a_council_pause_neither_shortens_nor_relabels_an_automatic_trip` and
+    `a_council_resume_ends_its_absorbed_pause_only_after_the_trip_window`,
+    and `crates/node/tests/council_expiry_tests.rs` (every test)
+    — ADR-082, ADR-197.
     A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
     tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
     (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block

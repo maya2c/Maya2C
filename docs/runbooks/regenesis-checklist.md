@@ -72,12 +72,15 @@ machine that is online while the key exists.
 genesis-ceremony --chain-id <ID> --supply 0 \
   --validators validators.txt --mining mining.json --mining-reserve <UNITS> \
   --council council-public --council-threshold 2 --council-max-pause-blocks <N> \
+  --council-expires-at-height <H> \
   --min-self-bond <UNITS> --min-delegation <UNITS> \
   --timestamp <UNIX> --out-dir out
 ```
 
 No `--difficulty-bits`: with a DAG-BFT committee the ceremony writes difficulty 0 whatever it is
 given. `--council-max-pause-blocks` is 6 hours of blocks (ADR-050): 21600 at one block a second.
+`--council-expires-at-height` is the council's term, from 5,184,000 to 31,536,000 (ADR-197); only a
+governance vote extends it.
 `--timestamp` must be within 365 days before and 90 days after the moment `genesis-check` runs,
 or the check refuses it. Rehearse all of this first with `cargo xtask ceremony-rehearsal`
 (throwaway keys, seven local validators; `reports/sessions/2026-11-08-ceremony-dry-run.md`).

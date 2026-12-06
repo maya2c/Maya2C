@@ -166,6 +166,39 @@ pub const MAX_COUNCIL_PAUSE_BLOCKS: u64 = COUNCIL_RENEWAL_COOLDOWN_BLOCKS;
 /// cooldown (founder audit Q8, Eric 2026-11-14; ADR-082 amendment).
 pub const COUNCIL_ROTATION_LEAD_BLOCKS: u64 = 86_400;
 
+/// Furthest past the block that applies it a security-council action's expiry
+/// height may lie: one day at one block per second.
+///
+/// A signature has no age, so every council action names the last height it
+/// may land at, and that height must be near (owner decision 2026-11-30 #7,
+/// STF-9). The bound is on the window left when the action lands, not on the
+/// time since it was signed: an action signed for a far height is refused
+/// until the chain is within this many blocks of it. The nonce is the other
+/// half: any later council action voids every approval for the nonce it used.
+/// One day, the same as the cooldown and the rotation lead: long enough to
+/// gather a quorum of offline signatures, short enough that a leaked approval
+/// is a day's exposure, not a standing one (ADR-197).
+pub const MAX_COUNCIL_ACTION_TTL_BLOCKS: u64 = 86_400;
+
+/// Shortest term a security council may hold: 60 days at one block per second,
+/// twice [`MIN_UPGRADE_LEAD_BLOCKS`] (owner decision 2026-11-30, hook X16).
+///
+/// A genesis council's `expires_at_height` is at least this, and a governance
+/// renewal leaves at least this much from the height it executes at. Twice the
+/// governance lead, so a council chosen at genesis outlives the first upgrade
+/// any vote can schedule, and governance has a full lead to renew it or let it
+/// lapse (ADR-197).
+pub const MIN_COUNCIL_TERM_BLOCKS: u64 = 2 * MIN_UPGRADE_LEAD_BLOCKS;
+
+/// Longest term a security council may hold from the height that sets it:
+/// [`MAX_SCHEDULE_HORIZON_BLOCKS`], about one year at one block per second.
+///
+/// Without a ceiling a genesis or a vote could name `u64::MAX` and the
+/// compulsory expiry would be compulsory in name only. One year is the same
+/// horizon the schedule allows, so no council power outlives the farthest
+/// entry the chain could have planned when it was granted (ADR-197).
+pub const MAX_COUNCIL_TERM_BLOCKS: u64 = MAX_SCHEDULE_HORIZON_BLOCKS;
+
 /// Whether an upgrade activation leads its execution by enough, for governance.
 #[must_use]
 pub const fn is_upgrade_lead_valid(execution: u64, activation: u64) -> bool {

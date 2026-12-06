@@ -136,6 +136,7 @@ impl Fixture {
                 timelock_blocks: MIN_TIMELOCK_BLOCKS,
                 changes: Vec::new(),
                 upgrade: Some(upgrade),
+                council_term: None,
             })),
             PROPOSED_AT,
         )?;

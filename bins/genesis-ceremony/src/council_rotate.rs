@@ -6,7 +6,7 @@
 //! genesis-ceremony council accept   --key new.council.sealed --passphrase-file F
 //!                                   --genesis G --rotate NEW_DIR
 //!                                   --threshold T --activation H
-//! genesis-ceremony council approve  ... --nonce N --rotate NEW_DIR
+//! genesis-ceremony council approve  ... --nonce N --expires-at E --rotate NEW_DIR
 //!                                   --threshold T --activation H ACCEPTANCE...
 //! ```
 //!

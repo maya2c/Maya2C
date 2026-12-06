@@ -252,7 +252,7 @@ mod tests {
         assert!(!value_fell(&record(big, big, big), &record(big, big, big)));
     }
 
-    /// The mirror of CNL-5 (review of PR #627): a council pause staged
+    /// The mirror of CNL-6 (review of PR #627): a council pause staged
     /// earlier in the block is not cut to `BREAKER_BLOCKS` by a trip at the
     /// block's end; the trip takes the record's name and keeps the later end.
     #[test]

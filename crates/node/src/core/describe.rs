@@ -333,15 +333,23 @@ pub fn describe_kind(kind: &TxKind) -> Description {
             format!("Release {} of locked governance stake.", amount(u.amount)),
             Routine,
         ),
-        TxKind::Propose(p) => Description::new(
-            format!(
-                "Propose changing {} on-chain, with {} blocks of voting and a {}-block delay.",
-                plural(p.changes.len(), "parameter", "parameters"),
-                p.voting_blocks,
-                p.timelock_blocks
-            ),
-            Careful,
-        ),
+        TxKind::Propose(p) => {
+            let d = Description::new(
+                format!(
+                    "Propose changing {} on-chain, with {} blocks of voting and a {}-block delay.",
+                    plural(p.changes.len(), "parameter", "parameters"),
+                    p.voting_blocks,
+                    p.timelock_blocks
+                ),
+                Careful,
+            );
+            // A council renewal extends who may pause the chain's modules,
+            // so it is shown, not folded into the parameter count (CNL-9).
+            match p.council_term {
+                Some(term) => d.with("security council term until height", term.to_string()),
+                None => d,
+            }
+        }
         TxKind::CastVote(b) => Description::new(
             // The governance crate's own tags, never numbers written here: a
             // wallet that told a signer "for" when the wire said "against"
@@ -490,7 +498,10 @@ pub fn describe_kind(kind: &TxKind) -> Description {
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
-        },
+        }
+        // Every council action is signed with the last height it may land at
+        // (CNL-8): a signer checks it is near.
+        .with("valid until height", action.expires_at.to_string()),
         TxKind::Vault(action) => describe_vault(action),
         TxKind::MiningShare(m) => Description::new(
             format!("Submit a mining share for epoch {}.", m.epoch),
@@ -784,6 +795,7 @@ mod tests {
                 acceptances: vec![],
             },
             nonce: 0,
+            expires_at: 100,
             approvals: vec![],
         })));
         assert_eq!(d.review, Review::Careful);

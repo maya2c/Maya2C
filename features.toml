@@ -3573,14 +3573,14 @@ note = "Self-run pre-audit 2026-10-29 (S-001, S-006): records decode past the wi
 
 [[subsystem]]
 id = "security-council-pause"
-name = "Security council bounded module pause and key rotation"
+name = "Security council bounded module pause, key rotation, action expiry and term"
 domain = "Governance"
 paths = "`crates/node/src/state/council.rs`, `crates/node/src/core/council_payload.rs`"
 tier = "core"
 class = "REAL"
 status = "working"
-tests = ["crates/node/tests/council_pause_tests.rs"]
-note = "ADR-050, ADR-082 amendment 2026-11-14 (founder audit Q7 A + cooldown, Q8 A; Eric 2026-11-14): Governance is not council-pausable; a council pause is refused within COUNCIL_RENEWAL_COOLDOWN_BLOCKS (86,400) after the last council pause of that module ends, a council sunset within the same after the last; a genesis max_pause_blocks above MAX_COUNCIL_PAUSE_BLOCKS (86,400) is refused; a council action never lifts or shortens an automatic breaker trip in force (CNL-5), a council resume with nothing in force is refused (CNL-3), and a trip in the block of a council pause keeps the pause end (CNL-6); CouncilKind::Rotate, with an acceptance signed by every new member, hands over to a new strict-majority key set no sooner than COUNCIL_ROTATION_LEAD_BLOCKS (86,400), and needs a live quorum. Status working, not verified, until CI is green on PR #544: local runs are in reports/sessions/2026-11-14-council-hardening.md, and for CNL-3/5/6 in reports/sessions/2026-11-30-council-trip-guard.md. Holders are still one operator's devices (audit Q9, open)."
+tests = ["crates/node/tests/council_pause_tests.rs", "crates/node/tests/council_expiry_tests.rs"]
+note = "ADR-050, ADR-082 amendment 2026-11-14 (founder audit Q7 A + cooldown, Q8 A; Eric 2026-11-14): Governance is not council-pausable; a council pause is refused within COUNCIL_RENEWAL_COOLDOWN_BLOCKS (86,400) after the last council pause of that module ends, a council sunset within the same after the last; a genesis max_pause_blocks above MAX_COUNCIL_PAUSE_BLOCKS (86,400) is refused; a council action never lifts or shortens an automatic breaker trip in force, and a resume is refused only inside the trip's own BREAKER_BLOCKS window, then ends the absorbed council pause (CNL-6, owner decisions 2026-11-30 #19 B and #20), a council resume with nothing in force is refused (CNL-3), and a trip in the block of a council pause keeps the pause end (CNL-7); every council action signs an expiry height, refused when passed or more than MAX_COUNCIL_ACTION_TTL_BLOCKS (86,400) ahead, under domain v4 (CNL-8, decision 7); the council acts only before expires_at_height, set at genesis from 5,184,000 to 31,536,000 and extended only by a governance vote (CNL-9, hook X16, ADR-197); CouncilKind::Rotate, with an acceptance signed by every new member, hands over to a new strict-majority key set no sooner than COUNCIL_ROTATION_LEAD_BLOCKS (86,400), and needs a live quorum. Status working, not verified, until CI is green on PR #544: local runs are in reports/sessions/2026-11-14-council-hardening.md, for CNL-3/6/7 in reports/sessions/2026-11-30-council-trip-guard.md, and for CNL-6/8/9 in reports/sessions/2026-12-07-council-expiry-term.md. Holders are still one operator's devices (audit Q9, open)."
 
 [[subsystem]]
 id = "eth-beacon-light-client"

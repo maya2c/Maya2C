@@ -247,8 +247,8 @@ A module that trips while already halted has its window extended from the new
 block rather than expiring on the old schedule.
 
 `until` is not always the guard's own. A council pause over a trip in force
-(spec CNL-5), and a trip at the end of the block that carried a council pause
-(CNL-6), both keep the later end under the trip's name. So `until -
+(spec CNL-6), and a trip at the end of the block that carried a council pause
+(CNL-7), both keep the later end under the trip's name. So `until -
 tripped_at` can exceed 100 by the council's extension, up to its
 `max_pause_blocks`; the guard's own window is always `tripped_at + 100`, and
 anything after it is a council pause the record absorbed. An operator reading

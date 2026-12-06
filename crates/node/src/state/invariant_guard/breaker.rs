@@ -30,7 +30,7 @@
 //! the chain's own account of what tripped and when, at eighteen bytes per
 //! module and at most one record per module, and a later trip overwrites it.
 //! Its `until` is not always the guard's own: a council pause over a trip
-//! (CNL-5), or a trip over a council pause in the same block
+//! (CNL-6), or a trip over a council pause in the same block (CNL-7)
 //! ([`StateDB::trip_module`]), keeps the later end under the trip's name, so
 //! `until - tripped_at` can exceed [`BREAKER_BLOCKS`] by the council's
 //! extension. The guard's own window is always `tripped_at + BREAKER_BLOCKS`.
@@ -234,7 +234,7 @@ impl StateDB {
     /// Trips `module` at the end of a block, keeping a later end already in
     /// force.
     ///
-    /// The mirror of CNL-5: a council pause staged earlier in the same block
+    /// The mirror of CNL-6: a council pause staged earlier in the same block
     /// (the only way one can be in force while the module's transactions ran)
     /// must not be cut to [`BREAKER_BLOCKS`] by the trip, or an attacker who
     /// orders a trip-causing transaction ahead of the council's pause reopens

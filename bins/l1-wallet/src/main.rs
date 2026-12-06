@@ -497,7 +497,10 @@ async fn command_council_action(
         .finish()
         .context("trailing bytes after the council action")?;
     let key = load_key(path)?;
-    let summary = format!("{:?} nonce {}", decoded.kind, decoded.nonce);
+    let summary = format!(
+        "{:?} nonce {} valid until height {}",
+        decoded.kind, decoded.nonce, decoded.expires_at
+    );
     let payload = Payload {
         kind: TxKind::Council(Box::new(decoded)),
         outputs: vec![],
