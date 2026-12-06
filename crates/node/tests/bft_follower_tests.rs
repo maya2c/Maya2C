@@ -964,7 +964,7 @@ impl CertSource for Substituting {
     }
 }
 
-/// Register `validator-supermajority-key-capture`, ADR-184: a valid copy of a
+/// ADR-184: a valid copy of a
 /// logged slot with another vertex is two quorums for one slot. It used to be
 /// counted and the sync carried on; now the node halts, keeps the evidence,
 /// and stays halted across a restart until an operator clears the flag.
@@ -1130,6 +1130,88 @@ fn conflicting_quorum_tripwire_forged_evidence_halts_nobody() {
     let height = mesh.height(0);
     mesh.run_until(|m| m.height(0) > height + 2);
     assert!(mesh.height(0) > height + 2);
+}
+
+/// ADR-184, compact evidence: whoever holds the captured keys can author
+/// vertices so large that the certificate pair exceeds the gossip bound. The
+/// vote pair (the slot, both digests, both quorums) verifies on its own and
+/// halts a peer that never saw either vertex; a forged one halts nobody.
+#[test]
+fn conflicting_quorum_tripwire_compact_evidence_halts_a_peer_and_forged_compact_evidence_does_not()
+{
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    let held = held_certificate(&mesh, 2);
+    let alt = resigned(&held, &mesh);
+    let pair = tripwire::Evidence::Certificates(Box::new((held, alt)));
+    let Some(tripwire::Evidence::Votes(votes)) = pair.compact() else {
+        panic!("a certificate pair compacts to votes");
+    };
+
+    let mut bad_signature = votes.clone();
+    bad_signature.sides[1].signatures[0][0] ^= 0xA5;
+    let mut other_slot = votes.clone();
+    other_slot.round += 2;
+    let mut short = votes.clone();
+    short.sides[1].votes.truncate(1);
+    short.sides[1].signatures.truncate(1);
+    let mut repeated = votes.clone();
+    repeated.sides[1].votes[1] = repeated.sides[1].votes[0];
+    repeated.sides[1].signatures[1] = repeated.sides[1].signatures[0].clone();
+    let mut one_digest = votes.clone();
+    one_digest.sides[1] = one_digest.sides[0].clone();
+
+    let now = mesh.now;
+    let m = &mut mesh.members[3];
+    let peer = m.driver.as_mut().unwrap();
+    for forged in [bad_signature, other_slot, short, repeated, one_digest] {
+        let frame = tripwire::Evidence::Votes(forged).encode();
+        assert_eq!(peer.check_frame(&frame), FrameCheck::Forged);
+        peer.on_frame(&mut m.chain, now, &frame).unwrap();
+        assert!(!peer.is_halted(), "forged compact evidence halted a node");
+    }
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
+
+    let evidence = tripwire::Evidence::Votes(votes);
+    let frame = evidence.encode();
+    assert!(frame.len() < pair.encode().len(), "compact is smaller");
+    assert_eq!(peer.check_frame(&frame), FrameCheck::Authentic, "relayed");
+    let step = peer.on_frame(&mut m.chain, now, &frame).unwrap();
+    assert!(peer.is_halted(), "two quorums for one slot halt the peer");
+    assert_eq!(step.frames, vec![frame], "and it passes the proof on");
+    assert_eq!(halted_with(&m.bft_dir), evidence);
+}
+
+/// ADR-184: a halted node gossips its evidence again on its ticks, once every
+/// `EVIDENCE_REGOSSIP_MS`. The one publish at the halt, or at boot, can find
+/// no peer to hear it, and the binary drops such a publish without a word.
+#[test]
+fn conflicting_quorum_tripwire_a_halted_node_gossips_its_evidence_again_on_a_fixed_interval() {
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    let held = held_certificate(&mesh, 2);
+    let alt = resigned(&held, &mesh);
+    let now = mesh.now;
+    let m = &mut mesh.members[2];
+    let driver = m.driver.as_mut().unwrap();
+    let step = driver
+        .on_frame(&mut m.chain, now, &cert_frame(alt, 0))
+        .unwrap();
+    assert!(driver.is_halted());
+    assert_eq!(step.frames.len(), 1, "the halt step sends the evidence");
+    let frame = step.frames[0].clone();
+
+    let interval = tripwire::EVIDENCE_REGOSSIP_MS;
+    let first = now + 250;
+    let mut tick_at = |at: u64| driver.on_tick(&mut m.chain, at).unwrap().frames;
+    assert!(tick_at(first).is_empty(), "not again at once");
+    assert!(tick_at(first + interval - 1).is_empty(), "not early");
+    assert_eq!(tick_at(first + interval), vec![frame.clone()]);
+    assert!(
+        tick_at(first + interval + 250).is_empty(),
+        "once per interval"
+    );
+    assert_eq!(tick_at(first + 2 * interval), vec![frame]);
 }
 
 /// A quorum checkpoint (three of four) of `block` at `height`, every

@@ -85,7 +85,13 @@ attests, builds and imports nothing, and serves reads. The evidence is gossiped
 as a frame whose first byte is `0xA9`: kind 1 is two length-prefixed (u32 LE)
 certificates in the certificate-log encoding, kind 2 is a checkpoint (epoch,
 height, block id, then per signer its u16 LE index and u16 LE length-prefixed
-signature, in index order), after a version byte of 1. A receiver verifies it
-against the committee of its epoch and halts on a certificate pair, or on a
-checkpoint that contradicts its own history. Vectors: NOT YET (gap). Node:
+signature, in index order), kind 3 is the compact form of kind 1 (epoch u64,
+round u64, author u16, then per side the 32-byte vertex digest, a u16 vote
+count and per vote its u16 voter index and u16 length-prefixed signature, all
+LE), after a version byte of 1. A vote signs only the slot and the digest, so
+kind 3 verifies exactly as kind 1 does; a node gossips kind 3 when kind 1
+exceeds the 5 MiB frame bound. A receiver verifies the evidence against the
+committee of its epoch and halts on a certificate or vote pair, or on a
+checkpoint that contradicts its own history. A halted node gossips its
+evidence again every 60 s of its ticks. Vectors: NOT YET (gap). Node:
 `crates/node/src/consensus/bft/tripwire.rs`, `crates/node/src/consensus/halt.rs`.

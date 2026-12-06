@@ -47,7 +47,9 @@ rather than forking. Nothing made that true for BFT safety faults.
    driver proposes, votes, attests and builds nothing; `certsync` fetches
    nothing; the binary's checkpoint import (startup catch-up and the follow
    loop) imports nothing. `get_bft_status` reports `halted: true` (also set by
-   the ADR-082 schedule halt). RPC reads, the mempool and gossip relay continue.
+   the ADR-082 schedule halt). RPC reads and the mempool continue. On the BFT
+   topic a halted node relays evidence frames only: every other BFT frame is
+   left unjudged, and the gossip guard does not relay an unjudged frame.
 
 3. **Three triggers** (`crates/node/src/consensus/bft/tripwire.rs`,
    `driver/halt.rs`):
@@ -79,8 +81,20 @@ rather than forking. Nothing made that true for BFT safety faults.
    frame with its own first byte (`0xA9`). Gossip relays it only after the BFT
    loop verifies it against the committee of its epoch. A receiver halts on a
    certificate pair after verifying both quorums; on a checkpoint only if its
-   own block at that height differs. A restarted halted node gossips its
-   evidence again. Forged or same-vertex evidence halts nobody.
+   own block at that height differs. Forged or same-vertex evidence halts
+   nobody.
+   - **Compact form.** A vote signs `(epoch, round, author, digest)` and
+     nothing else, so two digests with a quorum of votes each prove exactly
+     what the two certificates prove. When the certificates exceed the 5 MiB
+     frame bound (whoever holds the captured keys authors both vertices and
+     can make them near-full on purpose), the node gossips this vote pair
+     instead (kind 3) and keeps the full pair on disk. A committee whose
+     votes alone exceed the bound gets a notice and no gossip.
+   - **Again, not once.** A halted node gossips its evidence at the halt, at
+     every restart, and again every 60 s of its ticks
+     (`tripwire::EVIDENCE_REGOSSIP_MS`): the binary drops a publish that finds
+     no peer in the mesh without a word, so one publish at boot often reaches
+     nobody.
 
 5. **No float, no wall clock, no `HashMap` order** in any of it; the record has
    no timestamp (the file's own time suffices for an operator).
@@ -93,12 +107,29 @@ rather than forking. Nothing made that true for BFT safety faults.
   or clearing the flag), never an automatic one, and never an AI's (ADR-077).
 - A determinism bug that makes one node's block differ from a quorum
   checkpoint now halts that node instead of letting it run on a private
-  history. That is the intended behaviour; at most the minority halts.
+  history. That is the intended behaviour; at most the minority halts. It
+  also means every determinism split still open becomes a fail-stop for the
+  minority that hits it, not a silent divergence. A node halted by a
+  checkpoint has a history that differs from the finalized one: clearing the
+  flag is not enough, it needs a resync from a correct peer (runbook
+  `chain-halt.md`).
+- The schedule-halt test in `bft_node_tests.rs` used to model an old binary
+  by a schedule entry only that member held, which gave it a state root of
+  its own; this tripwire halted it at the first checkpoint, long before the
+  upgrade height. The test now gives every member the same schedule and runs
+  the old member with `ChainConfig::running_up_to`, a seam that can only
+  lower the version a node runs below `SUPPORTED_PROTOCOL_VERSION`.
 - Evidence of two near-full vertices exceeds the 5 MiB gossip bound on a BFT
-  frame. Such a pair halts the node that saw it and is kept on disk, but is
-  not gossiped; peers halt when the conflicting certificate itself reaches
-  them. A compact header-only evidence format needs a different vertex digest,
-  which is a re-genesis change tracked separately.
+  frame; it travels in compact form (decision 4). An earlier draft of this ADR
+  said compact evidence needed a re-genesis change to the vertex digest. That
+  was wrong: votes sign the digest, not the vertex, so nothing about the
+  digest has to change.
+- Spreading narrows the gap; it does not close it. Evidence reaches only nodes
+  connected to a halted node or to one that relays it, and a captured quorum
+  that shows each side only to a disjoint part of the network can keep two
+  partitions running until the evidence crosses. The tripwire turns a silent
+  fork into a halt wherever the two sides meet; it does not stop a fork among
+  nodes that never hear of the other side.
 - A checkpoint is judged only within 65,536 blocks of the tip, so a replayed
   old checkpoint cannot make a node walk its whole history.
 - `Fetched::equivocations` and `Synced::equivocations` are removed: a
@@ -106,7 +137,8 @@ rather than forking. Nothing made that true for BFT safety faults.
 - Held checkpoints live in memory. A node restarted between a checkpoint and
   its own block at that height has lost the held one, and halts only if the
   checkpoint (or the evidence a peer gossips once it halts) reaches it again.
-  A follower imports at most one block before the next tick judges it; it
+  A follower's certificate-replay rescue that boots a fresh engine loses them
+  the same way. A follower imports at most one block before the next tick judges it; it
   signs nothing in between.
 - If the replay's halt flag cannot be written, the fetch still fails and says
   so, but a running engine has no flag to adopt and keeps following; the
@@ -125,6 +157,8 @@ rather than forking. Nothing made that true for BFT safety faults.
 `conflicting_quorum_tripwire_a_valid_conflicting_copy_halts_the_sync_and_the_restart`,
 `conflicting_quorum_tripwire_a_live_second_certificate_halts_and_the_evidence_spreads`,
 `conflicting_quorum_tripwire_forged_evidence_halts_nobody`,
+`conflicting_quorum_tripwire_compact_evidence_halts_a_peer_and_forged_compact_evidence_does_not`,
+`conflicting_quorum_tripwire_a_halted_node_gossips_its_evidence_again_on_a_fixed_interval`,
 `conflicting_quorum_tripwire_a_checkpoint_of_another_block_halts_only_the_node_it_contradicts`,
 `conflicting_quorum_tripwire_a_live_rescue_that_finds_a_conflict_halts_the_running_follower`,
 `conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_builder_when_it_builds`,

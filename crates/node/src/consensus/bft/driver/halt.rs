@@ -13,13 +13,28 @@ use maya_dag_bft::Certificate;
 use super::{ATTEST_AHEAD, BftDriver, Step};
 use crate::consensus::Chain;
 use crate::consensus::bft::attest::Checkpoint;
-use crate::consensus::bft::tripwire::{self, Evidence, MAX_GOSSIPED_EVIDENCE};
+use crate::consensus::bft::certsync::verify_certificate;
+use crate::consensus::bft::tripwire::{
+    self, EVIDENCE_REGOSSIP_MS, Evidence, MAX_GOSSIPED_EVIDENCE,
+};
 use crate::crypto::validator_keys::VerifyingKey;
 
 /// At most this many checkpoints above the tip are held for judging: one per
 /// height of the 64-height `ATTEST_AHEAD` window, and as many again for a
 /// second block at a height, which only a captured quorum can produce.
 const MAX_HELD_CHECKPOINTS: usize = 128;
+
+/// A committee's keys and, on a stake-weighted chain, its weights.
+type CommitteeRef<'a> = (&'a Arc<[VerifyingKey]>, Option<&'a [u64]>);
+
+/// The evidence frame a halted node keeps gossiping, and when next.
+#[derive(Default)]
+pub(super) struct Regossip {
+    frame: Option<Vec<u8>>,
+    /// `None` until the first tick after the halt, which sets it: the halt's
+    /// own step already carried the frame.
+    due_ms: Option<u64>,
+}
 
 impl BftDriver {
     /// Whether this node has stopped taking part in finality: a flag on disk
@@ -37,7 +52,6 @@ impl BftDriver {
     pub(super) fn trip(&mut self, evidence: &Evidence, step: &mut Step) {
         self.halted = true;
         step.frames.clear();
-        let frame = evidence.encode();
         match tripwire::record(&self.dir, evidence) {
             Ok(_) => step.notices.push(format!(
                 "HALTED: {}. Evidence saved in {}; this node proposes, votes, attests and builds nothing until an operator clears the flag (--clear-halt)",
@@ -49,22 +63,44 @@ impl BftDriver {
                 evidence.describe()
             )),
         }
-        if frame.len() <= MAX_GOSSIPED_EVIDENCE {
-            step.frames.push(frame);
-        } else {
+        self.gossip(evidence, step);
+    }
+
+    /// Puts `evidence` in `step` in the form that fits the gossip bound (the
+    /// compact vote pair when the certificates do not), and keeps that frame
+    /// for [`BftDriver::regossip`].
+    fn gossip(&mut self, evidence: &Evidence, step: &mut Step) {
+        let Some(frame) = evidence.gossip_frame() else {
             step.notices.push(format!(
-                "the evidence is {} bytes, over the {MAX_GOSSIPED_EVIDENCE}-byte gossip bound: kept on disk, not gossiped",
-                frame.len()
+                "the evidence does not fit the {MAX_GOSSIPED_EVIDENCE}-byte gossip bound even in compact form: kept on disk, not gossiped"
             ));
+            return;
+        };
+        step.frames.push(frame.clone());
+        self.regossip = Regossip {
+            frame: Some(frame),
+            due_ms: None,
+        };
+    }
+
+    /// On a halted node's tick: its evidence again, once every
+    /// [`EVIDENCE_REGOSSIP_MS`]. Nothing for a node with no evidence to give
+    /// (the ADR-082 schedule halt, or evidence too large to gossip).
+    pub(super) fn regossip(&mut self, now_ms: u64, step: &mut Step) {
+        let Some(frame) = &self.regossip.frame else {
+            return;
+        };
+        match self.regossip.due_ms {
+            Some(due) if now_ms < due => return,
+            Some(_) => step.frames.push(frame.clone()),
+            None => {}
         }
+        self.regossip.due_ms = Some(now_ms.saturating_add(EVIDENCE_REGOSSIP_MS));
     }
 
     /// The committee of `epoch` if this driver holds it: this epoch's, or the
     /// one just closed.
-    pub(super) fn committee_at(
-        &self,
-        epoch: u64,
-    ) -> Option<(&Arc<[VerifyingKey]>, Option<&[u64]>)> {
+    pub(super) fn committee_at(&self, epoch: u64) -> Option<CommitteeRef<'_>> {
         if epoch == self.epoch {
             return Some((&self.committee, self.weights.as_deref()));
         }
@@ -79,20 +115,29 @@ impl BftDriver {
     /// re-broadcast of the held certificate is recognised by its votes and
     /// signatures before any hashing, since a full vertex is megabytes and
     /// re-broadcasts are the common case. A forged copy is no evidence.
+    ///
+    /// The digest comparison (one hash) comes before any signature check,
+    /// and only the incoming certificate is checked: the held copy was
+    /// verified when the engine took it, so a re-signed copy of the held
+    /// vertex costs a hash, not a quorum of signature checks, and nothing is
+    /// cloned until the incoming quorum holds.
     pub(super) fn conflicting_certificate(&self, c: &Certificate) -> Option<Evidence> {
         let (round, author) = (c.vertex.round, c.vertex.author);
         let held = self.engine.dag().get(round, author)?;
-        if held.votes == c.votes && held.signatures == c.signatures {
+        // One slot is one epoch too: a valid certificate of the closing epoch
+        // inside this epoch's envelope names another slot, not a conflict.
+        if held.vertex.epoch != c.vertex.epoch
+            || (held.votes == c.votes && held.signatures == c.signatures)
+        {
             return None;
         }
         let held_digest = self.engine.dag().digest_at(round, author)?;
         if held_digest == c.digest() {
             return None;
         }
-        let evidence = Evidence::Certificates(Box::new((held.clone(), c.clone())));
         let (keys, weights) = self.committee_at(c.vertex.epoch)?;
-        evidence.verify(self.tag, keys, weights).ok()?;
-        Some(evidence)
+        verify_certificate(c, c.vertex.epoch, keys, weights, self.tag).ok()?;
+        Some(Evidence::Certificates(Box::new((held.clone(), c.clone()))))
     }
 
     /// A peer's evidence frame: verified against the committee of its epoch
@@ -113,7 +158,7 @@ impl BftDriver {
             // Judged like one this node's collectors formed: now, or when the
             // node reaches its height.
             Evidence::Checkpoint(checkpoint) => self.judge_checkpoint(chain, checkpoint, step),
-            pair @ Evidence::Certificates(_) => self.trip(&pair, step),
+            pair @ (Evidence::Certificates(_) | Evidence::Votes(_)) => self.trip(&pair, step),
         }
     }
 
@@ -200,7 +245,8 @@ impl BftDriver {
 
     /// At boot: the flag on disk, if any. The node starts halted, says so,
     /// and gossips its evidence again, so a peer that missed it the first
-    /// time can still verify it.
+    /// time can still verify it; and again every [`EVIDENCE_REGOSSIP_MS`] of
+    /// ticks after that, since at boot there is often no peer to hear it.
     pub(super) fn resume_halt(&mut self, step: &mut Step) -> crate::error::Result<()> {
         let Some(record) = crate::consensus::halt::read(&self.dir)? else {
             return Ok(());
@@ -213,10 +259,7 @@ impl BftDriver {
             self.dir.display()
         ));
         if let Some(evidence) = tripwire::load(&self.dir, &record) {
-            let frame = evidence.encode();
-            if frame.len() <= MAX_GOSSIPED_EVIDENCE {
-                step.frames.push(frame);
-            }
+            self.gossip(&evidence, step);
         }
         Ok(())
     }

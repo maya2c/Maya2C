@@ -118,7 +118,18 @@ imports nothing, and keeps serving reads. Restarting does not change that.
    A follower whose certificate-replay rescue found the conflict halts at
    once, with `catch-up: certificate replay ... failed` just before the
    `HALTED` line.
-4. Only after the cause is understood, and the committee keys are safe or
+4. Read the reason in `halt.json`. If the evidence is a **checkpoint** (the
+   detail says "a quorum checkpoint ... names block ..., not this node's"),
+   this node's own history differs from what a quorum finalized. That is
+   either the attack or a determinism bug on this node; either way its
+   blocks from that height on are not the network's. Clearing the flag is not
+   enough: stop the node, move its state directory aside (keep it for the
+   investigation), and resync from a peer that did not halt. Open
+   determinism-split issues now surface here as a halt of the minority node,
+   not as a silent private chain.
+5. Only after the cause is understood, and the committee keys are safe or
    replaced, the operator runs `maya2c-node --data-dir <dir> --clear-halt`
    and restarts. Evidence files are kept. If the conflicting certificate is
    still in circulation the node halts again.
+6. A halted node gossips its evidence every minute. Peers that verify it halt
+   too; that is the mechanism working, not a second incident.

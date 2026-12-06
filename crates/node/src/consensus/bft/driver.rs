@@ -244,6 +244,9 @@ pub struct BftDriver {
     /// would miss exactly the node that is behind. Bounded by `ATTEST_AHEAD`;
     /// see `driver/halt.rs`.
     held: BTreeMap<(u64, BlockId), Checkpoint>,
+    /// The evidence a halted node gossips again now and then (ADR-184); see
+    /// `driver/halt.rs`.
+    regossip: halt::Regossip,
 }
 
 impl core::fmt::Debug for BftDriver {
@@ -403,6 +406,7 @@ impl BftDriver {
             overtaken_since: None,
             halted: false,
             held: BTreeMap::new(),
+            regossip: halt::Regossip::default(),
         };
         // Before any replay: a halted node rebuilds its engine but lets
         // nothing it produces out (ADR-184).
@@ -724,7 +728,8 @@ impl BftDriver {
         }
     }
 
-    /// Periodic work: re-broadcasts and anchor timeouts.
+    /// Periodic work: re-broadcasts and anchor timeouts. On a node halted by
+    /// the tripwire, only its evidence, again every `EVIDENCE_REGOSSIP_MS`.
     ///
     /// # Errors
     ///
@@ -732,6 +737,7 @@ impl BftDriver {
     pub fn on_tick(&mut self, chain: &mut Chain, now_ms: u64) -> Result<Step> {
         let mut step = Step::default();
         if self.halted {
+            self.regossip(now_ms, &mut step);
             return Ok(step);
         }
         // A follower's blocks arrive outside the driver (follow loop,
@@ -911,11 +917,7 @@ impl BftDriver {
         if self.halted {
             return Ok(true);
         }
-        match chain
-            .state()
-            .effective_schedule()?
-            .check_halt(chain.height() + 1)
-        {
+        match chain.check_upgrade_halt(chain.height() + 1) {
             Ok(()) => Ok(false),
             Err(halt @ NodeError::UpgradeRequired { .. }) => {
                 self.halted = true;

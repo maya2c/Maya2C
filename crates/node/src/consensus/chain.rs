@@ -36,6 +36,7 @@ use crate::crypto::pow::meets_target;
 use crate::error::{NodeError, Result};
 use crate::state::context::SHIELDED_ACTIVATION_HEIGHT;
 use crate::state::{BlockContext, StateDB};
+use crate::upgrade::SUPPORTED_PROTOCOL_VERSION;
 
 /// Opening a stored chain, importing headers ahead of bodies, and pruning.
 mod store;
@@ -97,6 +98,13 @@ pub struct ChainConfig {
     /// `shielded_activation_height` (ADR-037). Every block context the chain
     /// builds carries it ([`Chain::context_at`]).
     pub shielded_activation: u64,
+    /// The newest protocol version this node runs (ADR-082): a height where a
+    /// later one is in force is not this node's to judge. Always
+    /// [`SUPPORTED_PROTOCOL_VERSION`] except through
+    /// [`ChainConfig::running_up_to`], which can only lower it. Private, so
+    /// nothing outside this module can claim a version the binary does not
+    /// implement.
+    supported_version: u32,
 }
 
 impl Default for ChainConfig {
@@ -107,6 +115,7 @@ impl Default for ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            supported_version: SUPPORTED_PROTOCOL_VERSION,
         }
     }
 }
@@ -127,6 +136,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            supported_version: SUPPORTED_PROTOCOL_VERSION,
         }
     }
 
@@ -157,6 +167,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            supported_version: SUPPORTED_PROTOCOL_VERSION,
         }
     }
 
@@ -175,6 +186,20 @@ impl ChainConfig {
     #[must_use]
     pub fn with_dag(self, dag: DagConfig) -> Self {
         Self { dag, ..self }
+    }
+
+    /// The same configuration for a node that runs protocol versions up to
+    /// `version` only, capped at [`SUPPORTED_PROTOCOL_VERSION`]: it halts
+    /// where a later version activates (ADR-082). One test process cannot run
+    /// two binaries, and modelling the old one by a schedule only it holds
+    /// gives it a state root of its own, which the conflicting-checkpoint
+    /// tripwire (ADR-184) rightly halts on long before the upgrade height.
+    #[must_use]
+    pub fn running_up_to(self, version: u32) -> Self {
+        Self {
+            supported_version: version.min(SUPPORTED_PROTOCOL_VERSION),
+            ..self
+        }
     }
 }
 
@@ -335,6 +360,21 @@ impl Chain {
     #[must_use]
     pub fn genesis(&self) -> BlockId {
         self.genesis
+    }
+
+    /// Refuses `height` if the committed schedule puts a protocol version
+    /// this node does not run in force there (ADR-082). The one place the
+    /// halt is decided, for block import, header import and the DAG-BFT
+    /// driver alike.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::UpgradeRequired`] at or past that version's height;
+    /// [`NodeError::Storage`] if the schedule cannot be read.
+    pub fn check_upgrade_halt(&self, height: u64) -> Result<()> {
+        self.state
+            .effective_schedule()?
+            .check_halt_for(height, self.config.supported_version)
     }
 
     /// The execution context of a block at `height`: the compiled-in defaults,
@@ -563,7 +603,7 @@ impl Chain {
 
         // Before any rule is applied: a height governed by a protocol version
         // this binary does not implement is not ours to judge (spec/ §4).
-        self.state.effective_schedule()?.check_halt(height)?;
+        self.check_upgrade_halt(height)?;
 
         // ADR-063: a timestamp is later than the median of the blocks before
         // it. Deterministic, so every node reaches the same verdict; the
