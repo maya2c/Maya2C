@@ -12,13 +12,24 @@ use zeroize::Zeroizing;
 
 use crate::identity::{Identity, PrekeyBundle};
 use crate::outbox::{self, Expired, Pending, Standing};
+use crate::pay;
 use crate::receipt;
 use crate::relay::{Envelope, MAX_ENVELOPE_VERSION, Payload};
 use crate::session::{self, MAX_HANDSHAKE_AGE, Session};
 use crate::{Address, ChatError};
 
+mod payments;
+pub use payments::MAX_PAY_INBOX;
+
 /// How long an envelope asks relays to keep it, seconds.
 pub const ENVELOPE_TTL: u64 = 7 * 24 * 3_600;
+/// Most sessions one client keeps. Anyone can open a session for one stamp,
+/// so past this a session gives way: a hard refusal would lock out every new
+/// contact for good. Peers this client never wrote to go first, oldest first,
+/// so a flood of strangers evicts other strangers before a chosen contact.
+/// Recovery is manual: the evicted side sees `NoSession` for that peer's
+/// `Chat` envelopes until one side opens a fresh handshake.
+pub const MAX_SESSIONS: usize = 4_096;
 
 /// A received message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +52,36 @@ pub enum Frame {
         from: Address,
         /// The ids that left the outbox.
         ids: Vec<[u8; 32]>,
+    },
+    /// A payment request from `from` (ADR-088). Also queued for
+    /// [`Client::take_pay_frames`].
+    Pay {
+        /// The payee who asked.
+        from: Address,
+        /// The request id, as [`pay::Request::id`] gives it for this user.
+        id: [u8; 32],
+        /// The checked request.
+        request: Box<pay::Request>,
+    },
+    /// A payer's receipt that it paid one of our requests, from the payer the
+    /// request went to. Not yet checked against the chain: the caller finds
+    /// the transaction with [`pay::chain::find_final`], from one above
+    /// [`Client::issued_height`], and passes it to [`Client::settle`].
+    Paid {
+        /// The payer who reports it.
+        from: Address,
+        /// The request it claims to pay.
+        request_id: [u8; 32],
+        /// The transaction it claims.
+        tx_id: [u8; 32],
+    },
+    /// A contact's wallet binding, sent on its own and recorded: every older
+    /// binding of `from` is refused from now on (ADR-088 amendment 1).
+    Binding {
+        /// The contact it binds.
+        from: Address,
+        /// A revocation: `from` names no account until a newer binding.
+        revoked: bool,
     },
 }
 
@@ -66,6 +107,12 @@ struct State {
     #[serde(default)]
     version: u8,
     sessions: BTreeMap<Address, Session>,
+    /// Absent before the session cap: those sessions load as least recent.
+    #[serde(default)]
+    last_active: BTreeMap<Address, u64>,
+    /// Absent before eviction ranking: those sessions rank as strangers.
+    #[serde(default)]
+    chosen: BTreeSet<Address>,
     accepted: BTreeMap<[u8; 32], u64>,
     #[serde(default)]
     outbox: BTreeMap<[u8; 32], Pending>,
@@ -79,12 +126,29 @@ struct State {
     send_version: u8,
     #[serde(default)]
     expired: VecDeque<([u8; 32], Expired)>,
+    #[serde(default)]
+    pay: pay::Ledger,
+    #[serde(default)]
+    pay_inbox: Vec<payments::Inbound>,
+    #[serde(default)]
+    pay_chain: Option<pay::ChainTag>,
+    #[serde(default)]
+    pay_binding: Option<pay::Binding>,
 }
 
 /// One identity's sessions, outbox and receipt state.
 pub struct Client {
     identity: Identity,
     sessions: BTreeMap<Address, Session>,
+    /// When each session last sent or received, for eviction past
+    /// [`Client::max_sessions`].
+    last_active: BTreeMap<Address, u64>,
+    /// Peers the user has written to (text or payment, not receipts): a
+    /// stranger cannot add itself here, so eviction spares these first.
+    /// Always a subset of `sessions`.
+    chosen: BTreeSet<Address>,
+    /// [`MAX_SESSIONS`] unless lowered; not saved.
+    max_sessions: usize,
     /// Handshakes already accepted, by session id, with their send time.
     /// Without this, replaying an old `Open` would reset a live session to
     /// stale keys and deliver its first message again. [`session::accept`] refuses a
@@ -105,6 +169,16 @@ pub struct Client {
     /// Messages that expired unreceipted, newest last, at most
     /// [`outbox::MAX_EXPIRED`]. Kept for the user; not counted in the outbox.
     expired: VecDeque<([u8; 32], Expired)>,
+    /// Payment requests and receipts issued, settled and received (ADR-088).
+    pay: pay::Ledger,
+    /// Payment frames opened and not yet taken, saved with the session that
+    /// opened them, so a delivery receipt never acknowledges a lost one.
+    pay_inbox: Vec<payments::Inbound>,
+    /// The chain payments are for ([`Client::set_pay_chain`]).
+    pay_chain: Option<pay::ChainTag>,
+    /// The wallet binding this identity's requests and receipts carry
+    /// ([`Client::set_pay_binding`]).
+    pay_binding: Option<pay::Binding>,
 }
 
 impl Client {
@@ -114,6 +188,9 @@ impl Client {
         Self {
             identity,
             sessions: BTreeMap::new(),
+            last_active: BTreeMap::new(),
+            chosen: BTreeSet::new(),
+            max_sessions: MAX_SESSIONS,
             accepted: BTreeMap::new(),
             outbox: BTreeMap::new(),
             owed: BTreeMap::new(),
@@ -121,7 +198,44 @@ impl Client {
             receipts_off: BTreeSet::new(),
             send_version: v1(),
             expired: VecDeque::new(),
+            pay: pay::Ledger::default(),
+            pay_inbox: Vec::new(),
+            pay_chain: None,
+            pay_binding: None,
         }
+    }
+
+    /// This client with a lower session cap than [`MAX_SESSIONS`].
+    #[must_use]
+    pub fn with_max_sessions(mut self, max: usize) -> Self {
+        self.max_sessions = max.clamp(1, MAX_SESSIONS);
+        self
+    }
+
+    /// Stores `session` for `peer`, first evicting other sessions while the
+    /// table is full: strangers before chosen contacts, then least recent.
+    fn insert_session(&mut self, peer: Address, session: Session, now: u64) {
+        while !self.sessions.contains_key(&peer) && self.sessions.len() >= self.max_sessions {
+            // shortcut: O(n) scan of at most MAX_SESSIONS per new peer; index by time if the cap grows.
+            let Some(oldest) = self
+                .sessions
+                .keys()
+                .min_by_key(|p| {
+                    let when = self.last_active.get(*p).copied().unwrap_or(0);
+                    (self.chosen.contains(*p), when, **p)
+                })
+                .copied()
+            else {
+                break;
+            };
+            self.sessions.remove(&oldest);
+            self.last_active.remove(&oldest);
+            self.chosen.remove(&oldest);
+            // Its receipts can no longer be sealed.
+            self.owed.remove(&oldest);
+        }
+        self.sessions.insert(peer, session);
+        self.last_active.insert(peer, now);
     }
 
     fn state_key(identity: &Identity) -> Zeroizing<[u8; 32]> {
@@ -138,6 +252,8 @@ impl Client {
         let state = State {
             version: STATE_VERSION,
             sessions: self.sessions.clone(),
+            last_active: self.last_active.clone(),
+            chosen: self.chosen.clone(),
             accepted: self.accepted.clone(),
             outbox: self.outbox.clone(),
             owed: self.owed.clone(),
@@ -145,6 +261,10 @@ impl Client {
             receipts_off: self.receipts_off.clone(),
             send_version: self.send_version,
             expired: self.expired.clone(),
+            pay: self.pay.clone(),
+            pay_inbox: self.pay_inbox.clone(),
+            pay_chain: self.pay_chain,
+            pay_binding: self.pay_binding.clone(),
         };
         let mut plain = Zeroizing::new(Vec::new());
         ciborium::into_writer(&state, &mut *plain).map_err(|_| ChatError::Encoding)?;
@@ -184,6 +304,9 @@ impl Client {
         Ok(Self {
             identity,
             sessions: state.sessions,
+            last_active: state.last_active,
+            chosen: state.chosen,
+            max_sessions: MAX_SESSIONS,
             accepted: state.accepted,
             outbox: state.outbox,
             owed: state.owed,
@@ -191,6 +314,10 @@ impl Client {
             receipts_off: state.receipts_off,
             send_version: state.send_version,
             expired: state.expired,
+            pay: state.pay,
+            pay_inbox: state.pay_inbox,
+            pay_chain: state.pay_chain,
+            pay_binding: state.pay_binding,
         })
     }
 
@@ -226,20 +353,36 @@ impl Client {
         version: u8,
     ) -> Result<Envelope, ChatError> {
         // Refused before any state moves: receipts share the session's chain.
-        if receipt::is_receipt(text) {
+        if receipt::is_receipt(text) || pay::is_marked(text) {
             return Err(ChatError::Refused(
-                "text cannot start with the receipt marker",
+                "text cannot start with a protocol marker",
             ));
         }
+        self.seal_marked(to, bundle, text, now, version)
+    }
+
+    /// [`Client::seal_as`] without the user-text check, for the payment
+    /// messages that carry their own markers.
+    fn seal_marked(
+        &mut self,
+        to: Address,
+        bundle: Option<&PrekeyBundle>,
+        text: &[u8],
+        now: u64,
+        version: u8,
+    ) -> Result<Envelope, ChatError> {
         let payload = if let Some(session) = self.sessions.get_mut(&to) {
-            Payload::Chat(session.encrypt(text)?)
+            let message = Payload::Chat(session.encrypt(text)?);
+            self.last_active.insert(to, now);
+            message
         } else {
             let bundle = bundle.ok_or(ChatError::NoSession)?;
             let (mut session, handshake) = session::initiate(&self.identity, to, bundle, now)?;
             let first = session.encrypt(text)?;
-            self.sessions.insert(to, session);
+            self.insert_session(to, session, now);
             Payload::Open { handshake, first }
         };
+        self.chosen.insert(to);
         Ok(Envelope {
             to,
             expires_at: now + ENVELOPE_TTL,
@@ -259,7 +402,10 @@ impl Client {
     pub fn open(&mut self, envelope: &Envelope, now: u64) -> Result<Received, ChatError> {
         match self.open_frame(envelope, now)? {
             Frame::Text(received) => Ok(received),
-            Frame::Receipt { .. } => Err(ChatError::NotText),
+            Frame::Receipt { .. }
+            | Frame::Pay { .. }
+            | Frame::Paid { .. }
+            | Frame::Binding { .. } => Err(ChatError::NotText),
         }
     }
 
@@ -283,15 +429,15 @@ impl Client {
                 }
                 let (mut session, from) = session::accept(&self.identity, handshake, now)?;
                 let text = session.decrypt(first)?;
-                if receipt::is_receipt(&text) {
-                    return Err(ChatError::Refused("a receipt cannot open a session"));
+                if receipt::is_receipt(&text) || pay::is_marked(&text) {
+                    return Err(ChatError::Refused("only text opens a session"));
                 }
                 self.accepted
                     .retain(|_, sent| now.saturating_sub(*sent) <= MAX_HANDSHAKE_AGE);
                 self.accepted.insert(id, handshake.sent_at);
                 // A new handshake from the same peer replaces the old session:
                 // that is how a peer re-keys.
-                self.sessions.insert(from, session);
+                self.insert_session(from, session, now);
                 self.note_received(from, envelope.id()?);
                 Ok(Frame::Text(Received { from, text }))
             }
@@ -306,12 +452,18 @@ impl Client {
                     let session = self.sessions.get_mut(&from).ok_or(ChatError::NoSession)?;
                     (session.decrypt(message)?, session.peer_key().to_vec())
                 };
+                self.last_active.insert(from, now);
                 if receipt::is_receipt(&text) {
                     let ids = self.apply_receipt(&from, &peer_key, &message.session, &text)?;
                     return Ok(Frame::Receipt { from, ids });
                 }
+                let frame = if pay::is_marked(&text) {
+                    self.incoming_pay(from, &peer_key, &text, now)?
+                } else {
+                    Frame::Text(Received { from, text })
+                };
                 self.note_received(from, envelope.id()?);
-                Ok(Frame::Text(Received { from, text }))
+                Ok(frame)
             }
         }
     }
@@ -432,14 +584,32 @@ impl Client {
         now: u64,
         version: u8,
     ) -> Result<[u8; 32], ChatError> {
+        self.queue_with(to, bundle, text, now, version, true)
+    }
+
+    fn queue_with(
+        &mut self,
+        to: Address,
+        bundle: Option<&PrekeyBundle>,
+        text: &[u8],
+        now: u64,
+        version: u8,
+        user: bool,
+    ) -> Result<[u8; 32], ChatError> {
         self.sweep(now);
         let had_session = self.sessions.contains_key(&to);
-        let envelope = self.seal_as(to, bundle, text, now, version)?;
+        let envelope = if user {
+            self.seal_as(to, bundle, text, now, version)?
+        } else {
+            self.seal_marked(to, bundle, text, now, version)?
+        };
         let size = envelope.encode()?.len();
         let id = envelope.id()?;
         if let Err(e) = outbox::check_room(self.outbox.len(), self.outbox_bytes(), size) {
             if !had_session {
                 self.sessions.remove(&to);
+                self.last_active.remove(&to);
+                self.chosen.remove(&to);
             }
             return Err(e);
         }
@@ -646,5 +816,11 @@ impl Client {
     #[must_use]
     pub fn has_session(&self, peer: &Address) -> bool {
         self.sessions.contains_key(peer)
+    }
+
+    /// How many sessions this client holds.
+    #[must_use]
+    pub fn session_count(&self) -> usize {
+        self.sessions.len()
     }
 }

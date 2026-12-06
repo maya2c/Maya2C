@@ -71,6 +71,9 @@ drafts — ML-DSA-65 is 3,309 bytes, not the 3,293 of the draft):
    chooses the default through `ParameterKey::DefaultSignatureSuite` (tag 10,
    range `0x10..=0x30`, default ML-DSA-87); the node re-checks the byte names a
    permitted suite, because the governance crate cannot know the registry.
+   Amended by ADR-180: a vote may move the default only to a suite with two
+   independent signature families (today `0x30`), so the choice is no longer
+   free within the range.
 
 ## Alternatives considered
 

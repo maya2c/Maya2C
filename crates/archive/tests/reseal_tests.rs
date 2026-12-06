@@ -139,8 +139,14 @@ fn a_deprecation_schedules_the_reseal_and_only_an_active_successor_takes_it() {
     assert_eq!(same, original, "nothing due, nothing added");
 
     // Governance deprecates SHAKE-256f at height 100, sunset at 100 + window.
+    // The shortest ordinary window the policy admits, so the test tracks the floor.
     let doubted = policy
-        .with_deprecation(SuiteId::SlhDsaShake256f, 100, 1_000_000, false)
+        .with_deprecation(
+            SuiteId::SlhDsaShake256f,
+            100,
+            maya_crypto_pq::agility::MIN_MIGRATION_WINDOW,
+            false,
+        )
         .unwrap();
     let sunset = doubted
         .deprecation(SuiteId::SlhDsaShake256f)

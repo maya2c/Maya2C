@@ -5,14 +5,27 @@ use std::collections::BTreeMap;
 use crate::Address;
 use crate::stf::Account;
 
-/// ROOT-1: `blake3(0x00 ‖ address ‖ balance_le256 ‖ nonce_le64)`.
+/// ROOT-1: `blake3(0x00 ‖ address ‖ balance_le256 ‖ nonce_le64 ‖ auth_kind)`,
+/// `auth_kind` 0 for every account a transfer touches (ADR-155, P7).
 #[must_use]
 pub fn account_leaf(address: &Address, account: &Account) -> [u8; 32] {
     let mut bytes = vec![0x00];
     bytes.extend_from_slice(address);
     bytes.extend_from_slice(&account.balance.to_le_bytes());
     bytes.extend_from_slice(&account.nonce.to_le_bytes());
+    bytes.push(0x00);
     *blake3::hash(&bytes).as_bytes()
+}
+
+/// ROOT-1: the account's stored record, `balance_le256 ‖ nonce_le64 ‖
+/// auth_kind`, 41 bytes. Only kind 0 is defined; the generator writes another
+/// kind only to make a vector of a record that must be refused.
+#[must_use]
+pub fn account_record(account: &Account, auth_kind: u8) -> Vec<u8> {
+    let mut bytes = account.balance.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&account.nonce.to_le_bytes());
+    bytes.push(auth_kind);
+    bytes
 }
 
 /// ROOT-2: `blake3(0x01 ‖ left ‖ right)`.

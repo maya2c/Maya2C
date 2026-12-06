@@ -11,7 +11,10 @@ against a live server on its own.
 |---|---|---|
 | `bft.mining` (ADR-044), funded keyless reserve | mining has never run on the live testnet | `cargo xtask mining-localnet` |
 | Security council 2-of-3 (ADR-050) | the old genesis has none | `genesis-ceremony council ...` |
-| wasmtime 48.0.7 | consensus-VM bump, a hard fork | #190, vm tests |
+| wasmtime 48.0.11 (from 48.0.10, 2026-12-05, RUSTSEC-2026-0633..0648) | consensus-VM bump, a hard fork; gas must match the golden vectors recorded on 48.0.8 | `crates/vm/tests/gas_golden_tests.rs`, `compiler_pin_tests.rs`, vm tests |
+| `memory_init_cow(false)` (ADR-034 amendment 2026-11-23) | gas changes for every contract with a data segment (was host-dependent: Linux and Windows disagreed). Testnet validators upgrade together or the network is re-genesised; a mixed testnet splits on calls whose gas limit falls in the old gap | `a_data_segment_costs_the_same_gas_on_every_host_and_tier`, `gas_golden_tests.rs` |
+| Consensus signatures cover their slot, `domain ‖ epoch ‖ round ‖ author ‖ digest` (CT-05, ADR-033 amendments 2026-11-24 and 2026-11-30, spec CON-21) | every vertex, vote and attestation signature changes bytes; old and new binaries reject each other's votes. Validators and their remote signers upgrade together, or the testnet re-genesises. A remote signer's protection file and interchange format change too (records carry their epoch, format `5-maya2c-3`): an old file is refused at startup, so each signer starts a new protection file with the new genesis | `slot_label_tests.rs`, `epoch_tests.rs`, `remote_signer_tests.rs`, `a_signature_fills_only_the_slot_it_was_made_for` |
+| Suite byte on validator and council keys (NEW-2, ADR-153, spec CRY-7) | `RegisterValidator`, the `k:key:` record, council record v2 and council approvals change layout; the genesis state root of any chain with validators or a council changes | `a_registration_names_its_key_suite_and_only_a_validator_suite_decodes`, `every_member_key_carries_a_council_suite` |
 | Staking record v3, stake added in an epoch earns from the next | state format change | PR for `fix/reward-sniping` |
 | ML-DSA-87 validator keys (ADR-051 option 3) | key type is fixed in genesis | built (feat/validator-mldsa87, spec CRY-4); every key must be regenerated with the new binary |
 | 20% per-operator cap, 7+ validators | policy | `cargo xtask genesis-check FILE` |
@@ -27,7 +30,7 @@ against a live server on its own.
 
 1. `cargo xtask genesis-check <genesis.json>` passes on the candidate file. It enforces
    (`xtask/src/genesis_check.rs`, the full list is in `deploy/genesis/mainnet/README.md`):
-   no premine (only the keyless reserve is funded); `protocol_upgrades` empty; timestamp
+   no genesis allocation (only the keyless reserve is funded); `protocol_upgrades` empty; timestamp
    within 365 days old and 90 days ahead; tail above zero; reserve exactly the lifetime
    emission; at least 7 validators; `anchor_timeout_ms` at least 500; staking floors set
    (1,000 coins self-bond, 1 coin delegation); every bond equal to `min_self_bond`; no
@@ -47,12 +50,20 @@ against a live server on its own.
 
 ## 2. Keys (Eric present; Claude never holds a key)
 
+Every key below is generated on an **offline machine** booted for the purpose
+(`docs/runbooks/genesis-ceremony.md`, "Every key is made on an offline
+machine"; ADR-183), never on a development or agent host, and never on a
+machine that is online while the key exists.
+
 1. One validator key per validator: `maya2c-node --generate-validator-key PATH
-   --validator-passphrase-file F` on the machine that will run it. Sealed from
-   creation; the passphrase file lives off the repo drive.
-2. Three council keys on three devices: `genesis-ceremony council key --label L
-   --passphrase-file F`. Copy only `*.council.public` into the council folder;
-   the tool refuses a folder holding a `.sealed` file.
+   --validator-passphrase-file F` on the offline machine. Sealed from creation;
+   the passphrase file lives off the repo drive. The sealed file is then
+   carried to the host that will run the validator.
+2. Three council keys: `genesis-ceremony council key --label L
+   --passphrase-file F --dice-entropy -` on the offline machine; it refuses to
+   run with a network interface up. Record the dice transcript hash it prints.
+   Copy only `*.council.public` into the council folder; the tool refuses a
+   folder holding a `.sealed` file.
 3. Back up each sealed key and its passphrase in two places before genesis.
 
 ## 3. Assemble (Eric runs; output is public except `*.secret`)
@@ -76,7 +87,7 @@ or the check refuses it. Rehearse all of this first with `cargo xtask ceremony-r
 `mainnet_chain_id_has_a_prefix`. Until then a `maya-mainnet` node serves hex only and no
 `address_text`; the rehearsal's address check fails on purpose to keep the step visible.
 
-`--supply 0` is the mainnet path (ADR-044, Eric 2026-11-07): no premine; genesis holds only the
+`--supply 0` is the mainnet path (ADR-044, Eric 2026-11-07): no genesis allocation; genesis holds only the
 keyless mining reserve and the disclosed minimum validator bonds (7 x min-self-bond = 7,000 coins at 1,000 each; DECISIONS 2026-11-08). The ceremony
 refuses any other supply on `maya-mainnet`, and writes no root key and no treasury. Amounts are base
 units, 24 decimals (ADR-068): one coin is 10^24. **The chain's total supply is
@@ -120,7 +131,7 @@ chain-id.
   `bft.fees.min_base_fee` to at least `1000000` (the 18-decimal equivalent of 1 unit); the
   constant stays 1 so test genesis files keep working.
 - **Supply:** there is no protocol-wide cap. Total supply is exactly what genesis allocates:
-  `--mining-reserve` + bonds (`--supply 0`: no premine; genesis holds only the keyless mining
+  `--mining-reserve` + bonds (`--supply 0`: no genesis allocation; genesis holds only the keyless mining
   reserve and the disclosed minimum validator bonds, 7 x min-self-bond = 7,000 coins), printed as `total supply` before
   signing. The schedule for the
   four halving eras totals 19,687,500 coins (at most that is paid); the tail then pays forever (ADR-068), so the

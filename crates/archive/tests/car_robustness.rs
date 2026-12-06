@@ -21,7 +21,7 @@
 use maya_archive::car::{RAW_CODEC, cid_of, read_car, verify};
 use maya_archive::{ArchivedBlock, build_archive, compress, decompress, open_archive};
 
-/// SplitMix64, inline for the same reason `tests/chaos_simulator.rs` has one.
+/// `SplitMix64`, inline for the same reason `tests/chaos_simulator.rs` has one.
 struct Rng(u64);
 
 impl Rng {

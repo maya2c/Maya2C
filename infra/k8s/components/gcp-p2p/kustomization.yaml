@@ -27,3 +27,5 @@ patches:
         path: /metadata/annotations/service.beta.kubernetes.io~1aws-load-balancer-nlb-target-type
       - op: remove
         path: /metadata/annotations/service.beta.kubernetes.io~1aws-load-balancer-scheme
+      - op: remove
+        path: /metadata/annotations/service.beta.kubernetes.io~1aws-load-balancer-target-group-attributes

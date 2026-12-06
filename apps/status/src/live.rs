@@ -18,13 +18,20 @@ use crate::decentral::{self, Decentralization, StakeSet};
 pub const EVENT_LOG: usize = 60;
 /// Seconds of history kept for the sparklines.
 pub const HISTORY: usize = 600;
+/// Distinct peer ids remembered for the "seen since start" figure.
+///
+/// Peer ids are free to generate, so an unbounded set grows with churn alone.
+/// Past this the figure becomes a floor, flagged as `seen_capped`.
+pub const MAX_SEEN_PEERS: usize = 100_000;
 
 /// One connected peer, as a node's `get_peers` reports it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PeerInfo {
     /// libp2p peer id.
     pub peer_id: String,
-    /// `inbound` or `outbound`.
+    /// `inbound` or `outbound`; empty where the node serves only its
+    /// public view, which leaves direction out.
+    #[serde(default)]
     pub direction: String,
     /// `tcp`, `websocket`, ...
     pub transport: String,
@@ -36,8 +43,11 @@ pub struct PeerInfo {
     pub score: Option<f64>,
     /// Mean block propagation delay from it, ms.
     pub block_latency_ms: Option<u64>,
-    /// Ignored for misbehaviour right now.
-    pub quarantined: bool,
+    /// Ignored for misbehaviour right now; `None` (unknown) where the node
+    /// serves only its public view, which is every node today. Never read
+    /// as `false`: during an attack "not quarantined" and "not told" differ.
+    #[serde(default)]
+    pub quarantined: Option<bool>,
 }
 
 /// A node's `get_peers` answer.
@@ -119,8 +129,9 @@ pub struct NetworkPeer {
     pub score: Option<f64>,
     /// Lowest mean block latency any watched node measures from it, ms.
     pub block_latency_ms: Option<u64>,
-    /// Any watched node is ignoring it.
-    pub quarantined: bool,
+    /// Any watched node is ignoring it; `None` when no watched node said
+    /// either way (public views carry no quarantine state).
+    pub quarantined: Option<bool>,
     /// Unix ms the view first saw it this session.
     pub first_seen_ms: u64,
 }
@@ -166,6 +177,8 @@ pub struct LiveView {
     pub history: Vec<Sample>,
     /// Distinct peers seen since this service started.
     pub seen_total: usize,
+    /// Set when [`MAX_SEEN_PEERS`] was reached: `seen_total` is then a floor.
+    pub seen_capped: bool,
     /// Committee stake spread; `None` (MISSING) when it cannot be measured.
     pub decentralization: Option<Decentralization>,
     /// Set when every watched URL names one host: a plain sentence.
@@ -183,6 +196,7 @@ pub struct Live {
     /// Host of each watched node's URL, for the one-machine check.
     hosts: Vec<String>,
     first_seen: BTreeMap<String, u64>,
+    seen_capped: bool,
     present: BTreeSet<String>,
     up: BTreeMap<String, bool>,
     epoch: Option<u64>,
@@ -272,6 +286,7 @@ impl Live {
             events: self.events.iter().cloned().collect(),
             history: self.history.iter().copied().collect(),
             seen_total: self.first_seen.len(),
+            seen_capped: self.seen_capped,
             decentralization: latest_stakes(polls).and_then(decentral::measure),
             one_host: self.one_host_sentence(),
         };
@@ -286,6 +301,22 @@ impl Live {
         ))
     }
 
+    /// The first time `peer_id` was seen, recording it if it is new.
+    ///
+    /// Past [`MAX_SEEN_PEERS`] a new id is not remembered, so it reports `at_ms`
+    /// on each poll it is present and the public count stops growing.
+    fn note_seen(&mut self, peer_id: &str, at_ms: u64) -> u64 {
+        if let Some(first) = self.first_seen.get(peer_id) {
+            return *first;
+        }
+        if self.first_seen.len() >= MAX_SEEN_PEERS {
+            self.seen_capped = true;
+            return at_ms;
+        }
+        self.first_seen.insert(peer_id.to_string(), at_ms);
+        at_ms
+    }
+
     fn merge_peers(
         &mut self,
         at_ms: u64,
@@ -296,7 +327,7 @@ impl Live {
         for poll in polls {
             let Some(view) = &poll.view else { continue };
             for p in &view.peers {
-                let first_seen_ms = *self.first_seen.entry(p.peer_id.clone()).or_insert(at_ms);
+                let first_seen_ms = self.note_seen(&p.peer_id, at_ms);
                 let e = merged
                     .entry(p.peer_id.clone())
                     .or_insert_with(|| NetworkPeer {
@@ -307,7 +338,7 @@ impl Live {
                         transport: p.transport.clone(),
                         score: None,
                         block_latency_ms: None,
-                        quarantined: false,
+                        quarantined: None,
                         first_seen_ms,
                     });
                 e.linked_to.push(poll.name.clone());
@@ -323,7 +354,10 @@ impl Live {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };
-                e.quarantined |= p.quarantined;
+                e.quarantined = match (e.quarantined, p.quarantined) {
+                    (Some(a), Some(b)) => Some(a || b),
+                    (a, b) => a.or(b),
+                };
             }
         }
         // Joins and leaves, judged only when at least one node answered: a
@@ -428,6 +462,22 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
+    #[test]
+    fn a_public_get_peers_answer_without_health_fields_still_parses() {
+        let peer: PeerInfo = serde_json::from_value(serde_json::json!({
+            "peer_id": "12D3KooW",
+            "transport": "tcp",
+            "connected_secs": 5,
+            "connections": 1,
+            "block_latency_ms": null,
+        }))
+        .unwrap();
+        assert_eq!(peer.direction, "");
+        assert_eq!(peer.score, None);
+        // Unknown, not "not quarantined" (review of #655).
+        assert_eq!(peer.quarantined, None);
+    }
+
     fn peer(id: &str, secs: u64, transport: &str) -> PeerInfo {
         PeerInfo {
             peer_id: id.into(),
@@ -437,7 +487,7 @@ mod tests {
             connections: 1,
             score: Some(1.0),
             block_latency_ms: Some(40),
-            quarantined: false,
+            quarantined: Some(false),
         }
     }
 
@@ -492,6 +542,24 @@ mod tests {
         live.observe(3_000, &[poll("seed", "S", vec![], Some(0), 12)]);
         assert_eq!(live.view().events[0].kind, "left");
         assert_eq!(live.view().seen_total, 1);
+    }
+
+    #[test]
+    fn seen_peers_stop_being_remembered_at_the_cap() {
+        // Fresh peer keys are free, so the remembered set must stop at the cap
+        // and the public figure must say it is a floor.
+        let mut live = Live::new("t");
+        for i in 0..MAX_SEEN_PEERS {
+            live.first_seen.insert(format!("p{i}"), 1);
+        }
+        assert_eq!(live.note_seen("fresh-key", 9), 9);
+        assert_eq!(live.first_seen.len(), MAX_SEEN_PEERS);
+        assert!(live.seen_capped);
+        assert_eq!(
+            live.note_seen("p0", 99),
+            1,
+            "known peers keep their first sighting"
+        );
     }
 
     #[test]

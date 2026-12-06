@@ -211,6 +211,8 @@ pub fn BlockTimeChart(
 
 /// Transactions per recent block, as bars.
 #[component]
+// Leptos component props are owned; the macro builds them by value.
+#[allow(clippy::needless_pass_by_value)]
 pub fn TxCountChart(
     /// Recent blocks, newest first.
     blocks: Vec<IndexedBlock>,
@@ -635,7 +637,7 @@ pub fn validators_page(
 /// The series is `HashratePoint`s from the same estimator the dashboard uses,
 /// so the two pages cannot disagree about the current rate.
 #[must_use]
-pub fn mining_page(stats: NetworkStats, series: Vec<HashratePoint>) -> String {
+pub fn mining_page(stats: &NetworkStats, series: &[HashratePoint]) -> String {
     let samples: Vec<chart::Sample> = series
         .iter()
         .map(|point| chart::Sample {
@@ -648,6 +650,8 @@ pub fn mining_page(stats: NetworkStats, series: Vec<HashratePoint>) -> String {
         })
         .collect();
     let svg = chart::line_chart(&samples, "Estimated hashrate");
+    // The view's children must be 'static: copy the two numbers out of the borrow.
+    let (hashrate, block_time) = (stats.hashrate, stats.average_block_time);
     render(view! {
         <Shell title="Mining".to_string()>
             <h1>"Mining"</h1>
@@ -655,15 +659,15 @@ pub fn mining_page(stats: NetworkStats, series: Vec<HashratePoint>) -> String {
             <section class="tiles">
                 <div class="tile">
                     <span class="label">"Hashrate"</span>
-                    <span class="value">{format_hashrate(stats.hashrate)}</span>
+                    <span class="value">{format_hashrate(hashrate)}</span>
                 </div>
                 <div class="tile">
                     <span class="label">"Blocks / min"</span>
-                    <span class="value">{blocks_per_minute(stats.average_block_time)}</span>
+                    <span class="value">{blocks_per_minute(block_time)}</span>
                 </div>
                 <div class="tile">
                     <span class="label">"Avg block time"</span>
-                    <span class="value">{format!("{:.1}s", stats.average_block_time)}</span>
+                    <span class="value">{format!("{block_time:.1}s")}</span>
                 </div>
             </section>
             <section class="panel">

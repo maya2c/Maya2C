@@ -1,6 +1,9 @@
 //! Fee conversion rounding and fee-charge atomicity (Master Prompt 22 §3).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// `(r, a, k, b)` is `setup`'s tuple (registry, Alice's account and key, Bob's
+// account), the same four names in every test that uses it.
+#![allow(clippy::many_single_char_names)]
 
 use maya_amount::Amount;
 use maya_crypto_pq::suite::{MasterSeed, MlDsa65, SignatureSuite, SuiteId};
