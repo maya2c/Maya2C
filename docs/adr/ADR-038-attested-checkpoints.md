@@ -228,3 +228,91 @@ mechanism is not implemented yet; until it is, gate 10 stays open.
 **Also open, in KNOWN_ISSUES.** Observers follow by polling a peer's RPC,
 never over p2p. Twelve followers on one IP exhaust the public bootstrap
 endpoint's 10-per-second limit.
+
+## Late double signs and own-attestation persistence (2026-12-06)
+
+**Context.** Two holes made attestation equivocation unaccountable. The
+collector dropped every attestation at or below its newest checkpoint before
+the equivocation check, and forgot the first attestation of each slot once a
+checkpoint passed it; so the double sign that matters most, a second block at
+a checkpointed height (what fools a catching-up node), was never reported. And
+a validator with a local key kept no record of what it attested: a crash that
+lost the newest block from the chain store let it rebuild a different block at
+an attested height and sign that too. The remote signer's protection database
+covered only remote keys.
+
+**Decision.** The collector keeps the first attestation (block and signature)
+of each slot for 64 heights below the newest checkpoint, through checkpoints,
+and runs the equivocation check before it drops a late attestation; a late one
+is verified and remembered, never counted, and one older than the window is
+dropped unverified as before. What it forgets is measured from the lowest of
+the incoming attestation's height, the local tip and the newest checkpoint,
+never from the incoming height alone: that height is the signer's choice, and
+one valid attestation 64 heights ahead would otherwise erase every first half
+below the tip, so the second half of a double sign would be taken for a first.
+Nothing is held more than 128 heights below the local tip, first attestations
+and partial sets alike, so a stalled checkpoint cannot make memory grow; an
+attestation below that line is dropped unverified, since nothing held could
+pair with it. Partial sets never outlive the first attestations of their
+slots, or a member could sign a new block at an old height each time the first
+one was forgotten and have it counted. The one exception is the checkpointed
+height itself: the newest checkpoint's own signatures are consulted, so a
+signer of the checkpoint who signs a second block at its height is reported
+however far the checkpoint has stalled.
+
+Each epoch's log directory gains `attest.log`: the height and block of every
+own attestation, fsync'd before the signature is made. An append that fails is
+cut back to the last whole record before the error returns, so a later record
+never lands out of step; if the cut fails too, the store refuses every later
+attestation until a restart cuts the tail at open. The epoch directory and its
+parent are fsync'd at open on POSIX systems, so a newly created log survives a
+crash with its records (Windows has no directory fsync through `std`; NTFS
+journals the entry). After a restart the driver attests nothing at or below
+the highest logged height but that same block. Node-local, like the rest of
+collection: no validity rule, no encoding, no state root changes.
+
+**Consequences.** A late attestation inside the window now costs one ML-DSA
+verification where it cost none. Replays of the block already held for a slot
+are still dropped first, so a validly signed frame is usually verified once
+per member per height. Three cases cost more: a forged frame costs one
+verification each, as an on-time forged frame always has; a replayed second
+block of an equivocation is verified and reported each time it arrives (also
+true before this change); and with the checkpoint stalled more than 128 below
+the tip, a non-signer's late attestation at the checkpointed height is pruned
+by the next fresh one, so each replay of it after a prune is verified again.
+Gossip's own frame check verifies every attestation frame in any case, so
+none of these is a new amplification. The collector holds at most one
+first attestation per member per height from 128 below the tip to 64 above it,
+193 heights, and each partial-set signature is a second copy of one of those:
+at most `2 x 193 x committee` signatures, 2 x 193 x 100 x 4,627 bytes, about
+179 MB at the 100-seat maximum with the checkpoint stalled and every member
+attesting 64 heights ahead (computed, not measured; less while checkpoints
+keep up, since partial sets at or below a checkpoint are dropped). That figure
+is per collector: after an epoch switch the closing epoch's collector keeps
+its own first attestations and partial sets until the next switch, so the
+node's worst case is about twice it, some 357 MB, for that span.
+
+The epoch-directory fsync is fail-closed: on a POSIX filesystem that refuses
+a directory fsync (some FUSE and network mounts return EINVAL), the safety
+store does not open, so neither does the BFT driver. A safety log whose name
+cannot be made durable is the hazard this change exists to close, so the node
+refuses rather than run without it; such a node needs its data directory on a
+local filesystem.
+
+A refusal after a crash costs a checkpoint, never safety; so does a failed
+append, and an uncuttable one costs every checkpoint until a restart.
+
+**What this does not close.** It narrows the nothing-at-stake gap; it does not
+close it. Detection is windowed: a second block signed more than 64 heights
+below the newest checkpoint, or more than 128 below the local tip at any height
+but the checkpointed one, is dropped unverified and leaves no evidence. A
+coalition of a third that withholds attestations can stall the checkpoint and
+age heights out of that window; only the checkpointed height stays covered,
+and only for the members whose signatures the checkpoint holds. A member that
+was not among them can sign two blocks at a checkpoint stalled more than 128
+below the tip: its first is held below the cap, pruned by the next fresh
+attestation, and its second is then taken for a first.
+And the evidence is detected, not kept: the pair is reported in the driver's
+notices and then dropped. Persisting it and turning it into a slashing
+transaction waits on the attestation-evidence kind being activated, so a
+double sign is not yet slashable.
