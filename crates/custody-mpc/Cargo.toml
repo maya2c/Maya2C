@@ -9,6 +9,9 @@ publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Threshold custody of a Maya2C chain key: dealerless VSS, quorum signing, and the reason this is not a threshold signature scheme"
+# RUSTSEC-2026-0620: refuses any curve25519-dalek backend but exactly `serial`
+# (docs/build.md). Shared with the other two crates that call the curve directly.
+build = "../build-guard/dalek_backend_build.rs"
 
 [dependencies]
 # Feature-unification point: `threshold-lattice` is RESEARCH (ADR-014) and

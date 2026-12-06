@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::auth::{Authenticator, Equivocation, SignContext, SignKind, Unauthenticated};
 use crate::commit::{Committer, SubDag};
 use crate::dag::Dag;
-use crate::vertex::{Certificate, Committee, Digest, Payload, ValidatorId, Vertex};
+use crate::vertex::{Certificate, Committee, Digest, Payload, ValidatorId, Vertex, VertexHeader};
 
 /// Rounds kept behind the last committed anchor before garbage collection.
 pub const GC_DEPTH: u64 = 50;
@@ -184,7 +184,7 @@ pub struct Validator<A = Unauthenticated> {
     voted: BTreeMap<(u64, ValidatorId), Digest>,
     /// The first signed proposal seen per (round, author), kept to prove an
     /// equivocation when a second one arrives.
-    seen: BTreeMap<(u64, ValidatorId), (Vertex, Vec<u8>, Digest)>,
+    seen: BTreeMap<(u64, ValidatorId), (VertexHeader, Vec<u8>, Digest)>,
     /// Certificates waiting for parents.
     buffer: BTreeMap<Digest, Certificate>,
     mempool: VecDeque<Payload>,
@@ -308,7 +308,7 @@ impl<A: Authenticator> Validator<A> {
         self.voted.insert((vertex.round, self.id), digest);
         self.seen.insert(
             (vertex.round, self.id),
-            (vertex.clone(), signature.clone(), digest),
+            (vertex.header(), signature.clone(), digest),
         );
         if vertex.round >= self.round {
             self.round = vertex.round;
@@ -421,14 +421,19 @@ impl<A: Authenticator> Validator<A> {
         if due {
             self.last_resend_ms = now_ms;
             if let Some((v, votes)) = &self.pending {
-                let signature = votes.get(&self.id).cloned().unwrap_or_default();
-                out.sends.push((
-                    Dest::All,
-                    Message::Propose {
-                        vertex: v.clone(),
-                        signature,
-                    },
-                ));
+                // Always there: `pending` is only ever set with this
+                // validator's own signature in it. Were it not, nothing is
+                // sent, rather than a frame with an empty signature that
+                // every peer would refuse.
+                if let Some(signature) = votes.get(&self.id) {
+                    out.sends.push((
+                        Dest::All,
+                        Message::Propose {
+                            vertex: v.clone(),
+                            signature: signature.clone(),
+                        },
+                    ));
+                }
             } else if let Some(c) = self.dag.get(self.round, self.id) {
                 out.sends.push((Dest::All, Message::Cert(c.clone())));
             }
@@ -448,7 +453,10 @@ impl<A: Authenticator> Validator<A> {
             return;
         }
         let digest = v.digest();
-        if !self.auth.verify(v.author, &digest, signature) {
+        if !self
+            .auth
+            .verify(v.author, v.epoch, v.round, v.author, &digest, signature)
+        {
             return;
         }
         if !self.record_proposal(&v, signature, digest, out) {
@@ -488,6 +496,7 @@ impl<A: Authenticator> Validator<A> {
                     signature: self.auth.sign(
                         SignContext {
                             kind: SignKind::Vote,
+                            epoch: v.epoch,
                             round: v.round,
                             author: v.author,
                         },
@@ -511,7 +520,7 @@ impl<A: Authenticator> Validator<A> {
         match self.seen.get(&slot) {
             None => {
                 self.seen
-                    .insert(slot, (v.clone(), signature.to_vec(), digest));
+                    .insert(slot, (v.header(), signature.to_vec(), digest));
                 true
             }
             Some((_, _, first_digest)) if *first_digest == digest => true,
@@ -519,7 +528,7 @@ impl<A: Authenticator> Validator<A> {
                 out.equivocations.push(Equivocation {
                     first: first.clone(),
                     first_signature: first_signature.clone(),
-                    second: v.clone(),
+                    second: v.header(),
                     second_signature: signature.to_vec(),
                 });
                 false
@@ -542,7 +551,14 @@ impl<A: Authenticator> Validator<A> {
             || self.pending_digest != Some(digest)
             || voter >= self.committee.size()
             || votes.contains_key(&voter)
-            || !self.auth.verify(voter, &digest, &signature)
+            || !self.auth.verify(
+                voter,
+                vertex.epoch,
+                vertex.round,
+                vertex.author,
+                &digest,
+                &signature,
+            )
         {
             return;
         }
@@ -586,11 +602,16 @@ impl<A: Authenticator> Validator<A> {
             }
             return;
         }
-        let authentic = c
-            .votes
-            .iter()
-            .zip(&c.signatures)
-            .all(|(voter, sig)| self.auth.verify(*voter, &digest, sig));
+        let authentic = c.votes.iter().zip(&c.signatures).all(|(voter, sig)| {
+            self.auth.verify(
+                *voter,
+                c.vertex.epoch,
+                c.vertex.round,
+                c.vertex.author,
+                &digest,
+                sig,
+            )
+        });
         if authentic {
             self.accept(c, digest, from, out);
         }
@@ -813,6 +834,7 @@ impl<A: Authenticator> Validator<A> {
         let signature = self.auth.sign(
             SignContext {
                 kind: SignKind::Proposal,
+                epoch: self.params.epoch,
                 round,
                 author: self.id,
             },
@@ -821,7 +843,7 @@ impl<A: Authenticator> Validator<A> {
         self.voted.insert((round, self.id), digest);
         self.seen.insert(
             (round, self.id),
-            (vertex.clone(), signature.clone(), digest),
+            (vertex.header(), signature.clone(), digest),
         );
         self.round = round;
         self.waiting_since = None;

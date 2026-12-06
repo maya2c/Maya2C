@@ -42,6 +42,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      vm: ${{ steps.diff.outputs.vm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -51,10 +52,16 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; echo "push: full run"; exit 0
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "vm=true" >> "$GITHUB_OUTPUT"
+            echo "push: full run"; exit 0
           fi
           files=$(git diff --name-only "$BASE"...HEAD)
           echo "$files"
+          if echo "$files" | grep -qE '^(crates/vm/|spec/tests/vm_gas\.json|crates/node/src/state/vm_exec\.rs|Cargo\.lock)'; then
+            echo "vm=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "vm=false" >> "$GITHUB_OUTPUT"
+          fi
           if echo "$files" | grep -qvE '^(docs/(site|brand|master-prompts|releases)/|README\.md$)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "code changed: full run"
           else
@@ -117,6 +124,18 @@ jobs:
       - name: Markdown links
         run: cargo xtask md-links
 
+      # Owner directive 2026-11-29: nightly only, never a stable download.
+      # Fails if a workflow, Dockerfile, compose or devcontainer file, script or
+      # nested toolchain file selects anything but rust-toolchain.toml's pin.
+      - name: Nightly-only toolchain
+        run: cargo xtask toolchain-check
+
+      # MCP servers and hooks run with the developer's full rights; a floating
+      # `npx -y pkg` / `uvx pkg` runs whatever the registry serves today.
+      # Fails on `@latest` or an unversioned launcher package in agent config.
+      - name: Agent tooling pinned
+        run: cargo xtask agent-pins
+
   # The protocol spec's conformance suite (spec/README.md). The node side,
   # crates/node/tests/conformance.rs, runs in the `test` job with the rest of
   # the workspace; this job checks the vectors are what the reference
@@ -149,6 +168,41 @@ jobs:
         run: node spec/verifier-ts/verify.ts
       - name: Rule coverage (gaps are listed, not fatal)
         run: cargo xtask spec-coverage
+
+  # Contract gas is consensus (ADR-142): the same call must use the same gas
+  # on every validator's CPU. The golden values in spec/tests/vm_gas.json
+  # were produced on x86-64; this replays them, the gas hardening tests
+  # (stack overflow included) and the Cranelift/Pulley differential on
+  # aarch64. Only when the VM, its vectors or the lockfile change.
+  vm-gas-aarch64:
+    name: vm gas (aarch64)
+    needs: changes
+    if: needs.changes.outputs.vm == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install clang (RocksDB's build)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: vm-gas-aarch64
+      - name: VM gas, hardening and tier differential
+        run: >-
+          cargo test --locked -p maya-vm
+          --test gas_hardening_tests --test gas_pricing_tests
+          --test tier_differential_tests --test gas_golden_tests
+      - name: Golden gas vectors
+        run: cargo test --locked -p custom-l1-node --test vm_gas_tests the_spec_vectors_hold
+      # The call-depth bound (re-freeze R-6, GAS-10) on this ISA: fails if the
+      # native stack check fires before the bound for any measured frame
+      # shape, and prints each shape's native bytes per slot for ADR-142.
+      - name: Call-depth bound against the native stack (R-6)
+        run: >-
+          cargo test --locked -p maya-vm --test depth_limit_tests -- --nocapture
 
   # Screenshot diffs of the design-system specimen (Master Prompt 29). Pinned
   # to one Playwright image because font rasterisation differs between hosts:
@@ -240,13 +294,18 @@ jobs:
       # branch can pass. It is visible in every local `cargo clippy`, and
       # `nightly.yml` ratchets it so the number cannot grow unnoticed.
       #
-      # `unwrap_used` is allowed here because the step above already covers the
-      # code where it matters.
+      # `unwrap_used` is NOT allowed here. `[workspace.lints]` denies it, and a
+      # test scope opts out with `#![allow(clippy::unwrap_used, ...)]`. The
+      # nightly ratchet (scripts/lint_debt.sh) runs this same target set under
+      # that deny, so a test file merged without the opt-out passed this step
+      # and then stopped the ratchet with a compile error before it could
+      # count: #632 (xtask/src/stamp.rs) did, and nightly 46139956572 failed on
+      # it. Allowing it here hid that for two weeks; the PR gate now holds the
+      # line the ratchet needs.
       - name: Everything else must be clean
         run: |
           cargo clippy --profile ci --workspace --all-targets -- \
             -A clippy::pedantic \
-            -A clippy::unwrap_used \
             -D warnings
 
   # ---------------------------------------------------------------------
@@ -340,6 +399,13 @@ jobs:
       - name: Test (whole workspace)
         run: cargo nextest run --cargo-profile ci --workspace --no-fail-fast
 
+      # The mainnet binary's own key rules (ADR-049): a production build refuses
+      # to write or load a plaintext validator key. Those tests are
+      # cfg(feature = "production"), so no default-feature run above compiles
+      # them, and release-binaries.yml builds the feature without testing it.
+      - name: Test (production feature, validator keys)
+        run: cargo nextest run --cargo-profile ci -p maya2c-node --no-default-features --features production --no-fail-fast -E 'test(validator_key::)'
+
       # RESEARCH features no default build enables. Compiled and tested here
       # so their contract cannot rot while nobody turns them on (ADR-011).
       - name: Test (research features)
@@ -385,12 +451,22 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Beats rust-toolchain.toml, so rustup does not also fetch miri, rust-src
+      # and three cross targets just so cargo-deny can run `cargo metadata`.
+      RUSTUP_TOOLCHAIN: nightly-2026-07-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+      # Not EmbarkStudios/cargo-deny-action: its image is built FROM a stable
+      # Rust (owner directive 2026-11-29, nightly only). Same cargo-deny
+      # binary and arguments the action ran; see scripts/install_cargo_deny.sh.
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          command: check
-          arguments: --workspace
+          toolchain: nightly-2026-07-15
+      - name: Install cargo-deny (pinned binary, SHA-256 checked)
+        run: bash scripts/install_cargo_deny.sh
+      - name: cargo deny check
+        run: cargo-deny --log-level warn --manifest-path ./Cargo.toml --workspace check
 
   # ---------------------------------------------------------------------
   # The Hub is its own workspace (apps/hub/src-tauri), so the root `test`

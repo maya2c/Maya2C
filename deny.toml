@@ -51,7 +51,7 @@ ignore = [
     # links it. Revisit when dudect-bencher leaves clap 2, or vendor the harness.
     { id = "RUSTSEC-2021-0145", reason = "dev-dependency of the dudect harness only; Windows-only, custom-allocator-only" },
     # 2026-0315 and 2026-0316 are fixed in wasmtime 48.0.3. The consensus VM pins
-    # 48.0.8 (`crates/vm/Cargo.toml`), so no ignore is needed; `cargo deny` reports
+    # 48.0.11 (`crates/vm/Cargo.toml`), so no ignore is needed; `cargo deny` reports
     # advisory-not-detected for them. Fuel accounting is not stable across wasmtime
     # releases (`crates/vm/src/config.rs`), so any bump is a scheduled fork.
     # 2026-10-25: crypto-bigint 0.5.5 timing leak. Reached only via elliptic-curve 0.13 -> k256,
@@ -59,6 +59,16 @@ ignore = [
     # signatures, never a secret scalar. Fix needs crypto-bigint >=0.7.6, which elliptic-curve 0.13
     # cannot take. Revisit when k256/elliptic-curve 0.14 is stable; no Maya2C signing uses k256.
     { id = "RUSTSEC-2026-0387", reason = "k256 used for public-signature recovery only; no secret scalar reaches crypto-bigint; fix needs elliptic-curve 0.14" },
+    # 2026-11-30: curve25519-dalek's AVX-512 backend gets some scalar multiplications wrong.
+    # 5.x is on the fixed 5.1.0. 4.1.3 stays: maya-vrf, maya-mev, maya-custody-mpc, the node,
+    # and ed25519-dalek 2 all require 4.x (snow moved to 5.1 at 0.10.2), and no 4.x release
+    # carries the fix. 4.1.3 picks the AVX-512 backend at run time only inside its `simd` backend; `.cargo/config.toml`
+    # passes `--cfg curve25519_dalek_backend="serial"`, which compiles that backend out. Every
+    # graph that enables 4.1.3 goes through maya-vrf, maya-mev or maya-custody-mpc, whose
+    # compile_error! (src/lib.rs) and shared build script (crates/build-guard/
+    # dalek_backend_build.rs) fail any build where the cfg is missing or not exactly `serial`.
+    # Remove this entry when nothing resolves curve25519-dalek 4.x.
+    { id = "RUSTSEC-2026-0620", reason = "4.1.3 kept for its 4.x users (maya-vrf, maya-mev, maya-custody-mpc, the node, ed25519-dalek 2); AVX-512 backend compiled out by the serial-backend cfg; maya-vrf/mev/custody-mpc refuse to build without exactly that cfg; 5.x is on 5.1.0" },
     # RUSTSEC-2026-0543 (chrono unmaintained) needs no ignore: xtask, attacknet-controller
     # and the explorer moved to `time`. Cargo.lock still lists chrono under serde_with's
     # optional `chrono_0_4` feature, which nothing here enables, so the advisory is not
