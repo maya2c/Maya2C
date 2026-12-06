@@ -589,6 +589,10 @@ impl StateDB {
         );
         let quorum_bps = maya_governance::limits::MIN_QUORUM_BPS;
         let approval_bps = maya_governance::limits::MIN_APPROVAL_BPS;
+        // The absolute half of the quorum (ADR-180). Compiled like the two
+        // above: at genesis nothing is locked, so a relative quorum alone hands
+        // the rules to whoever locks first.
+        let min_turnout = maya_governance::limits::MIN_QUORUM_WEIGHT;
 
         for (key, bytes) in self.merged_records(overlay, PROPOSAL_PREFIX)? {
             let mut record = ProposalRecord::decode(&bytes)?;
@@ -597,7 +601,13 @@ impl StateDB {
             // Close the vote if its window has passed.
             record.proposal = record
                 .proposal
-                .finalize(context.height, eligible, quorum_bps, approval_bps)
+                .finalize(
+                    context.height,
+                    eligible,
+                    min_turnout,
+                    quorum_bps,
+                    approval_bps,
+                )
                 .unwrap_or(record.proposal);
 
             // Apply it if the timelock has run. A schedule entry whose lead has
