@@ -380,13 +380,18 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    *Residual, from the audit:* nothing caps how many modules the council has
    paused at once. Each module has its own cooldown; the council can still
    pause every pausable module in one stretch.
-   *Residual, review of PR #544 (2026-11-21):* a council pause or resume of a
-   module writes that module's breaker record whatever it held, so the
-   council can lift an automatic trip (resume) or replace it with a shorter
-   council pause. A council resume always sets `last_pause_end` for the
-   module, so lifting an automatic trip also starts the council's cooldown on
-   that module. Both are kept: lifting a trip is what the council is for, and
-   the cooldown only ever narrows what it may do next.
+   *Residual, review of PR #544 (2026-11-21), decided 2026-11-30:* as this
+   amendment lands, a council pause or resume of a module writes that
+   module's breaker record whatever it held, so the council can lift an
+   automatic trip (resume) or replace it with a shorter council pause. That
+   is not the intended rule. Owner decisions 2026-11-30 #19 and #20 settle
+   it: no council action lifts an automatic trip in force, and a council
+   resume is refused while the height is below the trip height plus
+   `BREAKER_BLOCKS`; after that it may end the remainder. PR #627 (L6.4)
+   implements and pins both. Until it lands, the behaviour described above
+   is a known gap, not a kept design. What this amendment does settle: a
+   council resume sets `last_pause_end` for the module, so the council's
+   cooldown on that module runs from the resume.
    *Ceiling on one pause (review of PR #544, 2026-11-17):* the cooldown bounds
    nothing if a genesis sets `max_pause_blocks` to years, and before this only
    0 was refused. `MAX_COUNCIL_PAUSE_BLOCKS` (86,400, equal to the cooldown, so
@@ -448,12 +453,15 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    keys are lost than the threshold allows (two of three, today), there is no
    on-chain recovery, and re-genesis remains the only path. Rotation recovers
    from a lost or compromised key while a quorum still holds.
-   *Residual, review of PR #544 (2026-11-23):* a rotation is bounded only by
-   the genesis rule, so it may shrink the set or the threshold, down to
-   1-of-1. A 2-of-3 quorum can hand the council to one key, which can act
-   alone one lead later. Genesis accepts 1-of-1 as well, so no floor is
-   compiled; a floor (no weaker than the council in force, or a compiled
-   minimum) is a later decision.
+   *Residual, review of PR #544 (2026-11-23), decided 2026-11-30:* as this
+   amendment lands, a rotation is bounded only by the genesis rule, so it may
+   shrink the set or the threshold, down to 1-of-1, and a 2-of-3 quorum could
+   hand the council to one key, which could act alone one lead later. Owner
+   decision 2026-11-30 #18 sets the floor: a rotation's new threshold is at
+   least the smaller of the threshold in force and the genesis threshold, the
+   new set has at least 3 members, and the threshold drops by at most one per
+   rotation. PR #691 (L6.5) compiles and pins it. Until it lands, the
+   unbounded shrink is a known gap, not a kept design.
    *The lead gives visibility, not recourse:* nothing can veto or cancel a
    pending rotation except a later rotation by the same quorum. A
    compromised quorum can rotate to its own keys and the honest minority
@@ -470,10 +478,19 @@ Version 3 with every added field empty, a stray sunset height, or pause ends
 out of order or for an unknown module does not decode, and neither does a
 version 2 record with a tail, so each value has one form and byte 0 alone
 names the layout. The rotation's keys are `(suite:u8 key)*n` and each
-acceptance is `suite:u8 sig`, both checked against `COUNCIL_SUITES`, so a
-council that must leave ML-DSA-65 rotates to a key of another family with
-this format once that family joins the list, never with a new payload kind
-(ADR-153). The acceptance message covers the rotation's suite bytes.
+acceptance is `suite:u8 sig`, both checked against `COUNCIL_SUITES`. The
+wire format reserves the suite byte so that a council leaving ML-DSA-65 can
+name another family without a new payload kind (ADR-153), but the node's
+types do not yet hold one: keys are fixed at the ML-DSA-65 length, and the
+encoder writes `COUNCIL_SUITES[0]` for every key and signature. A compile-time
+assertion (`COUNCIL_SUITES.len() == 1`, `crates/node/src/state/council.rs`)
+stops a second suite from being listed until the types carry a `SuiteId`
+and a key of that suite's length; otherwise decoding and re-encoding would
+rewrite the suite byte, and the record, the acceptance message and the
+member digest would differ from what was signed. The acceptance message
+covers the rotation's suite bytes. The layouts are pinned by known-answer
+tests (`council_payload::tests::known_answer_*`,
+`council::tests::known_answer_record_*`).
 
 **What this does not fix.** The council keys are still one operator's three
 devices (DECISIONS.md 2026-10-18; audit Q9, the owner's decision). Rotation

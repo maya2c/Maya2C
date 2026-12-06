@@ -205,3 +205,48 @@ compile: `error[E0433]: cannot find module or crate chrono` at
 where #539 uses `chrono` after #632 removed the dependency, so master's xtask
 is broken the same way; not from this PR. The added lines were scanned by
 hand for the claims words.
+
+## Review fixes 2026-12-06 (independent review of f394547)
+
+What changed:
+
+- ADR-082 residuals (2026-11-21 trip lifting, 2026-11-23 rotation floor),
+  DECISIONS.md and the `state::council` module doc now say these are gaps
+  that owner decisions 2026-11-30 #19/#20 (PR #627, L6.4) and #18 (PR #691,
+  L6.5) close, not kept designs. spec/03 CNL-3 no longer states trip lifting
+  as a rule, and spec/03 Gaps names both supersessions.
+- Known-answer tests for the frozen layouts: `council_payload::tests::known_answer_*`
+  (member-set digest, pause signing message in full, rotate signing message,
+  rotation acceptance message) and `council::tests::known_answer_record_version_2`
+  / `_3`. The expected values were computed by a separate Python model written
+  from spec/03 (`blake3` 1.0.5), not by the Rust encoders.
+- `const _: () = assert!(COUNCIL_SUITES.len() == 1)` in `state/council.rs`;
+  the module doc, the constant's doc and the ADR-082 record-format paragraph
+  now say the wire format reserves the suite byte, not that the types can hold
+  a second family.
+
+Local runs (cargo-slot, `CARGO_TARGET_DIR=D:/maya-targets/L6.2`, Windows):
+
+Red, with `MEMBERS_DIGEST_CONTEXT` changed to `.../members/v2` (a drift that
+changes encode and decode together; every round-trip test still passes):
+
+```
+core::council_payload::tests::known_answer_member_set_digest --- FAILED
+core::council_payload::tests::known_answer_pause_signing_message --- FAILED
+core::council_payload::tests::known_answer_rotate_signing_message --- FAILED
+test result: FAILED. 17 passed; 3 failed; 0 ignored; 0 measured; 631 filtered out; finished in 0.65s
+```
+
+Green, after reverting the mutation:
+
+```
+cargo test -q -p custom-l1-node --lib -- council
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 631 filtered out; finished in 0.04s
+```
+
+`council_pause_tests` (21 tests) and `genesis-ceremony council` were run on
+CI at the new head, not locally (one build slot); the run is recorded below.
+
+Follow-up for #627 (L6.4): when `expires_at` enters the signed bytes the
+council domain must move to `maya2c/security-council/v4` (v3 is the
+member-digest layout here), and the known answers above change with it.
