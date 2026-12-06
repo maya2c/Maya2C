@@ -812,6 +812,231 @@
       "rules": [
         "CON-4"
       ]
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-at-last-height-valid",
+      "require": "optional",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1000"
+    },
+    {
+      "expect": {
+        "error": "Expired",
+        "result": "error"
+      },
+      "fn": "expiry",
+      "height": "1001",
+      "id": "expiry-one-past-refused",
+      "require": "optional",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1000"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-zero-means-never",
+      "require": "optional",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "0"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "18446744073709551615",
+      "id": "expiry-zero-at-max-height",
+      "require": "optional",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "0"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "18446744073709551615",
+      "id": "expiry-max-never-passes",
+      "require": "optional",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "18446744073709551615"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-ahead-valid",
+      "require": "optional",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1001"
+    },
+    {
+      "expect": {
+        "error": "ExpiryMissing",
+        "result": "error"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-required-zero-refused",
+      "max_ahead": "50",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "0"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-required-at-horizon-valid",
+      "max_ahead": "50",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1050"
+    },
+    {
+      "expect": {
+        "error": "ExpiryTooFar",
+        "result": "error"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-required-past-horizon-refused",
+      "max_ahead": "50",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1051"
+    },
+    {
+      "expect": {
+        "error": "Expired",
+        "result": "error"
+      },
+      "fn": "expiry",
+      "height": "1001",
+      "id": "expiry-required-one-past-refused",
+      "max_ahead": "50",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1000"
+    },
+    {
+      "expect": {
+        "error": "ExpiryTooFar",
+        "result": "error"
+      },
+      "fn": "expiry",
+      "height": "18446744073709551564",
+      "id": "expiry-required-max-past-horizon",
+      "max_ahead": "50",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "18446744073709551615"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "0",
+      "id": "expiry-required-unbounded-max-valid",
+      "max_ahead": "18446744073709551615",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "18446744073709551615"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-required-zero-horizon-same-height-valid",
+      "max_ahead": "0",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1000"
+    },
+    {
+      "expect": {
+        "error": "ExpiryTooFar",
+        "result": "error"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-required-zero-horizon-next-height-refused",
+      "max_ahead": "0",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1001"
+    },
+    {
+      "expect": {
+        "error": "ExpiryTooFar",
+        "result": "error"
+      },
+      "fn": "expiry",
+      "height": "1000",
+      "id": "expiry-required-presigned-far-future-refused-early",
+      "max_ahead": "50",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1001000"
+    },
+    {
+      "expect": {
+        "result": "ok"
+      },
+      "fn": "expiry",
+      "height": "1000950",
+      "id": "expiry-required-presigned-far-future-lands-in-window",
+      "max_ahead": "50",
+      "require": "required",
+      "rules": [
+        "STF-9"
+      ],
+      "valid_until": "1001000"
     }
   ],
   "format": 1,
