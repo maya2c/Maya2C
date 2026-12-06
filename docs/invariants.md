@@ -166,12 +166,16 @@ phase that did it.
     reference, but a declaration equal to the cache's root is accepted with
     no reference check. The cache is checked against the full rebuild at
     `Chain::open` (`verify_root_cache`) and once every `CONFIRM_EVERY` (256)
-    heights on preview and on apply; a wrong cache between two checks goes
-    undetected, and a node that committed its roots in that window stops at
-    the next check with a re-sync required (ADR-062a "When the cache is
-    wrong"; `a_damaged_cache_is_caught_at_a_confirm_height_before_a_header_carries_it`,
-    `a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`,
-    `a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_confirm_height`,
+    heights on its own thread, started by the preview or apply of that height
+    once its root is computed, so the check never decides a block (owner
+    decision 9, ADR-062 amendment 2026-12-07;
+    `a_blocks_validity_does_not_depend_on_the_periodic_check`). A wrong cache
+    between two checks goes undetected, and a node that committed its roots
+    in that window stops once the next check finishes, with a re-sync
+    required (ADR-062a "When the cache is wrong";
+    `a_damaged_cache_is_caught_by_the_background_check_before_a_header_carries_it`,
+    `a_follower_with_a_damaged_cache_accepts_the_full_rebuilds_root_at_a_confirm_height`,
+    `a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_after_the_check`,
     `chain_open_rebuilds_a_damaged_cache_before_the_first_block`).
 25. **Every persisted consensus record is under the state root; everything
     else is on an explicit local-only list.** `state::commitments` holds the

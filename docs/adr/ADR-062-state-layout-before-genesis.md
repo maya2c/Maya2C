@@ -130,7 +130,8 @@ invariant 25), so a snapshot-restored or pruned node builds its own
    (`a_wrong_cache_costs_a_rebuild_not_the_block`). A wrong cache costs one rebuild, not a
    validator that refuses every honest block, and not a miner that keeps building on a cache it
    has just proven wrong.
-3. A block preview (`preview_root`: what a producer puts in its header, and what every DAG-BFT
+3. *(Moved off the consensus path by the amendment of 2026-12-07 below; this paragraph is the
+   original design.)* A block preview (`preview_root`: what a producer puts in its header, and what every DAG-BFT
    validator runs on every block it derives) checks the cache branch by branch against a full
    rebuild (`root_cache::holds`) once at every height that is a multiple of `CONFIRM_EVERY`
    (256), however many times a builder previews that height. On a difference the preview's plan
@@ -246,3 +247,54 @@ needed before a light client can check a mainnet balance.
 genesis-ceremony `ceremony_output_tests::a_mainnet_genesis_from_the_ceremony_passes_genesis_check`,
 xtask `genesis_check::tests::a_genesis_without_the_sparse_tree_fails`.
 
+## Amendment 2026-12-07 — the periodic cache check leaves the consensus path (owner decision 9, 2026-11-30)
+
+**Decision.** Net 3 above (the branch-by-branch check of the cache against a
+full rebuild, `root_cache::check`, once per `CONFIRM_EVERY` = 256 heights)
+no longer runs inside `preview_root` or the apply path. The first preview or
+apply of a confirm height computes its root from the cache as at any other
+height, then starts the check on its own thread over one RocksDB snapshot
+(`state/root_cache/background.rs`), and returns. One check runs at a time.
+
+**Why.** The check is O(N) in accounts. Inline, it stalled one block in every
+256 for the length of a full rebuild, on every validator at the same height.
+At one-second blocks and a large account set that is a liveness cost the
+whole committee pays together, and since the genesis tree is sparse
+(amendment 2026-11-24) mainnet pays it from block zero.
+
+**What decides a block, before and after.** A block is valid when its
+declared root equals the full rebuild of its post-state (invariant 24,
+`check_declared_root`). On a healthy cache the cache's root is that value,
+so the inline check never changed a verdict. On a damaged cache it did, at
+1 height in 256: a block declaring exactly the damaged root was refused at a
+confirm height and accepted at the other 255. That is a node-local fault (an
+honest peer never declares a root only this node's damaged cache gives), and
+it is now answered the same way at every height. Pinned by
+`a_blocks_validity_does_not_depend_on_the_periodic_check` (a wrong root
+refused, the full rebuild's accepted, at 255, 256, 257 and 512, with no
+full check on the consensus thread) and
+`a_follower_with_a_damaged_cache_accepts_the_full_rebuilds_root_at_a_confirm_height`.
+
+**What a finding does.**
+- Cache wrong, but its root equal to the full rebuild's (only branches or
+  the count damaged): the next plan is a build over every account, which
+  replaces the cache at commit (`take_refuted` in `checked_plan`;
+  `a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped`).
+- Cache root wrong, and it is a root a commit under a declared header
+  staged: blocks this node committed fold a root the full rebuild refutes,
+  so the node stops for the life of the process, as `cache_refuted` does
+  (`a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_after_the_check`).
+  Each declared commit notes the root it stages before it writes, and the
+  check reads the last four noted after its snapshot, so the snapshot's
+  marker is found among them unless three more commits land in that instant
+  (then it repairs instead of stopping).
+
+**What changes for the window.** The node stops once the check finishes,
+not at the confirm height itself: the check's own duration is added to the
+`CONFIRM_EVERY - 1` heights above. During it the node's headers carry the
+wrong root and are refused by its peers, as before.
+
+**Activation.** A node release. No spec rule, vector, state prefix or
+genesis field changes, and no activation height: nothing here is read by
+consensus, and two nodes running the old and new binaries accept and refuse
+the same blocks on healthy caches.
