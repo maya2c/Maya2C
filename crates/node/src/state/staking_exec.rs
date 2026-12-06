@@ -356,6 +356,10 @@ impl StateDB {
             rounds: 0,
             expected: std::mem::take(&mut record.expected),
             authored: std::mem::take(&mut record.authored),
+            // Owner decision 2026-11-30 #22 is not wired: no consensus-visible
+            // liveness record exists for validators outside the committee, so
+            // STK-23's refill stays ungated (maya_staking::Participation).
+            proven_live: None,
         };
         // The epoch's tips (ADR-029); zero where fees are off. Taken out of
         // the collector here and fully paid out or burned by `end_epoch`.

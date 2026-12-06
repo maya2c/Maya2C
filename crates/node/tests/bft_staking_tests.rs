@@ -1201,6 +1201,7 @@ fn cheap_seats_added_to_capped_stake_reach_no_quorum_in_one_epoch() {
                 rounds: 10,
                 expected: s.active.iter().map(|v| (*v, 10)).collect(),
                 authored,
+                proven_live: None,
             },
             Amount::ZERO,
         )
@@ -1418,6 +1419,7 @@ fn finalized_epoch(s: &mut maya_staking::Staking, online: impl Fn(&[u8; 32]) -> 
             rounds: 10,
             expected,
             authored,
+            proven_live: None,
         },
         maya_staking::Amount::ZERO,
     )

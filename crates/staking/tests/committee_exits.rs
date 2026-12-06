@@ -54,6 +54,7 @@ fn boundary_where(s: &mut Staking, online: impl Fn(&[u8; 32]) -> bool) {
             rounds: 10,
             expected,
             authored,
+            proven_live: None,
         },
         Amount::ZERO,
     )
