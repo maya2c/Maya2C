@@ -19,7 +19,7 @@ Also named in an internal search on 2026-11-30 and not re-checked in this run: P
 
 ## What Maya2C has (checked on master `9ce5f6add`, 2026-12-07)
 
-- On master: the evidence kind numbers, key kinds, tag and feature bits are reserved and refused. Only kind 0 behaviour exists.
+- On master: evidence kinds 1 and 2, TxKind 73 and feature bits 55 and 56 are reserved and refused by the decoder that reads each. The single-voice key kinds are reserved only: no bond record, frame or decoder exists, so nothing reads them yet. Only kind 0 behaviour exists.
 - Not built: an invalid-transition verifier, a single-voice bond, or any hash-based single-voice key.
 
 ## How the Maya2C version differs

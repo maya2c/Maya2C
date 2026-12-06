@@ -18,12 +18,12 @@ Also named in an internal search on 2026-11-30 and not re-checked in this run: B
 
 ## What Maya2C has (checked on master `9ce5f6add`, 2026-12-07)
 
-- On master: the frame version, item types and feature bit are reserved and refused. No annex frame exists.
+- On master: wire version and txid kind 15 and feature bit 60 are reserved and refused by the decoder that reads each. Item types 1-5 are reserved only: no annex frame exists, so no decoder reads them yet.
 
 ## How the Maya2C version differs
 
 - Committing to off-chain data and pruning it later both exist (CNIL guidance, EIP-4844).
-- The proposed difference: the transaction signs only `C = blake3(salt ‖ bytes)`, the salt travels inside the erasable part, and a spec rule forbids any consensus rule from reading that part, so a node can drop it at any time and still verify every block.
+- The proposed difference: the transaction signs only `C = H(domain ‖ salt ‖ bytes)` (the domain is added to `spec/11-registry.md` R11 by the building PR, per ADR-178), the salt travels inside the erasable part, and a spec rule forbids any consensus rule from reading that part, so a node can drop it at any time and still verify every block.
 
 **Verdict: partial prior art. Wording may describe it as "a new combination of known parts" only once the annex frame is built and a test shows a block verifies with the erasable bytes removed.**
 

@@ -17,7 +17,7 @@ Feature: hook X17. Registry rows on master: signing domain `maya2c.successor-cla
 
 ## What Maya2C has (checked on master `9ce5f6add`, 2026-12-07)
 
-- On master: the domain, record kind and feature bit are reserved and refused.
+- On master: the `up:` kind `x` and feature bit 58 are reserved and refused by the decoder that reads each. The signing domain is reserved only: nothing signs or checks under it yet.
 - In PR #739: the 193 signed bytes of a claim (`domain ‖ chain_tag ‖ finalized_height ‖ state_root ‖ address ‖ successor_id ‖ new_key_commitment`), vectors, and a test that every node decoder refuses a claim. No node code signs or verifies one.
 - Not built: a predecessor field in the genesis document, or any successor record.
 

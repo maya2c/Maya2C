@@ -31,6 +31,8 @@ This search found no published scheme that gives the lattice half and the hash-b
 
 **Verdict: partial prior art. The split by algorithm family was not found. Wording may describe it as "a new combination of known parts", once PR #738 is merged.**
 
-Allowed, once merged: "the two halves of a default hybrid key can be held by two parties, so a thief needs both, or a break of both signature families; a new combination of known parts."
+Allowed, once merged: "the two halves of a default hybrid key can be held by two parties; a forger must get each half, either by stealing it or by breaking that half's signature family; a new combination of known parts."
 
-**forbidden**: "first", "only", "unprecedented", "world's first", "threshold signature", "unhackable", "quantum-proof".
+Suite 0x30 verifies both halves, so each half falls on its own path: a stolen hash-based seed plus a broken lattice family forges a signature, and so does the reverse. Wording must not suggest that a forger needs both seeds, or a break of both families.
+
+**forbidden**: "first", "only", "unprecedented", "world's first", "threshold signature", "unhackable", "quantum-proof", "needs both keys", "a thief needs both", "a break of both families".

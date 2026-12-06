@@ -21,7 +21,7 @@ The search found published role tables (written claims), but no on-chain proof t
 
 ## What Maya2C has (checked on master `9ce5f6add`, 2026-12-07)
 
-- On master: the layer, prefix and feature bit are reserved and refused. The layer folds into the state root only when it holds records, so reserving it changes no root.
+- On master: layer 24 and feature bit 57 are reserved and refused by the decoder that reads each. The `pw:` prefix is reserved only: no record is written under it, so nothing reads it yet. The layer folds into the state root only when it holds records, so reserving it changes no root.
 - Not built: any record in the layer, or an expiry field in an authority record.
 
 ## How the Maya2C version differs

@@ -18,7 +18,7 @@ Also named in an internal search on 2026-11-30 and not re-checked in this run: O
 
 ## What Maya2C has (checked on master `9ce5f6add`, 2026-12-07)
 
-- On master: the numbers above are reserved and refused by every decoder. No reserve address exists in the genesis allocations, and no proof kind is defined.
+- On master: TxKind 72, layer 25 and feature bit 54 are reserved and refused by the decoder that reads each. The `pb:` prefix is reserved only: no record is written under it, so nothing reads it yet. No reserve address exists in the genesis allocations, and no proof kind is defined.
 
 ## How the Maya2C version differs
 

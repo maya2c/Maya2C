@@ -1,4 +1,4 @@
-# Prior art: Hash-only beacon (finality a receiver checks with a hash function alone)
+# Prior art: Hash-only beacon (finality a receiver checks with a hash function and a loose clock, no signature verification)
 
 **Search status:** searched 2026-12-07 (WebSearch, 3 queries; sources cited below).
 
@@ -24,11 +24,11 @@ This search found no deployed system in which validators commit a hash-chain key
 
 ## How the Maya2C version differs
 
-- TESLA and satellite block broadcast exist. The proposed difference: validators commit their hash-chain key in their validator record, so finality of a checkpoint can be followed by a receiver that runs only a hash function.
+- TESLA and satellite block broadcast exist. The proposed difference: validators commit their hash-chain key in their validator record, so finality of a checkpoint can be followed by a receiver that checks no signature: it needs a hash function, a clock reading within the disclosure lag, and the validator commitments fixed at genesis.
 - The live path is for live listeners. A recorded frame is not a transferable proof, and a receiver needs a clock reading within the disclosure lag.
 
 **Verdict: partial prior art (TESLA, OSNMA, satellite broadcast). Wording may describe it as "a new combination of known parts", once the frame and the validator commitment are both built and tested.**
 
-Allowed, once built: "a receiver with no internet can follow finality by broadcast, checking it with a hash function alone, using the TESLA construction; a new combination of known parts."
+Allowed, once built: "a receiver can follow finality by broadcast, checking it with a hash function and a loosely synchronised clock, against validator commitments fixed at genesis, using the TESLA construction; a new combination of known parts."
 
 **forbidden**: "first", "only", "unprecedented", "world's first", "works without internet", "transferable proof", "a few dozen bytes".
