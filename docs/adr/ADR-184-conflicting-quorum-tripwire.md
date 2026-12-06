@@ -1,7 +1,7 @@
 # ADR-184: Conflicting-quorum tripwire and the node-local halt flag
 
 - Status: Accepted (re-freeze; node policy, no validity rule changes)
-- Date: 2026-12-06
+- Date: 2026-12-06; amended 2026-12-07 (one trigger removed, see "Amendment")
 - Related: ADR-027 (DAG-BFT in the node), ADR-038 (attestations and checkpoints),
   ADR-052 (catch-up by certificate replay), ADR-082 (the schedule halt),
   ADR-077 (AI proposes, never acts)
@@ -11,8 +11,9 @@
 Under DAG-BFT a certificate is a vertex with a quorum of committee signatures,
 and a checkpoint is a block with a quorum of attestations. With at most f
 faulty members, quorum intersection makes two certificates for one
-`(epoch, round, author)` slot impossible, and two checkpoints for one height
-likewise. When one appears anyway, more than f committee keys have signed both
+`(epoch, round, author)` slot with different vertices impossible, and two
+checkpoints for one height naming different blocks likewise. When such a pair
+appears anyway, more than f committee keys have signed both
 sides: the keys were captured, or there is a safety bug. Signatures can no
 longer say which side is honest.
 
@@ -23,8 +24,6 @@ Before this ADR the node saw such evidence and carried on:
   not used"). A test pinned that behaviour.
 - The live engine drops any certificate for a slot it already holds before
   looking at it, so a second quorum arriving by gossip was never even seen.
-- A checkpoint that named another block than the node's own at that height was
-  not compared with anything.
 
 So two finalized histories could form while every node stayed up. The
 project's stated rule for its worst cases, a supermajority of validator keys
@@ -51,7 +50,8 @@ rather than forks. Nothing made that true for BFT safety faults.
    topic a halted node relays evidence frames only: every other BFT frame is
    left unjudged, and the gossip guard does not relay an unjudged frame.
 
-3. **Three triggers** (`crates/node/src/consensus/bft/tripwire.rs`,
+3. **Two triggers, both two quorum-valid artifacts for one slot with
+   different content** (`crates/node/src/consensus/bft/tripwire.rs`,
    `driver/halt.rs`):
    - a gossiped certificate for a slot the engine holds, with a different
      vertex digest and a quorum of valid signatures (checked before the
@@ -64,25 +64,26 @@ rather than forks. Nothing made that true for BFT safety faults.
      follower's live rescue) the replay runs beside an engine that is still
      signing, so the binary's rescue branch calls `BftDriver::adopt_halt`
      after any failed replay: the running engine reads the flag, stops at
-     once, gossips the evidence and reports `halted`;
-   - a quorum checkpoint, formed by the node's own collectors or received as
-     evidence, that names a different block than the node's own at that
-     height, within 65,536 blocks of the tip. A checkpoint for a height the
-     node has not reached is held (within the 64-height attestation window,
-     at most 128) and judged when the node gets there: before a builder
-     attests the block it built at that height, and at the start of the next
-     tick or frame after a follower's follow loop or a catch-up imported it.
-     Followers trail the newest checkpoint by design, so judging only when a
-     checkpoint forms would miss exactly the node that is behind.
+     once, gossips the evidence and reports `halted`.
+
+   **Not a trigger:** one quorum checkpoint that names another block than
+   the node's own at that height. It proves only that this node's history
+   differs from what a quorum finalized, which a determinism bug or a damaged
+   data directory also produces. That node keeps the existing path (follow
+   the attested blocks, resync from a peer), not a halt that outlives a
+   restart. Two quorum checkpoints for one `(epoch, height)` naming different
+   blocks would be a trigger of the same kind as the certificate pair; it is
+   not built (see Consequences), and evidence kind 2 is reserved for it.
 
 4. **Evidence is kept and gossiped, and every receiver verifies it itself.**
-   The evidence (the two certificates, or the checkpoint) is written beside
-   the flag as `halt-evidence-<hash>.bin`, and gossiped on the BFT topic as a
-   frame with its own first byte (`0xA9`). Gossip relays it only after the BFT
-   loop verifies it against the committee of its epoch. A receiver halts on a
-   certificate pair after verifying both quorums; on a checkpoint only if its
-   own block at that height differs. Forged or same-vertex evidence halts
-   nobody.
+   The evidence (the two certificates) is written beside the flag as
+   `halt-evidence-<hash>.bin`, and gossiped on the BFT topic as a frame with
+   its own first byte (`0xA9`). Gossip relays it only after the BFT loop
+   verifies it against the committee of its epoch. A receiver halts on a
+   certificate pair, or its compact vote pair, after verifying both quorums;
+   nothing about the receiver's own history enters. Forged or same-vertex
+   evidence halts nobody. A frame of kind 2 (a lone checkpoint, in the first
+   draft) is refused at decode and not relayed.
    - **Compact form.** A vote signs `(epoch, round, author, digest)` and
      nothing else, so two digests with a quorum of votes each prove exactly
      what the two certificates prove. When the certificates exceed the 5 MiB
@@ -91,7 +92,7 @@ rather than forks. Nothing made that true for BFT safety faults.
      instead (kind 3) and keeps the full pair on disk. A committee whose
      votes alone exceed the bound gets a notice and no gossip.
    - **Ids are four bytes.** Every validator id in an evidence frame (the
-     checkpoint signer, the slot author, each voter) is a u32, and `0xFFFFFFFF`
+     slot author, each voter) is a u32, and `0xFFFFFFFF`
      or an id above this build's 16-bit index is refused at decode, as for
      every other id on the DAG-BFT wire (spec CON-19, ADR-155). Evidence is
      kept on disk and an undecodable frame is judged forged, so a narrower id
@@ -113,19 +114,20 @@ rather than forks. Nothing made that true for BFT safety faults.
   on purpose. Bringing the chain back is a human decision (re-key, re-genesis
   or clearing the flag), never an automatic one, and never an AI's (ADR-077).
 - A determinism bug that makes one node's block differ from a quorum
-  checkpoint now halts that node instead of letting it run on a private
-  history. That is the intended behaviour; at most the minority halts. It
-  also means every determinism split still open becomes a fail-stop for the
-  minority that hits it, not a silent divergence. A node halted by a
-  checkpoint has a history that differs from the finalized one: clearing the
-  flag is not enough, it needs a resync from a correct peer (runbook
-  `chain-halt.md`).
+  checkpoint does **not** halt that node. A persistent halt there would turn
+  every open determinism split, and every damaged data directory, into a
+  fail-stop that needs an operator, with nothing gained: one quorum against
+  one local history says the local node is wrong, not that the committee
+  signed both sides. Such a node follows the attested blocks and resyncs
+  (runbook `chain-halt.md`).
 - The schedule-halt test in `bft_node_tests.rs` used to model an old binary
   by a schedule entry only that member held, which gave it a state root of
-  its own; this tripwire halted it at the first checkpoint, long before the
-  upgrade height. The test now gives every member the same schedule and runs
-  the old member with `ChainConfig::running_up_to`, a seam that can only
-  lower the version a node runs below `SUPPORTED_PROTOCOL_VERSION`.
+  its own. The first draft of this ADR halted it at the first checkpoint, so
+  the test now gives every member the same schedule and runs the old member
+  with `ChainConfig::running_up_to`, a seam that can only lower the version a
+  node runs below `SUPPORTED_PROTOCOL_VERSION`. The trigger that forced the
+  change is gone; the fixture stays because it models an old binary
+  faithfully.
 - Evidence of two near-full vertices exceeds the 5 MiB gossip bound on a BFT
   frame; it travels in compact form (decision 4). An earlier draft of this ADR
   said compact evidence needed a re-genesis change to the vertex digest. That
@@ -138,32 +140,26 @@ rather than forks. Nothing made that true for BFT safety faults.
   partitions running until the evidence crosses. The tripwire turns a silent
   fork into a halt wherever the two sides meet; it does not stop a fork among
   nodes that never hear of the other side.
-- A checkpoint is judged only within 65,536 blocks of the tip, so a replayed
-  old checkpoint cannot make a node walk its whole history.
 - `Fetched::equivocations` and `Synced::equivocations` are removed: a
   conflicting copy is no longer counted, it halts.
-- Held checkpoints live in memory. A node restarted between a checkpoint and
-  its own block at that height has lost the held one, and halts only if the
-  checkpoint (or the evidence a peer gossips once it halts) reaches it again.
-  A follower's certificate-replay rescue that boots a fresh engine loses them
-  the same way. A follower imports at most one block before the next tick judges it; it
-  signs nothing in between.
 - If the replay's halt flag cannot be written, the fetch still fails and says
   so, but a running engine has no flag to adopt and keeps following; the
   certificate that conflicts still trips it when it arrives by gossip.
-- Not covered here, and still open: conflicting attestations at or below the
-  newest checkpoint are dropped before they are counted (`attest.rs`), so a
-  second checkpoint at an already checkpointed height is not formed locally;
-  attestation equivocation is not yet slashable. Both belong to the
-  attestation-evidence work, not to this ADR.
+- Not covered here, and still open: two quorum checkpoints for one
+  `(epoch, height)` naming different blocks. A node's collector never forms
+  a second checkpoint at a height it already checkpointed (a conflicting
+  attestation there is caught as an equivocation, ADR-038, and never
+  counted), and checkpoints are not gossiped as frames, so there is no
+  second checkpoint to pair with. Building it means keeping recent quorum
+  checkpoints and a pair encoding for kind 2. Attestation equivocation is
+  not yet slashable. Both belong to the attestation-evidence work.
 - A later emergency halt can reuse the flag (`HaltReason` gains a variant);
   the import refusal and RPC report come with it for free. Not built here.
-- A replayed honest checkpoint of the current or closing epoch is valid kind 2
-  evidence that halts nobody whose history matches, yet it is relayed, and
-  each quorum-sized subset of its signatures is a distinct frame that costs a
-  receiver a quorum of signature checks; each evidence frame is also verified
-  twice (gossip check and halt path). A moderate amplification, not an abuse
-  path to a halt; a dedup cache or rate limit is follow-up work.
+- Each evidence frame is verified twice (gossip check and halt path). Valid
+  evidence halts the receiver at the first, so the cost falls on forged
+  frames: a forged pair costs a receiver up to two quorums of signature
+  checks before it is refused. A dedup cache or per-peer rate limit is
+  follow-up work.
 - Two conflicting certificates that both wait in the engine's parent buffer
   are not compared; the later one is dropped. A re-broadcast of it still
   trips the node. The binary's own schedule-halt check in `main.rs` still
@@ -178,8 +174,27 @@ rather than forks. Nothing made that true for BFT safety faults.
 `conflicting_quorum_tripwire_forged_evidence_halts_nobody`,
 `conflicting_quorum_tripwire_compact_evidence_halts_a_peer_and_forged_compact_evidence_does_not`,
 `conflicting_quorum_tripwire_a_halted_node_gossips_its_evidence_again_on_a_fixed_interval`,
-`conflicting_quorum_tripwire_a_checkpoint_of_another_block_halts_only_the_node_it_contradicts`,
-`conflicting_quorum_tripwire_a_live_rescue_that_finds_a_conflict_halts_the_running_follower`,
-`conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_builder_when_it_builds`,
-`conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_follower_when_it_imports`;
-unit tests in `consensus/halt.rs` and `consensus/bft/tripwire.rs`.
+`conflicting_quorum_tripwire_a_live_rescue_that_finds_a_conflict_halts_the_running_follower`;
+and for what must not halt (amendment below):
+`conflicting_quorum_tripwire_a_lone_checkpoint_of_another_block_halts_nobody`,
+`conflicting_quorum_tripwire_a_checkpoint_of_another_block_does_not_halt_the_builder`,
+`conflicting_quorum_tripwire_a_checkpoint_of_another_block_does_not_halt_the_follower`;
+unit tests in `consensus/halt.rs` and `consensus/bft/tripwire.rs`
+(`a_lone_checkpoint_is_not_evidence_and_its_kind_is_refused`).
+
+## Amendment 2026-12-07: one checkpoint is not a trigger
+
+The first draft had a third trigger: a quorum checkpoint naming another block
+than the node's own at that height, held above the tip and judged when the
+node built or imported the height. Review removed it. The tripwire's premise
+is that only a committee that signed both sides can produce its evidence; a
+single checkpoint against a local block does not meet it, because a node
+with a determinism bug or a damaged data directory produces the same picture
+under an honest committee. Halting that node until an operator clears a flag
+punishes the node that is wrong for being wrong, and turns every open
+determinism split into an operator incident. The rule now: the halt fires
+only on two quorum-valid artifacts for one slot with different content.
+Removed with the trigger: evidence kind 2 (now refused at decode and
+reserved for a checkpoint pair), the held checkpoints and their 128-entry
+bound, the 65,536-block judging depth, and the three tests that pinned the
+old behaviour, replaced by three that pin the opposite.

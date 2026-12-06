@@ -1,28 +1,28 @@
 //! The driver's end of the conflicting-quorum tripwire (ADR-184).
 //!
-//! Three ways in, one way out. A certificate frame for a slot the engine
-//! already holds with another vertex, a checkpoint that names another block
-//! than this node's at its height, and a peer's evidence frame that verifies
-//! here: each trips [`BftDriver::trip`], which halts this node for good (until
-//! an operator clears the flag), keeps the evidence on disk and gossips it.
+//! Two ways in, one way out. A certificate frame for a slot the engine
+//! already holds with another vertex, and a peer's evidence frame that
+//! verifies here: each trips [`BftDriver::trip`], which halts this node for
+//! good (until an operator clears the flag), keeps the evidence on disk and
+//! gossips it. (The certificate replay in `certsync` is a third, outside the
+//! driver; [`BftDriver::adopt_halt`] brings its flag in.)
+//!
+//! A checkpoint that names another block than this node's own at its height
+//! is not a way in. One quorum and one local history that differ say this
+//! node diverged (a determinism bug, a damaged data directory), not that a
+//! committee signed both sides; that node resyncs from the attested blocks
+//! rather than halting for good.
 
 use std::sync::Arc;
 
 use maya_dag_bft::Certificate;
 
-use super::{ATTEST_AHEAD, BftDriver, Step};
-use crate::consensus::Chain;
-use crate::consensus::bft::attest::Checkpoint;
+use super::{BftDriver, Step};
 use crate::consensus::bft::certsync::verify_certificate;
 use crate::consensus::bft::tripwire::{
     self, EVIDENCE_REGOSSIP_MS, Evidence, MAX_GOSSIPED_EVIDENCE,
 };
 use crate::crypto::validator_keys::VerifyingKey;
-
-/// At most this many checkpoints above the tip are held for judging: one per
-/// height of the 64-height `ATTEST_AHEAD` window, and as many again for a
-/// second block at a height, which only a captured quorum can produce.
-const MAX_HELD_CHECKPOINTS: usize = 128;
 
 /// A committee's keys and, on a stake-weighted chain, its weights.
 type CommitteeRef<'a> = (&'a Arc<[VerifyingKey]>, Option<&'a [u64]>);
@@ -140,11 +140,12 @@ impl BftDriver {
         Some(Evidence::Certificates(Box::new((held.clone(), c.clone()))))
     }
 
-    /// A peer's evidence frame: verified against the committee of its epoch
-    /// and judged against this node's own chain; it halts this node only if
-    /// both hold. Anything else is ignored, like any frame that does not
-    /// verify.
-    pub(super) fn on_evidence(&mut self, chain: &Chain, bytes: &[u8], step: &mut Step) {
+    /// A peer's evidence frame: verified against the committee of its epoch,
+    /// and it halts this node if it holds. Every kind this binary decodes is
+    /// two quorums for one slot with different content, which no history of
+    /// this node's can make innocent. Anything else is ignored, like any frame
+    /// that does not verify.
+    pub(super) fn on_evidence(&mut self, bytes: &[u8], step: &mut Step) {
         let Ok(evidence) = Evidence::decode(bytes) else {
             return;
         };
@@ -154,71 +155,7 @@ impl BftDriver {
         if evidence.verify(self.tag, keys, weights).is_err() {
             return;
         }
-        match evidence {
-            // Judged like one this node's collectors formed: now, or when the
-            // node reaches its height.
-            Evidence::Checkpoint(checkpoint) => self.judge_checkpoint(chain, checkpoint, step),
-            pair @ (Evidence::Certificates(_) | Evidence::Votes(_)) => self.trip(&pair, step),
-        }
-    }
-
-    /// A verified quorum checkpoint, formed here or received as evidence: if
-    /// this node's own block at its height is another block, a quorum
-    /// finalized a history this node does not have, and it halts rather than
-    /// carry on beside it. A height this node has not reached is held and
-    /// judged when it gets there ([`BftDriver::judge_held`]).
-    pub(super) fn judge_checkpoint(
-        &mut self,
-        chain: &Chain,
-        checkpoint: Checkpoint,
-        step: &mut Step,
-    ) {
-        if checkpoint.height > chain.height() {
-            self.hold(chain, checkpoint);
-            return;
-        }
-        let evidence = Evidence::Checkpoint(checkpoint);
-        if evidence.conflicts(chain) {
-            self.trip(&evidence, step);
-        }
-    }
-
-    /// Keeps a checkpoint above the tip for later. Only within `ATTEST_AHEAD`
-    /// of the tip, the window the collectors count in, and at most
-    /// [`MAX_HELD_CHECKPOINTS`] of them: forming one takes a quorum's
-    /// signatures, so the bound is against a captured committee filling
-    /// memory, not against ordinary peers. A checkpoint past the bound is
-    /// dropped, not judged; the one at the nearest height is what a node
-    /// reaches first.
-    fn hold(&mut self, chain: &Chain, checkpoint: Checkpoint) {
-        if checkpoint.height > chain.height().saturating_add(ATTEST_AHEAD) {
-            return;
-        }
-        let key = (checkpoint.height, checkpoint.block);
-        if self.held.len() >= MAX_HELD_CHECKPOINTS && !self.held.contains_key(&key) {
-            return;
-        }
-        self.held.entry(key).or_insert(checkpoint);
-    }
-
-    /// Judges every held checkpoint this node has now reached, lowest first,
-    /// and returns whether it halted. Runs before the node signs anything at
-    /// a new height (`attest`) and at the start of every tick and frame, so a
-    /// block imported outside the driver (a follower's follow loop, a
-    /// catch-up) is judged before the node does anything else.
-    pub(super) fn judge_held(&mut self, chain: &Chain, step: &mut Step) -> bool {
-        let tip = chain.height();
-        while let Some(entry) = self.held.first_entry() {
-            if entry.key().0 > tip {
-                break;
-            }
-            let evidence = Evidence::Checkpoint(entry.remove());
-            if evidence.conflicts(chain) {
-                self.trip(&evidence, step);
-                return true;
-            }
-        }
-        false
+        self.trip(&evidence, step);
     }
 
     /// A running engine adopts a halt flag that something outside it wrote:

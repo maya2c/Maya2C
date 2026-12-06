@@ -1,8 +1,7 @@
 //! The conflicting-quorum tripwire (ADR-184).
 //!
 //! With at most f faulty members, quorum intersection makes two certificates
-//! for one DAG slot impossible, and two quorum checkpoints for one height
-//! likewise. Seeing either is therefore not a fault to tolerate but proof that
+//! for one DAG slot with different vertices impossible. Seeing either is therefore not a fault to tolerate but proof that
 //! more than f committee keys sign on both sides: key capture, or a safety bug.
 //! Until ADR-184 the node counted such evidence and carried on, so two
 //! finalized histories could form while every node stayed up.
@@ -14,7 +13,8 @@
 //! honest history from the forged one by signatures alone when both carry a
 //! quorum, and committing to either is how a fork becomes permanent.
 //!
-//! Three kinds of evidence:
+//! Two kinds of evidence, both two quorums for one slot with different
+//! content:
 //!
 //! - [`Evidence::Certificates`]: two certificates for one `(epoch, round,
 //!   author)` slot with different vertices, each with a quorum of valid
@@ -26,21 +26,25 @@
 //!   does; it is what a node gossips when the certificates themselves exceed
 //!   the gossip bound, which whoever holds the captured keys can arrange by
 //!   authoring near-full vertices.
-//! - [`Evidence::Checkpoint`]: one quorum checkpoint. It halts a node whose
-//!   own block at that height is a different block, and nobody else; each
-//!   receiver judges it against its own history.
+//!
+//! What is deliberately not evidence: one quorum checkpoint that names
+//! another block than a node's own at that height. That proves only that
+//! this node's history differs from what a quorum finalized (a determinism
+//! bug, a damaged data directory), and the answer to that is to resync from
+//! the attested blocks, not a halt that outlives a restart. Kind 2, which
+//! carried it in an earlier draft, is refused at decode and stays reserved
+//! for two quorum checkpoints of one `(epoch, height)` naming different
+//! blocks.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use maya_dag_bft::{Authenticator, Certificate, Committee, Digest, ValidatorId};
 
-use super::attest::Checkpoint;
 use super::auth::MlDsaAuthenticator;
 use super::certsync::verify_certificate;
 use super::wire::{decode_certificate, encode_certificate, id_from_wire};
 use crate::consensus::halt::{self, HaltReason, HaltRecord};
-use crate::consensus::{BlockId, Chain};
 use crate::core::ChainTag;
 use crate::crypto::validator_keys::{MAX_VALIDATOR_SIGNATURE_LEN, VerifyingKey};
 use crate::error::{NodeError, Result};
@@ -67,15 +71,12 @@ pub const EVIDENCE_REGOSSIP_MS: u64 = 60_000;
 /// The evidence encoding this binary writes and reads.
 const EVIDENCE_VERSION: u8 = 1;
 const KIND_CERTIFICATES: u8 = 1;
-const KIND_CHECKPOINT: u8 = 2;
+/// Reserved, refused at decode: a pair of quorum checkpoints for one
+/// `(epoch, height)` naming different blocks. Not built; see the module
+/// comment for why one checkpoint alone is never evidence.
+#[cfg(test)]
+const KIND_RESERVED_CHECKPOINT_PAIR: u8 = 2;
 const KIND_VOTES: u8 = 3;
-
-/// How far below its tip a node judges a checkpoint against its own history.
-/// Finding the block at a height walks back from the tip, and an honest old
-/// checkpoint can be replayed by anyone, so the walk is bounded. About 18
-/// hours of one-second blocks: far older than any checkpoint a live collector
-/// forms, which are within a few blocks of the tip.
-pub const MAX_JUDGED_DEPTH: u64 = 1 << 16;
 
 /// Proof that two quorums of one committee signed conflicting things.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,9 +84,6 @@ pub enum Evidence {
     /// Two certificates for one slot, with different vertices: the first is
     /// the one this node held.
     Certificates(Box<(Certificate, Certificate)>),
-    /// A quorum checkpoint that names another block than this node's own at
-    /// its height.
-    Checkpoint(Checkpoint),
     /// Two quorums of votes for one slot on different vertex digests: the
     /// compact form of [`Evidence::Certificates`] ([`Evidence::compact`]).
     Votes(Box<VotePair>),
@@ -178,7 +176,6 @@ impl Evidence {
     pub fn epoch(&self) -> u64 {
         match self {
             Self::Certificates(pair) => pair.0.vertex.epoch,
-            Self::Checkpoint(c) => c.epoch,
             Self::Votes(pair) => pair.epoch,
         }
     }
@@ -190,12 +187,6 @@ impl Evidence {
             Self::Certificates(pair) => format!(
                 "two quorum certificates for round {} author {} of epoch {} with different vertices",
                 pair.0.vertex.round, pair.0.vertex.author, pair.0.vertex.epoch
-            ),
-            Self::Checkpoint(c) => format!(
-                "a quorum checkpoint of epoch {} names block {} at height {}, not this node's",
-                c.epoch,
-                hex::encode(&c.block[..8]),
-                c.height
             ),
             Self::Votes(pair) => format!(
                 "two quorums voted for different vertices at round {} author {} of epoch {}",
@@ -243,9 +234,9 @@ impl Evidence {
     /// Checks everything the evidence carries against `keys` (and `weights`
     /// on a stake-weighted chain), the committee of [`Evidence::epoch`]:
     /// for certificates, one slot, two different vertices, each with a
-    /// quorum of valid signatures; for a checkpoint, a quorum of valid
-    /// attestations. Whether a checkpoint conflicts is [`Evidence::conflicts`],
-    /// which needs the receiver's own chain.
+    /// quorum of valid signatures; for votes, one slot, two different
+    /// digests, each with a quorum of valid votes. Evidence that verifies
+    /// halts the node; nothing about the receiver's own history enters.
     ///
     /// # Errors
     ///
@@ -269,7 +260,6 @@ impl Evidence {
                 verify_certificate(a, a.vertex.epoch, keys, weights, tag)?;
                 verify_certificate(b, b.vertex.epoch, keys, weights, tag)
             }
-            Self::Checkpoint(c) => c.verify(&tag, keys, weights),
             Self::Votes(pair) => {
                 let [a, b] = &pair.sides;
                 if a.digest == b.digest {
@@ -286,18 +276,6 @@ impl Evidence {
         }
     }
 
-    /// Whether this verified evidence halts the node holding `chain`. Two
-    /// certificates always do. A checkpoint does when the chain holds a
-    /// different block at its height, within [`MAX_JUDGED_DEPTH`] of the tip;
-    /// a height the chain has not reached, or the same block, does not.
-    #[must_use]
-    pub fn conflicts(&self, chain: &Chain) -> bool {
-        match self {
-            Self::Certificates(_) | Self::Votes(_) => true,
-            Self::Checkpoint(c) => block_at(chain, c.height).is_some_and(|own| own != c.block),
-        }
-    }
-
     /// The frame gossiped on the BFT topic, which is also the evidence file's
     /// content.
     #[must_use]
@@ -310,18 +288,6 @@ impl Evidence {
                     let bytes = encode_certificate(c);
                     out.extend_from_slice(&len_u32(bytes.len()).to_le_bytes());
                     out.extend_from_slice(&bytes);
-                }
-            }
-            Self::Checkpoint(c) => {
-                out.push(KIND_CHECKPOINT);
-                out.extend_from_slice(&c.epoch.to_le_bytes());
-                out.extend_from_slice(&c.height.to_le_bytes());
-                out.extend_from_slice(&c.block);
-                out.extend_from_slice(&len_u16(c.signatures.len()).to_le_bytes());
-                for (index, signature) in &c.signatures {
-                    out.extend_from_slice(&u32::from(*index).to_le_bytes());
-                    out.extend_from_slice(&len_u16(signature.len()).to_le_bytes());
-                    out.extend_from_slice(signature);
                 }
             }
             Self::Votes(pair) => {
@@ -366,29 +332,6 @@ impl Evidence {
                 let first = pair.pop().ok_or_else(|| refuse("pair"))?;
                 Self::Certificates(Box::new((first, second)))
             }
-            KIND_CHECKPOINT => {
-                let epoch = r.u64()?;
-                let height = r.u64()?;
-                let block: [u8; 32] = r.take(32)?.try_into().map_err(|_| refuse("block"))?;
-                let count = r.u16()?;
-                let mut signatures = std::collections::BTreeMap::new();
-                for _ in 0..count {
-                    let index = r.id()?;
-                    let len = usize::from(r.u16()?);
-                    if len > MAX_VALIDATOR_SIGNATURE_LEN {
-                        return Err(refuse("signature too long"));
-                    }
-                    if signatures.insert(index, r.take(len)?.to_vec()).is_some() {
-                        return Err(refuse("a signer appears twice"));
-                    }
-                }
-                Self::Checkpoint(Checkpoint {
-                    epoch,
-                    height,
-                    block,
-                    signatures,
-                })
-            }
             KIND_VOTES => {
                 let epoch = r.u64()?;
                 let round = r.u64()?;
@@ -402,6 +345,8 @@ impl Evidence {
                     sides: [first, second],
                 }))
             }
+            // Kind 2 included: one checkpoint is never evidence, and the
+            // checkpoint pair it is reserved for is not built.
             _ => return Err(refuse("unknown kind")),
         };
         if !r.0.is_empty() {
@@ -480,21 +425,6 @@ impl<'a> Reader<'a> {
             signatures,
         })
     }
-}
-
-/// The id of the active chain's block at `height`, walking back from the tip
-/// at most [`MAX_JUDGED_DEPTH`] blocks; `None` above the tip or deeper.
-#[must_use]
-pub fn block_at(chain: &Chain, height: u64) -> Option<BlockId> {
-    let back = chain.height().checked_sub(height)?;
-    if back > MAX_JUDGED_DEPTH {
-        return None;
-    }
-    let mut id = chain.tip();
-    for _ in 0..back {
-        id = chain.get(&id)?.parent?;
-    }
-    Some(id)
 }
 
 const EVIDENCE_FILE_PREFIX: &str = "halt-evidence-";
@@ -587,14 +517,8 @@ mod tests {
     #[test]
     fn both_kinds_round_trip_and_reject_trailing_bytes() {
         let pair = Evidence::Certificates(Box::new((cert(1), cert(2))));
-        let checkpoint = Evidence::Checkpoint(Checkpoint {
-            epoch: 2,
-            height: 9,
-            block: [5; 32],
-            signatures: [(0, vec![1; 4]), (3, vec![2; 4])].into_iter().collect(),
-        });
         let votes = pair.compact().unwrap();
-        for evidence in [pair, checkpoint, votes] {
+        for evidence in [pair, votes] {
             let frame = evidence.encode();
             assert_eq!(Evidence::decode(&frame).unwrap(), evidence);
             let mut longer = frame.clone();
@@ -676,46 +600,25 @@ mod tests {
             Some(compact.clone())
         );
         assert_eq!(pair.gossip_frame_within(compact.len() - 1), None);
-        // A checkpoint has no compact form.
-        let checkpoint = Evidence::Checkpoint(Checkpoint {
-            epoch: 2,
-            height: 9,
-            block: [5; 32],
-            signatures: std::collections::BTreeMap::new(),
-        });
-        assert_eq!(checkpoint.gossip_frame_within(1), None);
     }
 
     /// Every validator id in an evidence frame is four bytes (CON-19): the
-    /// checkpoint signer, the slot author and each voter. All ones and any
+    /// slot author and each voter. All ones and any
     /// value wider than this build's index are refused, as `wire.rs` refuses
     /// them, so a later wider committee changes no encoding and an old node
     /// never misreads a new one's evidence as a narrower id.
     #[test]
     fn evidence_ids_are_four_bytes_and_reserved_or_wide_ids_are_refused() {
         // Offsets: frame byte, version, kind, then the kind's fields.
-        const SIGNER_AT: usize = 3 + 8 + 8 + 32 + 2;
         const AUTHOR_AT: usize = 3 + 8 + 8;
         const VOTER_AT: usize = AUTHOR_AT + 4 + 32 + 2;
-        let checkpoint = Evidence::Checkpoint(Checkpoint {
-            epoch: 2,
-            height: 9,
-            block: [5; 32],
-            signatures: [(3, vec![2; 4])].into_iter().collect(),
-        })
-        .encode();
         let votes = Evidence::Certificates(Box::new((cert(1), cert(2))))
             .compact()
             .unwrap()
             .encode();
-        assert_eq!(checkpoint[SIGNER_AT..SIGNER_AT + 4], 3u32.to_le_bytes());
         assert_eq!(votes[AUTHOR_AT..AUTHOR_AT + 4], 1u32.to_le_bytes());
         assert_eq!(votes[VOTER_AT..VOTER_AT + 4], 0u32.to_le_bytes());
-        for (frame, at) in [
-            (&checkpoint, SIGNER_AT),
-            (&votes, AUTHOR_AT),
-            (&votes, VOTER_AT),
-        ] {
+        for (frame, at) in [(&votes, AUTHOR_AT), (&votes, VOTER_AT)] {
             for id in [u32::MAX, u32::from(u16::MAX) + 1] {
                 let mut bad = frame.clone();
                 bad[at..at + 4].copy_from_slice(&id.to_le_bytes());
@@ -740,5 +643,26 @@ mod tests {
         pair.sides[1].digest = pair.sides[0].digest;
         let err = Evidence::Votes(pair).verify(tag, &keys, None).unwrap_err();
         assert!(err.to_string().contains("one vertex"), "{err}");
+    }
+
+    /// ER-32: one quorum checkpoint is not evidence, whatever block it names.
+    /// The frame kind that carried it in an earlier draft is refused at
+    /// decode, so a node that gossips it halts nobody and is not relayed.
+    #[test]
+    fn a_lone_checkpoint_is_not_evidence_and_its_kind_is_refused() {
+        let mut frame = vec![
+            TRIPWIRE_FRAME,
+            EVIDENCE_VERSION,
+            KIND_RESERVED_CHECKPOINT_PAIR,
+        ];
+        frame.extend_from_slice(&2u64.to_le_bytes());
+        frame.extend_from_slice(&9u64.to_le_bytes());
+        frame.extend_from_slice(&[5; 32]);
+        frame.extend_from_slice(&1u16.to_le_bytes());
+        frame.extend_from_slice(&3u32.to_le_bytes());
+        frame.extend_from_slice(&4u16.to_le_bytes());
+        frame.extend_from_slice(&[2; 4]);
+        let err = Evidence::decode(&frame).unwrap_err();
+        assert!(err.to_string().contains("unknown kind"), "{err}");
     }
 }

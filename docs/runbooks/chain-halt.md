@@ -101,9 +101,9 @@ export and the announcement, and nothing more.
 
 `get_bft_status` says `"halted": true` and the log has a line starting
 `bft: HALTED:`. The node saw two quorums of the committee sign conflicting
-history (two certificates for one DAG slot, or a checkpoint naming another
-block than its own) and stopped on purpose: it proposes, votes, attests and
-imports nothing, and keeps serving reads. Restarting does not change that.
+history (two certificates for one DAG slot with different vertices) and
+stopped on purpose: it proposes, votes, attests and imports nothing, and keeps
+serving reads. Restarting does not change that.
 
 1. Do not clear it to "get the chain moving". Two valid quorums mean more than
    a third of the committee's keys signed both sides, or a safety bug. Treat
@@ -111,22 +111,17 @@ imports nothing, and keeps serving reads. Restarting does not change that.
 2. The evidence is in `<data-dir>/bft/`: `halt.json` (reason, one line,
    evidence file name) and `halt-evidence-*.bin`. Copy both off the host
    before anything else.
-3. Other nodes that verify the evidence halt too. A node whose block is the
-   one a quorum checkpoint named does not halt on that checkpoint; that is
-   expected. A node behind the checkpoint (a follower, a slow builder) halts
-   when it builds or imports that height, so halts can arrive minutes apart.
-   A follower whose certificate-replay rescue found the conflict halts at
-   once, with `catch-up: certificate replay ... failed` just before the
-   `HALTED` line.
-4. Read the reason in `halt.json`. If the evidence is a **checkpoint** (the
-   detail says "a quorum checkpoint ... names block ..., not this node's"),
-   this node's own history differs from what a quorum finalized. That is
-   either the attack or a determinism bug on this node; either way its
-   blocks from that height on are not the network's. Clearing the flag is not
-   enough: stop the node, move its state directory aside (keep it for the
-   investigation), and resync from a peer that did not halt. Open
-   determinism-split issues now surface here as a halt of the minority node,
-   not as a silent private chain.
+3. Other nodes that verify the evidence halt too, whatever their own
+   history. A follower whose certificate-replay rescue found the conflict
+   halts at once, with `catch-up: certificate replay ... failed` just before
+   the `HALTED` line.
+4. A node whose own blocks differ from what a quorum checkpoint finalized is
+   **not** halted by this mechanism: one quorum against one local history
+   means this node diverged (a determinism bug, a damaged data directory),
+   not that the committee signed both sides. It shows as a node whose
+   blocks the others do not attest. Stop it, move its state directory aside
+   (keep it for the investigation), and resync from a healthy peer; open a
+   determinism-split issue with both histories.
 5. Only after the cause is understood, and the committee keys are safe or
    replaced, the operator runs `maya2c-node --data-dir <dir> --clear-halt`
    and restarts. Evidence files are kept. If the conflicting certificate is

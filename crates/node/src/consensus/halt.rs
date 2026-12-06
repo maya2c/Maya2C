@@ -46,8 +46,9 @@ pub const FORMAT_VERSION: u8 = 1;
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum HaltReason {
-    /// Two valid quorum certificates, or a quorum checkpoint, that disagree
-    /// with each other or with this node's own history (ADR-184).
+    /// Two quorums of one committee signed different content for one slot
+    /// (ADR-184). Never set because this node's own history differs from a
+    /// quorum's: that is a resync.
     ConflictingQuorum,
     /// The flag file exists but could not be parsed. Treated as halted.
     Unreadable,

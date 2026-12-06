@@ -1240,33 +1240,55 @@ fn signed_checkpoint(mesh: &Mesh, epoch: u64, height: u64, block: [u8; 32]) -> C
     }
 }
 
-/// ADR-184, checkpoints: a quorum that finalized another block at a height
-/// this node has built halts it; one that finalized this node's own block
-/// does not, and one for a height it has not reached does not yet (it is
-/// held: see the checkpoint-first tests below).
+/// The frame kind 2 carried in an earlier draft of ADR-184: one quorum
+/// checkpoint, gossiped as evidence against any node whose block differs.
+fn lone_checkpoint_frame(c: &Checkpoint) -> Vec<u8> {
+    let mut frame = vec![tripwire::TRIPWIRE_FRAME, 1, 2];
+    frame.extend_from_slice(&c.epoch.to_le_bytes());
+    frame.extend_from_slice(&c.height.to_le_bytes());
+    frame.extend_from_slice(&c.block);
+    frame.extend_from_slice(&u16::try_from(c.signatures.len()).unwrap().to_le_bytes());
+    for (index, signature) in &c.signatures {
+        frame.extend_from_slice(&u32::from(*index).to_le_bytes());
+        frame.extend_from_slice(&u16::try_from(signature.len()).unwrap().to_le_bytes());
+        frame.extend_from_slice(signature);
+    }
+    frame
+}
+
+/// ADR-184 as amended (ER-32): one valid quorum checkpoint naming another
+/// block than this node's own at that height is not evidence. It proves this
+/// node's history differs from a quorum's, which a determinism bug or a
+/// damaged data directory also produces, and the answer to that is a resync,
+/// not a halt that outlives a restart. Its old frame is refused and not
+/// relayed, and nothing reaches the disk.
 #[test]
-fn conflicting_quorum_tripwire_a_checkpoint_of_another_block_halts_only_the_node_it_contradicts() {
+fn conflicting_quorum_tripwire_a_lone_checkpoint_of_another_block_halts_nobody() {
     let mut mesh = Mesh::new();
     mesh.run_until(|m| m.height(0) >= 3);
     let epoch = mesh.epoch(2).unwrap();
     let own = mesh.members[2].chain.tip();
     let height = mesh.height(2);
-    let ahead = signed_checkpoint(&mesh, epoch, height + 10, [0xEE; 32]);
-    let agrees = signed_checkpoint(&mesh, epoch, height, own);
     let other = signed_checkpoint(&mesh, epoch, height, [0xEE; 32]);
+    let agrees = signed_checkpoint(&mesh, epoch, height, own);
     let now = mesh.now;
     let m = &mut mesh.members[2];
     let driver = m.driver.as_mut().unwrap();
-    for checkpoint in [ahead, agrees] {
-        let frame = tripwire::Evidence::Checkpoint(checkpoint).encode();
-        assert_eq!(driver.check_frame(&frame), FrameCheck::Authentic);
-        driver.on_frame(&mut m.chain, now, &frame).unwrap();
-        assert!(!driver.is_halted());
+    for checkpoint in [other, agrees] {
+        let frame = lone_checkpoint_frame(&checkpoint);
+        assert_eq!(
+            driver.check_frame(&frame),
+            FrameCheck::Forged,
+            "not relayed"
+        );
+        let step = driver.on_frame(&mut m.chain, now, &frame).unwrap();
+        assert!(!driver.is_halted() && !driver.status().halted);
+        assert!(step.frames.is_empty());
     }
-    let frame = tripwire::Evidence::Checkpoint(other).encode();
-    driver.on_frame(&mut m.chain, now, &frame).unwrap();
-    assert!(driver.is_halted());
-    assert!(halt::read(&m.bft_dir).unwrap().is_some());
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
+    let height = mesh.height(0);
+    mesh.run_until(|m| m.height(0) > height + 2);
+    assert!(mesh.height(0) > height + 2, "and the mesh carries on");
 }
 
 /// The member's halt record and evidence, which must be on disk.
@@ -1393,16 +1415,21 @@ fn forged_attestations(
         .collect()
 }
 
-/// ADR-184, checkpoint first, block second, on a builder: a quorum's
-/// checkpoint for a height this node has not built yet is held, and judged
-/// when the node builds that height, before it attests its own block.
+/// ADR-184 as amended (ER-32), on a builder: a quorum's checkpoint of
+/// another block at a height this node has not built yet forms in its own
+/// collector; the node then builds its own block there. One quorum against
+/// one local history is a resync case, so the node does not halt, writes no
+/// flag, gossips no evidence, and keeps building.
 #[test]
-fn conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_builder_when_it_builds() {
+fn conflicting_quorum_tripwire_a_checkpoint_of_another_block_does_not_halt_the_builder() {
     let mut mesh = Mesh::new();
     mesh.run_until(|m| m.height(0) >= 3);
     let epoch = mesh.epoch(2).unwrap();
     let next = mesh.height(2) + 1;
-    assert!(next < EPOCH_BLOCKS, "the test stays inside one epoch");
+    assert!(
+        next < EPOCH_BLOCKS,
+        "the attestations stay inside one epoch"
+    );
     let frames = forged_attestations(&mesh, epoch, next, [0xEE; 32], 2);
     let now = mesh.now;
     {
@@ -1412,32 +1439,25 @@ fn conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_builder_w
             let step = driver.on_frame(&mut m.chain, now, &frame).unwrap();
             assert!(step.frames.is_empty());
         }
-        assert!(
-            !driver.is_halted(),
-            "a height not reached halts nothing yet"
-        );
         assert_eq!(
             driver.checkpoint().map(|c| (c.height, c.block)),
             Some((next, [0xEE; 32])),
-            "the collector formed the conflicting checkpoint"
+            "the collector formed the other block's checkpoint"
         );
     }
-    mesh.run_until(|m| m.height(2) >= next);
-    assert_eq!(mesh.height(2), next, "member 2 built the height");
-    let driver = mesh.members[2].driver.as_ref().unwrap();
-    assert!(driver.is_halted() && driver.status().halted);
-    assert!(matches!(
-        halted_with(&mesh.members[2].bft_dir),
-        tripwire::Evidence::Checkpoint(c) if c.height == next && c.block == [0xEE; 32]
-    ));
-    stays_silent(&mut mesh, 2);
+    mesh.run_until(|m| m.height(2) >= next + 2);
+    assert!(mesh.height(2) >= next + 2, "member 2 built past the height");
+    let m = &mesh.members[2];
+    let driver = m.driver.as_ref().unwrap();
+    assert!(!driver.is_halted() && !driver.status().halted);
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
 }
 
-/// ADR-184, checkpoint first, block second, on a follower: its blocks come
-/// from the follow loop or a catch-up, outside the driver, and the next tick
-/// judges the held checkpoint against the imported block.
+/// ADR-184 as amended (ER-32), on a follower: its blocks come from the follow
+/// loop or a catch-up, outside the driver. A quorum checkpoint of another
+/// block at the height it then imports does not halt it either.
 #[test]
-fn conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_follower_when_it_imports() {
+fn conflicting_quorum_tripwire_a_checkpoint_of_another_block_does_not_halt_the_follower() {
     let mut mesh = Mesh::new();
     mesh.run_until(|m| m.height(0) >= 3);
     {
@@ -1447,22 +1467,20 @@ fn conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_follower_
     let epoch = mesh.epoch(3).unwrap();
     let next = mesh.height(3) + 1;
     assert!(next < EPOCH_BLOCKS, "the test stays inside one epoch");
-    let conflicting = signed_checkpoint(&mesh, epoch, next, [0xEE; 32]);
-    let frame = tripwire::Evidence::Checkpoint(conflicting.clone()).encode();
+    let frames = forged_attestations(&mesh, epoch, next, [0xEE; 32], 3);
     let now = mesh.now;
     {
         let m = &mut mesh.members[3];
         let driver = m.driver.as_mut().unwrap();
-        driver.on_frame(&mut m.chain, now, &frame).unwrap();
-        assert!(
-            !driver.is_halted(),
-            "a height not reached halts nothing yet"
+        for frame in frames {
+            driver.on_frame(&mut m.chain, now, &frame).unwrap();
+        }
+        assert_eq!(
+            driver.checkpoint().map(|c| (c.height, c.block)),
+            Some((next, [0xEE; 32]))
         );
     }
-    // The others build on; the follower does not.
     mesh.run_until(|m| m.height(0) > next);
-    assert_eq!(mesh.height(3), next - 1, "a follower builds nothing");
-    assert!(!mesh.members[3].driver.as_ref().unwrap().is_halted());
 
     // The follow loop imports the network's block at that height.
     let id = mesh.members[0].chain.active_chain().unwrap()[usize::try_from(next).unwrap()];
@@ -1477,14 +1495,14 @@ fn conflicting_quorum_tripwire_a_checkpoint_before_the_block_halts_the_follower_
     custom_l1_node::consensus::bft::catchup::import(&mut m.chain, vec![block]).unwrap();
     let driver = m.driver.as_mut().unwrap();
     let step = driver.on_tick(&mut m.chain, now).unwrap();
-    assert!(driver.is_halted() && driver.status().halted);
-    let evidence = tripwire::Evidence::Checkpoint(conflicting);
-    assert_eq!(
-        step.frames,
-        vec![evidence.encode()],
-        "only the evidence goes out"
+    assert!(!driver.is_halted() && !driver.status().halted);
+    assert!(
+        step.frames
+            .iter()
+            .all(|f| f.first() != Some(&tripwire::TRIPWIRE_FRAME)),
+        "no evidence goes out"
     );
-    assert_eq!(halted_with(&m.bft_dir), evidence);
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
 }
 
 /// Returns the same non-empty page forever, claiming it is not the last.

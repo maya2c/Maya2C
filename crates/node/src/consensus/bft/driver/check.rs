@@ -99,9 +99,9 @@ impl BftDriver {
     }
 
     /// Conflicting-quorum evidence (ADR-184), checked against the committee
-    /// of its epoch alone. Whether a checkpoint conflicts depends on each
-    /// receiver's own history, so a valid one is relayed and each node judges
-    /// it for itself; an epoch this node does not hold is not judged.
+    /// of its epoch alone: valid evidence halts every node that verifies it,
+    /// whatever its own history, so it is relayed as soon as it verifies. An
+    /// epoch this node does not hold is not judged.
     fn check_evidence(&self, bytes: &[u8]) -> FrameCheck {
         let Ok(evidence) = Evidence::decode(bytes) else {
             return FrameCheck::Forged;

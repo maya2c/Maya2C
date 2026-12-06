@@ -37,6 +37,9 @@ use maya_governance::limits::MAX_SCHEDULE_HORIZON_BLOCKS;
 /// the sunset height. There is no emergency window on this path and no exit-only
 /// mode: an exit a broken suite could sign would let an attacker exit a victim's
 /// funds too, so users migrate by transfer.
+///
+/// 1,000,000 + 2,592,000 = 3,592,000 blocks, about 41.6 days at one block per
+/// second (1,172,800 before the 1 block/s rescale of the migration window).
 pub const COUNCIL_SUNSET_LEAD_BLOCKS: u64 =
     MAX_DELAY_BLOCKS + maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 
@@ -522,6 +525,9 @@ mod tests {
     #[test]
     fn the_governance_default_suite_cannot_be_sunset() {
         // H2: sunsetting the default would make every block refuse its frames.
+        // `admit` takes the default as an argument, so this pins the rule for
+        // any default. Since ADR-180 no vote can make ML-DSA-65 (one family)
+        // the default; ML-DSA-65 stands in for a default reached any other way.
         // ML-DSA-65 sunset while it is the governance default: refused.
         let sunset = council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65);
         assert!(
@@ -529,7 +535,7 @@ mod tests {
                 .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65)
                 .is_err()
         );
-        // Once governance has moved the default to ML-DSA-87, it is admitted.
+        // With the compiled default ML-DSA-87 in force, it is admitted.
         assert!(
             empty()
                 .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT)
@@ -540,8 +546,11 @@ mod tests {
     #[test]
     fn a_default_suite_with_a_schedule_entry_cannot_be_chosen_by_governance() {
         // H2: the governance default may not name a suite already scheduled.
-        let value = maya_dex::Amount::from_u64(u64::from(SuiteId::MlDsa65.to_byte()));
-        let scheduled = with_sunset(SuiteId::MlDsa65, NOW + COUNCIL_SUNSET_LEAD_BLOCKS);
+        // The hybrid, because since ADR-180 it is the only suite a vote may
+        // make the default at all; with no schedule entry it is admitted.
+        let suite = SuiteId::HybridMlDsa65SlhDsa128s;
+        let value = maya_dex::Amount::from_u64(u64::from(suite.to_byte()));
+        let scheduled = with_sunset(suite, NOW + COUNCIL_SUNSET_LEAD_BLOCKS);
         assert!(
             check_parameter(
                 ParameterKey::DefaultSignatureSuite,
