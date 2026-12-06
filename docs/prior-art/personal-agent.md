@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-10 (web search; sources cited below).
 
-Feature: CATALOG §I row `personal-agent` ([docs/ecosystem/CATALOG.md](../ecosystem/CATALOG.md)). Not built. R0 idea. Builds on `agent-wallets` and `mcp-server` in the catalog.
+Feature: the `agent-wallets` row in section E of [docs/ecosystem/CATALOG.md](../ecosystem/CATALOG.md) (W3) and [ADR-130](../adr/ADR-130-agent-registry-and-agent-payments.md) (Proposed). Not built. Builds on `smart-account` sessions and `mcp-server`.
 
 **Queries:** "Coinbase AgentKit AI agent wallet spending limits session keys"; "ERC-4337 session keys spending limits smart account ERC-7579 modules"; "Forta Hypernative onchain monitoring AI automated response pause contract 2026".
 
