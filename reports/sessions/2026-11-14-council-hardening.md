@@ -250,3 +250,24 @@ CI at the new head, not locally (one build slot); the run is recorded below.
 Follow-up for #627 (L6.4): when `expires_at` enters the signed bytes the
 council domain must move to `maya2c/security-council/v4` (v3 is the
 member-digest layout here), and the known answers above change with it.
+
+CI at 81451771 (the review-fix commit above):
+
+- test-scope run 47643670004 (`cargo test --locked --profile ci`):
+  `-p custom-l1-node --test council_pause_tests`: `test result: ok. 21 passed; 0 failed`;
+  `-p custom-l1-node --lib council`: `test result: ok. 20 passed; 0 failed; 632 filtered out`
+  (the six `known_answer_*` tests listed as `ok`);
+  `-p genesis-ceremony council`: `test result: ok. 16 passed; 0 failed; 38 filtered out`.
+- PR #544 checks, CI run 47643665982 and siblings: 57 pass, 3 skipping
+  (`vm gas (aarch64)`, `cargo-deny pin is current`, `consensus vectors`), 0 failing.
+  `nextest (core)`: success (core tier, whole workspace, production feature,
+  research features, ledger targets).
+- CodeQL: the 89 open `rust/hard-coded-cryptographic-value` alerts at this head
+  (88 in `crates/node/tests/council_pause_tests.rs`, 1 in the `#[cfg(test)]`
+  module of `bins/genesis-ceremony/src/council.rs`) were dismissed as "used in
+  tests": each is a fixed seed for a deterministic test key. `CodeQL` then
+  reported pass.
+
+NOT VERIFIED: `consensus vectors` was skipped by its path filter (no spec-ref
+or vector change in this PR); spec-ref still has no council model, so the
+known-answer tests are the only layout pins.
