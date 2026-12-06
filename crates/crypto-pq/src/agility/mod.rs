@@ -44,6 +44,30 @@ pub const MIN_MIGRATION_WINDOW: u64 = 2_592_000;
 /// public, a month of exposure is worse than a rushed migration.
 pub const MIN_EMERGENCY_WINDOW: u64 = 259_200;
 
+/// The two floors of the sunset rule (CRY-8), each with the family whose
+/// survival an emergency in it must leave intact.
+const FLOOR_FAMILIES: [(SuiteFamily, SuiteFamily); 2] = [
+    (SuiteFamily::Lattice, SuiteFamily::HashBased),
+    (SuiteFamily::HashBased, SuiteFamily::Lattice),
+];
+
+/// Whether a live `suite` keeps `family`'s floor (owner decision 2): the
+/// lattice floor wants a pure ML-DSA suite, the hash-based floor any suite
+/// containing SLH-DSA.
+///
+/// A hybrid is forged only by breaking both halves, so after a lattice break a
+/// live hybrid still demands a valid SLH-DSA signature: somewhere to move to.
+/// It does not hold the lattice floor, which keeps a compact one-family suite
+/// live (a 3,309- or 4,627-byte signature rather than the hybrid's 11,165, and
+/// `0x10` is the only suite a hardware wallet signs today).
+const fn holds_floor(suite: SuiteId, family: SuiteFamily) -> bool {
+    match (suite.family(), family) {
+        (SuiteFamily::Lattice, SuiteFamily::Lattice)
+        | (SuiteFamily::HashBased | SuiteFamily::Hybrid, SuiteFamily::HashBased) => true,
+        _ => false,
+    }
+}
+
 /// Which network a policy governs. Only devnet admits Ed25519.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {
@@ -100,9 +124,11 @@ pub enum PolicyError {
     /// A deprecated or sunset suite cannot become the default.
     #[error("{0:?} is deprecated")]
     DefaultDeprecated(SuiteId),
-    /// Retiring the suite would leave no undeprecated permitted suite of its
-    /// family (G13). Only a family with an emergency sunset among its entries
-    /// may go, and only while the other family keeps a live suite.
+    /// Retiring the suite would leave no undeprecated permitted suite that
+    /// holds `family`'s floor (G13, CRY-8): a pure ML-DSA suite for the
+    /// lattice floor, a suite containing SLH-DSA for the hash-based one. Only
+    /// a family with an emergency sunset of one of its own pure suites may go,
+    /// and only while the other family keeps a live suite.
     #[error("{suite:?} is the last live {family:?} suite")]
     LastOfFamily { suite: SuiteId, family: SuiteFamily },
 }
@@ -116,12 +142,16 @@ pub struct SuitePolicy {
 }
 
 impl SuitePolicy {
-    /// The genesis policy: ML-DSA-87 on mainnet and testnet, per the brief.
+    /// The genesis policy on every network: the hybrid `0x30` is the
+    /// default (owner decision 2, 2026-11-30), so every new account starts
+    /// under two signature families and a break of one alone forges nothing.
+    /// It was ML-DSA-87, one family. Lattice-only stays an opt-in: `0x10` is
+    /// the suite a hardware wallet signs today.
     #[must_use]
     pub fn genesis(network: Network) -> Self {
         Self {
             network,
-            default: SuiteId::MlDsa87,
+            default: SuiteId::HybridMlDsa65SlhDsa128s,
             deprecations: BTreeMap::new(),
         }
     }
@@ -181,22 +211,29 @@ impl SuitePolicy {
         )
     }
 
-    /// Whether `suite` may be the default here: permitted, and off devnet at
-    /// least [`MIN_DEFAULT_PQ_SECURITY_BITS`]. With the registry this is the
-    /// allow-list (G23): on mainnet today ML-DSA-65, ML-DSA-87 and
-    /// SLH-DSA-SHAKE-256f.
+    /// Whether `suite` may be the default here (CRY-9): permitted, and off
+    /// devnet either a one-family suite of at least
+    /// [`MIN_DEFAULT_PQ_SECURITY_BITS`] or a hybrid. With the registry this is
+    /// the allow-list: on mainnet today ML-DSA-65, ML-DSA-87,
+    /// SLH-DSA-SHAKE-256f and the hybrid `0x30`.
+    ///
+    /// The hybrid is admitted at its recorded 128 bits (owner decision 2):
+    /// the registry records a hybrid at its weaker half, but a forger must
+    /// break both halves, each at category 1 or above. A one-family suite at
+    /// 128 bits has no second lock, which is what the 192-bit floor answers.
     #[must_use]
     pub fn may_be_default(&self, suite: SuiteId) -> bool {
         self.permitted(suite)
             && (self.network == Network::Devnet
+                || suite.family() == SuiteFamily::Hybrid
                 || suite.info().pq_security_bits >= MIN_DEFAULT_PQ_SECURITY_BITS)
     }
 
-    /// Whether some permitted suite of `family` has no deprecation at all,
-    /// so it outlives every scheduled sunset.
+    /// Whether some permitted suite that holds `family`'s floor has no
+    /// deprecation at all, so it outlives every scheduled sunset.
     fn family_survives(&self, family: SuiteFamily) -> bool {
         SuiteId::ALL.into_iter().any(|s| {
-            s.family() == family && self.permitted(s) && !self.deprecations.contains_key(&s)
+            holds_floor(s, family) && self.permitted(s) && !self.deprecations.contains_key(&s)
         })
     }
 
@@ -267,26 +304,26 @@ impl SuitePolicy {
         // Counted against the schedule as it stands after every sunset, not at
         // `height`: a floor that held only until the next window closed would
         // not be a floor. Ordinary sunsets alone never retire a whole family;
-        // one that has an emergency sunset among its entries may go, because
-        // that family is the one broken, but never both: the other family
-        // must outlive the schedule too. Both tests read the set of entries,
-        // not their order, so a node replaying the schedule in key order
-        // reaches the verdict admission did.
-        let family = suite.family();
-        let other = match family {
-            SuiteFamily::Lattice => Some(SuiteFamily::HashBased),
-            SuiteFamily::HashBased => Some(SuiteFamily::Lattice),
-            _ => None,
-        };
-        let emergency_in_family = next
-            .deprecations
-            .iter()
-            .any(|(s, d)| s.family() == family && d.emergency);
-        if let Some(other) = other
-            && !next.family_survives(family)
-            && !(emergency_in_family && next.family_survives(other))
-        {
-            return Err(PolicyError::LastOfFamily { suite, family });
+        // one that has an emergency sunset of its own pure suite among its
+        // entries may go, because that family is the one broken, but never
+        // both: the other family must outlive the schedule too. An emergency
+        // for the hybrid opens nothing: a hurried exit from the pairing is no
+        // evidence that SLH-DSA fell. Every test reads the set of entries, not
+        // their order, so a node replaying the schedule in key order reaches
+        // the verdict admission did.
+        for (family, other) in FLOOR_FAMILIES {
+            if !holds_floor(suite, family) {
+                continue;
+            }
+            let emergency_in_family = next
+                .deprecations
+                .iter()
+                .any(|(s, d)| s.family() == family && d.emergency);
+            if !next.family_survives(family)
+                && !(emergency_in_family && next.family_survives(other))
+            {
+                return Err(PolicyError::LastOfFamily { suite, family });
+            }
         }
         Ok(next)
     }

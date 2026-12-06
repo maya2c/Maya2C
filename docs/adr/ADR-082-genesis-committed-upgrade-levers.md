@@ -94,6 +94,39 @@ the suite policy, the mempool, and the RPC.
   SLH-DSA-SHAKE-256f. A category-1 suite (SLH-DSA-SHA2-128s, the hybrid) still
   signs; it can never be what every new account is created under. A suite
   registered later joins the list by its registry row alone.
+- **The hybrid is the default and holds the hash-based floor** (amendment
+  2026-12-06, owner decision 2 of 2026-11-30; spec CRY-8 and CRY-9, renumbered
+  from #691's CRY-5 and CRY-6 because CRY-5 belongs to the VRF encodings).
+  - *Default.* The compiled default is `0x30` (ML-DSA-65 and
+    SLH-DSA-SHA2-128s, both must verify) in `crates/governance/src/params.rs`
+    and in `SuitePolicy::genesis`. It was `0x11`, ML-DSA-87. Every new account
+    therefore starts under two signature families, and a break of one alone
+    forges nothing. The allow-list becomes `{0x10, 0x11, 0x21, 0x30}`: a
+    one-family suite still needs 192 claimed bits, and a hybrid is admitted at
+    its recorded 128 because a forger must break both halves. ADR-180 already
+    limits a *vote* to a two-family suite, so with this change the default can
+    be voted only to `0x30`, the value it already holds.
+  - *Floor.* The lattice floor still needs a pure ML-DSA suite (`0x10` or
+    `0x11`): compact signatures (3,309 or 4,627 bytes against the hybrid's
+    11,165) and the only suite a hardware wallet signs today. The hash-based
+    floor is any suite containing SLH-DSA, the hybrid included: after a
+    lattice break a live hybrid still demands a valid SLH-DSA signature, so it
+    is somewhere to move to. The emergency exception keeps its meaning: it
+    opens a family only for an emergency sunset of one of that family's own
+    pure suites, so an emergency exit from the hybrid is not taken as evidence
+    that SLH-DSA fell.
+  - *Hardware wallets.* The Ledger app signs `0x10` and cannot sign `0x30` as
+    built. Lattice-only stays an opt-in for it; the floor keeps `0x10` live, so
+    those accounts stay valid. This is a wallet default, not a consensus rule:
+    consensus never reads the default when it verifies.
+  - *Consequence.* The genesis id does not move: the parameter table is
+    written to state only when a vote changes it, and the genesis schedule is
+    empty. Which suite a genesis may deprecate does change: `0x30` is now the
+    one it may not, and `0x11` is an ordinary suite. With `0x30` the default,
+    no vote can move the default (ADR-180) and no schedule may sunset it, so
+    `0x30` cannot be retired on chain without a release that registers another
+    two-family suite. It needs no such exit for a break of one family, since
+    either half alone still holds.
 - **zkML** cannot be scheduled until `zkml::verdict` is a real verifier (M3).
   The refusal is in `UpgradeSchedule::new`, so admission and genesis both apply it.
 - **Feature bits** must be defined (`FeatureSet::is_known`).

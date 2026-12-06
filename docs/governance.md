@@ -235,6 +235,12 @@ built (ADR-180, "Scope").
 two independent families to forge, which today is `0x30` alone. The compiled
 default (`0x11`) stays in force until such a vote passes.
 
+Since the #691 amendment of 2026-12-06 (owner decision 2, CRY-9) the compiled
+default is the hybrid `0x30`, so the default starts on the only suite a vote may
+choose, and a vote cannot move it at all; `0x30` cannot be sunset while it is the
+default. The points below describe the state before that amendment, when the
+default was `0x11`.
+
 This narrows the default-suite downgrade; it does not close it (ADR-180):
 
 - The compiled default `0x11` is itself one family. The rule limits what a vote

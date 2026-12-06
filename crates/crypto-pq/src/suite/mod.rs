@@ -103,10 +103,11 @@ impl SuiteId {
     }
 }
 
-/// The hardness assumption a suite rests on. The sunset floor keeps one
-/// suite of each post-quantum family live (ADR-082 amendment, G13); only an
-/// emergency sunset retires a whole family, and never both: a break of one
-/// assumption can be answered at once and still leaves a signature to move to.
+/// The hardness assumption a suite rests on. The sunset floor keeps a pure
+/// ML-DSA suite and a suite containing SLH-DSA live (ADR-082 amendments, G13,
+/// owner decision 2; CRY-8); only an emergency sunset retires a whole family,
+/// and never both: a break of one assumption can be answered at once and still
+/// leaves a signature to move to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuiteFamily {
     /// Pre-quantum (`0x0_`).
@@ -115,9 +116,11 @@ pub enum SuiteFamily {
     Lattice,
     /// Hash functions only, SLH-DSA (`0x2_`).
     HashBased,
-    /// Two families at once (`0x3_`). Never counted toward either floor: a
-    /// hybrid needs both halves to verify, so it is no refuge from a break
-    /// of either one.
+    /// Two families at once (`0x3_`). Both halves must verify, so a forger
+    /// must break both. It holds the hash-based floor (a live hybrid still
+    /// demands an SLH-DSA signature after a lattice break) and never the
+    /// lattice one, which keeps a compact pure ML-DSA suite live
+    /// (`agility::SuitePolicy::with_deprecation`).
     Hybrid,
 }
 

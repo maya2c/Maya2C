@@ -310,9 +310,12 @@ fn a_sunset_that_would_leave_no_lattice_suite_is_refused() {
 #[test]
 fn the_hybrid_holds_the_hash_based_floor() {
     let ordinary = |p: &SuitePolicy, s| p.with_deprecation(s, H, MIN_MIGRATION_WINDOW, false);
-    let hybrid_only = ordinary(&SuitePolicy::genesis(Network::Mainnet), SuiteId::SlhDsaSha2_128s)
-        .and_then(|p| ordinary(&p, SuiteId::SlhDsaShake256f))
-        .expect("the hybrid default still carries SLH-DSA");
+    let hybrid_only = ordinary(
+        &SuitePolicy::genesis(Network::Mainnet),
+        SuiteId::SlhDsaSha2_128s,
+    )
+    .and_then(|p| ordinary(&p, SuiteId::SlhDsaShake256f))
+    .expect("the hybrid default still carries SLH-DSA");
     assert!(hybrid_only.may_sign(SuiteId::HybridMlDsa65SlhDsa128s, H + MIN_MIGRATION_WINDOW));
     // Once the hybrid is not the default, it is the last suite containing
     // SLH-DSA, and an ordinary schedule may not retire it.
