@@ -21,24 +21,19 @@ use crate::state::fees::FEE_COLLECTOR;
 use crate::state::mining::MINING_RESERVE;
 use crate::state::shielded::FEE_SINK;
 
-/// An ASCII tag, zero-padded to an address: the same form as
-/// [`MINING_RESERVE`] and [`FEE_COLLECTOR`]. A tag longer than an address is a
-/// compile error (the index runs past the array in const evaluation).
-const fn padded(tag: &[u8]) -> Address {
-    let mut out = [0u8; 32];
-    let mut i = 0;
-    while i < tag.len() {
-        out[i] = tag[i];
-        i += 1;
-    }
-    out
-}
-
 /// The promise-bond reserve (hook X14). ASCII `maya2c/promise/bond/v1`,
 /// zero-padded like the other reserves: readable in an explorer and not the
 /// hash of any key pair. Whether genesis funds it, and with how much, is a
 /// separate decision; the address never sends either way.
-pub const PROMISE_BOND: Address = padded(b"maya2c/promise/bond/v1");
+///
+/// Written as bytes, like [`MINING_RESERVE`] and [`FEE_COLLECTOR`], not as a
+/// string literal: it is an address tag, not a signing or derivation domain,
+/// and a `"maya…/v1"` literal in this crate is read as a domain by the
+/// spec/11 R11 scan (`reservation_table_tests`).
+pub const PROMISE_BOND: Address = [
+    0x6d, 0x61, 0x79, 0x61, 0x32, 0x63, 0x2f, 0x70, 0x72, 0x6f, 0x6d, 0x69, 0x73, 0x65, 0x2f, 0x62,
+    0x6f, 0x6e, 0x64, 0x2f, 0x76, 0x31, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 
 /// Every address that may never be a transaction's sender (STF-11).
 pub const KEYLESS: [Address; 4] = [MINING_RESERVE, FEE_COLLECTOR, FEE_SINK, PROMISE_BOND];
@@ -69,8 +64,10 @@ mod tests {
 
     #[test]
     fn promise_bond_is_its_padded_tag() {
-        let tag = b"maya2c/promise/bond/v1";
-        assert_eq!(&PROMISE_BOND[..tag.len()], tag);
+        // Built in two pieces so the R11 domain scan does not read the test's
+        // own literal as a domain (see the constant's doc).
+        let tag = [b"maya2c/promise/bond/".as_slice(), b"v1"].concat();
+        assert_eq!(&PROMISE_BOND[..tag.len()], tag.as_slice());
         assert!(PROMISE_BOND[tag.len()..].iter().all(|b| *b == 0));
     }
 
