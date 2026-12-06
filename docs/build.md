@@ -164,6 +164,54 @@ fails at the guard. `cargo xtask release-check`, `scripts/repro_build.sh` and
 the ceremony rehearsal (`xtask/src/ceremony_rehearsal.rs`) all pass
 `--no-default-features`.
 
+## rustflags: the curve25519-dalek backend (RUSTSEC-2026-0620)
+
+`.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` to every
+build, through a `[target.'cfg(all())']` table. curve25519-dalek's AVX-512
+IFMA backend computes some scalar multiplications wrongly
+(dalek-cryptography/curve25519-dalek#934). 4.1.3, which maya-vrf, maya-mev,
+maya-custody-mpc, the node, snow and ed25519-dalek 2 use, selects that backend
+at run time when it is built on nightly, as this tree always is, and the CPU
+has avx512ifma and avx512vl. Validators on different CPUs could then disagree
+on a VRF output. 5.x (libp2p, via ed25519-dalek 3) is on the fixed 5.1.0 and
+pinned to serial as well. `serial` is the portable 64-bit field arithmetic; it
+returns the same results as any correct backend. Its speed against the AVX2
+backend has not been measured here.
+
+**Who replaces the flag.** Cargo takes the *first* of these that is set and
+ignores the rest: `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, the matching
+`[target]` rustflags (all matching tables joined), `[build] rustflags`. So
+anything that sets `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` must repeat the
+cfg. cargo-fuzz and OSS-Fuzz always set `RUSTFLAGS`, `cargo kani` sets
+`CARGO_ENCODED_RUSTFLAGS`, and a hand-typed `RUSTFLAGS="-C target-cpu=native"`
+is the same case:
+
+```bash
+RUSTFLAGS='--cfg curve25519_dalek_backend="serial" -C target-cpu=native' cargo build ...
+```
+
+The paths in this repository that set `RUSTFLAGS` themselves and carry the cfg
+are the fuzz steps in `nightly.yml` and `security-audit.yml`,
+`infra/oss-fuzz/build.sh`, `infra/docker/Dockerfile`,
+`infra/docker/Dockerfile.pool` and `cargo xtask pgo`. `scripts/repro_build.sh`
+uses `--config target.<triple>.rustflags`, which is joined with the table
+above, so it needs no copy. Kani builds only crates that do not link
+curve25519-dalek, and `scripts/ledger_speculos.sh` sets `RUSTFLAGS` for the
+Ledger device app, whose lockfile has no curve25519-dalek. rustdoc never receives rustflags, so `cargo doc` and
+doctests are exempt from the guard below and generate no code anyway.
+
+**What happens if it is dropped.** maya-vrf, maya-mev and maya-custody-mpc
+`compile_error!` when the cfg is missing, and their shared build script
+(`crates/build-guard/dalek_backend_build.rs`) fails unless
+`CARGO_CFG_CURVE25519_DALEK_BACKEND` is exactly `serial`. The second check
+exists because dalek's own build script honours the override only when it is
+the only value: `serial` plus any other value falls back to `simd`. The node
+links maya-vrf, so it cannot be built without the flag either. Every
+workspace member, fuzz target and app workspace that resolves curve25519-dalek
+4.1.3 does so through one of the three (`cargo tree -i curve25519-dalek@4.1.3
+-e normal`, 2026-11-30); snow's own dependency on it is not enabled anywhere. `crates/vrf/tests/dalek_backend_tests.rs` asserts the cfg and
+replays upstream's regression points.
+
 ## Reproducible release builds (ADR-054)
 
 The Linux node in a release is built by `scripts/repro_build.sh <target>`, which maps the checkout and `CARGO_HOME` to fixed paths. To check a release yourself on Ubuntu 24.04 with the toolchain from `rust-toolchain.toml` and `clang mold` installed:
@@ -175,3 +223,52 @@ grep maya2c-node SHA256SUMS                             # from the release page
 ```
 
 The release archive hashes the `.tar.gz`, so compare against the binary inside it (`sha256sum maya2c-node`). `reproducible-build.yml` proves two builds agree on every lockfile or toolchain change and weekly. Windows and macOS binaries are not reproducible yet.
+
+## Heavy runs on GitHub-hosted runners
+
+Long benchmarks, fuzz campaigns, attack runs and the sweep run on standard
+GitHub-hosted runners (public repository: no per-minute charge) so they no
+longer hold the development PC. Each job uploads its raw output as an
+artifact; none commits anything. A figure or report copied into `reports/`
+is a person's commit, made after reading the run.
+
+| Was run on the PC | Workflow | When | Notes |
+|---|---|---|---|
+| `cargo bench` apply_pipeline + speedup, `bench-gate` | `nightly.yml` `bench-gate` | nightly | `--report-only` until a dedicated `BENCH_RUNNER` exists |
+| Every other `[[bench]]` (criterion and counting-allocator benches) | `benchmarks.yml` `criterion` | weekly, dispatch | one runner per bench |
+| `cargo xtask bench-tps`, `bench-finality` | `benchmarks.yml` `localnet` | weekly, dispatch | `--profile perf`; four validators on one VM |
+| `state_root_scaling` example | `benchmarks.yml` `state-root` | weekly, dispatch | |
+| `scripts/dudect.sh` | `benchmarks.yml` `dudect` | weekly, dispatch | shared host raises the noise floor |
+| Long fuzzing | `fuzz-campaign.yml` | Sat 300 min, Tue/Thu 120 min, dispatch | every `fuzz/` target on its own runner, fork mode; corpus uploaded |
+| `cargo xtask attacknet` (five variants) | `attacknet.yml` | Sat 1 round, Wed 3 rounds, dispatch | one runner per variant |
+| `cargo xtask sweep --clean` | `sweep.yml` | weekly, dispatch | Linux, dev profile without debug info |
+| Heavy Kani harnesses | `kani-heavy.yml` (already there) | nightly | raw log now uploaded |
+| Reproducible build | `reproducible-build.yml` (already there) | weekly, on change | |
+
+Every benchmark goes through `scripts/bench_run.sh`, which writes the commit,
+CPU model, `nproc`, RAM, disk, OS, kernel, toolchain and exact command above
+the raw output and in the job summary. On a GitHub-hosted runner it marks the
+figure as coming from a shared runner, not a dedicated bench machine: those
+figures are not a regression comparison, and none is a network figure.
+
+### CI never mines
+
+GitHub's Acceptable Use Policies forbid cryptomining on GitHub-hosted
+runners. No workflow starts a miner: nothing runs `maya2c-gpu-miner`,
+`--mine`, `cargo xtask proving`, `mining-localnet` or `ceremony-rehearsal`,
+each of which drives a miner. CI only builds and unit-tests the miner crates
+(`nightly.yml` `cargo check -p maya-wgpu-miner`, `security-audit.yml`
+`dag_parity`, `release-binaries.yml` hash-pin check), none of which produces
+a block.
+
+`cargo xtask proving`, `mining-localnet` and `ceremony-rehearsal` stay on
+hardware the project owns. A day-long proving run needs such a machine anyway
+(a hosted job stops at 6 h and `proving` has no resume). Before adding a
+workflow, check that it does not reach one of those commands:
+
+```bash
+grep -rnE -- '--mine|gpu-miner|xtask (proving|mining-localnet|ceremony-rehearsal)' .github/workflows/
+```
+
+The only matches allowed are a `cargo check`/`cargo test` of a miner crate
+and the release job that bundles and hash-checks the miner binary.

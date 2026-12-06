@@ -52,6 +52,7 @@ use custom_l1_node::state::mining::{DagProfile, MINING_RESERVE, MiningGenesis};
 
 mod committee;
 mod council;
+mod entropy;
 
 /// Default number of root keys.
 ///
@@ -112,6 +113,8 @@ struct Args {
     /// value-bearing chain refuses (they are dust at 24 decimals).
     min_self_bond: Option<primitive_types::U256>,
     min_delegation: Option<primitive_types::U256>,
+    /// `--dice-entropy` and `--i-am-offline-confirmed` (ADR-183).
+    keygen: entropy::KeyGenOptions,
 }
 
 impl Default for Args {
@@ -141,6 +144,7 @@ impl Default for Args {
             council_max_pause_blocks: None,
             min_self_bond: None,
             min_delegation: None,
+            keygen: entropy::KeyGenOptions::default(),
         }
     }
 }
@@ -192,6 +196,12 @@ fn print_usage() {
          --treasury-share-bps <BPS>   DAO treasury share, max {MAX_TREASURY_SHARE_BPS}\n  \
          --out-dir <PATH>             output directory (default ./ceremony)\n  \
          --force                      overwrite an existing output directory\n  \
+         --dice-entropy <FILE|->      mix 100+ dice rolls (digits 1-6) into the OS\n                               \
+         randomness of every key made; `-` reads them typed.\n                               \
+         Only a hash of the rolls is recorded (ADR-183)\n  \
+         --i-am-offline-confirmed     generate keys although the network check cannot\n                               \
+         pass (non-Linux, or an interface up); keys are made\n                               \
+         on an offline machine\n  \
          -h, --help                   show this message"
     );
 }
@@ -232,6 +242,8 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             "--treasury-share-bps" => args.treasury_share_bps = value()?.parse()?,
             "--out-dir" => args.out_dir = PathBuf::from(value()?),
             "--force" => args.force = true,
+            "--dice-entropy" => args.keygen.dice = Some(value()?),
+            "--i-am-offline-confirmed" => args.keygen.offline_confirmed = true,
             "--shielded-never" => args.shielded_never = true,
             "--validators" => args.validators = Some(PathBuf::from(value()?)),
             "--epoch-blocks" => args.epoch_blocks = value()?.parse()?,
@@ -623,10 +635,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     // `contribute` mints no genesis, so it has no chain id and needs none: a
     // root key is chain-agnostic until an assemble step allocates to it.
     if args.mode == Mode::Contribute {
-        return contribute(&args.label, &args.out_dir, args.force);
+        return contribute(&args.label, &args.out_dir, args.force, &args.keygen);
     }
 
     if args.mode == Mode::Assemble {
+        // Assembly reads public halves only; dice given here would go nowhere.
+        args.keygen.refuse_dice("assemble")?;
         return assemble(&args);
     }
 
@@ -641,6 +655,24 @@ fn run() -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
+    // Zero premine: with no supply there is nothing to allocate, so no root key
+    // is minted either (the reserve and the bonds are the whole of the money).
+    let root_count = if args.supply.is_zero() { 0 } else { args.roots };
+
+    // ADR-183: the offline check and the dice come before any directory or
+    // key exists, and only when this run makes a key at all: a `--supply 0`
+    // genesis assembles public material only and may run anywhere.
+    let makes_keys = root_count > 0 || args.treasury_share_bps > 0;
+    if !makes_keys && args.keygen.dice.is_some() {
+        return Err("--dice-entropy: this run generates no key (no supply, no treasury)".into());
+    }
+    let source = makes_keys.then(|| args.keygen.prepare()).transpose()?;
+    let key_source = || {
+        source
+            .as_ref()
+            .ok_or("a key was requested without a key source")
+    };
+
     fs::create_dir_all(&args.out_dir)?;
 
     let (treasury_balance, distributable) = split_supply(args.supply, args.treasury_share_bps)?;
@@ -650,9 +682,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     // Each root gets an equal share of what the treasury did not take. Equal,
     // not weighted: an unequal split at genesis is a governance decision, and
     // a ceremony binary is the wrong place to encode one silently.
-    // Zero premine: with no supply there is nothing to allocate, so no root key
-    // is minted either (the reserve and the bonds are the whole of the money).
-    let root_count = if args.supply.is_zero() { 0 } else { args.roots };
     let roots = primitive_types::U256::from(root_count.max(1));
     let per_root = distributable / roots;
     let dust = distributable - per_root * roots;
@@ -661,7 +690,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut public_lines = Vec::with_capacity(root_count);
 
     for index in 0..root_count {
-        let key = hybrid::generate_signing_key()?;
+        let key = key_source()?.hybrid_key(&format!("root-{index}"))?;
         let address = hex::encode(key.address());
 
         // The secret half goes to a file and nowhere else.
@@ -693,7 +722,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     // --- treasury ----------------------------------------------------------
     let treasury = if args.treasury_share_bps > 0 {
-        let key = hybrid::generate_signing_key()?;
+        let key = key_source()?.hybrid_key("treasury")?;
         let address = hex::encode(key.address());
         write_secret(
             &args.out_dir.join("treasury.secret"),
@@ -767,6 +796,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
 
     let sheet = sheet
+        + &source
+            .as_ref()
+            .map_or_else(String::new, entropy::KeySource::sheet_lines)
         + &consensus_section(committee.as_deref())
         + &council
             .as_ref()
@@ -818,7 +850,12 @@ const MAX_LABEL: usize = 32;
 /// The secret is written to a file with an owner-only mode and is never
 /// printed; the public half and the address go to stdout so the participant can
 /// read them back to the coordinator over any channel, including a phone call.
-fn contribute(label: &str, out_dir: &Path, force: bool) -> Result<(), Box<dyn Error>> {
+fn contribute(
+    label: &str,
+    out_dir: &Path,
+    force: bool,
+    keygen: &entropy::KeyGenOptions,
+) -> Result<(), Box<dyn Error>> {
     check_label(label)?;
 
     if out_dir.exists() && !force {
@@ -838,9 +875,11 @@ fn contribute(label: &str, out_dir: &Path, force: bool) -> Result<(), Box<dyn Er
         )
         .into());
     }
+    // ADR-183: offline check, then dice, before the directory exists.
+    let source = keygen.prepare()?;
     fs::create_dir_all(out_dir)?;
 
-    let key = hybrid::generate_signing_key()?;
+    let key = source.hybrid_key(label)?;
     let address = hex::encode(key.address());
 
     write_secret(&secret_path, key.to_bytes().as_slice())?;
@@ -864,6 +903,7 @@ fn contribute(label: &str, out_dir: &Path, force: bool) -> Result<(), Box<dyn Er
          label          {label}\n\
          address        {address}\n\
          commitment     {}\n\
+         {}\
          \n\
          Send ONLY {} to the coordinator.\n\
          \n\
@@ -872,6 +912,7 @@ fn contribute(label: &str, out_dir: &Path, force: bool) -> Result<(), Box<dyn Er
          built on, so a lost one cannot be rotated and a leaked one cannot be\n\
          revoked.\n",
         &digest.to_hex()[..32],
+        source.sheet_lines(),
         public_path.display(),
         secret_path.display(),
     );
@@ -1406,7 +1447,7 @@ mod mining_tests {
 mod contribution_tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{collect_contributions, contribute, hybrid, write_secret};
+    use super::{collect_contributions, contribute, entropy, hybrid, write_secret};
     use std::fs;
     use std::path::PathBuf;
 
@@ -1460,9 +1501,68 @@ mod contribution_tests {
     fn contribute_never_replaces_an_existing_root_secret() {
         let dir = scratch("replace");
         fs::write(dir.join("alice.secret"), b"keep").unwrap();
-        let err = contribute("alice", &dir, true).unwrap_err();
+        let err = contribute("alice", &dir, true, &entropy::KeyGenOptions::default()).unwrap_err();
         assert!(err.to_string().contains("never replaced"), "{err}");
         assert_eq!(fs::read(dir.join("alice.secret")).unwrap(), b"keep");
+    }
+
+    /// ADR-183: with an interface up (or on a platform that cannot be
+    /// checked) `contribute` makes no key and not even its directory.
+    #[test]
+    fn genesis_ceremony_integrity_contribute_refuses_on_a_networked_machine() {
+        let net = scratch("net-up");
+        for (iface, flags) in [("lo", "0x9"), ("eth0", "0x1003")] {
+            fs::create_dir_all(net.join(iface)).unwrap();
+            fs::write(net.join(iface).join("flags"), flags).unwrap();
+        }
+        let out = scratch("online").join("alice");
+        let keygen = entropy::KeyGenOptions {
+            net_dir: net,
+            ..entropy::KeyGenOptions::default()
+        };
+        let err = contribute("alice", &out, false, &keygen).unwrap_err();
+        assert!(
+            err.to_string().contains("--i-am-offline-confirmed"),
+            "{err}"
+        );
+        assert!(!out.exists(), "no directory, no key");
+    }
+
+    /// ADR-183: `contribute` takes its key from the dice-mixed source. With
+    /// the OS bytes pinned the key is reproducible, so a revert to plain
+    /// OS-only key generation writes a different public key and fails here.
+    #[test]
+    fn weak_keygen_entropy_contribute_key_is_made_from_the_dice_mixed_seed() {
+        let dir = scratch("contribute-dice");
+        let dice = dir.join("dice.txt");
+        let rolls: String = (0..120u8).map(|i| char::from(b'1' + i % 6)).collect();
+        fs::write(&dice, rolls).unwrap();
+        let keygen = entropy::KeyGenOptions {
+            dice: Some(dice.display().to_string()),
+            offline_confirmed: true,
+            fixed_os: Some([0x44; 32]),
+            ..entropy::KeyGenOptions::default()
+        };
+        let out = dir.join("alice");
+        let (written, expected) = std::thread::Builder::new()
+            .stack_size(super::CEREMONY_STACK_BYTES)
+            .spawn(move || {
+                contribute("alice", &out, false, &keygen).unwrap();
+                let written = fs::read_to_string(out.join("alice.public")).unwrap();
+                let mut expected = Vec::new();
+                keygen
+                    .prepare()
+                    .unwrap()
+                    .hybrid_key("alice")
+                    .unwrap()
+                    .public_key()
+                    .encode_into(&mut expected);
+                (written, hex::encode(expected))
+            })
+            .expect("thread")
+            .join()
+            .expect("keys");
+        assert_eq!(written.trim(), expected);
     }
 
     #[cfg(unix)]

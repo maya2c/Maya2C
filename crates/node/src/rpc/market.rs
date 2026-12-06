@@ -34,6 +34,7 @@
 use primitive_types::U256;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -137,10 +138,19 @@ struct Cached {
 /// for it and takes its result, so N requests after a block cost one walk,
 /// not N. Every public surface (`get_supply`, the market endpoints) reads
 /// through one of these.
+///
+/// Callers are coalesced by walk, not by tip: a caller takes the result of
+/// any walk that started after it arrived, since that walk read the chain
+/// after the caller did. Matching on the tip alone broke single-flight once
+/// a walk outlasted a block: the walk finished with a tip older than the one
+/// every queued caller had seen, so each of them walked again in turn.
 #[derive(Debug, Default)]
 pub struct SupplyCache {
-    last: Mutex<Option<Cached>>,
+    /// The newest walk's number and result.
+    last: Mutex<Option<(u64, Cached)>>,
     scan: Mutex<()>,
+    /// Walks started so far; a walk's number is the count once it started.
+    started: AtomicU64,
 }
 
 impl SupplyCache {
@@ -150,22 +160,35 @@ impl SupplyCache {
     ///
     /// Propagates storage failures from the account scan.
     pub fn get(&self, chain: &Arc<Mutex<Chain>>) -> Result<SupplyReport> {
+        self.get_with(chain, || {})
+    }
+
+    /// [`SupplyCache::get`], calling `during_walk` if this caller walks.
+    fn get_with(
+        &self,
+        chain: &Arc<Mutex<Chain>>,
+        during_walk: impl FnMut(),
+    ) -> Result<SupplyReport> {
+        // Read before the chain: a walk numbered above `arrived` started
+        // after this point, so it read the chain no earlier than we do.
+        let arrived = self.started.load(Ordering::SeqCst);
         let (height, tip) = {
             let chain = lock(chain);
             (chain.height(), chain.tip())
         };
-        if let Some(report) = self.hit(height, tip) {
+        if let Some(report) = self.hit(height, tip, arrived) {
             return Ok(report);
         }
         let _scan = self
             .scan
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Whoever held the scan before us may have just stored this tip.
-        if let Some(report) = self.hit(height, tip) {
+        // Whoever held the scan before us may have just walked for us.
+        if let Some(report) = self.hit(height, tip, arrived) {
             return Ok(report);
         }
-        let fresh = supply_at(chain)?;
+        let walk = self.started.fetch_add(1, Ordering::SeqCst) + 1;
+        let fresh = supply_at_with(chain, during_walk)?;
         let mut last = self
             .last
             .lock()
@@ -173,19 +196,20 @@ impl SupplyCache {
         // Walks are serialized by `scan` and each reads the chain when it
         // starts, so the newest walk is the current tip, even a lower one
         // after a heaviest-work reorg: always replace.
-        *last = Some(fresh);
+        *last = Some((walk, fresh));
         Ok(fresh.report)
     }
 
-    fn hit(&self, height: u64, tip: [u8; 32]) -> Option<SupplyReport> {
+    fn hit(&self, height: u64, tip: [u8; 32], arrived: u64) -> Option<SupplyReport> {
         let last = self
             .last
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Exact match only: a cached height above the chain's is another
-        // branch after a reorg, not a newer view of this one.
-        last.filter(|old| old.height == height && old.tip == tip)
-            .map(|old| old.report)
+        // A walk begun after the caller arrived, or the exact tip the caller
+        // saw. Never "any higher height": a cached height above the chain's
+        // is another branch after a reorg, not a newer view of this one.
+        last.filter(|(walk, old)| *walk > arrived || (old.height == height && old.tip == tip))
+            .map(|(_, old)| old.report)
     }
 }
 
@@ -459,11 +483,83 @@ mod tests {
             },
         };
         let cache = SupplyCache::default();
-        *cache.last.lock().unwrap() = Some(left_branch);
+        *cache.last.lock().unwrap() = Some((0, left_branch));
         assert_eq!(cache.get(&chain).unwrap().total, now.report.total);
         // And the cache now holds the chain's own tip, so the next call hits.
-        let held = cache.last.lock().unwrap().unwrap();
+        let (_, held) = cache.last.lock().unwrap().unwrap();
         assert_eq!((held.height, held.tip), (now.height, now.tip));
+    }
+
+    #[test]
+    fn callers_queued_behind_a_walk_the_tip_outran_share_one_walk() {
+        // Why: callers were matched on the tip they saw. A walk that outlasted
+        // a block stored an older tip than every queued caller had seen, so
+        // each walked again in turn: N callers, N walks (review of #655).
+        use crate::consensus::ChainConfig;
+        use crate::core::{Block, BlockHeader};
+        use crate::state::{Account, StateDB};
+        use std::sync::atomic::AtomicBool;
+        const QUEUED: usize = 6;
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(StateDB::open(dir.path()).unwrap());
+        let account = Account {
+            balance: U256::from(1_000_u64),
+            nonce: 0,
+        };
+        state.put_account(&[1; 32], &account).unwrap();
+        let genesis = Block::new(
+            BlockHeader {
+                version: 0,
+                prev_hash: [0; 32],
+                state_root: [0; 32],
+                timestamp: 1_700_000_000,
+                nonce: 0,
+                difficulty_target: crate::crypto::pow::target_from_leading_zero_bits(6),
+                tx_root: [0; 32],
+            },
+            Vec::new(),
+        );
+        let chain = Arc::new(Mutex::new(
+            Chain::open(state, genesis, ChainConfig::without_pow_verification()).unwrap(),
+        ));
+        let extend = |chain: &Arc<Mutex<Chain>>| {
+            let mut c = lock(chain);
+            let timestamp = 1_700_000_000 + c.height() + 1;
+            let block = c.candidate_block(timestamp, Vec::new()).unwrap();
+            c.insert_block(block).unwrap();
+        };
+        let cache = SupplyCache::default();
+        let walks = AtomicU64::new(0);
+        let released = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            // The first walk: a block lands, the queued callers arrive and see
+            // it, and another block lands before the walk ends.
+            scope.spawn(|| {
+                cache
+                    .get_with(&chain, || {
+                        walks.fetch_add(1, Ordering::SeqCst);
+                        extend(&chain);
+                        released.store(true, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        extend(&chain);
+                    })
+                    .unwrap();
+            });
+            for _ in 0..QUEUED {
+                scope.spawn(|| {
+                    while !released.load(Ordering::SeqCst) {
+                        std::thread::yield_now();
+                    }
+                    cache
+                        .get_with(&chain, || {
+                            walks.fetch_add(1, Ordering::SeqCst);
+                        })
+                        .unwrap();
+                });
+            }
+        });
+        // The first walk, and one for everyone who arrived during it.
+        assert_eq!(walks.load(Ordering::SeqCst), 2);
     }
 
     fn quote(pair: &str) -> MarketQuote {
