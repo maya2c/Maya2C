@@ -62,6 +62,108 @@ the suite policy, the mempool, and the RPC.
   governance sets may not name a suite a schedule entry already retires, and a
   proposal whose own changes would break these rules expires instead of
   stalling the chain (H2).
+- **Two families always outlive the schedule** (amendment 2026-11-24, G13).
+  Whatever the genesis and every later writer schedule, at least one permitted
+  lattice suite (`0x1_`) and one permitted hash-based suite (`0x2_`) carry no
+  sunset at all. An entry that would retire the last of either is refused in
+  `SuitePolicy::with_deprecation`, the one function genesis, governance and
+  the council all pass through. It is counted against the schedule as it will
+  stand after every window closes, not at the write height. A hybrid (`0x3_`)
+  counts toward neither: it needs both halves to verify, so it is no refuge
+  from a break of either. The guarantee: a public break of one hardness
+  assumption always leaves a live signature family to migrate to, without a
+  hard fork.
+  *Revised the same day (review of #691):* the floor must not stand in the way
+  of the event it exists for. Once a family is publicly broken, governance
+  moves the default to the other family and an **emergency** sunset retires
+  the broken one entirely, ML-DSA-87 included; ordinary sunsets alone still
+  never retire a whole family, and nothing ever retires both. The test is on
+  the set of entries (a family may go only if one of its entries is an
+  emergency), not on their order, because admission sees entries in vote order
+  and a replaying node in key order. `crypto::suites::verification_policy`
+  no longer pins ML-DSA-87 as its placeholder default when the schedule
+  retires it; the genesis default stays unsunsettable at genesis
+  (`GenesisConfig::suite_sunsets`) and the governance default in `admit`.
+  The guarantee: a break of either family is answered at emergency speed with
+  no new binary, and a captured governance still cannot retire both.
+- **The default is an allow-list** (amendment 2026-11-24, G23). The governance
+  crate range-checks `DefaultSignatureSuite` to `0x10..=0x30` (it has no
+  dependencies, invariant 12); the node accepts only a registered, permitted
+  suite of at least `MIN_DEFAULT_PQ_SECURITY_BITS` (192, NIST category 3), via
+  `SuitePolicy::may_be_default`. On mainnet that is ML-DSA-65, ML-DSA-87 and
+  SLH-DSA-SHAKE-256f. A category-1 suite (SLH-DSA-SHA2-128s, the hybrid) still
+  signs; it can never be what every new account is created under. A suite
+  registered later joins the list by its registry row alone.
+- **The hybrid is the default and holds the hash-based floor** (amendment
+  2026-12-06, owner decision 2 of 2026-11-30; spec CRY-8 and CRY-9, renumbered
+  from #691's CRY-5 and CRY-6 because CRY-5 belongs to the VRF encodings).
+  - *Default.* The compiled default is `0x30` (ML-DSA-65 and
+    SLH-DSA-SHA2-128s, both must verify) in `crates/governance/src/params.rs`
+    and in `SuitePolicy::genesis`. It was `0x11`, ML-DSA-87. Every new account
+    therefore starts under two signature families, and a break of one alone
+    forges nothing. The allow-list becomes `{0x10, 0x11, 0x21, 0x30}`: a
+    one-family suite still needs 192 claimed bits, and a hybrid is admitted at
+    its recorded 128 because a forger must break both halves. ADR-180 already
+    limits a *vote* to a two-family suite, so with this change the default can
+    be voted only to `0x30`, the value it already holds.
+  - *Floor.* The lattice floor still needs a pure ML-DSA suite (`0x10` or
+    `0x11`): compact signatures (3,309 or 4,627 bytes against the hybrid's
+    11,165) and the only suite a hardware wallet signs today. The hash-based
+    floor is any suite containing SLH-DSA, the hybrid included: after a
+    lattice break a live hybrid still demands a valid SLH-DSA signature, so it
+    is somewhere to move to. The emergency exception keeps its meaning: it
+    opens a family only for an emergency sunset of one of that family's own
+    pure suites, so an emergency exit from the hybrid is not taken as evidence
+    that SLH-DSA fell.
+  - *Hardware wallets.* The Ledger app signs `0x10` and cannot sign `0x30` as
+    built. Lattice-only stays an opt-in for it; the floor keeps `0x10` live, so
+    those accounts stay valid. This is a wallet default, not a consensus rule:
+    consensus never reads the default when it verifies.
+  - *Consequence.* The genesis id does not move: the parameter table is
+    written to state only when a vote changes it, and the genesis schedule is
+    empty. Which suite a genesis may deprecate does change: `0x30` is now the
+    one it may not, and `0x11` is an ordinary suite. With `0x30` the default,
+    no vote can move the default (ADR-180) and no schedule may sunset it, so
+    `0x30` cannot be retired on chain without a release that registers another
+    two-family suite. It needs no such exit for a break of one family, since
+    either half alone still holds.
+- **The default is a family floor, pinned** (amendment 2026-12-07, ADR-180's
+  open item; spec CRY-9 and CON-27). Supersedes the G23 allow-list above and
+  the 2026-12-06 allow-list `{0x10, 0x11, 0x21, 0x30}`.
+  - *Pin.* `DefaultSignatureSuite` is bounded to `min = max = 0x30`, its
+    compiled default, and `ParameterKey::is_pinned` makes the governance crate
+    refuse every proposal naming tag 10, `0x30` included. An executed no-op is
+    refused too, because it would write `0x30` into the parameter table, and a
+    stored copy would outlive the release that later moves the floor.
+  - *Family floor.* The node reads the default only if it is a permitted suite
+    with at least two signature families (`crypto::suites::suite_for_default`,
+    `MIN_GOVERNED_DEFAULT_FAMILIES`). A one-family suite is refused whatever its
+    strength: the 192-bit rule (`MIN_DEFAULT_PQ_SECURITY_BITS`,
+    `SuitePolicy::may_be_default`) is removed, since it admitted single-family
+    defaults (`0x10`, `0x11`, `0x21`) that a captured vote could have used as a
+    downgrade. `SuitePolicy::with_default` is back to "any permitted suite": it
+    describes what a network permits, and the chain's own rule is the node's.
+  - *Never sunset.* `verification_policy` again judges under the genesis
+    policy with the compiled default, so `SuiteSunsets::new` refuses any entry
+    for `0x30`, ordinary or emergency, at genesis and on every later path; the
+    governance default (always `0x30`) is refused in `admit` as before. The
+    2026-11-24 placeholder that let a schedule retire the compiled default is
+    gone, and so is the separate check in `GenesisConfig::suite_sunsets` that
+    duplicated it.
+  - *A break.* The 2026-11-24 revision expected governance to move the default
+    to the surviving family after a break. With the default on the hybrid that
+    move is not needed: a break of ML-DSA leaves SLH-DSA demanded by every
+    `0x30` signature, and the reverse. An emergency still retires the broken
+    family's pure suites (`0x10`/`0x11` or `0x20`/`0x21`). Only a break of both
+    families at once needs the default moved, and that is a release.
+  - *Moving the floor.* A later two-family suite (a new suite byte; `0x31` stays
+    reserved) becomes the default by a release that changes the pin with an
+    activation height, never by a vote or the council.
+  - *Not done.* Tag 10 is not made a validity-rule key: with every change
+    refused there is nothing for the `VALIDITY_RULE_LEAD_BLOCKS` lead to delay,
+    and a validity key costs a per-block point read in `activate_parameters`.
+    The genesis id does not move: the parameter table is still unwritten at
+    genesis, and the compiled default was already `0x30`.
 - **zkML** cannot be scheduled until `zkml::verdict` is a real verifier (M3).
   The refusal is in `UpgradeSchedule::new`, so admission and genesis both apply it.
 - **Feature bits** must be defined (`FeatureSet::is_known`).
