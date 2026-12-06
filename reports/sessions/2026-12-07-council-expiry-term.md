@@ -92,11 +92,88 @@ genuine v3 approval stays refused either way).
 ## NOT VERIFIED
 
 - `cargo run -p maya-spec-ref --bin spec-vectors -- --check`: timed out
-  locally waiting for a build slot. The council has no `spec-ref` model, so no
-  vector changes; the PR check `spec conformance` passed on 88cf6196.
+  locally waiting for a build slot (first round). The PR check `spec
+  conformance` passed on 88cf6196. Run locally in the review round below.
 - `cargo xtask spec-coverage`, `cargo xtask claims-check`, clippy ratchet:
   not run locally; left to the PR checks.
 - Second human reviewer for a consensus change: not done.
+
+## Review round, 2026-12-07 (commits d4aff873, ff1f465d, 0fc6adf8)
+
+An independent review of 4b631069 found one medium and five low issues.
+
+- **Medium, fixed:** at execution `renewed_council(..).ok()` turned a storage
+  read or record-decode failure into a permanent `Expired`, so one node's
+  transient I/O error became a state divergence. `renewed_council` now
+  returns `Result<Result<CouncilRecord, String>>`; the outer error fails the
+  block with `?`, as `default_after` and the schedule read beside it do, and
+  only the inner governance refusal expires the proposal. New test
+  `a_renewal_the_state_refuses_at_execution_expires_and_leaves_the_term`. It
+  pins that refusals still expire; it would also pass before the fix,
+  because no test can inject a RocksDB read failure into `apply_block`. The
+  I/O half of the fix is checked by reading the code, not by a red run.
+- **Low, fixed:** the stray spaces in `check_term`'s message; the three
+  comments that contradicted the code (Resume arm, `run_expiry_case`, the
+  fuzz target's record versions).
+- **Low, fixed:** `spec-ref` gained a council model
+  (`crates/spec-ref/src/council.rs`): member digest, v4 signing message, v4
+  and v5 record bytes without a pending rotation, and the refusal order
+  term, expiry, nonce, approvals. `spec/tests/council.json` has 18 cases.
+  The node replays the layouts in `conformance.rs` (`council_vectors`) and
+  the order through `apply_block` in `council_expiry_tests.rs`
+  (`the_refusal_order_matches_the_reference_vectors`); `verifier-ts`
+  recomputes all 18. Not modelled: the rotation acceptance message, the
+  sunset and rotate kind bytes, a v5 record holding a pending rotation, and
+  the effects of each kind (still node known answers and node tests).
+- **Low, open for the owner:** the recent-block anchor (item 1 below).
+- **Low, partly open:** the second human reviewer has not reviewed.
+- **Merge of master (#743):** `BREAKER_BLOCKS` went from 100 to 3,600, which
+  broke two `state::council` unit tests that hard-coded a 300-block pause as
+  the one that outlasts a trip (run 47688794659, `--lib state::council`
+  failure, `left: (PoolValuePerShare, 3605) right: (PoolValuePerShare,
+  306)`). Fixed in 0fc6adf8 with `LONG_PAUSE = BREAKER_BLOCKS + 200`.
+  spec/03 is now 0.4.1 (master's 0.4.0 plus CNL-8/CNL-9).
+
+Local, at ff1f465d:
+
+```text
+cargo check -q -p custom-l1-node --tests -p maya-spec-ref   => no errors, no warnings
+cargo run -q -p maya-spec-ref --bin spec-vectors -- --check => CHECK-OK (only council.json new)
+node spec/verifier-ts/verify.ts
+verifier-ts (independent, signatures trusted from vectors): {"state_transitions":37,"encoding":9,"fees":20,"headers":3,"mining":57,"consensus_signed_bytes":19,"council":18,"keys":4} cases, 0 mismatches
+```
+
+GitHub, run 47691235989 (`test-scope.yml`, 0fc6adf8): all six jobs success.
+
+```text
+-p custom-l1-node --test council_expiry_tests   test result: ok. 13 passed; 0 failed
+-p custom-l1-node --test conformance            test result: ok. 7 passed; 0 failed (council_vectors ... ok)
+-p custom-l1-node --test council_pause_tests    test result: ok. 21 passed; 0 failed
+-p custom-l1-node --lib state::council          test result: ok. 11 passed; 0 failed
+-p custom-l1-node --lib core::council_payload   test result: ok. 9 passed; 0 failed
+-p custom-l1-node --test exploit_replays        success
+```
+
+Run 47688794659 (ff1f465d): `governance_tests` 39 passed, `maya-spec-ref`
+success; `state::council` failed as described above.
+
+Red, run 47688865113 (throwaway branch `red/L6.4-mutation-2`, deleted
+after the run): nonce checked before expiry in `apply_council`, and the
+record's rotation flag written before the sunset fields.
+
+```text
+test council_vectors ... FAILED
+  council-record-version-5-sunset: record encoding (left != right)
+test the_refusal_order_matches_the_reference_vectors ... FAILED
+  council-admit-expiry-missing-before-nonce: ... nonce 5 is not 0
+  left: "StaleNonce"  right: "ExpiryMissing"
+```
+
+NOT VERIFIED in this round: local clippy (the slot run was stopped while it
+waited for memory; the PR's `clippy` check is the evidence), `cargo xtask
+spec-coverage`, `cargo xtask claims-check`, the lint ratchet, and the PR's
+`nextest (core)` and `doc links` checks, still pending when this was
+written.
 
 ## Open for the owner
 
