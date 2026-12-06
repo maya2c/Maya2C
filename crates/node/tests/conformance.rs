@@ -406,7 +406,7 @@ fn header_vectors() {
     }
 }
 
-/// The node's mining schedule against `spec/tests/mining.json` (MINE-1 .. 3).
+/// The node's mining schedule against `spec/tests/mining.json` (MINE-1 .. 10, MINE-14).
 #[test]
 fn mining_vectors() {
     use custom_l1_node::state::mining::MiningGenesis;
@@ -501,6 +501,25 @@ fn mining_vectors() {
                 };
                 let ok = r.validate().is_ok();
                 assert_eq!(ok, case["expect"]["result"] == "ok", "{id}");
+            }
+            "reserve_floor" => {
+                let r = MiningRecord {
+                    initial_epoch_reward: to_amount(amount(&case["initial"])),
+                    halving_epochs: num(&case["halving_epochs"]),
+                    tail_epoch_reward: to_amount(amount(&case["tail"])),
+                    miner_share_bps: num(&case["miner_bps"]),
+                    epoch_blocks: num(&case["epoch_blocks"]),
+                    ..bare_record()
+                };
+                let outflow = maya_stateless_core::amount::to_u256(
+                    r.scheduled_outflow(num(&case["height"])).unwrap(),
+                );
+                let floor = amount(&case["funded"]).saturating_sub(outflow);
+                let expect = &case["expect"];
+                assert_eq!(outflow, amount(&expect["outflow"]), "{id}");
+                assert_eq!(floor, amount(&expect["floor"]), "{id}");
+                let ok = amount(&case["balance"]) >= floor;
+                assert_eq!(ok, expect["result"] == "ok", "{id}");
             }
             "share_header" => {
                 let header = share_header(

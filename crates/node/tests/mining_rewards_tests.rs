@@ -623,3 +623,82 @@ fn a_dropped_share_from_a_closed_epoch_is_pruned_without_hashing() {
     assert_eq!(c.state().share_proofs(), before);
     assert!(pool.is_empty());
 }
+
+/// The reserve at height `h` may not sit below genesis funding minus the
+/// schedule's outflow so far (MINE-14).
+fn floor_at(c: &Chain, height: u64) -> u64 {
+    let record = c.state().committed_mining().unwrap().unwrap();
+    let outflow = record.scheduled_outflow(height).unwrap().to_u64().unwrap();
+    RESERVE - outflow
+}
+
+/// Register `issuance-exceeds-schedule`: `pay_from_reserve` pays whatever the
+/// reserve holds, and the mainnet reserve holds the whole lifetime emission.
+/// A payout bug is stood in for by draining the reserve directly; the next
+/// block must be refused, and a reserve exactly at its floor must not be.
+#[test]
+fn a_reserve_paid_out_past_its_schedule_refuses_the_next_block() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir, Some(mining()));
+    to_epoch_one(&mut c);
+    let nonce = find_shares(&c, 1, 0, 1)[0];
+    mine(&mut c, H1, vec![share(1, nonce, 0)]).unwrap();
+    // The honest chain sits above its floor by what the schedule allowed and
+    // nobody claimed: epoch 0's miners' budget (no share can be paid in epoch
+    // 0) and the rest of epoch 1's.
+    let miners_budget = EPOCH_REWARD * 7 / 10;
+    assert_eq!(
+        balance(&c, &MINING_RESERVE) - floor_at(&c, H1),
+        2 * miners_budget - per_share()
+    );
+
+    let drain = |c: &Chain, to: u64| {
+        let account = custom_l1_node::state::Account {
+            balance: primitive_types::U256::from(to),
+            nonce: 0,
+        };
+        c.state().put_account(&MINING_RESERVE, &account).unwrap();
+    };
+    drain(&c, floor_at(&c, H1 + 1));
+    mine(&mut c, H1 + 1, Vec::new()).unwrap();
+
+    drain(&c, floor_at(&c, H1 + 2) - 1);
+    let err = mine(&mut c, H1 + 2, Vec::new()).unwrap_err();
+    assert!(
+        matches!(&err, NodeError::InvariantViolation(r) if r.contains("below the floor")),
+        "{err:?}"
+    );
+}
+
+/// Register `issuance-exceeds-schedule`, supply half: the reserve is issued
+/// but not circulating, so `get_supply` reports it apart.
+#[test]
+fn get_supply_counts_the_reserve_apart_from_circulation() {
+    const BOND: u64 = 10_000;
+    let dir = TempDir::new().unwrap();
+    let c = Arc::new(std::sync::Mutex::new(chain(&dir, Some(mining()))));
+    let supply = || custom_l1_node::rpc::market::supply(&c).unwrap();
+    let u = primitive_types::U256::from;
+
+    let genesis = supply();
+    assert_eq!(genesis.total, u(RESERVE + BOND));
+    assert_eq!(genesis.reserve, u(RESERVE));
+    assert_eq!(genesis.circulating, u(BOND), "the bonded stake alone");
+
+    {
+        let mut chain = c.lock().unwrap();
+        to_epoch_one(&mut chain);
+        let nonce = find_shares(&chain, 1, 0, 1)[0];
+        mine(&mut chain, H1, vec![share(1, nonce, 0)]).unwrap();
+    }
+    let paid_out = validators_part() + per_share();
+    let after = supply();
+    assert_eq!(after.total, genesis.total, "a payout moves, never mints");
+    assert_eq!(after.reserve, u(RESERVE - paid_out));
+    assert_eq!(after.burned, u(0));
+    assert_eq!(
+        after.circulating,
+        u(BOND + paid_out),
+        "bonded stake plus everything paid out of the reserve"
+    );
+}

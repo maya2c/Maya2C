@@ -13,8 +13,9 @@
 //! |---|---|
 //! | `k:mine` | the [`MiningRecord`] |
 //! | `k:mseen:<digest>` | one spent share, so it cannot be paid twice |
+//! | `k:mfund` | what genesis put in the reserve, written once (MINE-14) |
 //!
-//! Both sit under the staking prefix, which is already a committed layer
+//! All three sit under the staking prefix, which is already a committed layer
 //! (invariant 25).
 
 use serde::{Deserialize, Serialize};
@@ -32,9 +33,35 @@ pub const MINING_KEY: &[u8] = b"k:mine";
 /// Prefix of the spent-share set.
 pub const SEEN_PREFIX: &[u8] = b"k:mseen:";
 
-// Both must stay inside the committed staking layer.
+/// The units genesis allocated to [`MINING_RESERVE`], as 32 little-endian
+/// bytes. Genesis writes it and no block may (MINE-14): the reserve's floor
+/// is measured from it, so a block that could move it could move the floor.
+/// Its own key rather than a field of the [`MiningRecord`], which every
+/// share rewrites.
+pub const RESERVE_FUNDING_KEY: &[u8] = b"k:mfund";
+
+// All three must stay inside the committed staking layer.
 const _: () = assert!(MINING_KEY[0] == b'k' && MINING_KEY[1] == b':');
 const _: () = assert!(SEEN_PREFIX[0] == b'k' && SEEN_PREFIX[1] == b':');
+const _: () = assert!(RESERVE_FUNDING_KEY[0] == b'k' && RESERVE_FUNDING_KEY[1] == b':');
+
+/// Encodes the genesis funding stored under [`RESERVE_FUNDING_KEY`].
+#[must_use]
+pub fn encode_reserve_funding(funded: Amount) -> Vec<u8> {
+    funded.to_le_bytes().to_vec()
+}
+
+/// Decodes [`encode_reserve_funding`].
+///
+/// # Errors
+///
+/// [`NodeError::Decode`] unless the value is exactly 32 bytes.
+pub fn decode_reserve_funding(bytes: &[u8]) -> Result<Amount> {
+    let array: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| NodeError::Decode("mining reserve funding: not 32 bytes".into()))?;
+    Ok(Amount::from_le_bytes(array))
+}
 
 /// Holds the unissued supply. ASCII `maya2c/mining/reserve/v1`, zero-padded:
 /// not a hash of any key pair, so no signature can spend from it.
@@ -219,7 +246,30 @@ impl MiningRecord {
     #[must_use]
     pub fn lifetime_emission(&self) -> Option<Amount> {
         // u128 counts: with one-block epochs there are 2^64 of them.
-        let epochs_total = u128::from(u64::MAX / self.epoch_blocks) + 1;
+        let epochs_total = u128::from(u64::MAX.checked_div(self.epoch_blocks)?) + 1;
+        let total = self.emission_before(epochs_total)?;
+        (total < LIFETIME_EMISSION_CEILING).then_some(total)
+    }
+
+    /// The most the reserve may have paid out by the end of the block at
+    /// `height` (MINE-14): the whole reward of every epoch before the one
+    /// `height` falls in, and of that epoch at most its miners' budget. The
+    /// committee's part of an epoch is paid only by the boundary block that
+    /// closes it, and that block's height already falls in the next epoch.
+    /// Read from the schedule's fixed parameters alone, never from the
+    /// per-epoch counters the payout code keeps, so a payout bug cannot
+    /// widen it. `None` past 256 bits, which a validated schedule (below
+    /// 2^192 over its whole life) never reaches.
+    #[must_use]
+    pub fn scheduled_outflow(&self, height: u64) -> Option<Amount> {
+        let epoch = height.checked_div(self.epoch_blocks)?;
+        self.emission_before(u128::from(epoch))?
+            .checked_add(self.miner_budget(epoch))
+    }
+
+    /// The sum of [`Self::epoch_reward`] over epochs `0 .. epochs`, one era
+    /// at a time: at most 257 steps whatever the count.
+    fn emission_before(&self, epochs_total: u128) -> Option<Amount> {
         let era = u128::from(self.halving_epochs);
         let mut total = Amount::ZERO;
         let mut start: u128 = 0;
@@ -241,7 +291,7 @@ impl MiningRecord {
             }
             start = start.saturating_add(era);
         }
-        (total < LIFETIME_EMISSION_CEILING).then_some(total)
+        Some(total)
     }
 
     /// Miners' part of `epoch`'s reward.
@@ -750,6 +800,52 @@ mod tests {
             r.lifetime_emission().unwrap().to_string(),
             "122753829695359067419575633036805965021648"
         );
+    }
+
+    /// MINE-14 against the definition, epoch by epoch: through halvings, to
+    /// zero with no tail, and onto the tail with one.
+    #[test]
+    fn scheduled_outflow_is_every_earlier_epoch_plus_this_epochs_miner_budget() {
+        for tail in [0, 100_000] {
+            let r = with_tail(tail, 600);
+            let mut before = Amount::ZERO;
+            for epoch in 0..700_u64 {
+                let first = epoch * 600;
+                for height in [first, first + 1, first + 599] {
+                    assert_eq!(
+                        r.scheduled_outflow(height),
+                        before.checked_add(r.miner_budget(epoch)),
+                        "tail {tail} height {height}"
+                    );
+                }
+                before = before.checked_add(r.epoch_reward(epoch)).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_outflow_at_the_last_height_stays_within_the_lifetime_emission() {
+        let mainnet = mainnet_schedule().record(3_600).unwrap();
+        for r in [with_tail(0, 600), with_tail(100_000, 600), mainnet] {
+            let last = r.scheduled_outflow(u64::MAX).unwrap();
+            assert!(last <= r.lifetime_emission().unwrap());
+        }
+        // The first block of the mainnet tail era: the whole halving era (the
+        // 19,687,500-coin figure pinned above) plus one tail epoch's miners.
+        let first_tail_height = 140_256 * 3_600;
+        assert_eq!(
+            mainnet.scheduled_outflow(first_tail_height).unwrap().to_string(),
+            "19687516769336071184120465345497"
+        );
+    }
+
+    #[test]
+    fn a_reserve_funding_value_round_trips_and_refuses_a_wrong_length() {
+        let funded = Amount::from_u64(123_456_789);
+        let bytes = encode_reserve_funding(funded);
+        assert_eq!(decode_reserve_funding(&bytes).unwrap(), funded);
+        assert!(decode_reserve_funding(&bytes[..31]).is_err());
+        assert!(decode_reserve_funding(&[bytes.clone(), vec![0]].concat()).is_err());
     }
 
     #[test]

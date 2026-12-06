@@ -1,4 +1,4 @@
-//! Mining reward schedule — `spec/09-mining.md` MINE-1 .. MINE-10 (ADR-044, ADR-068).
+//! Mining reward schedule — `spec/09-mining.md` MINE-1 .. MINE-10 and MINE-14 (ADR-044, ADR-068).
 //!
 //! Written from the spec text, not from `custom_l1_node::state::mining`, which
 //! is what these functions are checked against.
@@ -65,6 +65,48 @@ pub fn lifetime_emission(
         halvings += 1;
     }
     (total < ceiling()).then_some(total)
+}
+
+/// MINE-14: the most the reserve may have paid out by the end of the block at
+/// `height`. With `e = ⌊height / epoch_blocks⌋`: MINE-1 summed over epochs
+/// `0 .. e`, plus MINE-2's miners' part of epoch `e`. Summed one run of equal
+/// rewards at a time, so a run that has reached the tail (or zero) is a
+/// single product however long it is.
+#[must_use]
+pub fn scheduled_outflow(
+    initial: Balance,
+    tail: Balance,
+    halving_epochs: u64,
+    miner_bps: u64,
+    epoch_blocks: u64,
+    height: u64,
+) -> Option<Balance> {
+    let epoch = height / epoch_blocks.max(1);
+    let era = halving_epochs.max(1);
+    let mut total = Balance::from(0);
+    let mut first = 0u64;
+    while first < epoch {
+        let reward = epoch_reward(initial, tail, halving_epochs, first);
+        // Rewards only fall, and never below the tail: once at the tail,
+        // every later epoch pays it.
+        let run = if reward == tail {
+            epoch - first
+        } else {
+            // From `first` to the end of its era, or to `e`.
+            (era - first % era).min(epoch - first)
+        };
+        total = total.checked_add(reward.checked_mul_count(u128::from(run))?)?;
+        first += run;
+    }
+    let (miners, _) = split(epoch_reward(initial, tail, halving_epochs, epoch), miner_bps);
+    total.checked_add(miners)
+}
+
+/// MINE-14: the reserve's floor, `funded − outflow`, or zero when the
+/// schedule has already been allowed to pay out everything genesis funded.
+#[must_use]
+pub fn reserve_floor(funded: Balance, outflow: Balance) -> Balance {
+    funded.checked_sub(outflow).unwrap_or_default()
 }
 
 /// MINE-4: one share's payout, `min(⌊budget / target_shares⌋, budget − paid)`,
@@ -220,5 +262,39 @@ mod tests {
             Balance::from(1)
         );
         assert_eq!(Balance::MAX.checked_mul_count(2), None);
+    }
+
+    #[test]
+    fn the_scheduled_outflow_matches_an_epoch_by_epoch_count() {
+        for tail in [0u64, 100_000] {
+            let (initial, tail, h, bps, blocks) = (
+                Balance::from(1_000_000),
+                Balance::from(tail),
+                3u64,
+                7_000u64,
+                5u64,
+            );
+            let mut before = Balance::from(0);
+            for epoch in 0..80u64 {
+                let (miners, _) = split(epoch_reward(initial, tail, h, epoch), bps);
+                for height in [epoch * blocks, epoch * blocks + blocks - 1] {
+                    assert_eq!(
+                        scheduled_outflow(initial, tail, h, bps, blocks, height),
+                        before.checked_add(miners),
+                        "height {height}"
+                    );
+                }
+                before = before
+                    .checked_add(epoch_reward(initial, tail, h, epoch))
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_floor_is_zero_once_the_outflow_covers_the_funding() {
+        let funded = Balance::from(10);
+        assert_eq!(reserve_floor(funded, Balance::from(4)), Balance::from(6));
+        assert_eq!(reserve_floor(funded, Balance::from(11)), Balance::from(0));
     }
 }

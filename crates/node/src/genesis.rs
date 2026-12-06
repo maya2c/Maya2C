@@ -1021,6 +1021,14 @@ impl GenesisConfig {
                 }
             }
             records.insert(crate::state::mining::MINING_KEY.to_vec(), record.encode());
+            // The reserve's floor is measured from this (MINE-14), so it is
+            // committed at genesis and no block may write it.
+            records.insert(
+                crate::state::mining::RESERVE_FUNDING_KEY.to_vec(),
+                crate::state::mining::encode_reserve_funding(
+                    maya_stateless_core::amount::to_amount(funded),
+                ),
+            );
         }
         if staking.bonds.len() != bft.validators.len() {
             return Err(NodeError::Decode(

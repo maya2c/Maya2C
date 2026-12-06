@@ -1055,6 +1055,7 @@ fn mining_vectors() -> Value {
     mine_retarget_cases(&mut cases);
     validate_cases(&mut cases);
     share_header_and_target_cases(&mut cases);
+    reserve_floor_cases(&mut cases);
     json!({"format": 1, "u64": "decimal strings", "spec": "spec/09-mining.md", "generator": "maya-spec-ref spec-vectors", "cases": cases})
 }
 
@@ -1071,6 +1072,66 @@ fn mine_case(id: &str, rule: &str, extra: Value) -> Value {
         case[k] = v.clone();
     }
     case
+}
+
+/// MINE-14: the reserve after a block against its floor. A schedule of
+/// 1,000,000 per 10-block epoch, halving every 4 epochs, 70 % to miners.
+fn reserve_floor_cases(cases: &mut Vec<Value>) {
+    const FUNDED: u64 = 1_000_000_000;
+    let initial = Balance::from(1_000_000);
+    let floor_of = |tail: Balance, height: u64, funded: Balance| {
+        let outflow = mining::scheduled_outflow(initial, tail, 4, 7_000, 10, height)
+            .expect("the schedule is far below 2^256");
+        (outflow, mining::reserve_floor(funded, outflow))
+    };
+    let zero = Balance::from(0);
+    let funded = Balance::from(FUNDED);
+    let at = |tail: Balance, height: u64, funded: Balance| floor_of(tail, height, funded).1;
+    let less = |b: Balance, n: u64| b.checked_sub(Balance::from(n)).unwrap_or(zero);
+    let tail = Balance::from(100_000);
+    let lifetime = mining::lifetime_emission(initial, tail, 4, 10).expect("under the ceiling");
+    let rows: Vec<(&str, Balance, u64, Balance, Balance)> = vec![
+        // Epoch 0: only its miners' budget may have left.
+        ("floor-epoch-0-at-floor", zero, 5, funded, at(zero, 5, funded)),
+        ("floor-epoch-0-one-under", zero, 5, funded, less(at(zero, 5, funded), 1)),
+        // The committee's part of epoch 0 paid before its boundary block.
+        ("floor-committee-paid-early", zero, 9, funded, less(funded, 1_000_000)),
+        // The boundary block at height 10 may pay it.
+        ("floor-committee-paid-at-boundary", zero, 10, funded, less(funded, 1_000_000)),
+        // Past two halvings, mid-epoch.
+        ("floor-after-halvings", zero, 93, funded, at(zero, 93, funded)),
+        ("floor-after-halvings-one-under", zero, 93, funded, less(at(zero, 93, funded), 1)),
+        // A tail chain funded with exactly its lifetime emission, at the last
+        // height a u64 reaches: the floor is what the last epoch's committee
+        // part still owes.
+        ("floor-tail-last-height", tail, u64::MAX, lifetime, at(tail, u64::MAX, lifetime)),
+        (
+            "floor-tail-last-height-one-under",
+            tail,
+            u64::MAX,
+            lifetime,
+            less(at(tail, u64::MAX, lifetime), 1),
+        ),
+        // Coins sent into the reserve leave it above its floor.
+        ("floor-donation-above-funding", zero, 1, funded, Balance::from(FUNDED + 5)),
+        // Underfunded: the schedule may already have taken everything.
+        ("floor-underfunded-is-zero", zero, 500, Balance::from(3_000_000), zero),
+    ];
+    for (id, tail, height, funded, balance) in rows {
+        let (outflow, floor) = floor_of(tail, height, funded);
+        let mut expect = json!({"outflow": outflow.to_string(), "floor": floor.to_string()});
+        if balance >= floor {
+            expect["result"] = json!("ok");
+        } else {
+            expect["result"] = json!("error");
+            expect["error"] = json!("ReserveBelowFloor");
+        }
+        cases.push(mine_case(
+            id,
+            "MINE-14",
+            json!({"fn": "reserve_floor", "initial": initial.to_string(), "tail": tail.to_string(), "halving_epochs": "4", "miner_bps": "7000", "epoch_blocks": "10", "height": height.to_string(), "funded": funded.to_string(), "balance": balance.to_string(), "expect": expect}),
+        ));
+    }
 }
 
 fn share_reward_cases(cases: &mut Vec<Value>) {

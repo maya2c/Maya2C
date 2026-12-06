@@ -37,10 +37,15 @@ fn down(name: &str) -> Sample {
 }
 
 fn supply(total: u64, circulating: u64, burned: u64) -> Option<Supply> {
+    with_reserve(total, circulating, burned, 0)
+}
+
+fn with_reserve(total: u64, circulating: u64, burned: u64, reserve: u64) -> Option<Supply> {
     Some(Supply {
         total: U256::from(total),
         circulating: U256::from(circulating),
         burned: U256::from(burned),
+        reserve: U256::from(reserve),
     })
 }
 
@@ -128,6 +133,20 @@ fn supply_must_add_up_and_agree_across_nodes() {
     y.supply = supply(101, 101, 0);
     let f = d.evaluate(5_000, &[up("x", x), up("y", y)]);
     assert!(keys(&f).contains(&"supply-split:9"), "{f:?}");
+}
+
+/// The mining reserve is in `total` and not in `circulating`: a node that
+/// reports it apart adds up, and one that loses track of it does not.
+#[test]
+fn the_mining_reserve_is_part_of_the_supply_sum() {
+    let mut d = Detector::new(Thresholds::default());
+    let mut a = obs(7, "aa", 0);
+    a.supply = with_reserve(100, 30, 10, 60);
+    assert!(d.evaluate(0, &[up("a", a)]).is_empty());
+    let mut b = obs(8, "bb", 0);
+    b.supply = with_reserve(100, 30, 10, 59);
+    let f = d.evaluate(5_000, &[up("b", b)]);
+    assert_eq!(keys(&f), ["supply-mismatch:b"]);
 }
 
 #[test]

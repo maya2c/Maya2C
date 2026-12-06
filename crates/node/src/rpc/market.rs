@@ -30,6 +30,15 @@
 //! and total supply stays a matter of arithmetic. Coins inside the pool are
 //! counted as circulating: they are spendable by whoever holds the notes, and
 //! excluding them would understate supply by the amount most worth hiding.
+//!
+//! ## Supply under a mining reserve
+//!
+//! Rewards are paid out of a keyless reserve that genesis funds with the whole
+//! lifetime emission (ADR-044, ADR-068). Those units exist, so they are in
+//! `total`; nobody can move them, so they are not in `circulating`. They are
+//! reported on their own as `reserve`, and each payout moves units from
+//! `reserve` to `circulating` without changing `total`. How fast the reserve
+//! may empty is a consensus rule (MINE-14), not a property of this report.
 
 use primitive_types::U256;
 use std::sync::Arc;
@@ -39,13 +48,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::consensus::chain::Chain;
-use crate::error::Result;
+use crate::error::{NodeError, Result};
 use crate::state::Address;
+use crate::state::mining::MINING_RESERVE;
 
-/// Addresses whose balances are not in circulation.
+/// Addresses whose balances are burned: out of circulation for good.
 ///
 /// The fee sink accumulates burned fees. They are unspendable — nobody holds
 /// its key — so counting them as circulating would inflate the figure forever.
+///
+/// The mining reserve is out of circulation too, but not for good: the
+/// schedule pays it out, so it is reported on its own as
+/// [`SupplyReport::reserve`] rather than as burned.
 const NON_CIRCULATING: &[Address] = &[crate::state::shielded::FEE_SINK];
 
 /// A supply figure, in base units.
@@ -64,7 +78,10 @@ pub struct SupplyReport {
     /// Every unit that exists, including unspendable ones.
     #[serde(with = "crate::state::amount_serde")]
     pub total: U256,
-    /// Units that can actually move.
+    /// Units that can actually move: `total − burned − reserve`. On a chain
+    /// whose genesis funds only the reserve and the validator bonds (mainnet),
+    /// that is the bonded stake plus everything the reserve has paid out,
+    /// less what was burned since.
     #[serde(with = "crate::state::amount_serde")]
     pub circulating: U256,
     /// Units held inside the shielded pool.
@@ -76,6 +93,13 @@ pub struct SupplyReport {
     /// Units held at addresses that can never spend them.
     #[serde(with = "crate::state::amount_serde")]
     pub burned: U256,
+    /// Units still in the keyless mining reserve (ADR-044): issued by genesis
+    /// but not yet paid out by the schedule, so counted in `total` and not in
+    /// `circulating`. On mainnet the reserve holds the whole lifetime
+    /// emission, so counting it as circulating would overstate the figure by
+    /// orders of magnitude on day one. Zero on a chain that does not mine.
+    #[serde(with = "crate::state::amount_serde")]
+    pub reserve: U256,
 }
 
 /// Computes supply from committed state.
@@ -215,13 +239,19 @@ impl SupplyCache {
 
 /// Supply from one consistent view of committed state, read without any lock.
 fn supply_of(state: &crate::state::db::StateView<'_>) -> Result<SupplyReport> {
+    // Checked, not saturating: a sum past 2^256 means a broken state, and a
+    // saturated figure would understate supply without saying so.
+    let add = |a: U256, b: U256| a.checked_add(b).ok_or(NodeError::BalanceOverflow);
     let mut transparent = U256::zero();
     let mut burned = U256::zero();
+    let mut reserve = U256::zero();
 
     for (address, account) in state.all_accounts()? {
-        transparent = transparent.saturating_add(account.balance);
+        transparent = add(transparent, account.balance)?;
         if NON_CIRCULATING.contains(&address) {
-            burned = burned.saturating_add(account.balance);
+            burned = add(burned, account.balance)?;
+        } else if address == MINING_RESERVE {
+            reserve = account.balance;
         }
     }
 
@@ -232,13 +262,19 @@ fn supply_of(state: &crate::state::db::StateView<'_>) -> Result<SupplyReport> {
         .committed_staking()?
         .and_then(|r| r.staking.held())
         .map_or(U256::zero(), maya_stateless_core::amount::to_u256);
-    let total = transparent.saturating_add(shielded).saturating_add(staked);
+    let total = add(add(transparent, shielded)?, staked)?;
 
     Ok(SupplyReport {
         total,
-        circulating: total.saturating_sub(burned),
+        // Both parts are account balances inside `transparent`, so neither
+        // subtraction can go below zero.
+        circulating: total
+            .checked_sub(burned)
+            .and_then(|rest| rest.checked_sub(reserve))
+            .ok_or(NodeError::BalanceOverflow)?,
         shielded,
         burned,
+        reserve,
     })
 }
 

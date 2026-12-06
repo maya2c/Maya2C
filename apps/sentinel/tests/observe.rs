@@ -76,6 +76,7 @@ async fn reads_every_field_when_the_node_serves_them() {
     let s = obs.supply.expect("supply requested");
     assert_eq!(s.total, U256::from(10u64).pow(U256::from(21u64)));
     assert_eq!(s.circulating.saturating_add(s.burned), s.total);
+    assert_eq!(s.reserve, U256::zero(), "a node without the field reads 0");
 }
 
 #[tokio::test]
