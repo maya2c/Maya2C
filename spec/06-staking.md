@@ -5,6 +5,8 @@ here yet: registration, delegation, rewards and the record layouts get theirs
 with the per-delegation records (ADR-062 amendment, PR #555, STK-1 to STK-10;
 STK-12 is claimed by the dust-floor draft). The econ simulator (`econ/`)
 models validator economics for parameter choice; it is not a consensus rule.
+Proposal equivocation evidence is two signed vertex headers, laid out and
+bounded by [CON-18](05-consensus.md) (ADR-155).
 
 The rules below are written as guarantees: what no sequence of transactions,
 outages or offences can do to the committee, its weights or its penalties.
@@ -17,7 +19,7 @@ outages or offences can do to the committee, its weights or its penalties.
 
 ## Evidence
 
-- **STK-15** `ReportEquivocation` carries two frames. When either begins with the attestation byte `0xA7`, both must be attestation frames (1 + 8 + 8 + 32 + 2 + signature bytes) naming the same epoch, height and committee index and different blocks, each signed over the attestation bytes of its own block by the key at that index of the epoch's frozen committee (`k:cmt:<epoch>`); the validator is then slashed `double_sign_slash_bps` and tombstoned exactly as for two conflicting `Propose` frames. A pair that agrees on the block, names two slots or two indices, or fails a signature is refused and slashes nobody. (CON-05, ADR-028 amendment 2026-11-24.) *(external vectors: crates/node/tests/bft_staking_tests.rs)*
+- **STK-15** `ReportEquivocation` carries two frames. When either begins with the attestation byte `0xA7`, both must be attestation frames (1 + 8 + 8 + 32 + 2 + signature bytes) naming the same epoch, height and committee index and different blocks, each signed over the attestation bytes of its own block by the key at that index of the epoch's frozen committee (`k:cmt:<epoch>`); the validator is then slashed `double_sign_slash_bps` and tombstoned exactly as for two conflicting signed vertex headers (CON-18). A pair that agrees on the block, names two slots or two indices, or fails a signature is refused and slashes nobody. (CON-05, ADR-028 amendment 2026-11-24.) *(external vectors: crates/node/tests/bft_staking_tests.rs)*
 
 ## Committee weights
 

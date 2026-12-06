@@ -154,9 +154,10 @@ cargo xtask <command>
 
   disk [--check]        Report build-artifact size. `--check` exits non-zero
                         above the ceiling in xtask/src/disk.rs.
-  bench-gate --runner NAME [--record] LOG...
+  bench-gate --runner NAME [--record | --report-only] LOG...
                         Fail on a >5% regression of a tracked benchmark
                         against benchmarks/history.csv (same runner only).
+                        `--report-only` prints it without failing (hosted runners).
   bench-report          Criterion JSON to docs/benchmarks/algo_comparison.{{csv,md}}.
   gap-register          Print reports/11-gap-register.md (redirect to the file).
   reality-audit LOG [--markdown]

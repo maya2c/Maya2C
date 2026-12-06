@@ -128,6 +128,8 @@ the leaver.
 
 ## Activation
 
+> **Superseded bit (2026-12-05):** ADR-135 released feature bits 11-17, so this bit is no longer held; spec/11-registry.md R4 is the allocation of record.
+
 `FeatureSet::LIQUID_STAKING = 1 << 16`, compiled
 `LIQUID_STAKING_ACTIVATION_HEIGHT = u64::MAX`, scheduled under ADR-082 with
 the v4 bundle at **genesis + 15,552,000**. Depends on ADR-103's v2 asset
