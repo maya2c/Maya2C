@@ -786,7 +786,7 @@ fn a_later_rotation_replaces_a_pending_one_and_clears_the_lead_again() {
     let early = at(
         &db,
         10,
-        vec![council(rotation(first, 1, &[6]), 1, &[0, 1], 1)],
+        vec![council(rotation(first, 2, &[6, 7, 8]), 1, &[0, 1], 1)],
     )
     .unwrap_err();
     assert!(early.contains("lead"), "{early}");
@@ -794,18 +794,166 @@ fn a_later_rotation_replaces_a_pending_one_and_clears_the_lead_again() {
     at(
         &db,
         10,
-        vec![council(rotation(second, 1, &[6]), 1, &[0, 1], 1)],
+        vec![council(rotation(second, 2, &[6, 7, 8]), 1, &[0, 1], 1)],
     )
     .unwrap();
     let record = db.committed_council(10).unwrap().unwrap();
     assert_eq!(record.nonce, 2);
     let pending = record.pending.unwrap();
-    assert_eq!((pending.activation, pending.threshold), (second, 1));
-    assert_eq!(pending.members, vec![member(6).verifying_key().to_bytes()]);
+    assert_eq!((pending.activation, pending.threshold), (second, 2));
+    assert_eq!(pending.members, keys_of(&[6, 7, 8]));
     // At the first one's height nothing changes: it was replaced.
     let still_old = db.committed_council(first).unwrap().unwrap();
     assert_eq!(still_old.members[0], member(0).verifying_key().to_bytes());
     assert_eq!(still_old.threshold, 2);
+}
+
+// --- Rotation floor (owner decision 2026-11-30 #18, CNL-5) -----------------
+
+#[test]
+fn a_two_of_three_council_cannot_rotate_to_one_key() {
+    // The case the decision was written for: two of three members hand the
+    // council to a single key, which could then act alone one lead later.
+    let dir = TempDir::new().unwrap();
+    let db = bare(&dir);
+    let lead = 1 + COUNCIL_ROTATION_LEAD_BLOCKS;
+    let one = at(
+        &db,
+        1,
+        vec![council(rotation(lead, 1, &[3]), 0, &[0, 1], 0)],
+    )
+    .unwrap_err();
+    assert!(one.contains("at least 3"), "{one}");
+    // Two keys are too few whatever the threshold.
+    let two = at(
+        &db,
+        1,
+        vec![council(rotation(lead, 2, &[3, 4]), 0, &[0, 1], 0)],
+    )
+    .unwrap_err();
+    assert!(two.contains("at least 3"), "{two}");
+    assert_eq!(db.committed_council(1).unwrap().unwrap().pending, None);
+}
+
+#[test]
+fn a_council_that_grew_steps_down_one_threshold_per_rotation_and_never_below_genesis() {
+    // Genesis 2-of-3. Grown to 4-of-7, it may return to 3-of-5 in one
+    // rotation, but not to 2-of-3: that drops by two.
+    let dir = TempDir::new().unwrap();
+    let db = bare(&dir);
+    let grown_at = 1 + COUNCIL_ROTATION_LEAD_BLOCKS;
+    let grown = [3, 4, 5, 6, 7, 8, 9];
+    at(
+        &db,
+        1,
+        vec![council(rotation(grown_at, 4, &grown), 0, &[0, 1], 0)],
+    )
+    .unwrap();
+    let in_force = db.committed_council(grown_at).unwrap().unwrap();
+    assert_eq!((in_force.threshold, in_force.nonce), (4, 2));
+    let quorum = [(0, 3), (1, 4), (2, 5), (3, 6)];
+    let next = grown_at + COUNCIL_ROTATION_LEAD_BLOCKS;
+    let too_fast = at(
+        &db,
+        grown_at,
+        vec![council_with(
+            rotation(next, 2, &[10, 11, 12]),
+            2,
+            &quorum,
+            &grown,
+            1,
+        )],
+    )
+    .unwrap_err();
+    assert!(too_fast.contains("drops by more than one"), "{too_fast}");
+    at(
+        &db,
+        grown_at,
+        vec![council_with(
+            rotation(next, 3, &[10, 11, 12, 13, 14]),
+            2,
+            &quorum,
+            &grown,
+            1,
+        )],
+    )
+    .unwrap();
+    let pending = db
+        .committed_council(grown_at)
+        .unwrap()
+        .unwrap()
+        .pending
+        .unwrap();
+    assert_eq!((pending.threshold, pending.members.len()), (3, 5));
+}
+
+#[test]
+fn a_council_at_its_genesis_threshold_cannot_lower_it() {
+    // Genesis 2-of-3 is at the floor already: the strict majority allows no
+    // 1-of-n at three or more members, so the floor is what refuses a 1-of-1
+    // and the size rule what refuses a 1-of-2. A same-threshold change of keys
+    // is the ordinary case and stays open.
+    let dir = TempDir::new().unwrap();
+    let db = bare(&dir);
+    let lead = 1 + COUNCIL_ROTATION_LEAD_BLOCKS;
+    at(
+        &db,
+        1,
+        vec![council(rotation(lead, 2, &[0, 1, 3]), 0, &[0, 1], 0)],
+    )
+    .unwrap();
+    let pending = db.committed_council(1).unwrap().unwrap().pending.unwrap();
+    assert_eq!((pending.threshold, pending.members.len()), (2, 3));
+}
+
+#[test]
+fn the_genesis_threshold_is_on_record_from_genesis() {
+    use custom_l1_node::state::council::{COUNCIL_GENESIS_THRESHOLD_KEY, decode_genesis_threshold};
+    let records = config().seeded_records().unwrap();
+    let raw = records
+        .get(COUNCIL_GENESIS_THRESHOLD_KEY)
+        .expect("seeded with the council");
+    assert_eq!(decode_genesis_threshold(raw).unwrap(), 2);
+    // No council, no anchor.
+    let none = GenesisConfig {
+        security_council: None,
+        ..config()
+    };
+    assert!(
+        !none
+            .seeded_records()
+            .unwrap()
+            .contains_key(COUNCIL_GENESIS_THRESHOLD_KEY)
+    );
+}
+
+#[test]
+fn a_council_with_no_genesis_threshold_on_record_cannot_rotate() {
+    // Fail closed: a council record with no anchor beside it (one written by
+    // a binary from before CNL-5) cannot be weakened by a rotation, since
+    // the floor cannot be measured.
+    let dir = TempDir::new().unwrap();
+    let db = common::bound_state(dir.path());
+    GenesisConfig {
+        security_council: None,
+        ..config()
+    }
+    .seed_state(&db)
+    .unwrap();
+    let record = config().security_council.unwrap().record().unwrap();
+    db.raw_put_for_test(
+        custom_l1_node::state::council::COUNCIL_KEY,
+        &record.encode(),
+    )
+    .unwrap();
+    let lead = 1 + COUNCIL_ROTATION_LEAD_BLOCKS;
+    let err = at(
+        &db,
+        1,
+        vec![council(rotation(lead, 2, &[3, 4, 5]), 0, &[0, 1], 0)],
+    )
+    .unwrap_err();
+    assert!(err.contains("no genesis threshold"), "{err}");
 }
 
 #[test]
