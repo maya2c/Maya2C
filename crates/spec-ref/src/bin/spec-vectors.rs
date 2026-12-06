@@ -1415,37 +1415,53 @@ fn decode_fair_cases() -> Vec<Value> {
 /// members of weight 10, hash chains of length 8 from public test seeds
 /// `[0xA0 + i; 32]`, lag 2. A real chain's top key is a secret held by the
 /// validator's signer; these seeds are published on purpose.
-fn beacon_vectors() -> Value {
-    const CHAIN_TAG: [u8; 32] = [0x11; 32];
-    let chains: Vec<Vec<[u8; 32]>> = (0..7u8)
-        .map(|i| {
-            let mut keys = vec![[0xA0 + i; 32]];
-            for _ in 0..8 {
-                keys.push(beacon::step(keys.last().unwrap()));
-            }
-            keys.reverse();
-            keys
-        })
-        .collect();
-    let members: Vec<beacon::Member> = chains
-        .iter()
-        .zip(0u32..)
-        .map(|(c, validator)| beacon::Member {
-            validator,
-            weight: 10,
-            opening: beacon::Opening {
-                length: 8,
-                lag: 2,
-                tip: c[0],
-                few_time_root: [0; 32],
-            },
-        })
-        .collect();
-    let members_json: Vec<Value> = members
-        .iter()
-        .map(|m| json!({"validator": m.validator.to_string(), "weight": m.weight.to_string(), "length": m.opening.length.to_string(), "lag": m.opening.lag.to_string(), "tip": hex(&m.opening.tip), "few_time_root": hex(&m.opening.few_time_root), "commit": hex(&m.opening.commit())}))
-        .collect();
-    let frame_at = |slot: u32, signers: &[u32]| {
+struct BeaconFixture {
+    chains: Vec<Vec<[u8; 32]>>,
+    members: Vec<beacon::Member>,
+    members_json: Vec<Value>,
+}
+
+const BEACON_CHAIN_TAG: [u8; 32] = [0x11; 32];
+
+impl BeaconFixture {
+    fn new() -> Self {
+        let chains: Vec<Vec<[u8; 32]>> = (0..7u8)
+            .map(|i| {
+                let mut keys = vec![[0xA0 + i; 32]];
+                for _ in 0..8 {
+                    keys.push(beacon::step(keys.last().unwrap()));
+                }
+                keys.reverse();
+                keys
+            })
+            .collect();
+        let members: Vec<beacon::Member> = chains
+            .iter()
+            .zip(0u32..)
+            .map(|(c, validator)| beacon::Member {
+                validator,
+                weight: 10,
+                opening: beacon::Opening {
+                    length: 8,
+                    lag: 2,
+                    tip: c[0],
+                    few_time_root: [0; 32],
+                },
+            })
+            .collect();
+        let members_json = members
+            .iter()
+            .map(|m| json!({"validator": m.validator.to_string(), "weight": m.weight.to_string(), "length": m.opening.length.to_string(), "lag": m.opening.lag.to_string(), "tip": hex(&m.opening.tip), "few_time_root": hex(&m.opening.few_time_root), "commit": hex(&m.opening.commit())}))
+            .collect();
+        Self {
+            chains,
+            members,
+            members_json,
+        }
+    }
+
+    /// The checkpoint every case states, tagged at `slot` by `signers`.
+    fn frame_at(&self, slot: u32, signers: &[u32]) -> beacon::Frame {
         let mut f = beacon::Frame {
             epoch: 3,
             height: 1_000,
@@ -1455,12 +1471,12 @@ fn beacon_vectors() -> Value {
             lag: 2,
             entries: Vec::new(),
         };
-        let statement = f.statement(&CHAIN_TAG);
+        let statement = f.statement(&BEACON_CHAIN_TAG);
         let (s, d) = (slot as usize, f.disclosed_slot() as usize);
         f.entries = signers
             .iter()
             .map(|&v| {
-                let c = &chains[v as usize];
+                let c = &self.chains[v as usize];
                 beacon::Entry {
                     validator: v,
                     tag: beacon::tag(&c[s], &statement, v),
@@ -1469,9 +1485,11 @@ fn beacon_vectors() -> Value {
             })
             .collect();
         f
-    };
-    let keys_at = |slot: u32| -> Vec<beacon::Disclosed> {
-        chains
+    }
+
+    /// Every member's key for `slot`, as a later frame would disclose it.
+    fn keys_at(&self, slot: u32) -> Vec<beacon::Disclosed> {
+        self.chains
             .iter()
             .zip(0u32..)
             .map(|(c, validator)| beacon::Disclosed {
@@ -1480,20 +1498,37 @@ fn beacon_vectors() -> Value {
                 key: c[slot as usize],
             })
             .collect()
-    };
-    let status = |s: &beacon::EntryStatus| format!("{s:?}");
-    let mut cases = Vec::new();
+    }
+}
 
-    let all = frame_at(3, &[0, 1, 2, 3, 4, 5, 6]);
+fn beacon_vectors() -> Value {
+    let fx = BeaconFixture::new();
+    let all = fx.frame_at(3, &[0, 1, 2, 3, 4, 5, 6]);
     let bytes = all.encode().unwrap();
-    cases.push(json!({"id": "beacon-frame-layout-seven", "rules": ["BCN-1", "BCN-4", "BCN-5"], "fn": "frame_layout", "chain_tag": hex(&CHAIN_TAG),
+    let mut cases = vec![
+        json!({"id": "beacon-frame-layout-seven", "rules": ["BCN-1", "BCN-4", "BCN-5"], "fn": "frame_layout", "chain_tag": hex(&BEACON_CHAIN_TAG),
         "frame": {"epoch": "3", "height": "1000", "block_id": hex(&all.block_id), "rules_digest": hex(&all.rules_digest), "slot": "3", "lag": "2"},
-        "slot_keys": chains.iter().map(|c| hex(&c[3])).collect::<Vec<_>>(), "disclosed_keys": chains.iter().map(|c| hex(&c[1])).collect::<Vec<_>>(),
-        "expect": {"result": "ok", "bytes": hex(&bytes), "len": bytes.len().to_string(), "statement": hex(&all.statement(&CHAIN_TAG))}}));
-    cases.push(json!({"id": "beacon-chain-and-commit", "rules": ["BCN-2", "BCN-3"], "fn": "chain_commit", "top_key": hex(&chains[0][8]), "length": "8",
-        "members": members_json, "expect": {"result": "ok", "chain": chains[0].iter().map(|k| hex(k)).collect::<Vec<_>>()}}));
+        "slot_keys": fx.chains.iter().map(|c| hex(&c[3])).collect::<Vec<_>>(), "disclosed_keys": fx.chains.iter().map(|c| hex(&c[1])).collect::<Vec<_>>(),
+        "expect": {"result": "ok", "bytes": hex(&bytes), "len": bytes.len().to_string(), "statement": hex(&all.statement(&BEACON_CHAIN_TAG))}}),
+        json!({"id": "beacon-chain-and-commit", "rules": ["BCN-2", "BCN-3"], "fn": "chain_commit", "top_key": hex(&fx.chains[0][8]), "length": "8",
+        "members": fx.members_json, "expect": {"result": "ok", "chain": fx.chains[0].iter().map(|k| hex(k)).collect::<Vec<_>>()}}),
+    ];
+    cases.extend(beacon_refusal_cases(&bytes));
+    cases.extend(beacon_finality_cases(&fx));
+    let a = fx.frame_at(3, &[0]);
+    let mut b = a.clone();
+    b.block_id[0] ^= 1;
+    cases.push(json!({"id": "beacon-conflict-same-slot-two-blocks", "rules": ["BCN-8"], "fn": "conflict", "chain_tag": hex(&BEACON_CHAIN_TAG), "a": hex(&a.encode().unwrap()), "b": hex(&b.encode().unwrap()),
+        "expect": {"result": "ok", "conflict": beacon::conflicting(&a, &b, &BEACON_CHAIN_TAG)}}));
+    json!({"format": 1, "u64": "decimal strings", "spec": "spec/07-networking.md §Beacon frame", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+}
 
-    let refusals: [(&str, fn(&mut Vec<u8>), &str); 7] = [
+/// A change to a valid frame's bytes.
+type Mutation = fn(&mut Vec<u8>);
+
+/// BCN-1: each refusal, made by one change to the seven-entry frame.
+fn beacon_refusal_cases(bytes: &[u8]) -> Vec<Value> {
+    let refusals: [(&str, Mutation, &str); 7] = [
         ("beacon-refuse-version-2", |b| b[0] = 2, "Version"),
         ("beacon-refuse-slot-zero", |b| b[81..85].fill(0), "ZeroSlot"),
         ("beacon-refuse-lag-zero", |b| b[85] = 0, "ZeroLag"),
@@ -1510,65 +1545,65 @@ fn beacon_vectors() -> Value {
             "Order",
         ),
     ];
-    for (id, mutate, error) in refusals {
-        let mut b = bytes.clone();
-        mutate(&mut b);
-        let got = beacon::Frame::decode(&b).unwrap_err();
-        assert!(format!("{got:?}").starts_with(error), "{id}: {got:?}");
-        cases.push(json!({"id": id, "rules": ["BCN-1"], "fn": "decode", "bytes": hex(&b), "expect": {"result": "error", "error": error}}));
-    }
+    refusals
+        .into_iter()
+        .map(|(id, mutate, error)| {
+            let mut b = bytes.to_vec();
+            mutate(&mut b);
+            let got = beacon::Frame::decode(&b).unwrap_err();
+            assert!(format!("{got:?}").starts_with(error), "{id}: {got:?}");
+            json!({"id": id, "rules": ["BCN-1"], "fn": "decode", "bytes": hex(&b), "expect": {"result": "error", "error": error}})
+        })
+        .collect()
+}
 
-    let mut forged_key = keys_at(5);
+/// BCN-3, BCN-4, BCN-7: what counts toward finality and what does not.
+fn beacon_finality_cases(fx: &BeaconFixture) -> Vec<Value> {
+    let all = fx.frame_at(3, &[0, 1, 2, 3, 4, 5, 6]);
+    let mut forged_key = fx.keys_at(5);
     forged_key[0].key[0] ^= 1;
-    let mut wrong_lag = frame_at(3, &[0, 1, 2, 3, 4]);
+    let mut wrong_lag = fx.frame_at(3, &[0, 1, 2, 3, 4]);
     wrong_lag.lag = 3;
-    let mut other_rules = frame_at(3, &[0, 1, 2, 3, 4]);
+    // Tags made over the honest statement, header changed afterwards.
+    let mut other_rules = fx.frame_at(3, &[0, 1, 2, 3, 4]);
     other_rules.rules_digest[0] ^= 1;
-    let judged: [(&str, beacon::Frame, Vec<beacon::Disclosed>); 7] = [
+    let own = beacon::disclosures(&all);
+    let judged = [
         (
             "beacon-final-five-of-seven",
-            frame_at(3, &[0, 1, 2, 3, 4]),
-            keys_at(5),
+            fx.frame_at(3, &[0, 1, 2, 3, 4]),
+            fx.keys_at(5),
         ),
         (
             "beacon-final-key-from-a-later-slot",
-            frame_at(3, &[0, 2, 3, 5, 6]),
-            keys_at(8),
+            fx.frame_at(3, &[0, 2, 3, 5, 6]),
+            fx.keys_at(8),
         ),
         (
             "beacon-short-four-of-seven",
-            frame_at(3, &[0, 1, 2, 3]),
-            keys_at(5),
+            fx.frame_at(3, &[0, 1, 2, 3]),
+            fx.keys_at(5),
         ),
-        (
-            "beacon-pending-own-disclosures-only",
-            all.clone(),
-            beacon::disclosures(&all),
-        ),
+        ("beacon-pending-own-disclosures-only", all, own),
         (
             "beacon-forged-key-not-counted",
-            frame_at(3, &[0, 1, 2, 3, 4]),
+            fx.frame_at(3, &[0, 1, 2, 3, 4]),
             forged_key,
         ),
-        ("beacon-lag-mismatch-not-counted", wrong_lag, keys_at(5)),
-        // Tags made over the honest statement, header changed afterwards.
+        ("beacon-lag-mismatch-not-counted", wrong_lag, fx.keys_at(5)),
         (
             "beacon-tag-under-other-rules-statement",
             other_rules,
-            keys_at(5),
+            fx.keys_at(5),
         ),
     ];
-    for (id, frame, disclosed) in judged {
-        let v = beacon::finality(&frame, &CHAIN_TAG, &members, &disclosed);
-        cases.push(json!({"id": id, "rules": ["BCN-3", "BCN-4", "BCN-7"], "fn": "finality", "chain_tag": hex(&CHAIN_TAG), "bytes": hex(&frame.encode().unwrap()), "members": members_json,
+    judged
+        .into_iter()
+        .map(|(id, frame, disclosed)| {
+            let v = beacon::finality(&frame, &BEACON_CHAIN_TAG, &fx.members, &disclosed);
+            json!({"id": id, "rules": ["BCN-3", "BCN-4", "BCN-7"], "fn": "finality", "chain_tag": hex(&BEACON_CHAIN_TAG), "bytes": hex(&frame.encode().unwrap()), "members": fx.members_json,
             "disclosed": disclosed.iter().map(|d| json!({"validator": d.validator.to_string(), "slot": d.slot.to_string(), "key": hex(&d.key)})).collect::<Vec<_>>(),
-            "expect": {"result": "ok", "entries": v.entries.iter().map(status).collect::<Vec<_>>(), "weight": v.weight.to_string(), "final": v.is_final}}));
-    }
-
-    let a = frame_at(3, &[0]);
-    let mut b = a.clone();
-    b.block_id[0] ^= 1;
-    cases.push(json!({"id": "beacon-conflict-same-slot-two-blocks", "rules": ["BCN-8"], "fn": "conflict", "chain_tag": hex(&CHAIN_TAG), "a": hex(&a.encode().unwrap()), "b": hex(&b.encode().unwrap()),
-        "expect": {"result": "ok", "conflict": beacon::conflicting(&a, &b, &CHAIN_TAG)}}));
-    json!({"format": 1, "u64": "decimal strings", "spec": "spec/07-networking.md §Beacon frame", "generator": "maya-spec-ref spec-vectors", "cases": cases})
+            "expect": {"result": "ok", "entries": v.entries.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>(), "weight": v.weight.to_string(), "final": v.is_final}})
+        })
+        .collect()
 }

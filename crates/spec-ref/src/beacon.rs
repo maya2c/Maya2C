@@ -150,8 +150,10 @@ impl Frame {
         if bytes.len() > want {
             return Err(DecodeError::Trailing);
         }
-        let entries: Vec<Entry> = bytes[HEADER_LEN..]
-            .chunks_exact(ENTRY_LEN)
+        // The length check above leaves no remainder.
+        let (chunks, _) = bytes[HEADER_LEN..].as_chunks::<ENTRY_LEN>();
+        let entries: Vec<Entry> = chunks
+            .iter()
             .map(|c| Entry {
                 validator: u32::from_le_bytes(take(c, 0)),
                 tag: take(c, 4),
