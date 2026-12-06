@@ -49,7 +49,7 @@ fn genesis() -> Block {
 
 /// A chain of `height` empty blocks, each sealed for an anchor of epoch 0.
 fn chain_at(root: &TempDir, height: u64) -> Chain {
-    let state = Arc::new(StateDB::open(&root.path().join("state")).unwrap());
+    let state = Arc::new(StateDB::open(root.path().join("state")).unwrap());
     let mut chain = Chain::open(state, genesis(), ChainConfig::dag_bft()).unwrap();
     for h in 1..=height {
         let block = chain
