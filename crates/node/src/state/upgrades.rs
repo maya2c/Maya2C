@@ -559,6 +559,66 @@ mod tests {
         }
     }
 
+    /// Asserts `result` is a refusal that names CON-25, so the test cannot pass
+    /// on some other rule (the family floor, the default suite, the window).
+    fn refused_by_con25(result: Result<()>) {
+        match result {
+            Err(NodeError::Governance { reason }) => {
+                assert!(
+                    reason.contains("CON-25"),
+                    "refused, but not by CON-25: {reason}"
+                );
+            }
+            other => panic!("expected a CON-25 refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn no_schedule_entry_takes_the_emergency_window() {
+        // CON-25: the short window is not reachable by any vote or council act.
+        // One hash-based suite on the emergency window keeps the family floor
+        // (the other SLH-DSA suite stays), so only CON-25 can refuse it.
+        let emergency = |activation: u64, version: Option<u32>| ScheduleRequest {
+            sunsets: vec![SunsetSpec {
+                suite: SuiteId::SlhDsaSha2_128s.to_byte(),
+                sunset_height: activation + maya_crypto_pq::agility::MIN_EMERGENCY_WINDOW,
+                emergency: true,
+            }],
+            version,
+            ..council_sunset(activation, SuiteId::SlhDsaSha2_128s)
+        };
+        // A governance entry: a version and an emergency sunset.
+        let governance = ScheduleRequest {
+            rules_digest: RULES,
+            features: FeatureSet(FeatureSet::DVP),
+            ..emergency(
+                NOW + MIN_UPGRADE_LEAD_BLOCKS,
+                Some(SUPPORTED_VERSION_FOR_TESTS),
+            )
+        };
+        refused_by_con25(empty().admit(&governance, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET));
+        // A sunset-only entry, as the council's lead would carry it: the
+        // council refuses the flag itself first (`stage_council_sunset`), and
+        // admission refuses it again, so neither wall depends on the other.
+        refused_by_con25(empty().admit(
+            &emergency(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, None),
+            NOW,
+            COUNCIL_SUNSET_LEAD_BLOCKS,
+            DEFAULT,
+            DEVNET,
+        ));
+        // The same suite on the ordinary window is admitted on both leads.
+        empty()
+            .admit(
+                &council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::SlhDsaSha2_128s),
+                NOW,
+                COUNCIL_SUNSET_LEAD_BLOCKS,
+                DEFAULT,
+                DEVNET,
+            )
+            .expect("an ordinary sunset of the same suite is admitted");
+    }
+
     #[test]
     fn a_far_council_sunset_does_not_block_a_later_governance_upgrade() {
         // H1: the sunset is announced near the horizon; a governance upgrade at

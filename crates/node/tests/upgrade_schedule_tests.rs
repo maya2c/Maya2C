@@ -23,7 +23,7 @@ use custom_l1_node::state::constitution::ChainRule;
 use custom_l1_node::state::upgrades::{ScheduleRequest, SunsetSpec};
 use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
 use custom_l1_node::upgrade::{FeatureSet, ProtocolUpgrade, SUPPORTED_PROTOCOL_VERSION};
-use maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
+use maya_crypto_pq::agility::{MIN_EMERGENCY_WINDOW, MIN_MIGRATION_WINDOW};
 use maya_crypto_pq::suite::SuiteId;
 use maya_governance::limits::{MIN_TIMELOCK_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS, MIN_VOTING_BLOCKS};
 use maya_governance::tally::Choice;
@@ -231,6 +231,62 @@ fn a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal() {
             .is_empty(),
         "a refused proposal writes nothing"
     );
+}
+
+#[test]
+fn a_governance_proposal_cannot_take_the_emergency_window() {
+    // CON-25: a vote is not evidence that a suite is broken, so a proposal
+    // that marks its sunset emergency is refused when it is opened, and the
+    // same sunset on the ordinary window is accepted. SLH-DSA-SHA2-128s keeps
+    // the family floor (SLH-DSA-SHAKE-256f stays), so only CON-25 refuses it.
+    let sunset = |emergency: bool| {
+        let window = if emergency {
+            MIN_EMERGENCY_WINDOW
+        } else {
+            MIN_MIGRATION_WINDOW
+        };
+        ScheduleUpgrade {
+            sunsets: vec![SunsetSpec {
+                suite: SuiteId::SlhDsaSha2_128s.to_byte(),
+                sunset_height: FIRST_LEGAL_ACTIVATION + window,
+                emergency,
+            }],
+            ..upgrade(SUPPORTED_PROTOCOL_VERSION, FIRST_LEGAL_ACTIVATION, 0)
+        }
+    };
+
+    let f = fixture();
+    match f.propose(sunset(true)) {
+        Err(NodeError::Governance { reason }) => {
+            assert!(
+                reason.contains("CON-25"),
+                "refused, but not by CON-25: {reason}"
+            );
+        }
+        other => panic!("an emergency sunset by vote must be refused, got {other:?}"),
+    }
+    assert!(
+        f.db.effective_schedule()
+            .unwrap()
+            .sunsets
+            .entries()
+            .next()
+            .is_none(),
+        "a refused proposal writes nothing"
+    );
+
+    let id = f
+        .propose(sunset(false))
+        .expect("the same sunset on the ordinary window is accepted");
+    f.pass(id);
+    let written: Vec<_> =
+        f.db.effective_schedule()
+            .unwrap()
+            .sunsets
+            .entries()
+            .collect();
+    assert_eq!(written.len(), 1);
+    assert!(!written[0].emergency);
 }
 
 #[test]
