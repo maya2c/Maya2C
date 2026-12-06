@@ -11,9 +11,11 @@
 //! rotation = activation:u64 threshold:u8 n:u64 (suite:u8 key[1952])*n
 //! ```
 //!
-//! Every key and every signature names its suite (CRY-7, ADR-153): the
-//! decoder knows each length from the payload alone, and a council that moves
-//! to another family rotates to it with this format, not a new one.
+//! Every key and every signature names its suite (CRY-7, ADR-153): the wire
+//! format reserves the byte so another family needs no new payload kind. The
+//! types do not hold one yet: keys and signatures are fixed at the ML-DSA-65
+//! lengths and the encoder writes `COUNCIL_SUITES[0]`, which is why
+//! `state::council` asserts that list has one entry.
 //!
 //! Authority is the approvals, never the sender: any account may carry a
 //! council action, and it lands only with `threshold` distinct members'
@@ -440,7 +442,10 @@ mod tests {
         buf.extend_from_slice(&9u64.to_le_bytes());
         buf.push(17);
         buf.extend_from_slice(&((MAX_COUNCIL_MEMBERS + 1) as u64).to_le_bytes());
-        buf.resize(buf.len() + (MAX_COUNCIL_MEMBERS + 1) * (1 + PUBLIC_KEY_LEN), 7);
+        buf.resize(
+            buf.len() + (MAX_COUNCIL_MEMBERS + 1) * (1 + PUBLIC_KEY_LEN),
+            7,
+        );
         buf.extend_from_slice(&0u64.to_le_bytes());
         buf.extend_from_slice(&0u64.to_le_bytes());
         let err = CouncilAction::decode(&mut ByteReader::new(&buf)).unwrap_err();
@@ -511,5 +516,108 @@ mod tests {
             let err = CouncilAction::decode(&mut ByteReader::new(&bad)).unwrap_err();
             assert!(err.to_string().contains("not a council suite"), "{err}");
         }
+    }
+
+    // Known answers for the byte layouts CNL-1 and CNL-4 freeze at genesis.
+    // Every other test here goes through the same encoder on both sides, so
+    // a reordered field or a dropped suite byte would pass them. These values
+    // were computed by a separate model written from spec/03 (Python,
+    // `blake3` package), not by these encoders; a change to any of them is a
+    // consensus change and needs a new domain or record version.
+
+    /// The member set the known answers use, in member order.
+    fn kat_members() -> [[u8; PUBLIC_KEY_LEN]; 3] {
+        [
+            [0x11; PUBLIC_KEY_LEN],
+            [0x22; PUBLIC_KEY_LEN],
+            [0x33; PUBLIC_KEY_LEN],
+        ]
+    }
+
+    /// One member, threshold 1, activation 9.
+    fn kat_rotation() -> Rotation {
+        Rotation {
+            activation: 9,
+            threshold: 1,
+            members: vec![[0x44; PUBLIC_KEY_LEN]],
+        }
+    }
+
+    fn kat_chain() -> crate::core::ChainTag {
+        crate::core::ChainTag::from_genesis([1; 32])
+    }
+
+    #[test]
+    fn known_answer_member_set_digest() {
+        assert_eq!(
+            hex::encode(council_digest(&kat_members())),
+            "f754ef039d6c643e8a77da901d63222bc77130ba58da2c43d7a72255d86d82b3"
+        );
+    }
+
+    #[test]
+    fn known_answer_pause_signing_message() {
+        let action = CouncilAction {
+            kind: CouncilKind::Pause {
+                module: 2,
+                blocks: 50,
+            },
+            nonce: 7,
+            approvals: vec![],
+        };
+        // domain, chain tag, member-set digest, kind 0, module 2,
+        // blocks 50 (u64 LE), nonce 7 (u64 LE).
+        assert_eq!(
+            hex::encode(action.signing_message(&kat_chain(), &kat_members())),
+            concat!(
+                "6d61796132632f73656375726974792d636f756e63696c2f7633",
+                "0101010101010101010101010101010101010101010101010101010101010101",
+                "f754ef039d6c643e8a77da901d63222bc77130ba58da2c43d7a72255d86d82b3",
+                "0002",
+                "3200000000000000",
+                "0700000000000000",
+            )
+        );
+    }
+
+    #[test]
+    fn known_answer_rotate_signing_message() {
+        let action = CouncilAction {
+            kind: CouncilKind::Rotate {
+                rotation: kat_rotation(),
+                acceptances: vec![Box::new([0x55; SIGNATURE_LENGTH])],
+            },
+            nonce: 7,
+            approvals: vec![],
+        };
+        let m = action.signing_message(&kat_chain(), &kat_members());
+        assert_eq!(m.len(), 5379);
+        assert_eq!(
+            blake3::hash(&m).to_hex().as_str(),
+            "23968b2a63445f97d84a91d9282bf25bc89f0eeb6a878ea145be24a74890df03"
+        );
+    }
+
+    #[test]
+    fn known_answer_rotation_acceptance_message() {
+        let m = kat_rotation().acceptance_message(&kat_chain());
+        assert_eq!(m.len(), 2044);
+        // Everything before the one key: domain, chain tag, activation 9,
+        // threshold 1, n = 1, suite 0x10.
+        assert_eq!(
+            hex::encode(&m[..m.len() - PUBLIC_KEY_LEN]),
+            concat!(
+                "6d61796132632f73656375726974792d636f756e63696c2f726f746174696f6e2d6163636570742f7631",
+                "0101010101010101010101010101010101010101010101010101010101010101",
+                "0900000000000000",
+                "01",
+                "0100000000000000",
+                "10",
+            )
+        );
+        assert_eq!(
+            blake3::hash(&m).to_hex().as_str(),
+            "e96f53f9d856bb937447c7587480f48f448b78eaa345a24f3da7db2071022099"
+        );
     }
 }

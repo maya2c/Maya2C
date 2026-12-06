@@ -1,6 +1,6 @@
 //! What a validator must remember across a restart to stay honest.
 //!
-//! Two logs per epoch, under `<data-dir>/bft/epoch-<n>/`:
+//! Three logs per epoch, under `<data-dir>/bft/epoch-<n>/`:
 //!
 //! - `safety.log` — every proposal this validator signed and every vote it
 //!   cast, **fsync'd before the message leaves the node**. A validator that
@@ -11,8 +11,20 @@
 //!   protection (Master Prompt 16), for the same reason.
 //! - `certs.log` — certificates seen, flushed but not fsync'd. Losing its tail
 //!   costs a re-fetch from peers, never safety.
+//! - `attest.log` — the heights and blocks this validator attested (ADR-038),
+//!   **fsync'd before the attestation is signed**. The chain store may lose
+//!   its newest block in a crash; a restart would then build another block at
+//!   a height already attested, and a second attestation there is a double
+//!   sign that fools a catching-up node. Fixed 40-byte records,
+//!   `height:u64le ‖ block:[u8; 32]`. An append that fails while the node
+//!   runs is cut back to the last whole record before the error returns, so
+//!   torn bytes only ever sit at the end of the file.
 //!
-//! Records are `len:u64 frame`, where the frame is a [`super::wire`] encoding.
+//! The epoch directory and its parent are fsync'd at open on POSIX systems,
+//! so a log created there survives a crash along with the records in it.
+//!
+//! Records of the first two are `len:u64 frame`, where the frame is a
+//! [`super::wire`] encoding.
 //! A torn final record — the process died mid-write — is dropped on replay;
 //! for `safety.log` that record was never sent, because sending waits for the
 //! fsync.
@@ -29,6 +41,13 @@ use crate::error::{NodeError, Result};
 /// File name of an epoch's own-message log, the double-sign guard's evidence.
 pub const SAFETY_LOG: &str = "safety.log";
 const CERTS_LOG: &str = "certs.log";
+/// File name of an epoch's own-attestation log.
+pub const ATTEST_LOG: &str = "attest.log";
+/// One `attest.log` record: height, then block id.
+const ATTEST_RECORD: usize = 8 + 32;
+
+/// The highest height attested and its block, as `attest.log` holds it.
+pub type Attested = Option<(u64, [u8; 32])>;
 
 /// The on-disk logs for one epoch.
 #[derive(Debug)]
@@ -36,6 +55,14 @@ pub struct SafetyStore {
     dir: PathBuf,
     safety: File,
     certs: BufWriter<File>,
+    attest: File,
+    /// Bytes of whole records in `attest.log`: where a failed append is cut
+    /// back to, so a later record never lands out of step with the 40-byte
+    /// grid.
+    attest_len: u64,
+    /// A failed append left bytes that could not be cut. Every later
+    /// attestation is refused until a restart, whose open cuts them.
+    attest_broken: bool,
 }
 
 /// What a restart reads back.
@@ -43,7 +70,10 @@ pub struct SafetyStore {
 pub struct Recovered {
     /// Own proposals and votes, oldest first, as the frames that carried them.
     pub safety: Vec<Envelope>,
-    /// Bytes cut from the end of the two logs at open, as a torn write left
+    /// The highest height this validator attested in the epoch, and the
+    /// block: nothing at or below it may be attested again but that block.
+    pub attested: Attested,
+    /// Bytes cut from the end of the logs at open, as a torn write left
     /// them. Zero after a clean shutdown.
     pub torn_bytes: u64,
 }
@@ -422,6 +452,90 @@ fn frame(record: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Cuts `path` back to `len` bytes and waits for the disk.
+fn cut_to(path: &Path, len: u64) -> Result<()> {
+    let file = OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|e| io_err("open", path, &e))?;
+    file.set_len(len)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| io_err("truncate", path, &e))
+}
+
+/// What [`read_attested`] found: the highest own attestation, the bytes of
+/// whole records left, and the bytes cut.
+struct AttestLog {
+    highest: Attested,
+    len: u64,
+    torn: u64,
+}
+
+/// The highest own attestation in `attest.log` (the later record wins a tie),
+/// after cutting a torn final record. A torn record was never signed: signing
+/// waits for the fsync, and a failed append is cut back in-process
+/// ([`SafetyStore::record_attestation`]), so torn bytes only ever sit at the
+/// end.
+fn read_attested(path: &Path) -> Result<AttestLog> {
+    let mut bytes = Vec::new();
+    match File::open(path) {
+        Ok(mut f) => f
+            .read_to_end(&mut bytes)
+            .map_err(|e| io_err("read", path, &e))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(AttestLog {
+                highest: None,
+                len: 0,
+                torn: 0,
+            });
+        }
+        Err(e) => return Err(io_err("open", path, &e)),
+    };
+    let (records, tail) = bytes.as_chunks::<ATTEST_RECORD>();
+    let len = (records.len() * ATTEST_RECORD) as u64;
+    if !tail.is_empty() {
+        cut_to(path, len)?;
+    }
+    let mut highest: Attested = None;
+    for record in records {
+        let (height, block) = record.split_at(8);
+        let height = u64::from_le_bytes(height.try_into().map_err(|_| {
+            NodeError::Storage(format!("bad attestation record in {}", path.display()))
+        })?);
+        let block: [u8; 32] = block.try_into().map_err(|_| {
+            NodeError::Storage(format!("bad attestation record in {}", path.display()))
+        })?;
+        if highest.is_none_or(|(h, _)| height >= h) {
+            highest = Some((height, block));
+        }
+    }
+    Ok(AttestLog {
+        highest,
+        len,
+        torn: tail.len() as u64,
+    })
+}
+
+/// Makes a file's creation in `dir` durable. An fsync of the file covers its
+/// bytes, not the directory entry naming it; on a POSIX filesystem a crash
+/// could otherwise lose a freshly created `attest.log` whose records were
+/// already fsync'd. Windows exposes no directory fsync through `std`, and
+/// NTFS journals the entry with its metadata.
+///
+/// Fail-closed on purpose: a filesystem that refuses a directory fsync
+/// (EINVAL on some FUSE and network mounts) cannot promise the log's name
+/// survives a crash, which is the hazard this exists to close, so the store
+/// refuses to open there rather than run without it (ADR-038).
+fn sync_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| io_err("fsync", dir, &e))?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
 /// Past epochs whose logs are kept beside the current one. One: a peer
 /// still finishing the previous epoch may fetch its certificates. Older
 /// logs serve nothing — an engine never signs for an epoch it has left, so
@@ -482,8 +596,11 @@ impl SafetyStore {
         let certs_path = dir.join(CERTS_LOG);
         // Before anything reads or appends: a torn tail left by a crash must
         // not sit in front of the next record (see `repair_torn_tail`).
+        let attest_path = dir.join(ATTEST_LOG);
+        let attest_log = read_attested(&attest_path)?;
         let torn_bytes = repair_torn_tail(&safety_path, |r| Envelope::decode(r).is_ok(), true)?
-            + repair_torn_tail(&certs_path, |r| decode_certificate(r).is_ok(), false)?;
+            + repair_torn_tail(&certs_path, |r| decode_certificate(r).is_ok(), false)?
+            + attest_log.torn;
         let safety = read_records(&safety_path)?
             .iter()
             .map(|r| Envelope::decode(r))
@@ -493,9 +610,63 @@ impl SafetyStore {
         let store = Self {
             safety: open_append(&safety_path)?,
             certs: BufWriter::new(open_append(&certs_path)?),
+            attest: open_append(&attest_path)?,
+            attest_len: attest_log.len,
+            attest_broken: false,
             dir,
         };
-        Ok((store, Recovered { safety, torn_bytes }))
+        // The logs may have just been created, and the epoch directory with
+        // them: their names must be on disk before a record in them counts.
+        sync_dir(&store.dir)?;
+        sync_dir(root)?;
+        Ok((
+            store,
+            Recovered {
+                safety,
+                attested: attest_log.highest,
+                torn_bytes,
+            },
+        ))
+    }
+
+    /// Appends that this validator attests `block` at `height` and waits for
+    /// the disk. Call before the attestation is signed.
+    ///
+    /// A failed append is cut back to the last whole record before the error
+    /// returns: bytes a short write left mid-file would put every later record
+    /// out of step, and a restart would then misread the newest one, the very
+    /// record the double-sign guard needs. If the cut fails too, every later
+    /// call is refused until a restart cuts the tail at open.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Storage`] if the write or the fsync fails, or an earlier
+    /// failure could not be cut back. The caller must then not sign: a missing
+    /// attestation costs a checkpoint, never safety.
+    pub fn record_attestation(&mut self, height: u64, block: &[u8; 32]) -> Result<()> {
+        let path = self.dir.join(ATTEST_LOG);
+        if self.attest_broken {
+            return Err(NodeError::Storage(format!(
+                "{} holds bytes of a failed append that could not be cut; \
+                 no attestation is recorded until a restart cuts them",
+                path.display()
+            )));
+        }
+        let mut record = [0_u8; ATTEST_RECORD];
+        record[..8].copy_from_slice(&height.to_le_bytes());
+        record[8..].copy_from_slice(block);
+        if let Err(e) = self
+            .attest
+            .write_all(&record)
+            .and_then(|()| self.attest.sync_data())
+        {
+            if cut_to(&path, self.attest_len).is_err() {
+                self.attest_broken = true;
+            }
+            return Err(io_err("append", &path, &e));
+        }
+        self.attest_len += ATTEST_RECORD as u64;
+        Ok(())
     }
 
     /// Appends one of this validator's own proposals or votes and waits for
@@ -528,6 +699,21 @@ impl SafetyStore {
             .write_all(&frame(&bytes))
             .and_then(|()| self.certs.flush())
             .map_err(|e| io_err("append", &path, &e))
+    }
+
+    /// Swaps `attest.log` for a read-only handle, so the next
+    /// [`SafetyStore::record_attestation`] fails as a failing disk would.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) fn fail_attestation_writes(&mut self) {
+        self.attest = File::open(self.dir.join(ATTEST_LOG)).expect("reopen attest.log read-only");
+    }
+
+    /// Undoes [`SafetyStore::fail_attestation_writes`]: the disk recovered.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) fn restore_attestation_writes(&mut self) {
+        self.attest = open_append(&self.dir.join(ATTEST_LOG)).expect("reopen attest.log");
     }
 }
 
@@ -567,6 +753,83 @@ mod tests {
                 signature: vec![1, 2, 3],
             },
         }
+    }
+
+    #[test]
+    fn nothing_at_stake_own_attestations_survive_a_reopen_and_a_torn_one_is_cut() {
+        let root = dir("attested");
+        {
+            let (mut store, recovered) = SafetyStore::open(&root, 0).unwrap();
+            assert_eq!(recovered.attested, None);
+            store.record_attestation(7, &[1; 32]).unwrap();
+            store.record_attestation(9, &[2; 32]).unwrap();
+            store.record_attestation(8, &[3; 32]).unwrap();
+        }
+        // A crash mid-write: part of a fourth record.
+        let path = root.join("epoch-0").join(ATTEST_LOG);
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&[5_u8; 11]).unwrap();
+        drop(file);
+        let (mut store, recovered) = SafetyStore::open(&root, 0).unwrap();
+        assert_eq!(
+            recovered.attested,
+            Some((9, [2; 32])),
+            "the highest, not the last"
+        );
+        assert_eq!(recovered.torn_bytes, 11);
+        // Appended after the cut, so it reads back whole.
+        store.record_attestation(10, &[4; 32]).unwrap();
+        drop(store);
+        let (_, recovered) = SafetyStore::open(&root, 0).unwrap();
+        assert_eq!(recovered.attested, Some((10, [4; 32])));
+        assert_eq!(recovered.torn_bytes, 0);
+        // Another epoch's log is its own.
+        let (_, other) = SafetyStore::open(&root, 1).unwrap();
+        assert_eq!(other.attested, None);
+    }
+
+    #[test]
+    fn nothing_at_stake_a_failed_append_is_cut_so_the_next_record_reads_back() {
+        // A short write leaves part of a record mid-file while the node runs
+        // on. Left there, every later record sits out of step, and a restart
+        // misreads the newest one: the guard at that height is gone.
+        let root = dir("attest-short-write");
+        let path = root.join("epoch-0").join(ATTEST_LOG);
+        let (mut store, _) = SafetyStore::open(&root, 0).unwrap();
+        store.record_attestation(11, &[1; 32]).unwrap();
+        store.fail_attestation_writes();
+        // What the short write got onto the disk before it failed.
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&[5_u8; 11]).unwrap();
+        drop(file);
+        assert!(store.record_attestation(12, &[2; 32]).is_err());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            ATTEST_RECORD as u64,
+            "cut back to the last whole record"
+        );
+        store.restore_attestation_writes();
+        store.record_attestation(12, &[3; 32]).unwrap();
+        drop(store);
+        let (_, recovered) = SafetyStore::open(&root, 0).unwrap();
+        assert_eq!(recovered.attested, Some((12, [3; 32])));
+        assert_eq!(recovered.torn_bytes, 0);
+    }
+
+    #[test]
+    fn nothing_at_stake_a_failed_append_that_cannot_be_cut_refuses_every_later_one() {
+        let root = dir("attest-uncuttable");
+        let (mut store, _) = SafetyStore::open(&root, 0).unwrap();
+        store.record_attestation(11, &[1; 32]).unwrap();
+        store.fail_attestation_writes();
+        // The cut needs to open the file for writing; gone, it cannot.
+        std::fs::remove_file(root.join("epoch-0").join(ATTEST_LOG)).unwrap();
+        assert!(store.record_attestation(12, &[2; 32]).is_err());
+        let second = store.record_attestation(13, &[3; 32]).unwrap_err();
+        assert!(
+            second.to_string().contains("until a restart"),
+            "refused by the store, not by the disk again: {second}"
+        );
     }
 
     #[test]

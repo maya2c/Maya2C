@@ -77,10 +77,20 @@ pub struct CouncilRecord {
 }
 
 /// The suites a council key may use (NEW-2, ADR-153): ML-DSA-65 today. The
-/// record and every approval carry the byte, so a hash-based council key is
-/// an upgrade to this list, never a new record or payload format.
+/// record and every approval carry the byte, so the wire format has a place
+/// for another family; the types do not yet (see the assertion below).
 pub const COUNCIL_SUITES: [maya_crypto_pq::suite::SuiteId; 1] =
     [maya_crypto_pq::suite::SuiteId::MlDsa65];
+
+// One council suite until the types can hold more. Decoding checks each
+// suite byte and then drops it, keys are `[u8; PUBLIC_KEY_LEN]` (the
+// ML-DSA-65 length), and encoding writes `COUNCIL_SUITES[0]` for every key
+// and signature. With a second entry, a record or action naming it would
+// re-encode with the wrong byte: a second form of one value, and a member
+// digest and acceptance message other than the ones signed. Before adding a
+// suite, carry a `SuiteId` and a key of that suite's length in the member
+// list, the rotation and the approvals.
+const _: () = assert!(COUNCIL_SUITES.len() == 1);
 
 /// The council suite a record or approval byte names.
 ///
@@ -608,6 +618,84 @@ mod tests {
             bad.extend_from_slice(&41u64.to_le_bytes());
             assert!(CouncilRecord::decode(&bad).is_err(), "tag {tag}");
         }
+    }
+
+    // Known answers for the council record (CNL-4), computed by a separate
+    // model written from spec/03, not by `encode`; see the matching block in
+    // `core::council_payload::tests`. A change here is a consensus change.
+
+    fn kat_record() -> CouncilRecord {
+        CouncilRecord {
+            threshold: 2,
+            max_pause_blocks: 600,
+            nonce: 3,
+            members: vec![
+                [0x11; PUBLIC_KEY_LEN],
+                [0x22; PUBLIC_KEY_LEN],
+                [0x33; PUBLIC_KEY_LEN],
+            ],
+            pending: None,
+            last_sunset_at: None,
+            last_pause_end: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn known_answer_record_version_2() {
+        let bytes = kat_record().encode();
+        assert_eq!(bytes.len(), 5885);
+        // version 2, threshold 2, max_pause 600, nonce 3, n = 3, first suite.
+        assert_eq!(
+            hex::encode(&bytes[..1 + 1 + 8 + 8 + 8 + 1]),
+            concat!(
+                "02",
+                "02",
+                "5802000000000000",
+                "0300000000000000",
+                "0300000000000000",
+                "10",
+            )
+        );
+        assert_eq!(
+            blake3::hash(&bytes).to_hex().as_str(),
+            "7077e1bdebbc69f04b855a4a0806f76c8ccc7fee51abd6ff7d64b86aa605b990"
+        );
+        assert_eq!(CouncilRecord::decode(&bytes).unwrap(), kat_record());
+    }
+
+    #[test]
+    fn known_answer_record_version_3() {
+        let record = CouncilRecord {
+            pending: Some(Rotation {
+                activation: 9,
+                threshold: 1,
+                members: vec![[0x44; PUBLIC_KEY_LEN]],
+            }),
+            last_sunset_at: Some(7),
+            last_pause_end: BTreeMap::from([(Module::Dex.tag(), 40), (Module::Vm.tag(), 41)]),
+            ..kat_record()
+        };
+        let bytes = record.encode();
+        assert_eq!(bytes.len(), 7891);
+        assert_eq!(bytes[0], 3);
+        let base = kat_record().encode().len();
+        // Sunset flag 1, height 7, pending flag 1, then the rotation up to
+        // its key: activation 9, threshold 1, n = 1, suite 0x10.
+        assert_eq!(
+            hex::encode(&bytes[base..base + 1 + 8 + 1 + 8 + 1 + 8 + 1]),
+            "01070000000000000001090000000000000001010000000000000010"
+        );
+        // After the key: two pause ends, ascending by module tag
+        // (Dex 1 at 40, Vm 5 at 41).
+        assert_eq!(
+            hex::encode(&bytes[bytes.len() - (8 + 9 + 9)..]),
+            "0200000000000000012800000000000000052900000000000000"
+        );
+        assert_eq!(
+            blake3::hash(&bytes).to_hex().as_str(),
+            "e5a0dbaf88ff17796eff9fd390c9fa9ec83c8d1d69cf4886edfa5f39bfde2311"
+        );
+        assert_eq!(CouncilRecord::decode(&bytes).unwrap(), record);
     }
 
     #[test]

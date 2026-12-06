@@ -92,8 +92,10 @@ CEREMONY_DIR="$WORK_DIR/ceremony"
 log "running a two-participant ceremony"
 # Multi-party, not the single-party path: this is the flow a launch uses, so it
 # is the flow the dry run should exercise.
-"$BIN_DIR/genesis-ceremony" contribute --label alice --out-dir "$WORK_DIR/alice" >/dev/null
-"$BIN_DIR/genesis-ceremony" contribute --label bob   --out-dir "$WORK_DIR/bob"   >/dev/null
+# Throwaway keys on a networked host, so the offline check a real ceremony
+# passes is skipped explicitly (ADR-183).
+"$BIN_DIR/genesis-ceremony" contribute --label alice --out-dir "$WORK_DIR/alice" --i-am-offline-confirmed >/dev/null
+"$BIN_DIR/genesis-ceremony" contribute --label bob   --out-dir "$WORK_DIR/bob"   --i-am-offline-confirmed >/dev/null
 
 mkdir -p "$WORK_DIR/contributions"
 cp "$WORK_DIR/alice/alice.public" "$WORK_DIR/contributions/"

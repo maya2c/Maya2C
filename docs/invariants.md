@@ -65,7 +65,17 @@ phase that did it.
     compiled into `crates/governance/src/limits.rs`, appear in no `ParameterKey`, and
     are reachable by no transaction. Every governable value carries a hard range
     checked *twice* — when proposed and again when executed, because a release
-    between the two could have tightened it.
+    between the two could have tightened it. Since ADR-180 the quorum has an
+    absolute half as well: no vote counts with turnout below `MIN_QUORUM_WEIGHT`
+    (100,000 coins), and a vote may set the default signature suite only to a
+    suite with two signature families (`governance_turnout_floor_*`,
+    `governance_default_suite_*` in `crates/node/tests/governance_tests.rs`).
+    The floor is a fixed minimum, not a guard against capture: one holder of
+    that much still passes alone. The suite rule narrows a downgrade, it does not
+    close it: the compiled default is one family, the admitted move lowers
+    recorded strength and cannot be voted back, and a sunset of `0x30` is not
+    covered. Keeping governance off at genesis is a separate, still-open
+    activation-height gate.
 13. **No governance key's value is a program.** Native code is never fetched from
     chain state and run. A rule change either moves a number or flips between
     two implementations the binary already ships, as `crypto/dag/registry.rs`

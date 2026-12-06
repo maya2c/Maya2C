@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! genesis-ceremony council key      --label pc --passphrase-file F [--out-dir D]
+//!                                   [--dice-entropy -] [--i-am-offline-confirmed]
 //! genesis-ceremony council approve  --key pc.council.sealed --passphrase-file F
 //!                                   --council D --genesis G --nonce N
 //!                                   (--pause MODULE --blocks N | --resume MODULE
@@ -39,7 +40,7 @@ use custom_l1_node::core::council_payload::{
     COUNCIL_DOMAIN, CouncilAction, CouncilKind, council_digest,
 };
 use custom_l1_node::crypto::keys::{
-    self, PUBLIC_KEY_LEN, SECRET_KEY_LEN, SIGNATURE_LENGTH, SigningKey, VerifyingKey,
+    PUBLIC_KEY_LEN, SECRET_KEY_LEN, SIGNATURE_LENGTH, SigningKey, VerifyingKey,
 };
 use custom_l1_node::genesis::{CouncilGenesis, GenesisConfig};
 use custom_l1_node::state::invariant_guard::Module;
@@ -73,9 +74,20 @@ pub fn run(argv: &[String]) -> Res<()> {
     let flags = Flags::parse(rest)?;
     match sub.as_str() {
         "key" => make_key(&flags),
-        "approve" => approve(&flags),
-        "accept" => accept(&flags),
-        "combine" => combine(&flags),
+        "approve" => {
+            flags.keygen.refuse_dice("council approve")?;
+            approve(&flags)
+        }
+        // An acceptance signs with a key that already exists, so dice here
+        // would be ignored entropy; refuse it as approve and combine do.
+        "accept" => {
+            flags.keygen.refuse_dice("council accept")?;
+            accept(&flags)
+        }
+        "combine" => {
+            flags.keygen.refuse_dice("council combine")?;
+            combine(&flags)
+        }
         other => Err(format!("council {other}: expected key, approve, accept or combine").into()),
     }
 }
@@ -98,6 +110,8 @@ struct Flags {
     genesis: Option<PathBuf>,
     confirm: bool,
     files: Vec<PathBuf>,
+    /// `key` only: `--dice-entropy`, `--i-am-offline-confirmed` (ADR-183).
+    keygen: super::entropy::KeyGenOptions,
 }
 
 impl Flags {
@@ -126,6 +140,8 @@ impl Flags {
                 "--activation" => f.activation = Some(value()?.parse()?),
                 "--genesis" => f.genesis = Some(value()?.into()),
                 "--confirm" => f.confirm = true,
+                "--dice-entropy" => f.keygen.dice = Some(value()?),
+                "--i-am-offline-confirmed" => f.keygen.offline_confirmed = true,
                 other if other.starts_with("--") => {
                     return Err(format!("unknown flag {other}").into());
                 }
@@ -179,9 +195,12 @@ fn make_key(f: &Flags) -> Res<()> {
         .into());
     }
     let passphrase = f.passphrase()?;
+    // ADR-183: a council key is made offline, with the dice if given, and
+    // before its directory exists.
+    let source = f.keygen.prepare()?;
     fs::create_dir_all(&dir)?;
 
-    let key = keys::generate_signing_key()?;
+    let key = source.council_key(&format!("council:{}", f.label))?;
     let public = key.verifying_key().to_bytes();
     let text = sealed::seal(key.to_bytes().as_slice(), &public, SEALED_KIND, &passphrase)?;
     super::write_secret(&sealed_path, text.as_bytes())?;
@@ -193,12 +212,14 @@ fn make_key(f: &Flags) -> Res<()> {
          \n\
          label        {}\n\
          commitment   {}\n\
+         {}\
          \n\
          Send ONLY {} to the coordinator.\n\
          {} is sealed with your passphrase. Keep it, and a copy of the\n\
          passphrase, on this device and nowhere else.\n",
         f.label,
         commitment(&public),
+        source.sheet_lines(),
         public_path.display(),
         sealed_path.display(),
     );
@@ -315,7 +336,9 @@ fn module(name: &str) -> Res<u8> {
 /// What `approve` is about to sign, in words a member can check: the module
 /// by name, and for a rotation each new member's label and key commitment.
 fn summary(kind: &CouncilKind, nonce: u64, new_members: &[Member]) -> String {
-    let name = |tag: u8| Module::from_tag(tag).map_or_else(|| format!("module {tag}"), |m| format!("{m:?}"));
+    let name = |tag: u8| {
+        Module::from_tag(tag).map_or_else(|| format!("module {tag}"), |m| format!("{m:?}"))
+    };
     let what = match kind {
         CouncilKind::Pause { module, blocks } => {
             format!("pause {} for {blocks} blocks", name(*module))
@@ -600,6 +623,7 @@ fn combine(f: &Flags) -> Res<()> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use custom_l1_node::crypto::keys;
 
     fn member(i: u8) -> (SigningKey, Member) {
         let k = keys::signing_key_from_seed(&[0x70 + i; 32]).unwrap();
@@ -784,7 +808,10 @@ mod tests {
         let err = combine_approvals(
             &council,
             &TEST_CHAIN,
-            vec![approval_in(4, &ks[0], 0, PAUSE), approval_in(4, &ks[3], 3, PAUSE)],
+            vec![
+                approval_in(4, &ks[0], 0, PAUSE),
+                approval_in(4, &ks[3], 3, PAUSE),
+            ],
         )
         .unwrap_err();
         assert!(err.to_string().contains("not a majority"), "{err}");
@@ -889,6 +916,55 @@ mod tests {
         assert!(load(&Scratch::new("council-empty").0).is_err());
     }
 
+    /// ADR-183: `council key` takes its key from the dice-mixed source. With
+    /// the OS bytes pinned the key is reproducible, so a revert to plain
+    /// OS-only key generation writes a different public key and fails here.
+    #[test]
+    fn weak_keygen_entropy_council_key_is_made_from_the_dice_mixed_seed() {
+        let dir = Scratch::new("council-dice");
+        let dice = dir.0.join("dice.txt");
+        let rolls: String = (0..120u8).map(|i| char::from(b'1' + i % 6)).collect();
+        fs::write(&dice, rolls).unwrap();
+        let pass = dir.0.join("pass");
+        fs::write(&pass, "correct horse battery staple\n").unwrap();
+        let keygen = crate::entropy::KeyGenOptions {
+            dice: Some(dice.display().to_string()),
+            offline_confirmed: true,
+            fixed_os: Some([0x33; 32]),
+            ..crate::entropy::KeyGenOptions::default()
+        };
+        let out = dir.0.join("keys");
+        let flags = Flags {
+            label: "pc".to_string(),
+            out_dir: Some(out.clone()),
+            passphrase_file: Some(pass),
+            keygen: keygen.clone(),
+            ..Flags::default()
+        };
+        make_key(&flags).unwrap();
+        let written = fs::read_to_string(out.join(format!("pc{PUBLIC_SUFFIX}"))).unwrap();
+        let expected = keygen
+            .prepare()
+            .unwrap()
+            .council_key("council:pc")
+            .unwrap()
+            .verifying_key()
+            .to_bytes();
+        assert_eq!(written.trim(), hex::encode(expected));
+    }
+
+    #[test]
+    fn weak_keygen_entropy_dice_on_approve_or_combine_is_refused() {
+        for sub in ["approve", "combine"] {
+            let argv: Vec<String> = [sub, "--dice-entropy", "-"]
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            let err = run(&argv).unwrap_err().to_string();
+            assert!(err.contains("generates no key"), "{sub}: {err}");
+        }
+    }
+
     #[test]
     fn module_names_map_to_their_tags() {
         assert_eq!(module("dex").unwrap(), 1);
@@ -947,7 +1023,10 @@ mod tests {
         let action = combine_approvals(
             &council,
             &TEST_CHAIN,
-            vec![approval(&ks[0], 0, kind.clone()), approval(&ks[2], 2, kind.clone())],
+            vec![
+                approval(&ks[0], 0, kind.clone()),
+                approval(&ks[2], 2, kind.clone()),
+            ],
         )
         .unwrap();
         assert_eq!(action.kind, kind);
@@ -958,7 +1037,16 @@ mod tests {
             action
         );
         // The summary a member reads before signing names every new key.
-        let text = summary(&kind, 7, &new.iter().map(|(_, m)| Member { label: m.label.clone(), key: m.key }).collect::<Vec<_>>());
+        let text = summary(
+            &kind,
+            7,
+            &new.iter()
+                .map(|(_, m)| Member {
+                    label: m.label.clone(),
+                    key: m.key,
+                })
+                .collect::<Vec<_>>(),
+        );
         for (_, m) in &new {
             assert!(text.contains(&commitment(&m.key)), "{text}");
             assert!(text.contains(&m.label), "{text}");
