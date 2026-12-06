@@ -673,13 +673,21 @@ fn an_empty_next_committee_is_refused_at_the_rotation() {
 // ---------------------------------------------------------------------------
 
 /// What a refusal must leave untouched.
-fn snapshot(c: &FinalityClient) -> (u64, u64, [u8; 32], Vec<VerifyingKey>, Option<Vec<u64>>) {
+fn snapshot(
+    c: &FinalityClient,
+) -> (
+    u64,
+    u64,
+    [u8; 32],
+    Vec<VerifyingKey>,
+    Option<CommitteeVotes>,
+) {
     (
         c.epoch(),
         c.height(),
         c.block(),
         c.committee().to_vec(),
-        c.weights().map(<[u64]>::to_vec),
+        c.votes().cloned(),
     )
 }
 
@@ -851,7 +859,7 @@ fn weights_that_do_not_match_the_committee_or_the_chain_are_refused() {
     let h1 = node.header(11);
     let cp1 = checkpoint(&signing0, &CHAIN, 0, 11, h1.id(), &[0, 1, 2, 3]);
     let mut ho1 = node.handoff(h1, cp1, 1);
-    ho1.weights = Some(node.prove(&committee_weights_record(2)));
+    ho1.votes = Some(node.prove(&committee_weights_record(2)));
     let mut client = FinalityClient::new(CHAIN, policy(), anchor(keys0, weights0)).unwrap();
     assert_rotation_refused(&mut client, &ho1, "epoch 2's weights for epoch 1");
 }
