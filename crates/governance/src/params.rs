@@ -665,7 +665,11 @@ mod tests {
         }
         // Only that key: every other key still takes its own default.
         for other in ALL_KEYS.iter().filter(|k| **k != key) {
-            assert!(other.check(other.bounds().default).is_ok(), "{}", other.label());
+            assert!(
+                other.check(other.bounds().default).is_ok(),
+                "{}",
+                other.label()
+            );
         }
     }
 }

@@ -338,7 +338,10 @@ mod tests {
                 emergency,
                 ..sunset(SuiteId::HybridMlDsa65SlhDsa128s)
             };
-            assert!(SuiteSunsets::new(&[hurried]).is_err(), "emergency {emergency}");
+            assert!(
+                SuiteSunsets::new(&[hurried]).is_err(),
+                "emergency {emergency}"
+            );
         }
         // ML-DSA-87 is an ordinary suite: ML-DSA-65 outlives its sunset.
         assert!(SuiteSunsets::new(&[sunset(SuiteId::MlDsa87)]).is_ok());

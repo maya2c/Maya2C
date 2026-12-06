@@ -216,7 +216,10 @@ fn governance_default_suite_is_the_hybrid_and_is_checked_by_the_node() {
     // refused when the table is read, at category 1 (0x20) and at category 5
     // (0x21) alike.
     for one_family in [0x10u64, 0x11, 0x20, 0x21] {
-        let moved = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(one_family));
+        let moved = table.with(
+            ParameterKey::DefaultSignatureSuite,
+            Amount::from_u64(one_family),
+        );
         assert!(suites::default_suite(&moved).is_err(), "{one_family:#04x}");
     }
     // A byte that names no suite: refused by the node.

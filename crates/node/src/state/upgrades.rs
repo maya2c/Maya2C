@@ -549,7 +549,10 @@ mod tests {
                 sunset_height: NOW + COUNCIL_SUNSET_LEAD_BLOCKS + WINDOW,
                 emergency,
             };
-            assert!(SuiteSunsets::new(&[entry]).is_err(), "emergency {emergency}");
+            assert!(
+                SuiteSunsets::new(&[entry]).is_err(),
+                "emergency {emergency}"
+            );
         }
         let value = maya_dex::Amount::from_u64(u64::from(suite.to_byte()));
         let other = with_sunset(SuiteId::MlDsa65, NOW + COUNCIL_SUNSET_LEAD_BLOCKS);
