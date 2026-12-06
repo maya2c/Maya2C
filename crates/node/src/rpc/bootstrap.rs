@@ -20,7 +20,10 @@ use jsonrpsee::types::ErrorObjectOwned;
 
 use crate::core::{Block, BlockHeader};
 use crate::error::{NodeError, Result};
-use crate::rpc::server::{BUDGET_EXHAUSTED, PAGE_BUSY, RPC_RESPONSE_LIMIT, RpcContext};
+use crate::rpc::server::{
+    BUDGET_EXHAUSTED, ClientAddr, PAGE_BUSY, READ_BUDGET_EXHAUSTED, RPC_RESPONSE_LIMIT, RpcContext,
+    UNKNOWN_CLIENT, internal,
+};
 use crate::rpc::types::BlockInfo;
 use crate::state_pruner::snapshot::{
     BootstrapSource, HEADER_BATCH, MAX_CHUNK_BYTES, SnapshotManifest, Snapshots,
@@ -113,6 +116,17 @@ impl SnapshotService {
     }
 }
 
+/// A snapshot lookup's failure as the caller sees it. "No snapshot at that
+/// height" (`SnapshotService::loaded`) is an answer about the data and stays
+/// a refusal; anything else is the node's own fault, which a joining client
+/// retries (`is_transient`) and whose detail stays in the operator's log.
+fn snapshot_error(error: NodeError) -> ErrorObjectOwned {
+    match error {
+        NodeError::Network(message) => rejected(message),
+        other => internal(other),
+    }
+}
+
 /// Registers the bootstrap methods on `module`.
 ///
 /// # Errors
@@ -126,22 +140,33 @@ pub fn register(module: &mut RpcModule<RpcContext>) -> std::result::Result<(), E
         .map_err(|e| rejected(e.to_string()))?;
 
     module
-        .register_method("get_headers", |params, ctx, _| {
+        .register_blocking_method("get_headers", |params, ctx, extensions| {
             let (from, to): (u64, u64) = params.parse().map_err(|e| rejected(e.to_string()))?;
             if to < from || to - from >= HEADER_BATCH {
                 return Err(rejected(format!("ask for at most {HEADER_BATCH} headers")));
             }
-            let chain = ctx.chain();
-            let state = chain.state();
+            // Two reads a header, charged before any: one request token
+            // alone let a client cause 4,000 reads per call.
+            let client = extensions
+                .get::<ClientAddr>()
+                .map_or(UNKNOWN_CLIENT, |c| c.0);
+            if !ctx.reads.charge(client, 2 * (to - from + 1)) {
+                return Err(rejected(READ_BUDGET_EXHAUSTED));
+            }
+            // Read outside the chain lock: up to `HEADER_BATCH` lookups held
+            // block apply and DAG-BFT commit for as long as they took. The
+            // caller links the headers itself, so a block applied mid-read
+            // costs it a retry, not a wrong answer.
+            let state = Arc::clone(ctx.chain().state());
             (from..=to)
                 .map(|height| {
                     let id = state
                         .canonical_id(height)
-                        .map_err(|e| rejected(e.to_string()))?
+                        .map_err(internal)?
                         .ok_or_else(|| rejected(format!("no block at height {height}")))?;
                     let stored = state
                         .stored_header(&id)
-                        .map_err(|e| rejected(e.to_string()))?
+                        .map_err(internal)?
                         .ok_or_else(|| rejected(format!("no header at height {height}")))?;
                     Ok(hex::encode(stored.header.serialize()))
                 })
@@ -150,7 +175,8 @@ pub fn register(module: &mut RpcModule<RpcContext>) -> std::result::Result<(), E
         .map_err(|e| rejected(e.to_string()))?;
 
     module
-        .register_method("get_snapshot_manifest", |_, ctx, _| {
+        // Both may load a whole snapshot from disk: blocking threads.
+        .register_blocking_method("get_snapshot_manifest", |_, ctx, _| {
             let service = ctx
                 .snapshots
                 .as_ref()
@@ -159,26 +185,22 @@ pub fn register(module: &mut RpcModule<RpcContext>) -> std::result::Result<(), E
             let height = service
                 .snapshots
                 .serveable(tip, service.min_depth)
-                .map_err(|e| rejected(e.to_string()))?
+                .map_err(internal)?
                 .ok_or_else(|| rejected("no snapshot is deep enough yet"))?;
-            let loaded = service
-                .loaded(height)
-                .map_err(|e| rejected(e.to_string()))?;
+            let loaded = service.loaded(height).map_err(snapshot_error)?;
             Ok::<_, ErrorObjectOwned>(hex::encode(loaded.0.encode()))
         })
         .map_err(|e| rejected(e.to_string()))?;
 
     module
-        .register_method("get_snapshot_chunk", |params, ctx, _| {
+        .register_blocking_method("get_snapshot_chunk", |params, ctx, _| {
             let (height, index): (u64, usize) =
                 params.parse().map_err(|e| rejected(e.to_string()))?;
             let service = ctx
                 .snapshots
                 .as_ref()
                 .ok_or_else(|| rejected("this node serves no snapshots"))?;
-            let loaded = service
-                .loaded(height)
-                .map_err(|e| rejected(e.to_string()))?;
+            let loaded = service.loaded(height).map_err(snapshot_error)?;
             let chunk = loaded
                 .1
                 .get(index)
@@ -274,6 +296,17 @@ impl RpcBootstrapSource {
         method: &str,
         params: &jsonrpsee::core::params::ArrayParams,
     ) -> Result<T> {
+        self.try_call(method, params)
+            .map_err(|e| NodeError::Network(format!("{method}: {e}")))
+    }
+
+    /// [`Self::call`], keeping the client's error, for a caller that acts on
+    /// its JSON-RPC code rather than its text.
+    fn try_call<T: serde::de::DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &jsonrpsee::core::params::ArrayParams,
+    ) -> std::result::Result<T, jsonrpsee::core::ClientError> {
         let mut wait = RETRY_FIRST_WAIT;
         let mut attempt = 1;
         let started = std::time::Instant::now();
@@ -292,7 +325,7 @@ impl RpcBootstrapSource {
                     wait = (wait * 2).min(RETRY_MAX_WAIT);
                     attempt += 1;
                 }
-                Err(e) => return Err(NodeError::Network(format!("{method}: {e}"))),
+                Err(e) => return Err(e),
             }
         }
     }
@@ -322,8 +355,12 @@ fn is_transient(e: &jsonrpsee::core::ClientError) -> bool {
         // A certificate page refused for the caller's own budget or its one
         // page in flight: the server answered, and the answer is "later". Back
         // off with the same schedule as a lost connection.
+        // The read budget `get_headers` and the block range charge is the
+        // same kind of answer.
         ClientError::Call(err)
-            if err.message() == BUDGET_EXHAUSTED || err.message() == PAGE_BUSY =>
+            if err.message() == BUDGET_EXHAUSTED
+                || err.message() == PAGE_BUSY
+                || err.message() == READ_BUDGET_EXHAUSTED =>
         {
             true
         }
@@ -339,6 +376,31 @@ fn is_transient(e: &jsonrpsee::core::ClientError) -> bool {
 
 /// JSON-RPC 2.0 "Internal error".
 const INTERNAL_ERROR_CODE: i32 = -32603;
+
+/// How to fetch a block range after the range method failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RangeFallback {
+    /// The peer has no range method: one request per block.
+    OneByOne,
+    /// The answer was over the response cap: ask for smaller ranges.
+    Split,
+}
+
+/// The fallback for a failed `get_blocks_by_height_range`, judged on the
+/// error code, never its text: the gateway answers "method not found" with
+/// its own message, and the text a client prints for a code is its Debug
+/// form, so matching on "Method not found" never fired there.
+fn range_fallback(e: &jsonrpsee::core::ClientError) -> Option<RangeFallback> {
+    use jsonrpsee::types::error::{METHOD_NOT_FOUND_CODE, OVERSIZED_RESPONSE_CODE};
+    match e {
+        jsonrpsee::core::ClientError::Call(object) => match object.code() {
+            METHOD_NOT_FOUND_CODE => Some(RangeFallback::OneByOne),
+            OVERSIZED_RESPONSE_CODE => Some(RangeFallback::Split),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 
 fn unhex(text: &str) -> Result<Vec<u8>> {
     hex::decode(text).map_err(|e| NodeError::Decode(format!("bad hex from peer: {e}")))
@@ -409,21 +471,46 @@ impl crate::consensus::bft::catchup::CheckpointSource for RpcBootstrapSource {
         BootstrapSource::tip_height(self)
     }
 
+    fn headers(&self, from: u64, to: u64) -> Result<Vec<crate::core::BlockHeader>> {
+        BootstrapSource::headers(self, from, to)
+    }
+
     fn blocks(&self, from: u64, to: u64) -> Result<Vec<Block>> {
-        let batch: Result<Vec<BlockInfo>> = self.call(
+        let batch: std::result::Result<Vec<BlockInfo>, _> = self.try_call(
             "get_blocks_by_height_range",
             &rpc_params![from, to - from + 1],
         );
-        match batch {
-            Ok(infos) => infos
-                .iter()
-                .map(|i| Block::from_bytes(&unhex(&i.raw)?))
-                .collect(),
-            // A peer from before the method existed: ask block by block.
-            Err(e) if e.to_string().contains("Method not found") => (from..=to)
+        let error = match batch {
+            Ok(infos) => {
+                return infos
+                    .iter()
+                    .map(|i| Block::from_bytes(&unhex(&i.raw)?))
+                    .collect();
+            }
+            Err(e) => e,
+        };
+        match range_fallback(&error) {
+            // A peer from before the method existed, or the public gateway,
+            // which does not route it: ask block by block.
+            Some(RangeFallback::OneByOne) => (from..=to)
                 .map(|h| BootstrapSource::block(self, h))
                 .collect(),
-            Err(e) => Err(e),
+            // The answer outgrew the response cap (a stretch of large
+            // blocks): ask for each half, down to one block.
+            Some(RangeFallback::Split) if to > from => {
+                let mid = from + (to - from) / 2;
+                let mut out = self.blocks(from, mid)?;
+                // A short half is "that is all I have": appending the other
+                // half would leave a gap.
+                if out.len() as u64 == mid - from + 1 {
+                    out.extend(self.blocks(mid + 1, to)?);
+                }
+                Ok(out)
+            }
+            Some(RangeFallback::Split) => BootstrapSource::block(self, from).map(|b| vec![b]),
+            None => Err(NodeError::Network(format!(
+                "get_blocks_by_height_range: {error}"
+            ))),
         }
     }
 }
@@ -480,6 +567,19 @@ mod tests {
     use jsonrpsee::types::ErrorObjectOwned;
 
     #[test]
+    fn a_snapshot_storage_fault_keeps_its_detail_in_the_log() {
+        use crate::error::NodeError;
+        // A missing snapshot is an answer about the data: the caller sees it.
+        let missing = super::snapshot_error(NodeError::Network("no snapshot at height 9".into()));
+        assert_eq!(missing.message(), "no snapshot at height 9");
+        // A disk fault describes this host, not the request.
+        let fault = super::snapshot_error(NodeError::Storage(r"D:\node\db\000123.sst".into()));
+        assert_eq!(fault.code(), -32_603);
+        assert_eq!(fault.message(), "internal node error");
+        assert!(fault.data().is_none());
+    }
+
+    #[test]
     fn a_refused_or_timed_out_request_is_retried_and_an_answer_is_not() {
         // HTTP 429 from a rate-limited gateway surfaces as a transport error.
         let rate_limited = ClientError::Transport("Request rejected `429`".into());
@@ -499,7 +599,34 @@ mod tests {
             None::<()>,
         ));
         assert!(is_transient(&upstream));
+        let read_budget = ClientError::Call(ErrorObjectOwned::owned(
+            -32000,
+            crate::rpc::server::READ_BUDGET_EXHAUSTED,
+            None::<()>,
+        ));
+        assert!(is_transient(&read_budget), "a spent read budget is 'later'");
         let dead = ClientError::RestartNeeded(std::sync::Arc::new(ClientError::RequestTimeout));
         assert!(!is_transient(&dead), "a dead client is not retried");
+    }
+
+    #[test]
+    fn a_range_refusal_falls_back_on_its_code_not_its_text() {
+        use super::{RangeFallback, range_fallback};
+        let call = |code, message: &str| {
+            ClientError::Call(ErrorObjectOwned::owned(
+                code,
+                message.to_owned(),
+                None::<()>,
+            ))
+        };
+        // The bootstrap gateway's own wording for -32601 (api-gateway).
+        let gateway = call(-32601, "method not available through the gateway");
+        assert_eq!(range_fallback(&gateway), Some(RangeFallback::OneByOne));
+        // A stretch of large blocks over the response cap: split, not fail.
+        let too_big = call(-32008, "Response is too big");
+        assert_eq!(range_fallback(&too_big), Some(RangeFallback::Split));
+        // Any other answer is final.
+        assert_eq!(range_fallback(&call(-32602, "count must be 1..=32")), None);
+        assert_eq!(range_fallback(&ClientError::RequestTimeout), None);
     }
 }

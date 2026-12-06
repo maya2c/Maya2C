@@ -237,6 +237,7 @@ Rules in CLAUDE.md, "Operating Protocol"; state in [STATE.md](STATE.md).
 - [x] Weighted attacknet x10 at b6b5f536: PASS, no fork through 3482 (`reports/attacknet/2026-11-09-1.md`)
 - [x] Freeze gates at 8e764b6f (2026-11-09): coverage --verify-targets, spec-coverage, claims-check, release-check, cargo deny, nextest 4016/4016 passed (14 skipped)
 - [x] Wallet-v2 P0+P1 (ADR-086, wallet-only): Bech32m confirm screens with clear-sign review, 256-bit drain check, encrypted address book, poisoning defenses, payment request v2 (branch feat/wallet-v2-clear-sign)
+- [x] RUSTSEC-2026-0620 (2026-11-30): curve25519-dalek pinned to its serial backend by `.cargo/config.toml`, fail-closed `compile_error!` in maya-vrf/mev/custody-mpc, 5.0.0 → 5.1.0 in every lockfile; `crates/vrf/tests/dalek_backend_tests.rs` (DECISIONS.md 2026-11-30, docs/build.md)
 
 ## How to resume
 

@@ -63,7 +63,7 @@ fn split_url(url: &str) -> Option<(String, String)> {
 }
 
 /// Cloud instance-metadata endpoints: IPv4 169.254.169.254 (inside link-local,
-/// so the rule below would allow it) and AWS's IPv6 fd00:ec2::254. Refused for
+/// so the rule below would allow it) and AWS's IPv6 `fd00:ec2::254`. Refused for
 /// every scheme, because a node URL must never reach one.
 fn is_metadata_host(host: &str) -> bool {
     const V4: Ipv4Addr = Ipv4Addr::new(169, 254, 169, 254);

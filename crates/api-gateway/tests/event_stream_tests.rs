@@ -176,7 +176,7 @@ async fn the_poller_catches_up_in_bounded_steps() {
     events::poll_once(&node, &hub, &mut next).await.unwrap();
     assert_eq!(
         node.fetched.lock().unwrap().len(),
-        events::MAX_BLOCKS_PER_POLL as usize
+        usize::try_from(events::MAX_BLOCKS_PER_POLL).unwrap()
     );
     assert_eq!(next, Some(1 + events::MAX_BLOCKS_PER_POLL));
 }

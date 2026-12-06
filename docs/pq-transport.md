@@ -198,7 +198,10 @@ honest peers would compute different epochs and fail to connect — a self-infli
 partition, exactly when the network can least afford one.
 
 So the epoch never goes on the wire. Each node notes the epoch a connection was
-established in and closes it once its own epoch moves on. libp2p redials, the
+established in and closes it once its own epoch has moved on, the session is at
+least 10 sweeps old (5 minutes in production), and its turn comes: at most 4 a
+sweep, oldest first, so a syncing node that crosses several epochs does not drop
+every link at once (ADR-151 item 7). libp2p redials, the
 upgrade runs again, fresh keys are in place. Whichever side notices first drives
 it; the other sees a reconnect. Disagreement means one peer rotates sooner than
 the other, which is harmless.
@@ -265,8 +268,10 @@ Three metrics, sampled by the exporter rather than pushed from the swarm task:
 - `maya_pq_sessions_rotated_total` — sessions closed for age.
 - `maya_pq_rotation_epoch` — the epoch this node believes it is in.
 
-Rotations should track roughly `peers × epochs elapsed`. Establishments rising
-while rotations stay flat means rotation is not firing; the reverse means
+Rotations track `peers × epochs elapsed` only while epochs are long next to the
+pacing: no session younger than 10 sweeps is closed, and at most 4 close a sweep,
+so with many peers or short epochs rotations lag behind, by design. Establishments
+rising while rotations stay flat means rotation is not firing; the reverse means
 sessions are being torn down by something other than the sweep.
 
 Height is fed to the rotation clock by its own always-on task, not by the metrics

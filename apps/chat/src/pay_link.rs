@@ -208,7 +208,7 @@ fn whole_to_base(text: &str) -> Result<String, ChatError> {
     if !int_ok || !frac_ok {
         return Err(refuse);
     }
-    let scaled = format!("{int}{frac:0<width$}", width = COIN_DECIMALS);
+    let scaled = format!("{int}{frac:0<COIN_DECIMALS$}");
     let base = scaled.trim_start_matches('0');
     check_amount(base)?;
     Ok(base.to_owned())

@@ -61,6 +61,8 @@ members = [
     "bins/genesis-ceremony",
     "bins/maya2c-peerid",
     "bins/maya2c-gpu-miner",
+    # Standalone supply verifier: depends on the arithmetic and the spec, never the node.
+    "bins/maya2c-audit",
     # Deterministic simulation: seeded RNG, virtual clock, modelled network,
     # fault-injecting disk. Dependency-free, because a dependency is a second
     # source of decisions and any one of them makes a replay a different run
@@ -110,6 +112,10 @@ members = [
     # activation u64::MAX, called by nothing in consensus. Dependency-free for
     # the reason `governance` is: every function decides how much value moves.
     "crates/fee-market",
+    # The neural base-fee gain (integer model + one-sided rule), moved out of
+    # `fee-market` before genesis so the node links no model (ADR-029
+    # amendment). RESEARCH; only the trainer depends on it.
+    "crates/neural-fee",
     # SPV light client: header fork choice and state-proof verification, for
     # anything that must check Maya2C state without running a full node.
     "crates/light-client",
@@ -442,8 +448,9 @@ clap = "4"
 criterion = "0.7"
 # Deliberately one copy: two versions of a curve in one lockfile is two sets of
 # encoding rules. Note that this goal is *not* currently met transitively —
-# libp2p 0.57 pulls curve25519-dalek 5.0 through ed25519-dalek 3.0. See
-# `reports/00-inventory.md` section 7 and ADR-005.
+# libp2p 0.57 pulls curve25519-dalek 5.x (5.1.0 since RUSTSEC-2026-0620) through
+# ed25519-dalek 3.0. See `reports/00-inventory.md` section 7 and ADR-005. Both
+# copies are pinned to the serial backend by `.cargo/config.toml`.
 curve25519-dalek = "4"
 # ML-DSA-65 (FIPS 204). `default-features = false` with only the 65 parameter
 # set is invariant 4, and stating it here is what makes it a workspace-wide
@@ -451,7 +458,10 @@ curve25519-dalek = "4"
 # parameter set is a set someone can select by accident; the security level of
 # a chain should not be a function of which import somebody reached for.
 # Members add `default-rng` where they generate keys.
-fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65"] }
+# Pinned exactly, like `slh-dsa` and `ml-dsa` in crates/crypto-pq: pre-1.0 and
+# in the consensus path, so a version change must be a reviewed edit here,
+# never a `cargo update` that two nodes resolve differently.
+fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
 futures = "0.3"
 futures-util = "0.3"
 # In-memory duplex streams for driving both halves of a handshake without a
@@ -526,7 +536,9 @@ zeroize = "1"
 #                    Unifying either direction rewrites AEAD call sites in
 #                    crypto code, which is not a workspace-layout change. The
 #                    two use sites never exchange ciphertext. Tracked in
-#                    PROGRESS.md, not fixed here.
+#                    PROGRESS.md, not fixed here. 0.11 made key zeroization
+#                    the opt-in `zeroize` feature, so both 0.11 members
+#                    enable it; 0.10 has no such feature and always scrubs.
 # rand / rand_core   `crypto-pq` and `zk-stark` are on the 0.10 generation,
 #                    `iot-anchor` on 0.6 because that is what its ecosystem
 #                    (`fips204`'s `rand_core`, digest 0.10) requires.
@@ -560,7 +572,14 @@ unsafe_op_in_unsafe_fn = "deny"
 # keeps the lint on for every *other* cfg while telling it this one is real.
 # `app-maya2c` is not a workspace member and keeps its own declaration, which
 # also covers the Ledger device `target_os` values.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+#
+# `curve25519_dalek_backend` comes from `.cargo/config.toml` and is tested by
+# the RUSTSEC-2026-0620 guard in maya-vrf, maya-mev and maya-custody-mpc. The
+# values are the ones curve25519-dalek 4.x and 5.x define.
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(kani)',
+    'cfg(curve25519_dalek_backend, values("serial", "fiat", "simd", "avx512", "unstable_avx512"))',
+] }
 
 [workspace.lints.clippy]
 # Warn, not deny. Denying a 700-lint group in the manifest would stop the

@@ -233,7 +233,7 @@ async fn push_job_and_wait(
     loop {
         let seen = tallies
             .iter()
-            .filter(|t| t.lock().map(|t| t.job_seen_at.is_some()).unwrap_or(false))
+            .filter(|t| t.lock().is_ok_and(|t| t.job_seen_at.is_some()))
             .count();
         if seen >= active || Instant::now() > deadline {
             eprintln!("pool-load: job {id} seen by {seen} of {active} miners");

@@ -147,6 +147,7 @@ fn connect(addr: SocketAddr) -> TcpStream {
 fn vote(round: u64) -> Request {
     Request {
         kind: Kind::Vote,
+        epoch: 0,
         round,
         author: 0,
         digest: [round.to_le_bytes()[0]; 32],
@@ -298,4 +299,34 @@ fn an_oversize_frame_drops_the_connection_and_the_signer_keeps_serving() {
 
     let mut again = channel::client(connect(server.addr), &node, &signer_pk).unwrap();
     assert!(matches!(ask(&mut again, &vote(2)), Response::Signed(_)));
+}
+
+#[test]
+fn open_epoch_moves_the_protection_file_forward_only() {
+    // The operator's catch-up after an absence longer than the signer's
+    // epoch bound (2026-11-30). It needs no keystore: it only writes the
+    // protection file, and it never moves the epoch back.
+    use maya_signer::protection::SlashingDb;
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("protection.jsonl");
+    SlashingDb::open(&db)
+        .unwrap()
+        .approve(Kind::Vote, 3, 1, 0, [1; 32])
+        .unwrap();
+    let open = |epoch: &str| run(&["open-epoch", "--protection", path(&db), "--epoch", epoch]);
+    let out = open("9");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("epoch 9 opened"));
+    let back = open("4");
+    assert!(back.status.success());
+    assert!(String::from_utf8_lossy(&back.stdout).contains("nothing changed"));
+    let mut reopened = SlashingDb::open(&db).unwrap();
+    assert_eq!(reopened.current_epoch(), Some(9));
+    reopened.approve(Kind::Vote, 9, 1, 0, [2; 32]).unwrap();
+    assert!(reopened.approve(Kind::Vote, 3, 2, 0, [3; 32]).is_err());
+    not_a_panic(&open("not-a-number"));
 }

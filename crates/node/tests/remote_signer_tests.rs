@@ -59,8 +59,13 @@ fn spawn_signer(
 }
 
 fn vote(round: u64, author: u16) -> SignContext {
+    vote_in(0, round, author)
+}
+
+fn vote_in(epoch: u64, round: u64, author: u16) -> SignContext {
     SignContext {
         kind: SignKind::Vote,
+        epoch,
         round,
         author,
     }
@@ -94,17 +99,67 @@ fn a_remote_signature_verifies_under_the_nodes_unchanged_verifier() {
     let sig = auth.sign(vote(3, 0), &digest);
     assert!(!sig.is_empty(), "the signer signed");
     assert!(
-        observer.verify(1, &digest, &sig),
+        observer.verify(1, 0, 3, 0, &digest, &sig),
         "every validator accepts it"
     );
     assert!(
-        !observer.verify(0, &digest, &sig),
+        !observer.verify(0, 0, 3, 0, &digest, &sig),
         "under the right key only"
     );
     assert!(
-        !observer.verify(1, &[6u8; 32], &sig),
+        !observer.verify(1, 0, 3, 0, &[6u8; 32], &sig),
         "for this digest only"
     );
+    // CT-05: the slot the signer approved is the slot the signature fills.
+    assert!(
+        !observer.verify(1, 0, 4, 0, &digest, &sig),
+        "for this round only"
+    );
+    assert!(
+        !observer.verify(1, 0, 3, 1, &digest, &sig),
+        "for this author only"
+    );
+    assert!(
+        !observer.verify(1, 1, 3, 0, &digest, &sig),
+        "for this epoch only"
+    );
+}
+
+#[test]
+fn a_remote_signer_keeps_signing_across_an_epoch_switch() {
+    // Review of #693 (CRITICAL, decided 2026-11-30): rounds restart at 0 in
+    // every epoch. Signing deep into epoch 0 and then round 1 of epoch 1
+    // used to be refused below the floor, and the validator stopped voting.
+    let dir = tempfile::tempdir().unwrap();
+    let node = Identity::from_seed(&seed(1));
+    let (addr, public, pin, _signer) = spawn_signer(&dir, &node);
+    let committee: Arc<[VerifyingKey]> = vec![public.clone()].into();
+    let remote = RemoteSigner::connect(addr, node, pin, public, DEADLINE).unwrap();
+    let auth = MlDsaAuthenticator::validator(
+        ValidatorKey::Remote(Arc::new(remote)),
+        Arc::clone(&committee),
+        TAG,
+    );
+    let observer = MlDsaAuthenticator::observer(committee, TAG);
+    for round in [1, 900, 1_800, 2_700] {
+        assert!(!auth.sign(vote_in(0, round, 0), &[1; 32]).is_empty());
+    }
+    // Both under epoch 0's floor (1,700), which used to refuse them. Within
+    // an epoch the signer still bounds how far one request may jump.
+    for round in [1, 2] {
+        let digest = [2; 32];
+        let sig = auth.sign(vote_in(1, round, 0), &digest);
+        assert!(!sig.is_empty(), "epoch 1, round {round} signed");
+        assert!(observer.verify(0, 1, round, 0, &digest, &sig));
+        assert!(
+            !observer.verify(0, 0, round, 0, &digest, &sig),
+            "an epoch 1 vote is no epoch 0 vote"
+        );
+    }
+    // The slot is (epoch, round, author): a conflict in epoch 1 is refused,
+    // and an epoch far ahead of the signer's is refused.
+    assert!(auth.sign(vote_in(1, 1, 0), &[3; 32]).is_empty());
+    assert!(auth.sign(vote_in(4, 1, 0), &[3; 32]).is_empty());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Typed Rust client for the Maya2C API gateway (REST `/v1`).
+//! Typed Rust client for the chain's API gateway (REST `/v1`).
 //!
 //! The gateway holds no keys and signs nothing. Transactions are signed
 //! client-side (`l1-wallet`, `maya-sdk-wasm`) and handed here as hex.

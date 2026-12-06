@@ -55,9 +55,9 @@ fn transaction(height: i64, index: usize) -> IndexedTx {
         txid: format!("{height:032x}{index:032x}"),
         height,
         sender: "aa".repeat(32),
-        nonce: index as i64,
+        nonce: i64::try_from(index).unwrap(),
         output_count: 1,
-        total_out: (500 + index as i64).to_string(),
+        total_out: (500 + index).to_string(),
         signed: true,
         kind: "transfer".to_string(),
         summary: "Send 500 units.".to_string(),
@@ -71,7 +71,7 @@ fn hashrate_series() -> Vec<HashratePoint> {
         .map(|height: i64| HashratePoint {
             height,
             timestamp: 1_700_000_000 + height * 15,
-            hashrate: 1_000_000.0 + (height % 4) as f64 * 150_000.0,
+            hashrate: 1_000_000.0 + f64::from(i32::try_from(height % 4).unwrap()) * 150_000.0,
         })
         .collect()
 }
@@ -119,7 +119,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 None,
             ),
         ),
-        ("mining", ui::mining_page(stats(), hashrate_series())),
+        ("mining", ui::mining_page(&stats(), &hashrate_series())),
         ("validators", ui::validators_page(Some(validators()), None)),
     ]
 }

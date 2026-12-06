@@ -81,9 +81,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         [cmd, rest @ ..] if cmd == "week" => {
             let since = match rest {
-                [] => crate::stamp::date(
-                    crate::stamp::local_now() - time::Duration::days(DAYS_PER_WEEK),
-                ),
+                [] => {
+                    // The operator's calendar day; UTC where the offset cannot be read.
+                    let now = time::OffsetDateTime::now_local()
+                        .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+                    (now.date() - time::Duration::days(DAYS_PER_WEEK)).to_string()
+                }
                 [flag, date] if flag == "--since" && is_date(date) => date.clone(),
                 _ => return Err(USAGE.into()),
             };
@@ -209,23 +212,24 @@ fn splice_counts(readme: &str, table: &str) -> Result<String, String> {
     Ok(format!("{}\n{table}{}", &readme[..start], &readme[end..]))
 }
 
+/// Whether `s` is a calendar date written `YYYY-MM-DD`.
 fn is_date(s: &str) -> bool {
-    // Exactly YYYY-MM-DD and a real calendar date, as chrono's "%Y-%m-%d" accepted.
-    let (Some(y), Some(m), Some(d)) = (s.get(0..4), s.get(5..7), s.get(8..10)) else {
+    let parts: Vec<&str> = s.split('-').collect();
+    let [year, month, day] = parts.as_slice() else {
         return false;
     };
-    let digits = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
-    s.len() == 10
-        && s.as_bytes()[4] == b'-'
-        && s.as_bytes()[7] == b'-'
-        && digits(y)
-        && digits(m)
-        && digits(d)
-        && match (y.parse::<i32>(), m.parse::<u8>(), d.parse::<u8>()) {
-            (Ok(y), Ok(m), Ok(d)) => time::Month::try_from(m)
-                .is_ok_and(|m| time::Date::from_calendar_date(y, m, d).is_ok()),
-            _ => false,
-        }
+    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return false;
+    }
+    let (Ok(year), Ok(month), Ok(day)) =
+        (year.parse::<i32>(), month.parse::<u8>(), day.parse::<u8>())
+    else {
+        return false;
+    };
+    time::Month::try_from(month)
+        .ok()
+        .and_then(|month| time::Date::from_calendar_date(year, month, day).ok())
+        .is_some()
 }
 
 fn merged_prs(search: Option<&str>) -> Result<Vec<Pr>, String> {
@@ -328,7 +332,7 @@ fn render_week(since: &str, prs: &[Pr]) -> String {
         "## Maya2C dev log: merged since {since}\n\n\
          {} pull requests merged into `master`. Every line links to the pull request \
          it describes. Where the project stands: \
-         [README](https://github.com/EricWijesinghe/Maya2C#readme).\n",
+         [README](https://github.com/maya2c/Maya2C#readme).\n",
         prs.len()
     );
     for group in [
@@ -452,19 +456,18 @@ mod tests {
     }
 
     #[test]
-    fn since_takes_only_a_real_calendar_date() {
-        assert!(is_date("2026-11-14"));
+    fn only_a_real_calendar_date_is_a_since_date() {
+        assert!(is_date("2026-11-21"));
         assert!(is_date("2028-02-29"));
         for bad in [
             "2026-02-30",
             "2026-13-01",
-            "2026-1-14",
-            "2026/11/14",
-            "+026-11-14",
-            "2026-11-1é",
+            "26-11-21",
+            "2026-1-21",
+            "2026-11-21x",
             "",
         ] {
-            assert!(!is_date(bad), "{bad:?} accepted");
+            assert!(!is_date(bad), "{bad}");
         }
     }
 

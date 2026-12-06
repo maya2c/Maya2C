@@ -203,9 +203,14 @@ struct FakeNode {
 }
 
 impl ChainRpc for FakeNode {
-    async fn call(&self, method: &str, params: Value) -> Result<Value, ChatError> {
+    // Answers at once: nothing to await, so a ready future, not `async fn`.
+    fn call(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, ChatError>> + Send {
         let missing = || ChatError::Network("no such block".to_owned());
-        match method {
+        std::future::ready(match method {
             "get_chain_info" => Ok(json!({"genesis": hex::encode(CHAIN), "height": 0})),
             "get_checkpoint" => {
                 Ok(json!({"epoch": 1, "height": self.finalized, "block": "", "signatures": []}))
@@ -216,7 +221,7 @@ impl ChainRpc for FakeNode {
                 .cloned()
                 .ok_or_else(missing),
             _ => Err(ChatError::Network("unknown method".to_owned())),
-        }
+        })
     }
 }
 

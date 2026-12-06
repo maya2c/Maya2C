@@ -20,7 +20,13 @@ checked. Master Prompt 19 §6.
    tick length, cost per operation, what stands in for what.
 7. **Comparisons on one machine only.** The regression gate
    (`cargo xtask bench-gate`) compares a run only with the same runner's
-   history, and it is not live until a fixed-spec runner exists.
+   history, and it is not live until a fixed-spec runner exists. Until then
+   nightly.yml runs it on a GitHub-hosted runner with `--report-only`.
+8. **A hosted-runner figure says so.** `scripts/bench_run.sh` writes the
+   commit, CPU model, `nproc`, RAM, disk, OS, kernel, toolchain and exact
+   command above the raw output, and marks a GitHub-hosted run as a shared
+   runner, not a dedicated bench machine. The workflows that use it are listed
+   in [build.md](build.md#heavy-runs-on-github-hosted-runners).
 
 ## Reproducing
 

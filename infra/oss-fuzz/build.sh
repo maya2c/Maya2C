@@ -7,6 +7,11 @@ cd "$SRC/maya2c"
 # download the pinned one. This is a throwaway checkout, not a source change.
 rm -f rust-toolchain.toml
 
+# OSS-Fuzz exports RUSTFLAGS and cargo-fuzz sets it again, so .cargo/config.toml's
+# rustflags never apply here. The node and maya-mev refuse to compile without
+# this cfg (RUSTSEC-2026-0620, docs/build.md).
+export RUSTFLAGS="${RUSTFLAGS:-} --cfg curve25519_dalek_backend=\"serial\""
+
 cd fuzz
 cargo fuzz build -O --debug-assertions
 

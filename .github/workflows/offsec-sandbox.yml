@@ -3,7 +3,7 @@ name: offsec-sandbox
 # The autonomous fuzzing module. Two surfaces, because they fail for unrelated
 # reasons and run in different workspaces:
 #
-#   harness — the in-tree gate (crates/node/tests/fuzz_harness.rs), main workspace, stable
+#   harness — the in-tree gate (crates/node/tests/fuzz_harness.rs), main workspace, the pinned nightly
 #   sandbox — the offsec-sandbox crate: its tests, and a short run per surface
 #
 # The coverage-guided LibAFL engine and the Z3 solver are feature-gated and
@@ -55,9 +55,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev llvm-dev libssl-dev pkg-config
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: stable
+          # The rust-toolchain.toml pin, never stable (owner directive
+          # 2026-11-29). `cargo xtask toolchain-check` fails if this drifts.
+          toolchain: nightly-2026-07-15
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: offsec-harness

@@ -32,7 +32,9 @@ mod nakamoto;
 mod validator;
 mod vertex;
 
-pub use auth::{Authenticator, Equivocation, SignContext, SignKind, Unauthenticated, VOTE_DOMAIN};
+pub use auth::{
+    Authenticator, Equivocation, SignContext, SignKind, Unauthenticated, VOTE_DOMAIN, slot_message,
+};
 pub use commit::{Committer, SubDag};
 pub use dag::Dag;
 pub use ledger::{ACCOUNTS, Ledger, OPENING_BALANCE};
@@ -41,4 +43,7 @@ pub use nakamoto::{ForkChoice, GENESIS, WorkBlock};
 pub use validator::{
     BUFFER_ROUNDS, Dest, GC_DEPTH, LONE_PAYLOAD_BYTES, Message, Output, Params, Validator,
 };
-pub use vertex::{Certificate, Committee, Digest, Payload, ValidatorId, Vertex};
+pub use vertex::{
+    Certificate, Committee, Digest, Payload, ValidatorId, Vertex, VertexHeader, batch_root,
+    parents_root,
+};

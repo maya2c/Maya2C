@@ -54,7 +54,9 @@ but not from the leader schedule the engine is running.
 ### Evidence is the gossip it came from
 
 `StakingAction::ReportEquivocation` carries two `Propose` frames exactly as
-gossiped. The state machine decodes them, loads the named epoch's committee and
+gossiped. *(Superseded by ADR-155 item 1: it now carries two signed vertex
+headers, spec CON-18; whole frames are refused at decode. See the amendment
+below.)* The state machine decodes them, loads the named epoch's committee and
 keys, and re-verifies both ML-DSA signatures. Anyone may submit. Committees are
 kept for the unbonding window, which is exactly how long evidence can still
 reach an offender's funds.
@@ -115,3 +117,14 @@ not migrated. It rides the pre-mainnet re-genesis: any network still on
 version 2 (the testnet included) is re-genesised with this binary, not
 upgraded in place. Genesis clears pending after the bond
 registrations, so genesis bonds earn from epoch 0.
+
+## Amendment 2026-11-30: evidence is two signed headers (ADR-155)
+
+`ReportEquivocation` no longer carries two gossiped `Propose` frames. Two
+full-batch proposals made a report larger than the transaction cap, so the
+offence could not be filed. Each half is now a signed vertex header, `0x01 ‖
+epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ parents_root ‖ batch_root ‖
+sig_len ‖ sig`, at most 101 bytes plus the largest validator signature; the
+vertex digest the signature covers is computed from the header alone. The
+state machine still loads the named epoch's committee and keys and re-verifies
+both signatures. Layout and bounds: spec CON-18; decision: ADR-155 item 1.

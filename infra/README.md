@@ -53,10 +53,12 @@ for the virtualised shape, and it buys single-tenancy, not more memory.
 
 **Two steps, and the coordinator ends up holding no key material.**
 
-Each participant, on their own machine:
+Each participant, on their own offline machine (ADR-183: the tool refuses to
+make a key with a network interface up, and mixes in 100+ dice rolls when given
+`--dice-entropy -`):
 
 ```bash
-genesis-ceremony contribute --label alice --out-dir ./alice
+genesis-ceremony contribute --label alice --out-dir ./alice --dice-entropy -
 ```
 
 That writes `alice.secret` (mode 0600, never printed) and `alice.public`. Only

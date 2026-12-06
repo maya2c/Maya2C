@@ -29,6 +29,7 @@ fn service(dir: &TempDir) -> Service<KeystoreBackend> {
 fn req(kind: Kind, round: u64, author: u16, tag: &[u8]) -> Request {
     Request {
         kind,
+        epoch: 0,
         round,
         author,
         digest: *blake3::hash(tag).as_bytes(),
@@ -77,8 +78,10 @@ fn signatures_cover_exactly_the_bytes_validators_verify() {
     let Response::Signed(sig) = s.handle(&r) else {
         panic!("refused")
     };
-    // ADR-033: VOTE_DOMAIN ‖ digest, the node's own message, nothing more.
-    let expected = [maya_dag_bft::VOTE_DOMAIN, r.digest.as_slice()].concat();
+    // ADR-033 as amended for CT-05 and the epoch (2026-11-30):
+    // VOTE_DOMAIN ‖ epoch ‖ round ‖ author ‖ digest, the node's own message,
+    // nothing more.
+    let expected = maya_dag_bft::slot_message(maya_dag_bft::VOTE_DOMAIN, 0, 1, 0, &r.digest);
     assert_eq!(signed_message(&r), expected);
     let public: &[u8; validator::PUBLIC_KEY_LEN] = s.public_key().try_into().unwrap();
     let sig: &[u8; validator::SIGNATURE_LEN] = sig.as_slice().try_into().unwrap();
@@ -178,7 +181,7 @@ fn a_crash_between_persist_and_signature_cannot_lead_to_a_double_sign() {
     {
         // The approval is durable, then the process dies before signing.
         let mut db = SlashingDb::open(&path).unwrap();
-        db.approve(Kind::Vote, 20, 3, req(Kind::Vote, 20, 3, b"A").digest)
+        db.approve(Kind::Vote, 0, 20, 3, req(Kind::Vote, 20, 3, b"A").digest)
             .unwrap();
     }
     let mut s = Service::new(
@@ -201,7 +204,7 @@ fn a_torn_record_fails_closed() {
     let path = dir.path().join("protection.jsonl");
     {
         let mut db = SlashingDb::open(&path).unwrap();
-        db.approve(Kind::Vote, 1, 0, [1; 32]).unwrap();
+        db.approve(Kind::Vote, 0, 1, 0, [1; 32]).unwrap();
     }
     std::fs::OpenOptions::new()
         .append(true)
@@ -378,24 +381,28 @@ fn history_is_bounded_and_survives_compaction() {
         for round in 1..=top {
             db.approve(
                 Kind::Vertex,
+                0,
                 round,
                 0,
                 *blake3::hash(&round.to_le_bytes()).as_bytes(),
             )
             .unwrap();
         }
-        let floor = db.floor();
+        let floor = db.floor(Kind::Vote, 0);
         assert_eq!(floor, top - RETAIN_ROUNDS);
         // Below the floor: refused, even though its slot record is gone.
-        assert!(db.approve(Kind::Vote, floor - 1, 1, [7; 32]).is_err());
+        assert!(db.approve(Kind::Vote, 0, floor - 1, 1, [7; 32]).is_err());
         // Too far ahead, or an author id no committee has.
         assert!(
-            db.approve(Kind::Vote, top + MAX_AHEAD + 1, 1, [7; 32])
+            db.approve(Kind::Vote, 0, top + MAX_AHEAD + 1, 1, [7; 32])
                 .is_err()
         );
-        assert!(db.approve(Kind::Vote, top, MAX_AUTHORS, [7; 32]).is_err());
+        assert!(
+            db.approve(Kind::Vote, 0, top, MAX_AUTHORS, [7; 32])
+                .is_err()
+        );
         // Inside the window: fine.
-        db.approve(Kind::Vote, top - 5, 1, [7; 32]).unwrap();
+        db.approve(Kind::Vote, 0, top - 5, 1, [7; 32]).unwrap();
     }
     let lines = std::fs::read_to_string(&path).unwrap().lines().count();
     let bound = usize::try_from(2 * (RETAIN_ROUNDS + 2)).unwrap() + 1_024;
@@ -406,10 +413,10 @@ fn history_is_bounded_and_survives_compaction() {
     // After reopening: the history kept still refuses a conflict, the floor
     // still refuses the past, and the proposal watermark survived.
     let mut db = SlashingDb::open(&path).unwrap();
-    assert!(db.approve(Kind::Vote, top - 5, 1, [8; 32]).is_err());
-    assert!(db.approve(Kind::Vertex, top - 10, 0, [9; 32]).is_err());
-    assert!(db.approve(Kind::Vertex, 5, 0, [9; 32]).is_err());
-    db.approve(Kind::Vertex, top + 1, 0, [9; 32]).unwrap();
+    assert!(db.approve(Kind::Vote, 0, top - 5, 1, [8; 32]).is_err());
+    assert!(db.approve(Kind::Vertex, 0, top - 10, 0, [9; 32]).is_err());
+    assert!(db.approve(Kind::Vertex, 0, 5, 0, [9; 32]).is_err());
+    db.approve(Kind::Vertex, 0, top + 1, 0, [9; 32]).unwrap();
 }
 
 #[test]
@@ -449,6 +456,30 @@ fn an_attestation_is_signed_once_per_height_under_its_own_domain() {
     // The signed bytes differ from a vote's on the same digest.
     let vote = req(Kind::Vote, 120, 0, b"block a");
     assert_ne!(signed_message(&block_a), signed_message(&vote));
+}
+
+#[test]
+fn an_attestation_at_a_signed_height_is_refused_under_another_committee_index() {
+    // A validator's committee index changes between epochs, and the epoch is
+    // only inside the digest. Keyed by (height, index), a compromised node
+    // could get two blocks attested at one height, one per epoch; keyed by
+    // height, it cannot.
+    let dir = TempDir::new().unwrap();
+    let mut s = service(&dir)
+        .with_attestations(SlashingDb::open(&dir.path().join("attestations.jsonl")).unwrap());
+    assert!(signed(&s.handle(&req(
+        Kind::Attestation,
+        120,
+        3,
+        b"epoch e, block 1"
+    ))));
+    assert!(
+        !signed(&s.handle(&req(Kind::Attestation, 120, 4, b"epoch e+1, block 2"))),
+        "a second digest at height 120 under another index is refused"
+    );
+    // Votes keep their per-author slots: one validator votes for every author.
+    assert!(signed(&s.handle(&req(Kind::Vote, 7, 3, b"vertex of 3"))));
+    assert!(signed(&s.handle(&req(Kind::Vote, 7, 4, b"vertex of 4"))));
 }
 
 #[test]

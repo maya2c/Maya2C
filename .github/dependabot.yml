@@ -78,6 +78,12 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # blake3 is pinned `=1.8.2` in Cargo.toml on purpose: 1.8.7's build.rs
+      # calls `is_windows_msvc()`, which splits the target name on dashes and
+      # panics on a Ledger target (`nanosplus` has none). #607 bumped the pin
+      # to 1.8.7 anyway. Moving it is a manual decision made after a device
+      # build, not a weekly group update.
+      - dependency-name: "blake3"
     groups:
       rust-minor-and-patch:
         update-types: [minor, patch]

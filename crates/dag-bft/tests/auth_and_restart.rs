@@ -2,9 +2,11 @@
 //! and certificates do nothing, a double proposal becomes evidence, and a
 //! validator restored from its own safety records does not sign twice.
 //!
-//! The "signature" is a keyed BLAKE3 MAC per validator — not a signature
-//! scheme, but enough for the engine to tell a vote made with a key from one
-//! made without it, which is the only property these tests exercise. The
+//! The "signature" is a keyed BLAKE3 MAC per validator over the slot and the
+//! digest — not a signature scheme, but enough for the engine to tell a vote
+//! made with a key from one made without it, and a vote for one slot from a
+//! vote for another (CON-21). Binding the slot here is what makes these tests
+//! fail when an engine call site passes the wrong round or author. The
 //! node's ML-DSA authenticator is tested in `custom-l1-node`.
 
 #![allow(
@@ -26,20 +28,44 @@ struct Mac {
     me: ValidatorId,
 }
 
-fn mac(who: ValidatorId, digest: &Digest) -> Vec<u8> {
+/// `who`'s MAC for the slot (`epoch`, `round`, `author`) holding `digest`.
+fn mac_in(
+    who: ValidatorId,
+    epoch: u64,
+    round: u64,
+    author: ValidatorId,
+    digest: &Digest,
+) -> Vec<u8> {
     let key = blake3::hash(&who.to_le_bytes());
-    blake3::keyed_hash(key.as_bytes(), digest)
-        .as_bytes()
-        .to_vec()
+    blake3::keyed_hash(
+        key.as_bytes(),
+        &maya_dag_bft::slot_message(b"mac", epoch, round, author, digest),
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+/// `who`'s MAC for the slot (`round`, `author`) of epoch 0, where these
+/// engines run.
+fn mac(who: ValidatorId, round: u64, author: ValidatorId, digest: &Digest) -> Vec<u8> {
+    mac_in(who, 0, round, author, digest)
 }
 
 impl Authenticator for Mac {
-    fn sign(&self, _ctx: SignContext, digest: &Digest) -> Vec<u8> {
-        mac(self.me, digest)
+    fn sign(&self, ctx: SignContext, digest: &Digest) -> Vec<u8> {
+        mac_in(self.me, ctx.epoch, ctx.round, ctx.author, digest)
     }
 
-    fn verify(&self, signer: ValidatorId, digest: &Digest, signature: &[u8]) -> bool {
-        signer < 4 && signature == mac(signer, digest)
+    fn verify(
+        &self,
+        signer: ValidatorId,
+        epoch: u64,
+        round: u64,
+        author: ValidatorId,
+        digest: &Digest,
+        signature: &[u8],
+    ) -> bool {
+        signer < 4 && signature == mac_in(signer, epoch, round, author, digest)
     }
 }
 
@@ -128,7 +154,7 @@ fn a_forged_vote_does_not_count_toward_a_certificate() {
             digest,
             round: 1,
             voter,
-            signature: mac(3, &digest), // someone else's key
+            signature: mac(3, 1, 0, &digest), // someone else's key
         };
         let out = ns[0].handle(0, voter, forged);
         assert!(
@@ -143,7 +169,7 @@ fn a_forged_vote_does_not_count_toward_a_certificate() {
             digest,
             round: 1,
             voter,
-            signature: mac(voter, &digest),
+            signature: mac(voter, 1, 0, &digest),
         };
         let out = ns[0].handle(0, voter, genuine);
         certified |= out.sends.iter().any(|(_, m)| matches!(m, Message::Cert(_)));
@@ -174,14 +200,14 @@ fn a_certificate_with_a_forged_signature_is_refused() {
     let forged = Certificate {
         vertex: vertex.clone(),
         votes: vec![0, 1, 3],
-        signatures: vec![mac(0, &d), mac(2, &d), mac(3, &d)], // 1's is 2's
+        signatures: vec![mac(0, 1, 3, &d), mac(2, 1, 3, &d), mac(3, 1, 3, &d)], // 1's is 2's
     };
     ns[1].handle(0, 3, Message::Cert(forged));
     assert!(!ns[1].dag().contains(&d), "forged certificate accepted");
     let genuine = Certificate {
         vertex,
         votes: vec![0, 1, 3],
-        signatures: vec![mac(0, &d), mac(1, &d), mac(3, &d)],
+        signatures: vec![mac(0, 1, 3, &d), mac(1, 1, 3, &d), mac(3, 1, 3, &d)],
     };
     ns[1].handle(0, 3, Message::Cert(genuine));
     assert!(ns[1].dag().contains(&d));
@@ -204,7 +230,7 @@ fn a_second_signed_proposal_for_one_slot_is_reported_and_not_voted_for() {
             parents,
             batch: vec![],
         };
-        let signature = mac(2, &vertex.digest());
+        let signature = mac(2, 1, 2, &vertex.digest());
         ns[0].handle(0, 2, Message::Propose { vertex, signature })
     };
     let first = propose(1);
@@ -339,7 +365,7 @@ fn a_vote_restored_from_the_safety_log_refuses_a_conflicting_vertex_for_its_slot
         0,
         Message::Propose {
             vertex: proposal.clone(),
-            signature: mac(0, &proposal.digest()),
+            signature: mac(0, 1, 0, &proposal.digest()),
         },
     );
     let voted = out.sends.iter().find_map(|(_, m)| match m {
@@ -359,7 +385,7 @@ fn a_vote_restored_from_the_safety_log_refuses_a_conflicting_vertex_for_its_slot
         0,
         Message::Propose {
             vertex: conflicting.clone(),
-            signature: mac(0, &conflicting.digest()),
+            signature: mac(0, 1, 0, &conflicting.digest()),
         },
     );
     assert!(
@@ -398,7 +424,11 @@ fn a_certificate_at_the_collection_horizon_is_accepted_without_its_parents() {
     let cert = Certificate {
         vertex: vertex.clone(),
         votes: vec![0, 2, 3],
-        signatures: vec![mac(0, &d), mac(2, &d), mac(3, &d)],
+        signatures: vec![
+            mac(0, horizon, 3, &d),
+            mac(2, horizon, 3, &d),
+            mac(3, horizon, 3, &d),
+        ],
     };
     ns[1].handle(0, 3, Message::Cert(cert));
     assert!(
@@ -416,7 +446,11 @@ fn a_certificate_at_the_collection_horizon_is_accepted_without_its_parents() {
     let cert = Certificate {
         vertex: above,
         votes: vec![0, 2, 3],
-        signatures: vec![mac(0, &d), mac(2, &d), mac(3, &d)],
+        signatures: vec![
+            mac(0, horizon + 1, 3, &d),
+            mac(2, horizon + 1, 3, &d),
+            mac(3, horizon + 1, 3, &d),
+        ],
     };
     ns[1].handle(0, 3, Message::Cert(cert));
     assert!(!ns[1].dag().contains(&d), "entered without its parents");
@@ -443,7 +477,11 @@ fn a_certificate_too_far_ahead_is_not_buffered() {
         let cert = Certificate {
             vertex,
             votes: vec![0, 2, 3],
-            signatures: vec![mac(0, &d), mac(2, &d), mac(3, &d)],
+            signatures: vec![
+                mac(0, round, 3, &d),
+                mac(2, round, 3, &d),
+                mac(3, round, 3, &d),
+            ],
         };
         ns[1]
             .handle(0, 3, Message::Cert(cert))
@@ -481,7 +519,11 @@ fn a_certificate_buffered_before_a_resume_enters_once_the_horizon_reaches_it() {
     let cert = Certificate {
         vertex,
         votes: vec![0, 2, 3],
-        signatures: vec![mac(0, &d), mac(2, &d), mac(3, &d)],
+        signatures: vec![
+            mac(0, horizon, 3, &d),
+            mac(2, horizon, 3, &d),
+            mac(3, horizon, 3, &d),
+        ],
     };
     ns[1].handle(0, 3, Message::Cert(cert.clone()));
     assert!(
@@ -500,4 +542,115 @@ fn a_certificate_buffered_before_a_resume_enters_once_the_horizon_reaches_it() {
         out.inserted.iter().any(|c| c.vertex == cert.vertex),
         "the caller is told, so it persists the certificate"
     );
+}
+
+#[test]
+fn a_vote_signed_for_another_slot_does_not_count() {
+    // CON-21: a genuine key's signature over the right digest, but for
+    // another epoch, round or author, is no vote for this vertex. Pins the
+    // slot `on_vote` checks against: the vertex's own, not the vote's claim
+    // nor the voter. The vertex is round 1, author 0, epoch 0.
+    for (epoch, round, author) in [(0, 2, 0), (0, 1, 1), (0, 1, 2), (1, 1, 0)] {
+        let mut ns = nodes(4);
+        let out = ns[0].start(0);
+        let Some((_, Message::Propose { vertex, .. })) = out.sends.first().cloned() else {
+            panic!("validator 0 proposes round 1 at start");
+        };
+        let digest = vertex.digest();
+        let mut certified = false;
+        for voter in [1u16, 2] {
+            let vote = Message::Vote {
+                digest,
+                round: 1,
+                voter,
+                signature: mac_in(voter, epoch, round, author, &digest),
+            };
+            let out = ns[0].handle(0, voter, vote);
+            certified |= out.sends.iter().any(|(_, m)| matches!(m, Message::Cert(_)));
+        }
+        assert!(
+            !certified,
+            "votes signed for ({epoch}, {round}, {author}) certified"
+        );
+    }
+}
+
+#[test]
+fn a_certificate_signed_for_another_slot_is_refused() {
+    // Each vote in a certificate is checked at the certified vertex's slot.
+    // Signed with the voter as the author (a plausible slip in `on_cert`),
+    // the certificate is refused; signed at the vertex's slot, accepted.
+    let genesis: Vec<Digest> = {
+        let mut g: Vec<_> = Certificate::genesis(&Committee::new(4))
+            .iter()
+            .map(Certificate::digest)
+            .collect();
+        g.sort_unstable();
+        g
+    };
+    let vertex = Vertex {
+        epoch: 0,
+        round: 1,
+        author: 3,
+        timestamp_ms: 0,
+        parents: genesis,
+        batch: vec![],
+    };
+    let d = vertex.digest();
+    let voters = [0u16, 2, 3];
+    let mut ns = nodes(4);
+    let as_voter = Certificate {
+        vertex: vertex.clone(),
+        votes: voters.to_vec(),
+        signatures: voters.iter().map(|&v| mac(v, 1, v, &d)).collect(),
+    };
+    ns[1].handle(0, 3, Message::Cert(as_voter));
+    assert!(
+        !ns[1].dag().contains(&d),
+        "votes for the voters' own slots counted"
+    );
+    let next_round = Certificate {
+        vertex: vertex.clone(),
+        votes: voters.to_vec(),
+        signatures: voters.iter().map(|&v| mac(v, 2, 3, &d)).collect(),
+    };
+    ns[1].handle(0, 3, Message::Cert(next_round));
+    assert!(!ns[1].dag().contains(&d), "votes for another round counted");
+    let genuine = Certificate {
+        vertex,
+        votes: voters.to_vec(),
+        signatures: voters.iter().map(|&v| mac(v, 1, 3, &d)).collect(),
+    };
+    ns[1].handle(0, 3, Message::Cert(genuine));
+    assert!(ns[1].dag().contains(&d));
+}
+
+#[test]
+fn equivocation_evidence_is_judged_at_its_vertices_slot() {
+    // Two signatures for another slot are no evidence against this author.
+    let parents: Vec<Digest> = {
+        let mut g: Vec<_> = Certificate::genesis(&Committee::new(4))
+            .iter()
+            .map(Certificate::digest)
+            .collect();
+        g.sort_unstable();
+        g
+    };
+    let at = |stamp: u64| Vertex {
+        epoch: 0,
+        round: 1,
+        author: 2,
+        timestamp_ms: stamp,
+        parents: parents.clone(),
+        batch: vec![],
+    };
+    let (a, b) = (at(1), at(2));
+    let evidence = |round: u64| maya_dag_bft::Equivocation {
+        first_signature: mac(2, round, 2, &a.digest()),
+        second_signature: mac(2, round, 2, &b.digest()),
+        first: a.header(),
+        second: b.header(),
+    };
+    assert!(evidence(1).is_valid(&Mac { me: 0 }));
+    assert!(!evidence(2).is_valid(&Mac { me: 0 }));
 }

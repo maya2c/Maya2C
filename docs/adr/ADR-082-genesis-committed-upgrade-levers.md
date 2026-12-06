@@ -2,6 +2,7 @@
 
 **Status:** Accepted, 2026-11-07 (Eric's decision, after the security review of the genesis-only design). Pre-genesis for the launch entries; the schedule itself is writable on chain after launch.
 **Date:** 2026-11-07
+**Amended:** 2026-11-15 (validity parameters through the schedule; 1 block/s constants).
 **Related:** [ADR-037](ADR-037-mainnet-shielded-off.md), [ADR-013](ADR-013-suite-envelope-activation.md), [ADR-007](ADR-007-signature-suites.md), [ADR-050](ADR-050-owner-control-plane.md), invariants 12, 13, 17, 25, 34; `crates/node/src/upgrade.rs`, `crates/node/src/state/upgrades.rs`, `crates/governance/src/limits.rs`
 
 ## Context
@@ -83,17 +84,44 @@ would stop the chain over a vote that passed.
 `announced_at` and suite sunsets. It has no version and no features, so the
 council can retire a suite and schedule nothing else. Its own 2-of-3 approvals
 (ADR-050) and nonce apply unchanged. It has **no emergency window** (H3), and
-its lead is `COUNCIL_SUNSET_LEAD_BLOCKS`, about 13.6 days at one block per
-second (1,000,000 + 172,800 blocks).
+its lead is `COUNCIL_SUNSET_LEAD_BLOCKS`, about 41.6 days at one block per
+second (1,000,000 + 2,592,000 = 3,592,000 blocks).
 
 **Why the council lead is what it is (H3).** A vault delay is at most
 `vault::MAX_DELAY_BLOCKS` (1,000,000 blocks, about 11.6 days). A council sunset
 announced just before a withdrawal could freeze the funds past the sunset height
 unless the lead covers the delay. The migration window is the time users have to
 move to another suite. The lead is the sum, derived from the constants. The
-reviewer's figure of about 18.6 days assumes a 7-day migration window. The code's
-`MIN_MIGRATION_WINDOW` is 172,800 blocks (2 days). The figure is recorded in
-DECISIONS.md, and the decision on the window is open before mainnet.
+reviewer's figure of about 18.6 days assumed a 7-day migration window. The code's
+`MIN_MIGRATION_WINDOW` is 2,592,000 blocks (30 days at 1 block/s), decided before
+genesis (DECISIONS.md, 2026-12-05), which replaces the 2-day window recorded on
+2026-11-08.
+
+**Amendment 2026-12-05 (windows for 1-second blocks, Eric).** These are new
+value decisions at the canonical 1 block/s, not a unit fix: the earlier figures
+were already stated at 1 block/s, so the numbers themselves changed. The floors
+are now
+`MIN_VOTING_BLOCKS` 7,200 (2 hours, was 480), `MIN_TIMELOCK_BLOCKS` 14,400
+(4 hours, was 960), `MIN_MIGRATION_WINDOW` 2,592,000 (30 days, was 172,800) and
+`MIN_EMERGENCY_WINDOW` 259,200 (3 days, was 17,280), so
+`COUNCIL_SUNSET_LEAD_BLOCKS` is 3,592,000 blocks (about 41.6 days). The lead is
+derived, so it moves with the window. The voting and timelock ceilings moved
+x15 with them, so they keep the wall-clock time their 15 s sizes meant:
+`MAX_VOTING_BLOCKS` 1,500,000 (was 100,000) and `MAX_TIMELOCK_BLOCKS` 3,000,000
+(was 200,000). `EXECUTION_GRACE_BLOCKS` stays 100,000: the end-of-block pass
+executes or expires a queued proposal at exactly `executable_from`, so the
+grace is never waited in, but a `ScheduleUpgrade` lead is measured from
+`executable_from + EXECUTION_GRACE_BLOCKS`, so raising it would only lengthen
+every governance upgrade. A governance upgrade therefore takes at least
+2,713,600 blocks from its proposal (about 31.4 days; 7,200 + 14,400 + 100,000 +
+2,592,000), and an emergency suite sunset through governance at least 2,972,800
+(about 34.4 days, the emergency window counted from the activation that
+announces it). A chain already running when these constants change must restart
+from a new genesis: stored sunsets are re-validated against the new floors on
+every read. Pinned by
+`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window` and
+`the_shortest_governance_upgrade_from_proposal_is_pinned`
+(`crates/node/tests/upgrade_schedule_tests.rs`).
 
 **No exit-only mode.** An exit a broken suite can still sign would let an attacker
 exit a victim's funds too. Users migrate by transferring to an address under
@@ -178,6 +206,137 @@ strict (`core/block.rs:265-270`). A header whose version byte this binary does
 not speak is refused. Changing it means every node upgrades before the first
 block that carries the new tag, and the upgrade schedule does not govern it.
 
+### Amendment 2026-11-15: block-validity parameters wait for the lead; 15 s-era constants at 1 block/s
+
+Eric 2026-11-14 MCQ ("all format fixes"). Two changes, one reason: a rule that
+decides which blocks are valid should never change faster than operators,
+builders and wallets can follow, and a constant written as "a day" should be a
+day at the rate the chain actually runs (docs/block-time.md).
+
+**(a) Validity parameters through the schedule.** Before this, a passed change
+to any `ParameterKey` was written into `g:params` at execution, so a per-block
+ceiling could move one block after a timelock nobody outside governance was
+watching. Now `ParameterKey::is_validity_rule` (an exhaustive match with no
+wildcard: tags 2-8, 17 and 18, the DEX fill and order ceilings, the oracle and
+shielded per-block caps, the three VM bounds and ADR-142's two gas caps) splits
+the keys:
+
+- a validity rule is written to `g:pending:<tag>` (under the governance layer, so
+  under the state root and the undo journal, invariant 25) with activation
+  height = execution height + `VALIDITY_RULE_LEAD_BLOCKS`;
+- `VALIDITY_RULE_LEAD_BLOCKS` is `MIN_UPGRADE_LEAD_BLOCKS` (30 days), compiled
+  (invariant 12), so no proposal shortens it, and a validity change carried
+  beside a `ScheduleUpgrade` is in force no later than that entry's earliest
+  activation;
+- `StateDB::activate_parameters` runs at the end of every block after
+  `settle_governance` and promotes each entry whose activation height is at
+  most the next height, so the committed table a builder or mempool reads at
+  the tip is the one the activation block is judged by (a builder never fills
+  a block under a ceiling the importer has already moved). It re-checks the
+  range at promotion; a value a later release no longer accepts is dropped,
+  not applied and not a block error. It reads the nine validity tags by
+  point lookup, not by a prefix scan, so its cost per block is fixed;
+- the settle pass now also runs `ParameterChange::validate` before executing
+  a proposal (it ran only `check_parameter` before), so a value a release
+  tightened out of range while the vote was in flight expires the proposal
+  instead of failing every candidate block at the execution height, which
+  matches the promotion pass;
+- at most one change waits per key: a later passed change to the same key
+  replaces the one still waiting (the later decision is the current one, and
+  the record stays bounded by the key count);
+- the protocol fee, the proposal deposit and the default signature suite are
+  not validity rules (a price, a deposit, a wallet default; invariant 31 keeps
+  the default out of verification) and still apply at execution.
+
+The proposal wire format is unchanged (invariant 31 is not touched): the lead
+is fixed, not named by the proposer. Pinned by
+`crates/node/tests/governance_tests.rs`
+`a_block_validity_parameter_takes_effect_only_at_its_scheduled_height` (spec
+CON-17), `a_later_passed_change_to_a_waiting_validity_rule_replaces_it`,
+`a_replacement_executed_the_block_before_activation_keeps_the_old_value_out`,
+`a_mixed_proposal_applies_its_price_at_once_and_waits_for_its_ceiling`,
+`a_waiting_change_is_under_the_state_root_and_one_out_of_range_is_dropped`,
+`a_passed_change_out_of_range_at_execution_expires_instead_of_halting`,
+`a_proposal_of_only_validity_rules_leaves_the_table_unwritten_until_promotion` and `crates/governance/src/params.rs`
+`only_the_rules_a_block_is_judged_by_wait_for_the_lead`. A new key added by a
+later PR does not compile until it is classified. Open PR #549 (ADR-142) adds
+tags 17 and 18 (`VmMaxTxGas`, `VmMaxBlockGas`): both are per-transaction and
+per-block caps, so both are validity rules and take the lead. Whichever of the
+two PRs merges second extends the test's tag list and the "tags 2-8" wording
+here, in spec CON-17, `docs/governance.md`, `features.toml` and
+`docs/architecture-vision.md`; classifying them as immediate just to compile
+would let a gas cap move one block after a timelock. Done in #549, which
+carries this amendment's PR (#575): tags 17 and 18 are validity rules, pinned
+for the block cap by `a_passed_block_gas_cap_binds_only_after_the_validity_rule_lead`
+(ADR-142 amendment 4).
+
+Two limits, recorded rather than changed:
+
+- **Visibility.** The waiting value is on chain under `g:pending:<tag>` from
+  execution and readable by any state reader. No RPC lists it yet (the
+  parameter RPC reads `g:params` only); a read-only view is a BACKLOG item
+  after the freeze. Builders are unaffected: promotion lands at the tip they
+  build on.
+- **The vote lock stays at execution.** `lock_required_until` returns the
+  execution height `E`, so a voter can unlock up to `MIN_UPGRADE_LEAD_BLOCKS`
+  before the validity change it voted for binds. `ScheduleUpgrade` proposals
+  already behave this way, and this amendment mirrors that path: the lock
+  guards the decision against vote-then-sell, and the lead is notice to
+  everyone else. Extending the lock by the lead would be a separate behaviour
+  change with its own test.
+
+**(b) Constants sized for 15 s (or 2 s) blocks, rescaled to 1 block/s.** The
+remaining items of docs/block-time.md section 4 (items 1, 2 and 4 are in PR #500, open):
+
+| Constant | Was | Now | Duration at 1 block/s |
+|---|---|---|---|
+| `governance::work::WORK_HALF_LIFE_BLOCKS` | 5,760 | 86,400 | one day |
+| `crypto::dag::EPOCH_LENGTH` (and `DAG_ACTIVATION_HEIGHT`, defined from it) | 30,000 | 450,000 | 5.2 days |
+| `smart_account::policy::BLOCKS_PER_DAY` (ADR-086 F7) | 43,200 | 86,400 | one day |
+| `network::pq::ROTATION_INTERVAL_BLOCKS` (transport, not consensus) | 1,000 | 15,000 | 4.2 hours; `ROTATION_FALLBACK` stays 15,000 s |
+
+Dependents checked: the mining epoch (`epoch_blocks` = 3,600) hashes against
+the DAG epoch of its first block, and 450,000 is a whole 125 mining epochs;
+committee rotation and staking read `epoch_blocks` from genesis, not the DAG
+epoch; mining rewards read `halving_epochs`; the DAG vector file's
+`mainnet_params.epoch_length` echoes the constant (the seeds and the hashes
+are computed at the testing parameters and do not move). `TARGET_BLOCK_TIME`
+keeps its value and is documented as the PoW retarget spacing only.
+
+Not rescaled, on purpose: `state_pruner::PRUNE_DEPTH` was defined as
+`EPOCH_LENGTH` and is now its own constant, kept at 30,000 (8.3 hours at one
+block a second). It is node-local policy, not consensus, and DAG-BFT finality
+means no honest reorg reaches it. Following the epoch to 450,000 would have
+raised a default pruned node's worst case to about 2.1 TiB of bodies at the
+5 MiB block cap (from about 146 GiB), and, because the default bootstrap and
+snapshot-serve depths in `bins/maya2c-node/src/pruning.rs` are `PRUNE_DEPTH`,
+no default snapshot would exist for the chain's first 5.2 days. The
+`get_balance_at_height` RPC bound `MAX_BALANCE_REWIND` was also `PRUNE_DEPTH`;
+it is now its own 30,000 too, so a public call walks at most 30,000 heights.
+Both are pinned by unit tests that also assert they differ from `EPOCH_LENGTH`.
+
+`MAX_LINKED_GAP` (`consensus/bft/catchup.rs`, 50,000 blocks, sized as 8.7 days
+at 15 s) is a further 15 s-era constant docs/block-time.md did not list. It is
+kept: at one block a second it is 13.9 hours, it is node-local (not
+consensus), `MAX_LINKED_GAP_BYTES` (512 MiB) is the binding bound for
+non-empty blocks, and a node offline longer restores with `--bootstrap-from`.
+Its comment and docs/block-time.md now give the real duration.
+
+Further dependents:
+
+- **Not a rolling upgrade.** `dag_epoch()` (`state/mining_exec.rs`) divides a
+  mining epoch's start by `EPOCH_LENGTH`, so from height 30,000 old and new
+  binaries hash a mining share against different DAG caches. This binary
+  needs the planned re-genesis and must not be rolled onto a running testnet.
+- **Work-claim weight.** Decay is `credit >> elapsed / WORK_HALF_LIFE_BLOCKS`,
+  so steady-state work credit, and its share of `eligible = locked + work`,
+  grows with the half-life in blocks: about 15x here. Claims are refused at
+  launch (`WorkClaimInactive`); whoever activates them must re-check the
+  work-to-stake weight ratio at the new half-life first.
+- **Duration tests are literal pins** (`86_400`, `450_000`, `15_000`). Once
+  PR #500's `CANONICAL_ROUND_INTERVAL_MS` lands they should be derived from
+  it, so a change to the canonical rate turns them red.
+
 ## Consequences
 
 - **A schedule can be changed after launch**, which is the point. The genesis
@@ -186,7 +345,7 @@ block that carries the new tag, and the upgrade schedule does not govern it.
   `pow_limit_bits` is folded in. The tree pins no PoW id. A pinned BFT id with
   empty levers is recorded in `genesis_tests.rs` (see below).
 - **Leads are long.** A governance upgrade takes at least 30 days from
-  execution to activation. A council sunset takes about 13.6 days (H3). A chain cannot be tested
+  execution to activation. A council sunset takes about 41.6 days (H3). A chain cannot be tested
   across those heights, so the on-chain halt is checked at the state level and
   the chain-level halt on genesis-seeded entries.
 - **Mempool admission** and the stateless verifier use the effective schedule
