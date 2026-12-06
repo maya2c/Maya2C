@@ -1358,11 +1358,11 @@ mod mining_tests {
 
         // A launch phase that never ends would keep the one-operator
         // exception for ever; the ceiling refuses it.
-        args.format_freeze_height = launch_phase::MAX_FORMAT_FREEZE_HEIGHT + 1;
+        args.format_freeze_height = super::launch_phase::MAX_FORMAT_FREEZE_HEIGHT + 1;
         let endless = launch_config(&args, Vec::new(), None, Some(&one));
         let err = endless.validate().unwrap_err().to_string();
         assert!(err.contains("schedule horizon"), "{err}");
-        assert!(launch_phase::check_format_freeze_height(u64::MAX).is_err());
+        assert!(super::launch_phase::check_format_freeze_height(u64::MAX).is_err());
     }
 
     #[test]
