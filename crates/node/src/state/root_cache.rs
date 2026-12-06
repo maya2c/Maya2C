@@ -382,6 +382,8 @@ pub(crate) fn stage(batch: &mut WriteBatch, plan: &Plan) {
 /// at every branch, and no other branch. O(N) reads and hashes, and O(N)
 /// memory for the accounts (about 72 B each), all read from one snapshot.
 pub(crate) fn holds(db: &DB) -> Result<bool> {
+    #[cfg(test)]
+    HOLDS_ON_THIS_THREAD.with(|calls| calls.set(calls.get() + 1));
     let snapshot = db.snapshot();
     let Some((claimed, accounts)) = read_marker(&snapshot)? else {
         return Ok(false);
@@ -459,6 +461,10 @@ thread_local! {
     /// Set by tests that hand the walk a damaged cache on purpose, so the
     /// debug cross-check in `StateDB::root_from` lets the repair path run.
     pub(crate) static UNCHECKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+
+    /// Full checks of the cache (`holds`) run on this thread: what the
+    /// decision 9 test counts on the thread that previews and applies.
+    pub(crate) static HOLDS_ON_THIS_THREAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether debug builds compare every planned root with the full rebuild.

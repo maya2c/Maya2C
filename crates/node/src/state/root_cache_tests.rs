@@ -858,6 +858,58 @@ fn a_cache_damaged_under_right_committed_roots_is_repaired_not_stopped() {
     UNCHECKED.with(|unchecked| unchecked.set(false));
 }
 
+/// Owner decision 9 (2026-11-30): the periodic full check of the cache is not
+/// on the consensus path. At a confirm height and either side of it, a block
+/// declaring the full rebuild's root is accepted, one declaring any other
+/// root is refused, and the thread that previews and applies runs no full
+/// check (`holds`) to decide either.
+#[test]
+fn a_blocks_validity_does_not_depend_on_the_periodic_check() {
+    use super::{CONFIRM_EVERY, HOLDS_ON_THIS_THREAD};
+    use crate::error::NodeError;
+    use crate::state::context::BlockContext;
+
+    let dir = TempDir::new().expect("tempdir");
+    let db = sparse_db(&dir);
+    let mut rng = ChaCha20Rng::seed_from_u64(59);
+    let mut known = Vec::new();
+    for step in 0..8_u8 {
+        commit(&db, random_overlay(&mut rng, &mut known), &[step; 32]);
+    }
+    assert_exact(&db);
+
+    let heights = [
+        CONFIRM_EVERY - 1,
+        CONFIRM_EVERY,
+        CONFIRM_EVERY + 1,
+        2 * CONFIRM_EVERY,
+    ];
+    for (id, height) in (0x60_u8..).zip(heights) {
+        let context = BlockContext::at_height(height);
+        let checks = HOLDS_ON_THIS_THREAD.with(std::cell::Cell::get);
+
+        // First, so no kept preview stands in for staging.
+        let refused = db.apply_journaled_with(&empty_block([0xEE; 32]), &[id; 32], context, |_| ());
+        assert!(
+            matches!(refused, Err(NodeError::StateRootMismatch { .. })),
+            "height {height}: a wrong root must be refused: {refused:?}"
+        );
+
+        let root = db
+            .preview_root(&empty_block([0; 32]), context)
+            .expect("preview");
+        db.apply_journaled_with(&empty_block(root), &[id; 32], context, |_| ())
+            .expect("the full rebuild's root is accepted");
+        assert_eq!(db.state_root().expect("full"), root, "height {height}");
+
+        assert_eq!(
+            HOLDS_ON_THIS_THREAD.with(std::cell::Cell::get),
+            checks,
+            "height {height}: a full check of the cache ran on the consensus path"
+        );
+    }
+}
+
 fn median(mut samples: Vec<Duration>) -> Duration {
     samples.sort();
     samples[samples.len() / 2]
