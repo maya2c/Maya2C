@@ -513,7 +513,11 @@ mod tests {
             last_pause_end: BTreeMap::new(),
         };
         assert_eq!(CouncilRecord::decode(&r.encode()).unwrap(), r);
-        assert_eq!(r.encode()[0], 2, "no rotation, no sunset: the version 2 base");
+        assert_eq!(
+            r.encode()[0],
+            2,
+            "no rotation, no sunset: the version 2 base"
+        );
         let extended = CouncilRecord {
             pending: Some(Rotation {
                 activation: 99,
@@ -684,8 +688,8 @@ mod tests {
             BlockContext::at_height(8),
         )
         .unwrap();
-        let stored = CouncilRecord::decode(&db.record(&overlay, COUNCIL_KEY).unwrap().unwrap())
-            .unwrap();
+        let stored =
+            CouncilRecord::decode(&db.record(&overlay, COUNCIL_KEY).unwrap().unwrap()).unwrap();
         assert_eq!(stored.last_pause_end.get(&dex), Some(&8));
         let pause = || CouncilKind::Pause {
             module: dex,
@@ -693,11 +697,19 @@ mod tests {
         };
         let open_at = 8 + COUNCIL_RENEWAL_COOLDOWN_BLOCKS;
         let err = db
-            .apply_council(&mut overlay, &act(pause(), 1), BlockContext::at_height(open_at - 1))
+            .apply_council(
+                &mut overlay,
+                &act(pause(), 1),
+                BlockContext::at_height(open_at - 1),
+            )
             .unwrap_err();
         assert!(err.to_string().contains("cooldown"), "{err}");
-        db.apply_council(&mut overlay, &act(pause(), 1), BlockContext::at_height(open_at))
-            .unwrap();
+        db.apply_council(
+            &mut overlay,
+            &act(pause(), 1),
+            BlockContext::at_height(open_at),
+        )
+        .unwrap();
     }
 
     #[test]

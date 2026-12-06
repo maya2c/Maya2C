@@ -440,7 +440,10 @@ mod tests {
         buf.extend_from_slice(&9u64.to_le_bytes());
         buf.push(17);
         buf.extend_from_slice(&((MAX_COUNCIL_MEMBERS + 1) as u64).to_le_bytes());
-        buf.resize(buf.len() + (MAX_COUNCIL_MEMBERS + 1) * (1 + PUBLIC_KEY_LEN), 7);
+        buf.resize(
+            buf.len() + (MAX_COUNCIL_MEMBERS + 1) * (1 + PUBLIC_KEY_LEN),
+            7,
+        );
         buf.extend_from_slice(&0u64.to_le_bytes());
         buf.extend_from_slice(&0u64.to_le_bytes());
         let err = CouncilAction::decode(&mut ByteReader::new(&buf)).unwrap_err();

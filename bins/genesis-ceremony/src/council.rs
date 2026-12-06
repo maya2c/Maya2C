@@ -336,7 +336,9 @@ fn module(name: &str) -> Res<u8> {
 /// What `approve` is about to sign, in words a member can check: the module
 /// by name, and for a rotation each new member's label and key commitment.
 fn summary(kind: &CouncilKind, nonce: u64, new_members: &[Member]) -> String {
-    let name = |tag: u8| Module::from_tag(tag).map_or_else(|| format!("module {tag}"), |m| format!("{m:?}"));
+    let name = |tag: u8| {
+        Module::from_tag(tag).map_or_else(|| format!("module {tag}"), |m| format!("{m:?}"))
+    };
     let what = match kind {
         CouncilKind::Pause { module, blocks } => {
             format!("pause {} for {blocks} blocks", name(*module))
@@ -806,7 +808,10 @@ mod tests {
         let err = combine_approvals(
             &council,
             &TEST_CHAIN,
-            vec![approval_in(4, &ks[0], 0, PAUSE), approval_in(4, &ks[3], 3, PAUSE)],
+            vec![
+                approval_in(4, &ks[0], 0, PAUSE),
+                approval_in(4, &ks[3], 3, PAUSE),
+            ],
         )
         .unwrap_err();
         assert!(err.to_string().contains("not a majority"), "{err}");
@@ -1018,7 +1023,10 @@ mod tests {
         let action = combine_approvals(
             &council,
             &TEST_CHAIN,
-            vec![approval(&ks[0], 0, kind.clone()), approval(&ks[2], 2, kind.clone())],
+            vec![
+                approval(&ks[0], 0, kind.clone()),
+                approval(&ks[2], 2, kind.clone()),
+            ],
         )
         .unwrap();
         assert_eq!(action.kind, kind);
@@ -1029,7 +1037,16 @@ mod tests {
             action
         );
         // The summary a member reads before signing names every new key.
-        let text = summary(&kind, 7, &new.iter().map(|(_, m)| Member { label: m.label.clone(), key: m.key }).collect::<Vec<_>>());
+        let text = summary(
+            &kind,
+            7,
+            &new.iter()
+                .map(|(_, m)| Member {
+                    label: m.label.clone(),
+                    key: m.key,
+                })
+                .collect::<Vec<_>>(),
+        );
         for (_, m) in &new {
             assert!(text.contains(&commitment(&m.key)), "{text}");
             assert!(text.contains(&m.label), "{text}");

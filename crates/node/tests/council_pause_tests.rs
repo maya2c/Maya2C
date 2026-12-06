@@ -954,7 +954,13 @@ fn the_renewal_cooldowns_survive_a_rotation() {
     let paused = at(
         &db,
         activation,
-        vec![council_with(pause(Module::Dex, 3), 4, &new_set, &[3, 4, 5], 3)],
+        vec![council_with(
+            pause(Module::Dex, 3),
+            4,
+            &new_set,
+            &[3, 4, 5],
+            3,
+        )],
     )
     .unwrap_err();
     assert!(paused.contains("cooldown"), "{paused}");
