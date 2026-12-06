@@ -17,19 +17,22 @@
 //! `.github/`, `infra/` and `deploy/`. Comment lines are skipped. Markdown is
 //! read only where it is a prompt an agent carries out: slash commands, agent
 //! definitions and skills (`.claude/commands/`, `.claude/agents/`,
-//! `.claude/skills/`), and there only inside fenced code blocks, which is where
-//! such a prompt puts the commands it tells the agent to run. Other Markdown is
+//! `.claude/skills/`). There every line is read, prose and inline code
+//! included, not only fenced blocks: the agent runs a command it is told to run
+//! wherever the prompt says it, and a fence reader is fooled by a nested
+//! example (`e2e.md` wraps fenced blocks in an outer fence, which inverted an
+//! earlier parity-based reader and hid two of its launchers). Other Markdown is
 //! not read: a guide a person reads is not a command anything runs.
 //!
 //! Refused:
 //! - `@latest` anywhere in a read line.
-//! - A package launcher (`npx`, `bunx`, `npm exec`, `pnpm dlx`, `yarn dlx`)
-//!   whose package is not `name@X.Y.Z`, unless it is told not to install
-//!   (`--no` / `--no-install`: a project-local binary from a lockfile, or
-//!   nothing).
+//! - A package launcher (`npx`, `bunx`, `pnpx`, `npm exec`, `npm x`,
+//!   `pnpm dlx`, `yarn dlx`, `bun x`) whose package is not `name@X.Y.Z`,
+//!   unless it is told not to install (`--no` / `--no-install` as the last of
+//!   those and `--yes`: a project-local binary from a lockfile, or nothing).
 //! - A Python launcher (`uvx`, `uv tool run`, `pipx run`) whose package
 //!   (`--from` / `--spec`, otherwise the command) or any `--with` is not
-//!   `name==X` or `name@X`.
+//!   `name==X` or `name@X`; for `uv run`, any `--with`.
 //!
 //! Not covered, stated so nobody assumes it: an exact top-level pin does not pin
 //! that package's own dependencies. The Python servers also carry
@@ -107,32 +110,6 @@ fn is_markdown(rel: &str) -> bool {
     lower.ends_with(".md") || lower.ends_with(".markdown")
 }
 
-/// The fenced code blocks of a Markdown file, every other line blanked so line
-/// numbers still match the file. A fence is a line starting with three
-/// backticks or tildes; the block runs to the next line starting with the same.
-fn fenced_code(text: &str) -> String {
-    let mut fence: Option<&str> = None;
-    text.lines()
-        .map(|line| {
-            let t = line.trim_start();
-            let marker = ["```", "~~~"].into_iter().find(|m| t.starts_with(m));
-            match (fence, marker) {
-                (None, Some(m)) => {
-                    fence = Some(m);
-                    ""
-                }
-                (Some(open), Some(m)) if open == m => {
-                    fence = None;
-                    ""
-                }
-                (Some(_), _) => line,
-                (None, None) => "",
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn is_comment(line: &str) -> bool {
     let t = line.trim_start();
     t.starts_with('#')
@@ -200,11 +177,15 @@ fn flag_value(word: &str, rest: &[(usize, String)], i: &mut usize) -> Option<Str
 /// `npx`-like launchers: the package is `-p`/`--package`, otherwise the command.
 fn npm_problem(rest: &[(usize, String)]) -> Option<String> {
     let mut packages = Vec::new();
+    // npm reads `--no` and `--yes` as one setting and the later flag wins, so
+    // `npx --no --yes pkg` installs: only the last of them decides.
+    let mut local = false;
     let mut i = 0;
     while let Some((_, word)) = rest.get(i) {
         let flag = word.split('=').next().unwrap_or(word);
         match flag {
-            "--no" | "--no-install" => return None,
+            "--no" | "--no-install" | "--no-yes" => local = true,
+            "-y" | "--yes" => local = false,
             "-p" | "--package" => packages.extend(flag_value(word, rest, &mut i)),
             "-c" | "--call" => {
                 return Some("runs an inline `--call` command; name a pinned package".into());
@@ -220,6 +201,9 @@ fn npm_problem(rest: &[(usize, String)]) -> Option<String> {
         }
         i += 1;
     }
+    if local {
+        return None;
+    }
     if packages.is_empty() {
         return Some("package launcher with no package".into());
     }
@@ -230,7 +214,9 @@ fn npm_problem(rest: &[(usize, String)]) -> Option<String> {
 }
 
 /// `uvx`-like launchers: `--from`/`--spec` names the package, else the command.
-fn py_problem(rest: &[(usize, String)]) -> Option<String> {
+/// `with_only` is `uv run`, whose command is a local program, not a package:
+/// only what it fetches with `--with` must be pinned.
+fn py_problem(rest: &[(usize, String)], with_only: bool) -> Option<String> {
     const VALUE_FLAGS: &[&str] = &[
         "--python",
         "-p",
@@ -268,10 +254,12 @@ fn py_problem(rest: &[(usize, String)]) -> Option<String> {
         }
         i += 1;
     }
-    let Some(package) = from.or(command) else {
+    let package = if with_only { None } else { from.or(command) };
+    if package.is_none() && !with_only {
         return Some("package launcher with no package".into());
-    };
-    std::iter::once(&package)
+    }
+    package
+        .iter()
         .chain(&with)
         .find(|p| !py_pinned(p))
         .map(|p| format!("`{p}` is not pinned to an exact version (`name==X` or `name@X`)"))
@@ -279,13 +267,6 @@ fn py_problem(rest: &[(usize, String)]) -> Option<String> {
 
 /// Every unpinned fetch in one file's text.
 pub fn scan(rel: &str, text: &str) -> Vec<Finding> {
-    let code;
-    let text = if is_markdown(rel) {
-        code = fenced_code(text);
-        code.as_str()
-    } else {
-        text
-    };
     let mut found = Vec::new();
     for (i, line) in text.lines().enumerate() {
         if !is_comment(line) && line.contains("@latest") {
@@ -302,13 +283,16 @@ pub fn scan(rel: &str, text: &str) -> Vec<Finding> {
         let next = words.get(at + 1).map(|(_, w)| w.as_str());
         let tail = |skip: usize| words.get(at + 1 + skip..).unwrap_or_default();
         let problem = match (launcher(word).as_str(), next) {
-            ("npx" | "bunx", _) => npm_problem(tail(0)),
-            ("npm", Some("exec")) | ("pnpm" | "yarn", Some("dlx")) => npm_problem(tail(1)),
-            ("uvx", _) => py_problem(tail(0)),
-            ("pipx", Some("run")) => py_problem(tail(1)),
-            ("uv", Some("tool")) if words.get(at + 2).is_some_and(|(_, w)| w == "run") => {
-                py_problem(tail(2))
+            ("npx" | "bunx" | "pnpx", _) => npm_problem(tail(0)),
+            ("npm", Some("exec" | "x")) | ("pnpm" | "yarn", Some("dlx")) | ("bun", Some("x")) => {
+                npm_problem(tail(1))
             }
+            ("uvx", _) => py_problem(tail(0), false),
+            ("pipx", Some("run")) => py_problem(tail(1), false),
+            ("uv", Some("tool")) if words.get(at + 2).is_some_and(|(_, w)| w == "run") => {
+                py_problem(tail(2), false)
+            }
+            ("uv", Some("run")) => py_problem(tail(1), true),
             _ => None,
         };
         if let Some(problem) = problem {
@@ -493,6 +477,27 @@ mod tests {
             ),
             1
         );
+        // The later of `--no` / `--yes` wins in npm, so this one installs.
+        assert_eq!(problems("scripts/a.sh", "npx --no --yes prettier"), 1);
+        assert_eq!(problems("scripts/a.sh", "npx -y --no prettier"), 0);
+    }
+
+    #[test]
+    fn launcher_aliases_are_read() {
+        assert_eq!(problems("scripts/a.sh", "pnpx create-thing"), 1);
+        assert_eq!(problems("scripts/a.sh", "npm x cowsay"), 1);
+        assert_eq!(problems("scripts/a.sh", "bun x cowsay"), 1);
+        assert_eq!(problems("scripts/a.sh", "bun x cowsay@1.6.0"), 0);
+        // `uv run` runs a local program; only what `--with` fetches is a package.
+        assert_eq!(problems("scripts/a.sh", "uv run python x.py"), 0);
+        assert_eq!(
+            problems("scripts/a.sh", "uv run --with rich python x.py"),
+            1
+        );
+        assert_eq!(
+            problems("scripts/a.sh", "uv run --with rich==13.9.4 python x.py"),
+            0
+        );
     }
 
     #[test]
@@ -531,18 +536,32 @@ mod tests {
     }
 
     /// An agent slash command that tells the agent to run `npx playwright test`
-    /// fetches and runs whatever the registry serves, exactly like a hook would.
+    /// fetches and runs whatever the registry serves, exactly like a hook would,
+    /// whether the prompt says so in a fence, in prose or in inline code.
     #[test]
-    fn agent_prompt_markdown_is_read_inside_code_fences() {
-        let prompt = "# E2E\n\nRun npx playwright test in prose.\n\n```bash\n# a comment\nnpx playwright test\nnpx --no playwright show-report\n```\n\n~~~\nuvx ruff\n~~~\n";
+    fn agent_prompt_markdown_is_read_on_every_line() {
+        let prompt = "# E2E\n\nRun npx playwright test in prose.\n\n```bash\n# a comment\nnpx playwright test\nnpx --no playwright show-report\n```\n\n~~~\nuvx ruff\n~~~\n\nThen `npx foo` and `npx --no bar`.\n";
         let found = scan(".claude/commands/x.md", prompt);
         let lines: Vec<usize> = found.iter().map(|f| f.line).collect();
-        assert_eq!(lines, [7, 12], "fenced launchers only, at their own lines");
         assert_eq!(
-            problems(".claude/commands/x.md", "Use `npx foo` sparingly."),
-            0,
-            "prose outside a fence is not a command"
+            lines,
+            [3, 7, 12, 15],
+            "prose, fenced and inline launchers, at their own lines; `--no` and comments pass"
         );
+    }
+
+    /// The shape of `.claude/commands/e2e.md`: an outer fence wrapping inner
+    /// fenced blocks. A reader that toggles on every fence line inverts inside
+    /// it and misses the launchers in the second and fourth inner blocks; this
+    /// is the case that hid `e2e.md:163` and `:199`.
+    #[test]
+    fn nested_fences_do_not_hide_a_launcher() {
+        let prompt = "```\nAgent:\n```typescript\nconst a = 1\n```\n\n```bash\nnpx playwright test\n```\n\n```\nView report: npx playwright show-report\n```\n```\n";
+        let found = scan(".claude/commands/e2e.md", prompt);
+        let lines: Vec<usize> = found.iter().map(|f| f.line).collect();
+        assert_eq!(lines, [8, 12], "both launchers inside the outer fence");
+        let fixed = prompt.replace("npx playwright", "npx --no playwright");
+        assert_eq!(problems(".claude/commands/e2e.md", &fixed), 0);
     }
 
     #[test]
