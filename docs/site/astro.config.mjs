@@ -180,7 +180,11 @@ export default defineConfig({
             { label: "Design proposals", link: "/design/" },
             { label: "FAQ", link: "/guides/faq" },
             { label: "Help run the network (easy)", link: "/guides/help-run" },
-            { label: "Join the testnet", link: "/guides/testnet" },
+            // "Join the testnet" (/guides/testnet) is out of the sidebar while
+            // no testnet runs: its faucet and RPC hosts answer 502 since the
+            // 2026-10-28 stop (decided 2026-11-30). The page itself stays, since
+            // it states the pause and the FAQ and home page point to it; restore
+            // this entry with the next network.
             { label: "Quickstart", link: "/guides/quickstart" },
             { label: "How a transaction works", link: "/guides/transactions" },
             { label: "Post-quantum signatures", link: "/guides/signatures" },
