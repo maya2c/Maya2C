@@ -551,6 +551,11 @@ impl Transaction {
                 "transaction wire version {version} is reserved for access-list transactions and refused until its activation (ADR-155)"
             )));
         }
+        if version == WIRE_VERSION_ANNEX {
+            return Err(NodeError::Decode(format!(
+                "transaction wire version {version} is reserved for the annex frame and refused until its activation (spec/11 R5)"
+            )));
+        }
         if version == suite_tx::WIRE_VERSION_SUITE {
             return suite_tx::decode(&mut reader);
         }
