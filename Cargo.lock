@@ -3775,6 +3775,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "custom-l1-node",
+ "getrandom 0.4.3",
  "hex",
  "maya-signer",
  "maya-zk-stark",
