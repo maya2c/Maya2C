@@ -80,8 +80,9 @@
   // 7-day soak: reports/sessions/2026-10-28-testnet-stopped.md). A stopped
   // chain is not an outage, and covering every page would hide the site,
   // the proof and the downloads behind "down for maintenance". The home page
-  // says the testnet is paused. Set it back to false with the next genesis.
-  const TESTNET_PAUSED = true;
+  // says the testnet is paused. The flag lives in src/data/network.ts, so the
+  // header, the home hero and /experience come back in the same change.
+  import { TESTNET_PAUSED } from "../data/network";
   const STATUS_URL = "https://status.maya2c.dev/api/status";
   const POLL_SECONDS = 20;
   const TIMEOUT_MS = 8000;
