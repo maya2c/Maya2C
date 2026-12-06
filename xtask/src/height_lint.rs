@@ -180,7 +180,7 @@ fn raw_start(b: &[u8]) -> Option<(usize, usize)> {
 
 /// Drops every item under `#[cfg(test)]`: its tokens up to the end of the
 /// item (the matching `}` of its first `{`, or the first `;`).
-fn without_tests(toks: Vec<(Tok, usize)>) -> Vec<(Tok, usize)> {
+fn without_tests(toks: &[(Tok, usize)]) -> Vec<(Tok, usize)> {
     let attr = [
         Tok::Punct("#"),
         Tok::Punct("["),
@@ -272,7 +272,7 @@ fn height_after(toks: &[(Tok, usize)], i: usize) -> bool {
 
 /// Findings in one file's source.
 pub fn scan(file: &str, src: &str) -> Vec<Finding> {
-    let toks = without_tests(lex(src));
+    let toks = without_tests(&lex(src));
     let lines: Vec<&str> = src.lines().collect();
     let mut out = Vec::new();
     for (i, (tok, line)) in toks.iter().enumerate() {

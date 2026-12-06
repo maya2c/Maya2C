@@ -56,6 +56,8 @@ pub struct Leaf {
 
 /// Every vector leaf in `blobs` (a tree listing from
 /// [`crate::rules_digest::tree_blobs`]), in log order.
+// RID-4 says "ends `.json`", byte for byte, as the TypeScript side reads it.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
 pub fn leaves(blobs: &[Blob]) -> Result<Vec<Leaf>, String> {
     let mut out = Vec::new();
     for blob in blobs
@@ -182,7 +184,7 @@ fn string(s: &str, out: &mut Vec<u8>) {
             '\r' => out.extend_from_slice(b"\\r"),
             '\t' => out.extend_from_slice(b"\\t"),
             c if (c as u32) < 0x20 => {
-                out.extend_from_slice(format!("\\u{:04x}", c as u32).as_bytes())
+                out.extend_from_slice(format!("\\u{:04x}", c as u32).as_bytes());
             }
             c => {
                 let mut buf = [0u8; 4];

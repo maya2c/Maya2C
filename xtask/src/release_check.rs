@@ -132,7 +132,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     match crate::rules_digest::release_step(&root) {
         Ok(digest) => {
-            println!("  [ok]   rules digest {digest} matches the node's RULES_DIGEST_GENESIS")
+            println!("  [ok]   rules digest {digest} matches the node's RULES_DIGEST_GENESIS");
         }
         Err(why) => failures.push(format!("rules digest: {why}")),
     }
