@@ -26,7 +26,7 @@ file is the finer-grained specification. Every consensus part ships at
 | Level | Name | Effect on the cell | Raised by | Max duration (TARGET defaults, governed) | Lowered by |
 |---|---|---|---|---|---|
 | L0 | Observe | none; alert published | any sentinel (off-chain, signed) | n/a | n/a |
-| L1 | Module quarantine | module rejects new txs of its kinds | guard anomaly rule (exists: `BREAKER_BLOCKS` = 100) | 100 blocks | expiry |
+| L1 | Module quarantine | module rejects new txs of its kinds | guard anomaly rule (exists: `BREAKER_BLOCKS` = 3,600) | 3,600 blocks (1 h) | expiry |
 | L2 | Partial trading suspension | per-pair: new orders refused, cancels allowed | integer rule on pair (price-move vs depth, see §4) | 600 blocks | expiry, or council |
 | L3 | Chain isolation | one cross-chain route: no new inbound mints, outbound refunds only | reconciler drift > 0 (02 §6), proof failure, foreign reorg beyond confirmations | 7,200 blocks | expiry, or governance after reconcile |
 | L4 | Settlement restriction | cell behind the DMZ gateway pays out only to original depositors, throttled | council 2-of-3 **and** ≥⅓ stake, or ≥½ stake | 14,400 blocks | expiry or same authority |
