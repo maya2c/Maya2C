@@ -1433,7 +1433,12 @@ fn beacon_vectors() -> Value {
         .map(|(c, validator)| beacon::Member {
             validator,
             weight: 10,
-            opening: beacon::Opening { length: 8, lag: 2, tip: c[0], few_time_root: [0; 32] },
+            opening: beacon::Opening {
+                length: 8,
+                lag: 2,
+                tip: c[0],
+                few_time_root: [0; 32],
+            },
         })
         .collect();
     let members_json: Vec<Value> = members
@@ -1441,20 +1446,40 @@ fn beacon_vectors() -> Value {
         .map(|m| json!({"validator": m.validator.to_string(), "weight": m.weight.to_string(), "length": m.opening.length.to_string(), "lag": m.opening.lag.to_string(), "tip": hex(&m.opening.tip), "few_time_root": hex(&m.opening.few_time_root), "commit": hex(&m.opening.commit())}))
         .collect();
     let frame_at = |slot: u32, signers: &[u32]| {
-        let mut f = beacon::Frame { epoch: 3, height: 1_000, block_id: [0x22; 32], rules_digest: [0x33; 32], slot, lag: 2, entries: Vec::new() };
+        let mut f = beacon::Frame {
+            epoch: 3,
+            height: 1_000,
+            block_id: [0x22; 32],
+            rules_digest: [0x33; 32],
+            slot,
+            lag: 2,
+            entries: Vec::new(),
+        };
         let statement = f.statement(&CHAIN_TAG);
         let (s, d) = (slot as usize, f.disclosed_slot() as usize);
         f.entries = signers
             .iter()
             .map(|&v| {
                 let c = &chains[v as usize];
-                beacon::Entry { validator: v, tag: beacon::tag(&c[s], &statement, v), disclosed_key: c[d] }
+                beacon::Entry {
+                    validator: v,
+                    tag: beacon::tag(&c[s], &statement, v),
+                    disclosed_key: c[d],
+                }
             })
             .collect();
         f
     };
     let keys_at = |slot: u32| -> Vec<beacon::Disclosed> {
-        chains.iter().zip(0u32..).map(|(c, validator)| beacon::Disclosed { validator, slot, key: c[slot as usize] }).collect()
+        chains
+            .iter()
+            .zip(0u32..)
+            .map(|(c, validator)| beacon::Disclosed {
+                validator,
+                slot,
+                key: c[slot as usize],
+            })
+            .collect()
     };
     let status = |s: &beacon::EntryStatus| format!("{s:?}");
     let mut cases = Vec::new();
@@ -1473,9 +1498,17 @@ fn beacon_vectors() -> Value {
         ("beacon-refuse-slot-zero", |b| b[81..85].fill(0), "ZeroSlot"),
         ("beacon-refuse-lag-zero", |b| b[85] = 0, "ZeroLag"),
         ("beacon-refuse-empty", |b| b[86] = 0, "Empty"),
-        ("beacon-refuse-truncated", |b| b.truncate(b.len() - 1), "Truncated"),
+        (
+            "beacon-refuse-truncated",
+            |b| b.truncate(b.len() - 1),
+            "Truncated",
+        ),
         ("beacon-refuse-trailing", |b| b.push(0), "Trailing"),
-        ("beacon-refuse-repeated-validator", |b| b[87 + 52..87 + 52 + 4].fill(0), "Order"),
+        (
+            "beacon-refuse-repeated-validator",
+            |b| b[87 + 52..87 + 52 + 4].fill(0),
+            "Order",
+        ),
     ];
     for (id, mutate, error) in refusals {
         let mut b = bytes.clone();
@@ -1492,14 +1525,38 @@ fn beacon_vectors() -> Value {
     let mut other_rules = frame_at(3, &[0, 1, 2, 3, 4]);
     other_rules.rules_digest[0] ^= 1;
     let judged: [(&str, beacon::Frame, Vec<beacon::Disclosed>); 7] = [
-        ("beacon-final-five-of-seven", frame_at(3, &[0, 1, 2, 3, 4]), keys_at(5)),
-        ("beacon-final-key-from-a-later-slot", frame_at(3, &[0, 2, 3, 5, 6]), keys_at(8)),
-        ("beacon-short-four-of-seven", frame_at(3, &[0, 1, 2, 3]), keys_at(5)),
-        ("beacon-pending-own-disclosures-only", all.clone(), beacon::disclosures(&all)),
-        ("beacon-forged-key-not-counted", frame_at(3, &[0, 1, 2, 3, 4]), forged_key),
+        (
+            "beacon-final-five-of-seven",
+            frame_at(3, &[0, 1, 2, 3, 4]),
+            keys_at(5),
+        ),
+        (
+            "beacon-final-key-from-a-later-slot",
+            frame_at(3, &[0, 2, 3, 5, 6]),
+            keys_at(8),
+        ),
+        (
+            "beacon-short-four-of-seven",
+            frame_at(3, &[0, 1, 2, 3]),
+            keys_at(5),
+        ),
+        (
+            "beacon-pending-own-disclosures-only",
+            all.clone(),
+            beacon::disclosures(&all),
+        ),
+        (
+            "beacon-forged-key-not-counted",
+            frame_at(3, &[0, 1, 2, 3, 4]),
+            forged_key,
+        ),
         ("beacon-lag-mismatch-not-counted", wrong_lag, keys_at(5)),
         // Tags made over the honest statement, header changed afterwards.
-        ("beacon-tag-under-other-rules-statement", other_rules, keys_at(5)),
+        (
+            "beacon-tag-under-other-rules-statement",
+            other_rules,
+            keys_at(5),
+        ),
     ];
     for (id, frame, disclosed) in judged {
         let v = beacon::finality(&frame, &CHAIN_TAG, &members, &disclosed);

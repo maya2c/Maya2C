@@ -1,0 +1,1113 @@
+{
+  "cases": [
+    {
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "disclosed_keys": [
+        "0e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d3",
+        "0542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c",
+        "4529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c",
+        "c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b",
+        "4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f1",
+        "6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a",
+        "274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c"
+      ],
+      "expect": {
+        "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000207000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+        "len": "451",
+        "result": "ok",
+        "statement": "0346f0b7855bfca246b48e0fdc36cdbfb6b5deaef9aa3e7fc42e049bab5fae26"
+      },
+      "fn": "frame_layout",
+      "frame": {
+        "block_id": "2222222222222222222222222222222222222222222222222222222222222222",
+        "epoch": "3",
+        "height": "1000",
+        "lag": "2",
+        "rules_digest": "3333333333333333333333333333333333333333333333333333333333333333",
+        "slot": "3"
+      },
+      "id": "beacon-frame-layout-seven",
+      "rules": [
+        "BCN-1",
+        "BCN-4",
+        "BCN-5"
+      ],
+      "slot_keys": [
+        "13cb973330d8a784e6211245ba875afa7883c9a1494dc038f3ba6e5fe7f23750",
+        "ddbfd46ec527e5a8ada5d2a815c4a7e66ddfb132b9ca03264d57eff11619c93d",
+        "1515c68ef9e7e5b2371881dfafa47abd1c617cfbd76016c95effbbefafe74875",
+        "cb769e501c9eb7830f9bc5a5842a5e8798855b7578df2f8be6fd5a78683836f3",
+        "de73c179f7c938f229943df1b0d533a33bdd3c406d8b6d2c3303fa679e54564d",
+        "34e66c36b2fbd7a88762b25f2c4b1fa2e73972896daa129b28321069eff80beb",
+        "c1992bb1fa95551dd4e273b39be9fa76a3e53477fedec5281bb2d83decf4babc"
+      ]
+    },
+    {
+      "expect": {
+        "chain": [
+          "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "0e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d3",
+          "c48c9a094b01876518e31462ae5b813c16d6c117fda1d9bd7d97087ca6ab0eaa",
+          "13cb973330d8a784e6211245ba875afa7883c9a1494dc038f3ba6e5fe7f23750",
+          "4cf36836d9f30b8bf2dd65a643bf8c7d5732cf82fdbb4a31ea7de934afaa8e5e",
+          "99327bdc0a972a2ba4be389c3909255eb4c52dcf7bbaa753fea8f8a8b4b7d684",
+          "c10fc4547e34fd5e9d40fe3bd98d48522e5111fb40b5198ced234098861d6102",
+          "59575a8b782e12459dcfc2ec13b133423f0f0a897df4826ee537330eabadf6e4",
+          "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+        ],
+        "result": "ok"
+      },
+      "fn": "chain_commit",
+      "id": "beacon-chain-and-commit",
+      "length": "8",
+      "members": [
+        {
+          "commit": "d129486e61d3326ae1748afaa96d2210b2cdf31e06b4039c3add41c2fb5b010e",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "validator": "0",
+          "weight": "10"
+        },
+        {
+          "commit": "c84ac3c640c788de82324fe755eab8f1a5b3ec1488756e2680f5e9f859c529e3",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "0d4b36eacd1583e42751b1a25dd22c3ad2d03761325c2e2c21aeefc0c2c54bc9",
+          "validator": "1",
+          "weight": "10"
+        },
+        {
+          "commit": "3acc85051cd519fa81dc9e39bee4f90030ee812103ddf33b329ff1da9410fa36",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "134858b585cbc2cf837e85183743f194fb562352833f0140228eaed82437468a",
+          "validator": "2",
+          "weight": "10"
+        },
+        {
+          "commit": "056e7074f5ab26f03eb5312dcc9d4ea94e8c57c9fec0740528b5cc9260b468c5",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "1388bb60c679aa5f2e6f47343874615284fe5c4c3edccf15abe827b6e0184b04",
+          "validator": "3",
+          "weight": "10"
+        },
+        {
+          "commit": "fcd88c12ca536d131c46542a72f72d6707e9804a5c89091f72c5287ffa1319de",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "51d63e6669ff7924dba15fe627453f5bad341335d5a7996e8a7ed7ac3c5a6cdf",
+          "validator": "4",
+          "weight": "10"
+        },
+        {
+          "commit": "dcf6220e142c75d208509b2e6568a0ce106c1cfe1cca98d8017e1715893bcc0a",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "458c90ea904a1991496c2859ba3c4dfc88d60140dd96602b8bc7b6c09994bbe8",
+          "validator": "5",
+          "weight": "10"
+        },
+        {
+          "commit": "fb15ede9663df7e841a887019b6d535fbf0dac6fe10f09bd041b1f77b5e56c57",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "a2dfe7ba12669ff684e17e0217125e5a32baf1d154c6989074cf5f6ab2aeac47",
+          "validator": "6",
+          "weight": "10"
+        }
+      ],
+      "rules": [
+        "BCN-2",
+        "BCN-3"
+      ],
+      "top_key": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+    },
+    {
+      "bytes": "020300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000207000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+      "expect": {
+        "error": "Version",
+        "result": "error"
+      },
+      "fn": "decode",
+      "id": "beacon-refuse-version-2",
+      "rules": [
+        "BCN-1"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333000000000207000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+      "expect": {
+        "error": "ZeroSlot",
+        "result": "error"
+      },
+      "fn": "decode",
+      "id": "beacon-refuse-slot-zero",
+      "rules": [
+        "BCN-1"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000007000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+      "expect": {
+        "error": "ZeroLag",
+        "result": "error"
+      },
+      "fn": "decode",
+      "id": "beacon-refuse-lag-zero",
+      "rules": [
+        "BCN-1"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000200000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+      "expect": {
+        "error": "Empty",
+        "result": "error"
+      },
+      "fn": "decode",
+      "id": "beacon-refuse-empty",
+      "rules": [
+        "BCN-1"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000207000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b6026",
+      "expect": {
+        "error": "Truncated",
+        "result": "error"
+      },
+      "fn": "decode",
+      "id": "beacon-refuse-truncated",
+      "rules": [
+        "BCN-1"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000207000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c00",
+      "expect": {
+        "error": "Trailing",
+        "result": "error"
+      },
+      "fn": "decode",
+      "id": "beacon-refuse-trailing",
+      "rules": [
+        "BCN-1"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000207000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d300000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+      "expect": {
+        "error": "Order",
+        "result": "error"
+      },
+      "fn": "decode",
+      "id": "beacon-refuse-repeated-validator",
+      "rules": [
+        "BCN-1"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000205000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f1",
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "disclosed": [
+        {
+          "key": "99327bdc0a972a2ba4be389c3909255eb4c52dcf7bbaa753fea8f8a8b4b7d684",
+          "slot": "5",
+          "validator": "0"
+        },
+        {
+          "key": "6f9eb34a5432fa2ae6fd9409b8b6e775d9717d5ae74e20b9915ff80192f91f9a",
+          "slot": "5",
+          "validator": "1"
+        },
+        {
+          "key": "90ab04c8ea89824239b0b8cab32e39a8be5186737cce7d82b1da0828135358c0",
+          "slot": "5",
+          "validator": "2"
+        },
+        {
+          "key": "85502276440cfe9f1c3fb56e9d6ba96735a7175ca1c15a17e2a9d0d9fe914b97",
+          "slot": "5",
+          "validator": "3"
+        },
+        {
+          "key": "8c445356a54ebdf2a9abd2c4b3e1b0f9cacacb3d2c2b57b7559f0f7ea6838200",
+          "slot": "5",
+          "validator": "4"
+        },
+        {
+          "key": "87fbdcc91bdfe8da46296043202de0fc020d18854003caafd4fa5ed946e33ce7",
+          "slot": "5",
+          "validator": "5"
+        },
+        {
+          "key": "870f90302831e37c6e44603f4e15b181a402f58a0b542c792094ce9d8b6a6202",
+          "slot": "5",
+          "validator": "6"
+        }
+      ],
+      "expect": {
+        "entries": [
+          "Verified",
+          "Verified",
+          "Verified",
+          "Verified",
+          "Verified"
+        ],
+        "final": true,
+        "result": "ok",
+        "weight": "50"
+      },
+      "fn": "finality",
+      "id": "beacon-final-five-of-seven",
+      "members": [
+        {
+          "commit": "d129486e61d3326ae1748afaa96d2210b2cdf31e06b4039c3add41c2fb5b010e",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "validator": "0",
+          "weight": "10"
+        },
+        {
+          "commit": "c84ac3c640c788de82324fe755eab8f1a5b3ec1488756e2680f5e9f859c529e3",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "0d4b36eacd1583e42751b1a25dd22c3ad2d03761325c2e2c21aeefc0c2c54bc9",
+          "validator": "1",
+          "weight": "10"
+        },
+        {
+          "commit": "3acc85051cd519fa81dc9e39bee4f90030ee812103ddf33b329ff1da9410fa36",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "134858b585cbc2cf837e85183743f194fb562352833f0140228eaed82437468a",
+          "validator": "2",
+          "weight": "10"
+        },
+        {
+          "commit": "056e7074f5ab26f03eb5312dcc9d4ea94e8c57c9fec0740528b5cc9260b468c5",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "1388bb60c679aa5f2e6f47343874615284fe5c4c3edccf15abe827b6e0184b04",
+          "validator": "3",
+          "weight": "10"
+        },
+        {
+          "commit": "fcd88c12ca536d131c46542a72f72d6707e9804a5c89091f72c5287ffa1319de",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "51d63e6669ff7924dba15fe627453f5bad341335d5a7996e8a7ed7ac3c5a6cdf",
+          "validator": "4",
+          "weight": "10"
+        },
+        {
+          "commit": "dcf6220e142c75d208509b2e6568a0ce106c1cfe1cca98d8017e1715893bcc0a",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "458c90ea904a1991496c2859ba3c4dfc88d60140dd96602b8bc7b6c09994bbe8",
+          "validator": "5",
+          "weight": "10"
+        },
+        {
+          "commit": "fb15ede9663df7e841a887019b6d535fbf0dac6fe10f09bd041b1f77b5e56c57",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "a2dfe7ba12669ff684e17e0217125e5a32baf1d154c6989074cf5f6ab2aeac47",
+          "validator": "6",
+          "weight": "10"
+        }
+      ],
+      "rules": [
+        "BCN-3",
+        "BCN-4",
+        "BCN-7"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000205000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d3020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b05000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "disclosed": [
+        {
+          "key": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+          "slot": "8",
+          "validator": "0"
+        },
+        {
+          "key": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "slot": "8",
+          "validator": "1"
+        },
+        {
+          "key": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+          "slot": "8",
+          "validator": "2"
+        },
+        {
+          "key": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+          "slot": "8",
+          "validator": "3"
+        },
+        {
+          "key": "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4",
+          "slot": "8",
+          "validator": "4"
+        },
+        {
+          "key": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+          "slot": "8",
+          "validator": "5"
+        },
+        {
+          "key": "a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6",
+          "slot": "8",
+          "validator": "6"
+        }
+      ],
+      "expect": {
+        "entries": [
+          "Verified",
+          "Verified",
+          "Verified",
+          "Verified",
+          "Verified"
+        ],
+        "final": true,
+        "result": "ok",
+        "weight": "50"
+      },
+      "fn": "finality",
+      "id": "beacon-final-key-from-a-later-slot",
+      "members": [
+        {
+          "commit": "d129486e61d3326ae1748afaa96d2210b2cdf31e06b4039c3add41c2fb5b010e",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "validator": "0",
+          "weight": "10"
+        },
+        {
+          "commit": "c84ac3c640c788de82324fe755eab8f1a5b3ec1488756e2680f5e9f859c529e3",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "0d4b36eacd1583e42751b1a25dd22c3ad2d03761325c2e2c21aeefc0c2c54bc9",
+          "validator": "1",
+          "weight": "10"
+        },
+        {
+          "commit": "3acc85051cd519fa81dc9e39bee4f90030ee812103ddf33b329ff1da9410fa36",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "134858b585cbc2cf837e85183743f194fb562352833f0140228eaed82437468a",
+          "validator": "2",
+          "weight": "10"
+        },
+        {
+          "commit": "056e7074f5ab26f03eb5312dcc9d4ea94e8c57c9fec0740528b5cc9260b468c5",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "1388bb60c679aa5f2e6f47343874615284fe5c4c3edccf15abe827b6e0184b04",
+          "validator": "3",
+          "weight": "10"
+        },
+        {
+          "commit": "fcd88c12ca536d131c46542a72f72d6707e9804a5c89091f72c5287ffa1319de",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "51d63e6669ff7924dba15fe627453f5bad341335d5a7996e8a7ed7ac3c5a6cdf",
+          "validator": "4",
+          "weight": "10"
+        },
+        {
+          "commit": "dcf6220e142c75d208509b2e6568a0ce106c1cfe1cca98d8017e1715893bcc0a",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "458c90ea904a1991496c2859ba3c4dfc88d60140dd96602b8bc7b6c09994bbe8",
+          "validator": "5",
+          "weight": "10"
+        },
+        {
+          "commit": "fb15ede9663df7e841a887019b6d535fbf0dac6fe10f09bd041b1f77b5e56c57",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "a2dfe7ba12669ff684e17e0217125e5a32baf1d154c6989074cf5f6ab2aeac47",
+          "validator": "6",
+          "weight": "10"
+        }
+      ],
+      "rules": [
+        "BCN-3",
+        "BCN-4",
+        "BCN-7"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000204000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b",
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "disclosed": [
+        {
+          "key": "99327bdc0a972a2ba4be389c3909255eb4c52dcf7bbaa753fea8f8a8b4b7d684",
+          "slot": "5",
+          "validator": "0"
+        },
+        {
+          "key": "6f9eb34a5432fa2ae6fd9409b8b6e775d9717d5ae74e20b9915ff80192f91f9a",
+          "slot": "5",
+          "validator": "1"
+        },
+        {
+          "key": "90ab04c8ea89824239b0b8cab32e39a8be5186737cce7d82b1da0828135358c0",
+          "slot": "5",
+          "validator": "2"
+        },
+        {
+          "key": "85502276440cfe9f1c3fb56e9d6ba96735a7175ca1c15a17e2a9d0d9fe914b97",
+          "slot": "5",
+          "validator": "3"
+        },
+        {
+          "key": "8c445356a54ebdf2a9abd2c4b3e1b0f9cacacb3d2c2b57b7559f0f7ea6838200",
+          "slot": "5",
+          "validator": "4"
+        },
+        {
+          "key": "87fbdcc91bdfe8da46296043202de0fc020d18854003caafd4fa5ed946e33ce7",
+          "slot": "5",
+          "validator": "5"
+        },
+        {
+          "key": "870f90302831e37c6e44603f4e15b181a402f58a0b542c792094ce9d8b6a6202",
+          "slot": "5",
+          "validator": "6"
+        }
+      ],
+      "expect": {
+        "entries": [
+          "Verified",
+          "Verified",
+          "Verified",
+          "Verified"
+        ],
+        "final": false,
+        "result": "ok",
+        "weight": "40"
+      },
+      "fn": "finality",
+      "id": "beacon-short-four-of-seven",
+      "members": [
+        {
+          "commit": "d129486e61d3326ae1748afaa96d2210b2cdf31e06b4039c3add41c2fb5b010e",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "validator": "0",
+          "weight": "10"
+        },
+        {
+          "commit": "c84ac3c640c788de82324fe755eab8f1a5b3ec1488756e2680f5e9f859c529e3",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "0d4b36eacd1583e42751b1a25dd22c3ad2d03761325c2e2c21aeefc0c2c54bc9",
+          "validator": "1",
+          "weight": "10"
+        },
+        {
+          "commit": "3acc85051cd519fa81dc9e39bee4f90030ee812103ddf33b329ff1da9410fa36",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "134858b585cbc2cf837e85183743f194fb562352833f0140228eaed82437468a",
+          "validator": "2",
+          "weight": "10"
+        },
+        {
+          "commit": "056e7074f5ab26f03eb5312dcc9d4ea94e8c57c9fec0740528b5cc9260b468c5",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "1388bb60c679aa5f2e6f47343874615284fe5c4c3edccf15abe827b6e0184b04",
+          "validator": "3",
+          "weight": "10"
+        },
+        {
+          "commit": "fcd88c12ca536d131c46542a72f72d6707e9804a5c89091f72c5287ffa1319de",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "51d63e6669ff7924dba15fe627453f5bad341335d5a7996e8a7ed7ac3c5a6cdf",
+          "validator": "4",
+          "weight": "10"
+        },
+        {
+          "commit": "dcf6220e142c75d208509b2e6568a0ce106c1cfe1cca98d8017e1715893bcc0a",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "458c90ea904a1991496c2859ba3c4dfc88d60140dd96602b8bc7b6c09994bbe8",
+          "validator": "5",
+          "weight": "10"
+        },
+        {
+          "commit": "fb15ede9663df7e841a887019b6d535fbf0dac6fe10f09bd041b1f77b5e56c57",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "a2dfe7ba12669ff684e17e0217125e5a32baf1d154c6989074cf5f6ab2aeac47",
+          "validator": "6",
+          "weight": "10"
+        }
+      ],
+      "rules": [
+        "BCN-3",
+        "BCN-4",
+        "BCN-7"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000207000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f105000000f66ed348b354bd5356b6d91090612f7d6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a060000002f43284f771bc16032e6fbdb7c915f31274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "disclosed": [
+        {
+          "key": "0e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d3",
+          "slot": "1",
+          "validator": "0"
+        },
+        {
+          "key": "0542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c",
+          "slot": "1",
+          "validator": "1"
+        },
+        {
+          "key": "4529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c",
+          "slot": "1",
+          "validator": "2"
+        },
+        {
+          "key": "c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b",
+          "slot": "1",
+          "validator": "3"
+        },
+        {
+          "key": "4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f1",
+          "slot": "1",
+          "validator": "4"
+        },
+        {
+          "key": "6a009fbda209c0ca3c2d052d168789c1d9fc0e40a0b8c8df80c1ae031c13f57a",
+          "slot": "1",
+          "validator": "5"
+        },
+        {
+          "key": "274ea8425a5a530e11857533b94d0e9bba5e643696416e295e66dcee0b60268c",
+          "slot": "1",
+          "validator": "6"
+        }
+      ],
+      "expect": {
+        "entries": [
+          "Pending",
+          "Pending",
+          "Pending",
+          "Pending",
+          "Pending",
+          "Pending",
+          "Pending"
+        ],
+        "final": false,
+        "result": "ok",
+        "weight": "0"
+      },
+      "fn": "finality",
+      "id": "beacon-pending-own-disclosures-only",
+      "members": [
+        {
+          "commit": "d129486e61d3326ae1748afaa96d2210b2cdf31e06b4039c3add41c2fb5b010e",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "validator": "0",
+          "weight": "10"
+        },
+        {
+          "commit": "c84ac3c640c788de82324fe755eab8f1a5b3ec1488756e2680f5e9f859c529e3",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "0d4b36eacd1583e42751b1a25dd22c3ad2d03761325c2e2c21aeefc0c2c54bc9",
+          "validator": "1",
+          "weight": "10"
+        },
+        {
+          "commit": "3acc85051cd519fa81dc9e39bee4f90030ee812103ddf33b329ff1da9410fa36",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "134858b585cbc2cf837e85183743f194fb562352833f0140228eaed82437468a",
+          "validator": "2",
+          "weight": "10"
+        },
+        {
+          "commit": "056e7074f5ab26f03eb5312dcc9d4ea94e8c57c9fec0740528b5cc9260b468c5",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "1388bb60c679aa5f2e6f47343874615284fe5c4c3edccf15abe827b6e0184b04",
+          "validator": "3",
+          "weight": "10"
+        },
+        {
+          "commit": "fcd88c12ca536d131c46542a72f72d6707e9804a5c89091f72c5287ffa1319de",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "51d63e6669ff7924dba15fe627453f5bad341335d5a7996e8a7ed7ac3c5a6cdf",
+          "validator": "4",
+          "weight": "10"
+        },
+        {
+          "commit": "dcf6220e142c75d208509b2e6568a0ce106c1cfe1cca98d8017e1715893bcc0a",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "458c90ea904a1991496c2859ba3c4dfc88d60140dd96602b8bc7b6c09994bbe8",
+          "validator": "5",
+          "weight": "10"
+        },
+        {
+          "commit": "fb15ede9663df7e841a887019b6d535fbf0dac6fe10f09bd041b1f77b5e56c57",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "a2dfe7ba12669ff684e17e0217125e5a32baf1d154c6989074cf5f6ab2aeac47",
+          "validator": "6",
+          "weight": "10"
+        }
+      ],
+      "rules": [
+        "BCN-3",
+        "BCN-4",
+        "BCN-7"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000205000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f1",
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "disclosed": [
+        {
+          "key": "98327bdc0a972a2ba4be389c3909255eb4c52dcf7bbaa753fea8f8a8b4b7d684",
+          "slot": "5",
+          "validator": "0"
+        },
+        {
+          "key": "6f9eb34a5432fa2ae6fd9409b8b6e775d9717d5ae74e20b9915ff80192f91f9a",
+          "slot": "5",
+          "validator": "1"
+        },
+        {
+          "key": "90ab04c8ea89824239b0b8cab32e39a8be5186737cce7d82b1da0828135358c0",
+          "slot": "5",
+          "validator": "2"
+        },
+        {
+          "key": "85502276440cfe9f1c3fb56e9d6ba96735a7175ca1c15a17e2a9d0d9fe914b97",
+          "slot": "5",
+          "validator": "3"
+        },
+        {
+          "key": "8c445356a54ebdf2a9abd2c4b3e1b0f9cacacb3d2c2b57b7559f0f7ea6838200",
+          "slot": "5",
+          "validator": "4"
+        },
+        {
+          "key": "87fbdcc91bdfe8da46296043202de0fc020d18854003caafd4fa5ed946e33ce7",
+          "slot": "5",
+          "validator": "5"
+        },
+        {
+          "key": "870f90302831e37c6e44603f4e15b181a402f58a0b542c792094ce9d8b6a6202",
+          "slot": "5",
+          "validator": "6"
+        }
+      ],
+      "expect": {
+        "entries": [
+          "BadKey",
+          "Verified",
+          "Verified",
+          "Verified",
+          "Verified"
+        ],
+        "final": false,
+        "result": "ok",
+        "weight": "40"
+      },
+      "fn": "finality",
+      "id": "beacon-forged-key-not-counted",
+      "members": [
+        {
+          "commit": "d129486e61d3326ae1748afaa96d2210b2cdf31e06b4039c3add41c2fb5b010e",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "validator": "0",
+          "weight": "10"
+        },
+        {
+          "commit": "c84ac3c640c788de82324fe755eab8f1a5b3ec1488756e2680f5e9f859c529e3",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "0d4b36eacd1583e42751b1a25dd22c3ad2d03761325c2e2c21aeefc0c2c54bc9",
+          "validator": "1",
+          "weight": "10"
+        },
+        {
+          "commit": "3acc85051cd519fa81dc9e39bee4f90030ee812103ddf33b329ff1da9410fa36",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "134858b585cbc2cf837e85183743f194fb562352833f0140228eaed82437468a",
+          "validator": "2",
+          "weight": "10"
+        },
+        {
+          "commit": "056e7074f5ab26f03eb5312dcc9d4ea94e8c57c9fec0740528b5cc9260b468c5",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "1388bb60c679aa5f2e6f47343874615284fe5c4c3edccf15abe827b6e0184b04",
+          "validator": "3",
+          "weight": "10"
+        },
+        {
+          "commit": "fcd88c12ca536d131c46542a72f72d6707e9804a5c89091f72c5287ffa1319de",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "51d63e6669ff7924dba15fe627453f5bad341335d5a7996e8a7ed7ac3c5a6cdf",
+          "validator": "4",
+          "weight": "10"
+        },
+        {
+          "commit": "dcf6220e142c75d208509b2e6568a0ce106c1cfe1cca98d8017e1715893bcc0a",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "458c90ea904a1991496c2859ba3c4dfc88d60140dd96602b8bc7b6c09994bbe8",
+          "validator": "5",
+          "weight": "10"
+        },
+        {
+          "commit": "fb15ede9663df7e841a887019b6d535fbf0dac6fe10f09bd041b1f77b5e56c57",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "a2dfe7ba12669ff684e17e0217125e5a32baf1d154c6989074cf5f6ab2aeac47",
+          "validator": "6",
+          "weight": "10"
+        }
+      ],
+      "rules": [
+        "BCN-3",
+        "BCN-4",
+        "BCN-7"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000305000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f1",
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "disclosed": [
+        {
+          "key": "99327bdc0a972a2ba4be389c3909255eb4c52dcf7bbaa753fea8f8a8b4b7d684",
+          "slot": "5",
+          "validator": "0"
+        },
+        {
+          "key": "6f9eb34a5432fa2ae6fd9409b8b6e775d9717d5ae74e20b9915ff80192f91f9a",
+          "slot": "5",
+          "validator": "1"
+        },
+        {
+          "key": "90ab04c8ea89824239b0b8cab32e39a8be5186737cce7d82b1da0828135358c0",
+          "slot": "5",
+          "validator": "2"
+        },
+        {
+          "key": "85502276440cfe9f1c3fb56e9d6ba96735a7175ca1c15a17e2a9d0d9fe914b97",
+          "slot": "5",
+          "validator": "3"
+        },
+        {
+          "key": "8c445356a54ebdf2a9abd2c4b3e1b0f9cacacb3d2c2b57b7559f0f7ea6838200",
+          "slot": "5",
+          "validator": "4"
+        },
+        {
+          "key": "87fbdcc91bdfe8da46296043202de0fc020d18854003caafd4fa5ed946e33ce7",
+          "slot": "5",
+          "validator": "5"
+        },
+        {
+          "key": "870f90302831e37c6e44603f4e15b181a402f58a0b542c792094ce9d8b6a6202",
+          "slot": "5",
+          "validator": "6"
+        }
+      ],
+      "expect": {
+        "entries": [
+          "LagMismatch",
+          "LagMismatch",
+          "LagMismatch",
+          "LagMismatch",
+          "LagMismatch"
+        ],
+        "final": false,
+        "result": "ok",
+        "weight": "0"
+      },
+      "fn": "finality",
+      "id": "beacon-lag-mismatch-not-counted",
+      "members": [
+        {
+          "commit": "d129486e61d3326ae1748afaa96d2210b2cdf31e06b4039c3add41c2fb5b010e",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "validator": "0",
+          "weight": "10"
+        },
+        {
+          "commit": "c84ac3c640c788de82324fe755eab8f1a5b3ec1488756e2680f5e9f859c529e3",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "0d4b36eacd1583e42751b1a25dd22c3ad2d03761325c2e2c21aeefc0c2c54bc9",
+          "validator": "1",
+          "weight": "10"
+        },
+        {
+          "commit": "3acc85051cd519fa81dc9e39bee4f90030ee812103ddf33b329ff1da9410fa36",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "134858b585cbc2cf837e85183743f194fb562352833f0140228eaed82437468a",
+          "validator": "2",
+          "weight": "10"
+        },
+        {
+          "commit": "056e7074f5ab26f03eb5312dcc9d4ea94e8c57c9fec0740528b5cc9260b468c5",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "1388bb60c679aa5f2e6f47343874615284fe5c4c3edccf15abe827b6e0184b04",
+          "validator": "3",
+          "weight": "10"
+        },
+        {
+          "commit": "fcd88c12ca536d131c46542a72f72d6707e9804a5c89091f72c5287ffa1319de",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "51d63e6669ff7924dba15fe627453f5bad341335d5a7996e8a7ed7ac3c5a6cdf",
+          "validator": "4",
+          "weight": "10"
+        },
+        {
+          "commit": "dcf6220e142c75d208509b2e6568a0ce106c1cfe1cca98d8017e1715893bcc0a",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "458c90ea904a1991496c2859ba3c4dfc88d60140dd96602b8bc7b6c09994bbe8",
+          "validator": "5",
+          "weight": "10"
+        },
+        {
+          "commit": "fb15ede9663df7e841a887019b6d535fbf0dac6fe10f09bd041b1f77b5e56c57",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "a2dfe7ba12669ff684e17e0217125e5a32baf1d154c6989074cf5f6ab2aeac47",
+          "validator": "6",
+          "weight": "10"
+        }
+      ],
+      "rules": [
+        "BCN-3",
+        "BCN-4",
+        "BCN-7"
+      ]
+    },
+    {
+      "bytes": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223233333333333333333333333333333333333333333333333333333333333333030000000205000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d301000000f6e3589ee608a29211386a36f93f5cb20542c930a3509df43a44ccfb2c1368a34a0de967aca0889a7d75f0c6b8df278c020000002ed25134d764dda4a29759d63436b4274529d6f2d10cc348960a8593dfe8f419adc4e8520e5bf8026e7bbbf6ee34d83c03000000912c3a95a3eac3ea49a40575809dce23c26cc6a01c3d0e1425ef7a0164eaea9a8adc3b34ef4f016147129a5e35f4822b04000000a27386f6085d0e290f435a7e459f707c4d95d28e90e9babc57a328e1990d05288176cf1535948c32204a041a6202f5f1",
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "disclosed": [
+        {
+          "key": "99327bdc0a972a2ba4be389c3909255eb4c52dcf7bbaa753fea8f8a8b4b7d684",
+          "slot": "5",
+          "validator": "0"
+        },
+        {
+          "key": "6f9eb34a5432fa2ae6fd9409b8b6e775d9717d5ae74e20b9915ff80192f91f9a",
+          "slot": "5",
+          "validator": "1"
+        },
+        {
+          "key": "90ab04c8ea89824239b0b8cab32e39a8be5186737cce7d82b1da0828135358c0",
+          "slot": "5",
+          "validator": "2"
+        },
+        {
+          "key": "85502276440cfe9f1c3fb56e9d6ba96735a7175ca1c15a17e2a9d0d9fe914b97",
+          "slot": "5",
+          "validator": "3"
+        },
+        {
+          "key": "8c445356a54ebdf2a9abd2c4b3e1b0f9cacacb3d2c2b57b7559f0f7ea6838200",
+          "slot": "5",
+          "validator": "4"
+        },
+        {
+          "key": "87fbdcc91bdfe8da46296043202de0fc020d18854003caafd4fa5ed946e33ce7",
+          "slot": "5",
+          "validator": "5"
+        },
+        {
+          "key": "870f90302831e37c6e44603f4e15b181a402f58a0b542c792094ce9d8b6a6202",
+          "slot": "5",
+          "validator": "6"
+        }
+      ],
+      "expect": {
+        "entries": [
+          "BadTag",
+          "BadTag",
+          "BadTag",
+          "BadTag",
+          "BadTag"
+        ],
+        "final": false,
+        "result": "ok",
+        "weight": "0"
+      },
+      "fn": "finality",
+      "id": "beacon-tag-under-other-rules-statement",
+      "members": [
+        {
+          "commit": "d129486e61d3326ae1748afaa96d2210b2cdf31e06b4039c3add41c2fb5b010e",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "332ffed37b7f7a54652752008dfa9f577a5eb40252769054f31a3de60e8dfeed",
+          "validator": "0",
+          "weight": "10"
+        },
+        {
+          "commit": "c84ac3c640c788de82324fe755eab8f1a5b3ec1488756e2680f5e9f859c529e3",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "0d4b36eacd1583e42751b1a25dd22c3ad2d03761325c2e2c21aeefc0c2c54bc9",
+          "validator": "1",
+          "weight": "10"
+        },
+        {
+          "commit": "3acc85051cd519fa81dc9e39bee4f90030ee812103ddf33b329ff1da9410fa36",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "134858b585cbc2cf837e85183743f194fb562352833f0140228eaed82437468a",
+          "validator": "2",
+          "weight": "10"
+        },
+        {
+          "commit": "056e7074f5ab26f03eb5312dcc9d4ea94e8c57c9fec0740528b5cc9260b468c5",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "1388bb60c679aa5f2e6f47343874615284fe5c4c3edccf15abe827b6e0184b04",
+          "validator": "3",
+          "weight": "10"
+        },
+        {
+          "commit": "fcd88c12ca536d131c46542a72f72d6707e9804a5c89091f72c5287ffa1319de",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "51d63e6669ff7924dba15fe627453f5bad341335d5a7996e8a7ed7ac3c5a6cdf",
+          "validator": "4",
+          "weight": "10"
+        },
+        {
+          "commit": "dcf6220e142c75d208509b2e6568a0ce106c1cfe1cca98d8017e1715893bcc0a",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "458c90ea904a1991496c2859ba3c4dfc88d60140dd96602b8bc7b6c09994bbe8",
+          "validator": "5",
+          "weight": "10"
+        },
+        {
+          "commit": "fb15ede9663df7e841a887019b6d535fbf0dac6fe10f09bd041b1f77b5e56c57",
+          "few_time_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "lag": "2",
+          "length": "8",
+          "tip": "a2dfe7ba12669ff684e17e0217125e5a32baf1d154c6989074cf5f6ab2aeac47",
+          "validator": "6",
+          "weight": "10"
+        }
+      ],
+      "rules": [
+        "BCN-3",
+        "BCN-4",
+        "BCN-7"
+      ]
+    },
+    {
+      "a": "010300000000000000e80300000000000022222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000201000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d3",
+      "b": "010300000000000000e80300000000000023222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333030000000201000000005c6fa04460843e7dbb39b0230dc1cb440e4495f0eec22dcc331783445750b05a00a84e5a2bf663526d6e7c4ae4a9f8d3",
+      "chain_tag": "1111111111111111111111111111111111111111111111111111111111111111",
+      "expect": {
+        "conflict": true,
+        "result": "ok"
+      },
+      "fn": "conflict",
+      "id": "beacon-conflict-same-slot-two-blocks",
+      "rules": [
+        "BCN-8"
+      ]
+    }
+  ],
+  "format": 1,
+  "generator": "maya-spec-ref spec-vectors",
+  "spec": "spec/07-networking.md §Beacon frame",
+  "u64": "decimal strings"
+}

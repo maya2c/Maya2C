@@ -153,9 +153,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             );
         }
     }
-    let covered = rules.len()
-        - gaps.len()
-        - rules.iter().filter(|(id, r)| !is_consensus(id, r)).count();
+    let covered =
+        rules.len() - gaps.len() - rules.iter().filter(|(id, r)| !is_consensus(id, r)).count();
     if !quiet {
         println!(
             "\n{} rules, {cases} vectors; {covered} consensus rules covered, {} gaps: {}",

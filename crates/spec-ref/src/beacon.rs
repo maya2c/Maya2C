@@ -422,6 +422,8 @@ pub fn conflicting(a: &Frame, b: &Frame, chain_tag: &[u8; 32]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     const CHAIN: [u8; 32] = [0x11; 32];
@@ -475,7 +477,11 @@ mod tests {
             .iter()
             .map(|&v| {
                 let c = &chains[usize::try_from(v).unwrap()];
-                Entry { validator: v, tag: tag(&c[s], &statement, v), disclosed_key: c[d] }
+                Entry {
+                    validator: v,
+                    tag: tag(&c[s], &statement, v),
+                    disclosed_key: c[d],
+                }
             })
             .collect();
         (frame, members, chains)
@@ -486,7 +492,11 @@ mod tests {
         chains
             .iter()
             .enumerate()
-            .map(|(i, c)| Disclosed { validator: u32::try_from(i).unwrap(), slot, key: c[s] })
+            .map(|(i, c)| Disclosed {
+                validator: u32::try_from(i).unwrap(),
+                slot,
+                key: c[s],
+            })
             .collect()
     }
 
@@ -520,7 +530,10 @@ mod tests {
         assert_eq!(mutate(&|b| b[86] = 0), Err(DecodeError::Empty));
         assert_eq!(mutate(&|b| b[86] = 3), Err(DecodeError::Truncated));
         assert_eq!(mutate(&|b| b.push(0)), Err(DecodeError::Trailing));
-        assert_eq!(mutate(&|b| b.truncate(HEADER_LEN - 1)), Err(DecodeError::Truncated));
+        assert_eq!(
+            mutate(&|b| b.truncate(HEADER_LEN - 1)),
+            Err(DecodeError::Truncated)
+        );
         // Second entry's validator equal to the first's.
         assert_eq!(
             mutate(&|b| b[HEADER_LEN + ENTRY_LEN..HEADER_LEN + ENTRY_LEN + 4].fill(0)),
@@ -592,7 +605,11 @@ mod tests {
         assert_eq!(v.entries[4], EntryStatus::UnknownValidator);
         frame.slot = 9;
         let v = finality(&frame, &CHAIN, &members, &later(&chains, 8));
-        assert!(v.entries[..4].iter().all(|s| *s == EntryStatus::BeyondChain));
+        assert!(
+            v.entries[..4]
+                .iter()
+                .all(|s| *s == EntryStatus::BeyondChain)
+        );
     }
 
     #[test]
@@ -616,8 +633,14 @@ mod tests {
         let mut variants = vec![base];
         variants.push(Opening { length: 9, ..base });
         variants.push(Opening { lag: 3, ..base });
-        variants.push(Opening { tip: [0; 32], ..base });
-        variants.push(Opening { few_time_root: [1; 32], ..base });
+        variants.push(Opening {
+            tip: [0; 32],
+            ..base
+        });
+        variants.push(Opening {
+            few_time_root: [1; 32],
+            ..base
+        });
         let commits: std::collections::BTreeSet<_> = variants.iter().map(Opening::commit).collect();
         assert_eq!(commits.len(), variants.len());
     }
