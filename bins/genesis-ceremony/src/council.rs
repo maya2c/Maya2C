@@ -1060,8 +1060,12 @@ mod tests {
         );
         // The summary a member reads before signing names every new key.
         let text = summary(
-            &kind,
-            7,
+            &CouncilAction {
+                kind: kind.clone(),
+                nonce: 7,
+                expires_at: 100,
+                approvals: Vec::new(),
+            },
             &new.iter()
                 .map(|(_, m)| Member {
                     label: m.label.clone(),
@@ -1069,6 +1073,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>(),
         );
+        // ... and the last height it may land at, which every member signs.
+        assert!(text.contains("valid until height 100"), "{text}");
         for (_, m) in &new {
             assert!(text.contains(&commitment(&m.key)), "{text}");
             assert!(text.contains(&m.label), "{text}");
