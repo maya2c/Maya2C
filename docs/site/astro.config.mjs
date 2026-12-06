@@ -59,6 +59,13 @@ export default defineConfig({
           // reads one localStorage key, compares tab textContent, toggles hidden/aria/tabindex;
           // no eval, fetch, innerHTML or remote code.
           "sha256-j066YyZLmxi7hThtvu2oKJArg82wWVur6pfnklFFLH0=",
+          // Starlight 0.43.1 theme provider and theme-select restore (the
+          // 2026-11-28 dependency bump changed both bodies). Reviewed
+          // 2026-12-07: each reads the one `starlight-theme` localStorage key
+          // and sets data-theme or a select value; no eval, fetch, innerHTML
+          // or remote code.
+          "sha256-CucRf0bf0xYD/oKdMuRRn1yhi9AJeUlkP4LSbkp47Ls=",
+          "sha256-yiTapURQAzVYqJIJXL03Gepg/022hHZUVvS4f8isCN8=",
         ],
       },
       directives: [
@@ -177,7 +184,6 @@ export default defineConfig({
             { label: "Experience Maya2C", link: "/experience/" },
             { label: "Live statistics", link: "/stats/" },
             { label: "Live network", link: "/network/" },
-            { label: "Design proposals", link: "/design/" },
             { label: "FAQ", link: "/guides/faq" },
             { label: "Help run the network (easy)", link: "/guides/help-run" },
             { label: "Join the testnet", link: "/guides/testnet" },
@@ -196,7 +202,6 @@ export default defineConfig({
             { label: "Passkey unlock", link: "/guides/passkey-unlock" },
             { label: "Compiling a contract", link: "/guides/contracts" },
             { label: "Post-quantum comparison", link: "/guides/pq-comparison" },
-            { label: "Ecosystem roadmap", link: "/ecosystem/roadmap/" },
           ],
         },
         // The whole of docs/, in the order ingest found it.

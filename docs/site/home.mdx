@@ -11,12 +11,10 @@ head:
 
 import StackDiagram from "../../components/StackDiagram.astro";
 import EcosystemExplorer from "../../components/EcosystemExplorer.astro";
-import LiveProgress from "../../components/LiveProgress.astro";
 import QuestTrail from "../../components/QuestTrail.astro";
 import Hero3D from "../../components/Hero3D.astro";
 import OrbRow from "../../components/OrbRow.astro";
 import MainnetDial from "../../components/MainnetDial.astro";
-import ProgressPulse from "../../components/ProgressPulse.astro";
 import QuantumFacts from "../../components/QuantumFacts.astro";
 import HealthConstellation from "../../components/HealthConstellation.astro";
 import StatBand from "../../components/StatBand.astro";
@@ -73,7 +71,7 @@ signatures check out, and a sealed page never changes. Step through it.</p>
   { title: "Test coins", line: "Back with the next genesis", href: "/guides/testnet/" },
   { title: "Uptime", line: "Every halt, on the record", href: "/health/" },
   { title: "Wallet, chat, miner", line: "Windows, macOS, Linux", href: "https://github.com/maya2c/Maya2C/releases" },
-  { title: "Mine", line: "GPU mining from mainnet launch", href: "/guides/mining/" },
+  { title: "Mine", line: "GPU miner and pool, built and tested", href: "/guides/mining/" },
   { title: "Build on it", line: "SDKs and a public API", href: "/guides/api/" },
   { title: "Break it", line: "Attack it, earn credit", href: "/guides/break-it/" },
 ]} />
@@ -81,16 +79,9 @@ signatures check out, and a sealed page never changes. Step through it.</p>
 <HealthConstellation />
 
 <p class="maya-eyebrow">Mainnet gates</p>
-<h2 class="maya-section-title">Ten checks before mainnet</h2>
+<h2 class="maya-section-title" id="gates">Ten checks before mainnet</h2>
 
 <MainnetDial />
-
-<p class="maya-eyebrow">Progress</p>
-<h2 class="maya-section-title" id="progress">Live from the repository</h2>
-
-<LiveProgress />
-
-<ProgressPulse />
 
 <p class="maya-footnote">No token is for sale, and nothing here is an offer of one.</p>
 

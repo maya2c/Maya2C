@@ -117,18 +117,15 @@ export const fields: Field[] = [
   {
     id: "telecom",
     name: "Telecom and space",
-    line: "Off-grid radio, satellites, and timing.",
+    line: "Off-grid radio, mesh relay, and timing.",
     learn: { href: `${vision}/#3-kernel-networking-and-transport`, label: "Kernel, networking and transport" },
-    note: "Link models are SIM: they describe radio and satellite links and never carry chain traffic.",
+    note: "Link models are SIM: they describe radio links and never carry chain traffic.",
     parts: [
       { ledger: "lora-off-grid-transport", tag: "RESEARCH", name: "LoRa off-grid headers" },
       { ledger: "store-and-forward-mesh-relay", tag: "RESEARCH", name: "Store-and-forward mesh relay" },
       { ledger: "fountain-coded-fragmentation", tag: "RESEARCH", name: "Fountain-coded fragments" },
       { ledger: "timing-service", tag: "RESEARCH", name: "Multi-source timing" },
       { ledger: "link-sim", tag: "SIM", name: "Link models (simulated)" },
-      { ledger: "satellite-uplink", tag: "PLANNED", name: "Satellite uplink" },
-      { ledger: "leo-free-space-laser-mesh", tag: "PLANNED", name: "Laser mesh between satellites" },
-      { ledger: "ccsds-delay-tolerant-networking-bpv7", tag: "PLANNED", name: "Delay-tolerant networking (BPv7)" },
     ],
   },
   {
@@ -140,21 +137,16 @@ export const fields: Field[] = [
       { ledger: "iot-anchor-puf-tpm-sealed-device-identity-was-tp", tag: "RESEARCH", name: "Device identity (PUF and TPM)" },
       { ledger: "energy-protocols-markets", tag: "RESEARCH", name: "Energy protocols (Modbus, IEC 61850)" },
       { ledger: "robot-swarm-coordination", tag: "RESEARCH", name: "Robot swarm coordination" },
-      { ledger: "photonic-optical-tensor-driver", tag: "PLANNED", name: "Photonic tensor driver" },
-      { ledger: "magneto-optical-mram-driver", tag: "PLANNED", name: "MRAM driver" },
     ],
   },
   {
     id: "bio",
     name: "Bio data sovereignty",
-    line: "Biology as entropy and archive: simulated or planned.",
+    line: "Biology as an authentication signal: simulated only.",
     learn: { href: `${vision}/#4-ai-and-hardware-integration`, label: "AI and hardware integration" },
     note: "None of these parts runs on a production path.",
     parts: [
       { ledger: "eeg-bci-authentication-sim", tag: "SIM", name: "EEG authentication (simulator)" },
-      { ledger: "biomolecular-trng", tag: "PLANNED", name: "Biomolecular random source" },
-      { ledger: "dna-quaternary-archival-engine", tag: "PLANNED", name: "DNA archival engine" },
-      { ledger: "bio-silicon-neural-organoid-mea-interface", tag: "PLANNED", name: "Organoid interface" },
     ],
   },
   {
@@ -167,7 +159,6 @@ export const fields: Field[] = [
       { ledger: "slh-dsa-fips-205", tag: "SHIPPED", name: "SLH-DSA backup signatures (FIPS 205)" },
       { ledger: "vault-accounts", tag: "SHIPPED", name: "Vault accounts with delay and guardians" },
       { ledger: "quantum-exposure-tool", tag: "SHIPPED", name: "Quantum exposure checker" },
-      { ledger: "physical-qkd-km-api-interface", tag: "PLANNED", name: "QKD key-management interface" },
     ],
   },
 ];

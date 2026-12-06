@@ -132,7 +132,7 @@ function rewriteLinks(body, name) {
         return match;
       }
       // Another ingested doc: its site route. Starlight lowercases slugs,
-      // so /reference/TESTNET_PROGRAM 404s while /reference/testnet_program
+      // so /reference/SECOND_CLIENT 404s while /reference/second_client
       // is the page -- every sidebar link to an upper-case doc broke that way.
       if (dirname(onDisk) === resolve(DOCS) && target.endsWith(".md") && !SKIP.has(target)) {
         return `](/${REFERENCE_OUT}/${slugOf(target)}${anchor})`;
@@ -204,11 +204,10 @@ const SEARCH_TITLES = {
   "offsec-sandbox.md": "Offsec Sandbox: Differential Fuzzing | Maya2C",
   "dex.md": "The Native DEX: Batch Auctions, No Mempool Race | Maya2C",
   "fee-market.md": "Fee Market: Base Fee, Fee Split and Supply Bound | Maya2C",
-  "GENESIS.md": "Genesis: Rehearsal, Launch and First 90 Days | Maya2C",
+  "GENESIS.md": "Genesis: Rehearsal and Launch | Maya2C",
   "governance.md": "On-Chain Governance and Its Limits | Maya2C",
   "hybrid-signatures.md": "Hybrid ML-DSA + SLH-DSA Transaction Signatures | Maya2C",
   "LEGAL_NOTICE.md": "Legal Notice: Not Legal or Financial Advice | Maya2C",
-  "MISSION.md": "Mission: A Post-Quantum Layer-1 Ecosystem | Maya2C",
   "oracle.md": "The Oracle: Randomness Beacon and Price Feed | Maya2C",
   "peer-health.md": "Peer Guard: Byzantine Peers and Quarantine | Maya2C",
   "pq-transport.md": "Post-Quantum P2P Transport: FIPS 203 ML-KEM | Maya2C",

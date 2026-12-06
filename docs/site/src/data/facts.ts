@@ -1,6 +1,6 @@
 // The homepage facts band: every figure is read from a file the build writes
-// (public/health.json from features.toml, public/progress.json from
-// PROGRESS.md, the mainnet gates and GitHub), never typed (Standing Orders 1-2).
+// (public/health.json from features.toml, public/progress.json from the
+// mainnet gates and GitHub), never typed (Standing Orders 1-2).
 // A figure the build could not get says "unknown" instead of a guess.
 const repo = "https://github.com/maya2c/Maya2C";
 

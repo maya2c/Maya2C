@@ -79,10 +79,15 @@ const word = { met: "met", running: "in progress", waiting: "waiting" } as const
     const first = Math.max(0, segs.findIndex((s) => !s.classList.contains("met")));
     wrap.classList.add("js");
     pick(first);
+    // A gate the reader opened counts toward the journey on the home page.
+    const open = (i: number) => {
+      pick(i);
+      document.dispatchEvent(new CustomEvent("maya:quest", { detail: { id: "gate" } }));
+    };
     segs.forEach((s, i) => {
-      s.addEventListener("click", () => pick(i));
+      s.addEventListener("click", () => open(i));
       s.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(i); }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(i); }
         if (e.key === "ArrowRight") { e.preventDefault(); segs[(i + 1) % segs.length].focus(); }
         if (e.key === "ArrowLeft") { e.preventDefault(); segs[(i + segs.length - 1) % segs.length].focus(); }
       });
