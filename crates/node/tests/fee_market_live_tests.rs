@@ -34,6 +34,7 @@ fn user() -> HybridSigningKey {
 fn chain(dir: &TempDir) -> Chain {
     let validator = keys::signing_key_from_seed(&[1; 32]).unwrap();
     let config = GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "fee-live".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,

@@ -2045,12 +2045,12 @@ note = "PRICE_SCALE is 1e24 (ADR-068, #279): a pool price resolves to one base u
 id = "governance-lifecycle-and-bounds"
 name = "Governance lifecycle and bounds"
 domain = "Consensus and execution"
-note = "Block-validity parameters (tags 2-8, 17, 18) bind MIN_UPGRADE_LEAD_BLOCKS after execution via g:pending:<tag> (ADR-082 amendment 2026-11-15; governance_tests.rs a_block_validity_parameter_takes_effect_only_at_its_scheduled_height, a_later_passed_change_to_a_waiting_validity_rule_replaces_it, a_replacement_executed_the_block_before_activation_keeps_the_old_value_out, a_mixed_proposal_applies_its_price_at_once_and_waits_for_its_ceiling, a_waiting_change_is_under_the_state_root_and_one_out_of_range_is_dropped; for the ADR-142 gas caps a_passed_block_gas_cap_binds_only_after_the_validity_rule_lead, a_waiting_block_gas_cap_out_of_range_at_promotion_is_dropped). Tags 5-8 (shielded per-block cap, VM memory pages, module bytes, default gas) have no reader in crates/node/src yet, so their lead governs no behaviour today."
 paths = "`crates/governance`"
 tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crate:maya-governance", "crates/governance/tests/limits_tests.rs", "crates/node/tests/governance_tests.rs", "crates/node/tests/treasury_tests.rs"]
+note = "Block-validity parameters (tags 2-8, 17, 18) bind MIN_UPGRADE_LEAD_BLOCKS after execution via g:pending:<tag> (ADR-082 amendment 2026-11-15; governance_tests.rs a_block_validity_parameter_takes_effect_only_at_its_scheduled_height, a_later_passed_change_to_a_waiting_validity_rule_replaces_it, a_replacement_executed_the_block_before_activation_keeps_the_old_value_out, a_mixed_proposal_applies_its_price_at_once_and_waits_for_its_ceiling, a_waiting_change_is_under_the_state_root_and_one_out_of_range_is_dropped; for the ADR-142 gas caps a_passed_block_gas_cap_binds_only_after_the_validity_rule_lead, a_waiting_block_gas_cap_out_of_range_at_promotion_is_dropped). Re-freeze 2026-11-24 (Eric): a vote weighs locked stake only, never work credit (G6, STK-19); every key a vote can change is read by the node: ShieldedMaxPerBlock is wired, the three unread VM keys are refused as unknown (G4, STK-20)."
 
 [[subsystem]]
 id = "amount-256"
@@ -3564,12 +3564,12 @@ note = "Master Prompt 30 §1. Four apps compose existing crates and pass their u
 id = "staking-and-slashing"
 name = "Staking, delegation, committee selection and slashing (ADR-028)"
 domain = "Consensus and execution"
-paths = "`crates/staking`, `crates/node/src/state/staking.rs`, `crates/node/src/state/staking_exec.rs`"
+paths = "`crates/staking`, `crates/node/src/state/staking.rs`, `crates/node/src/state/staking_exec.rs`, `crates/node/src/state/weight_cap.rs`, `crates/node/src/genesis/staking_rules.rs`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-staking", "crates/staking/tests/scenario.rs", "crates/node/tests/bft_staking_tests.rs"]
-note = "Self-run pre-audit 2026-10-29 (S-001, S-006): records decode past the wire count cap, dust undelegations refused, same-epoch unbonding merged, and growth past 8 MiB refused per transaction, never for evidence. Not an external audit."
+tests = ["crate:maya-staking", "crates/staking/tests/scenario.rs", "crates/staking/tests/committee_exits.rs", "crates/node/tests/bft_staking_tests.rs", "crates/node/tests/bft_follower_tests.rs"]
+note = "Self-run pre-audit 2026-10-29 (S-001, S-006): records decode past the wire count cap, dust undelegations refused, same-epoch unbonding merged, and growth past 8 MiB refused per transaction, never for evidence. S-033 committee floor (ADR-070, amended 2026-11-21; option A chosen by Eric 2026-11-24): counted before the downtime slash, and a kept validator is not slashed below min_self_bond, so the floor holds at mainnet bonds (docs/audit/FINDINGS.md). Re-freeze 2026-11-24 (Eric): a whole-bond exit or a tombstone at the floor waits for a replacement (CON-07, STK-13/14), attestation double-signs are slashable at the proposal rate (CON-05, STK-15), no operator holds more than 20% of the committee weight (CON-06, STK-16), the node refuses a genesis over max_validators or a value-bearing one under seven seats, under five distinct bond operators (below which the 20% cap cannot hold), or without written staking rules, and those rules are hashed into the genesis id (STK-17/18). Since 2026-12-01 (owner decisions 1 and 3) the five-operator floor is judged on the genesis at height 0 against format_freeze_height (CON-22, required on a value-bearing chain, at most the 31,536,000-block schedule horizon, hashed into the id): a genesis may bond one operator if bft.staking.single_operator names it (STK-25; launch_phase.rs tests, genesis_tests.rs). NOT BUILT: any in-run check at the freeze height; a chain can pass F with one operator (open part of owner decision 3). The cap is exact at every stake size (256-bit product, full-u64 tests), and genesis-check refuses staking rules other than the launch values. Stated trade-offs, open for Eric: the cap bounds each operator address, not each owner (ADR-040); a held tombstone spends the floor's fault margin, and on a stake-weighted chain its post-slash stake may exceed f alone (ADR-070, STK-14); the evidence window is unbonding_epochs + 1 = 8 epochs (ADR-028). Not an external audit."
 
 [[subsystem]]
 id = "security-council-pause"

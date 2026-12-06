@@ -25,6 +25,7 @@ fn allocation(byte: u8, balance: u64) -> Allocation {
 
 fn config() -> GenesisConfig {
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "l1-testnet-1".to_string(),
         timestamp: 1_756_252_800,
         difficulty_bits: 12,
@@ -488,4 +489,88 @@ fn a_bft_genesis_with_empty_levers_has_its_pinned_id() {
     bft.bft = Some(serde_json::from_str(r#"{"validators": []}"#).expect("bft section"));
     assert!(bft.protocol_upgrades.is_empty() && bft.suite_deprecations.is_empty());
     assert_eq!(hex::encode(genesis_id(&bft)), PINNED_BFT_EMPTY_LEVERS_ID);
+}
+
+// ---------------------------------------------------------------------------
+// the format-freeze height (CON-22, owner decision 2026-11-30 #1)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_format_freeze_height_is_bound_into_the_genesis_id_only_when_named() {
+    // Zero is no launch phase, and leaves every earlier id as it was: the
+    // pinned id above is the zero case.
+    let plain = config();
+    assert_eq!(plain.format_freeze_height, 0);
+    let mut frozen = config();
+    frozen.format_freeze_height = 1_000;
+    let mut later = config();
+    later.format_freeze_height = 1_001;
+    assert_ne!(genesis_id(&plain), genesis_id(&frozen));
+    assert_ne!(genesis_id(&frozen), genesis_id(&later));
+
+    // Unset, the field is not written, so an old file reads back unchanged.
+    assert!(
+        !plain
+            .to_json()
+            .expect("json")
+            .contains("format_freeze_height")
+    );
+    let reread = GenesisConfig::from_json(&frozen.to_json().expect("json")).expect("reread");
+    assert_eq!(reread.format_freeze_height, 1_000);
+    assert_eq!(genesis_id(&reread), genesis_id(&frozen));
+}
+
+// Checks only that the value is carried. No running rule reads it yet: the
+// in-run check at the freeze height is NOT BUILT (CON-22, STK-25).
+#[test]
+fn the_chain_config_carries_the_format_freeze_height() {
+    let mut frozen = config();
+    frozen.format_freeze_height = 1_000;
+    assert_eq!(
+        frozen.chain_config().expect("rules").format_freeze_height,
+        1_000
+    );
+    assert_eq!(
+        config().chain_config().expect("rules").format_freeze_height,
+        0
+    );
+    assert_eq!(ChainConfig::default().format_freeze_height, 0);
+}
+
+#[test]
+fn a_value_bearing_genesis_without_a_format_freeze_height_is_refused() {
+    let mut mainnet = config();
+    mainnet.chain_id = "maya-mainnet".to_string();
+    let err = mainnet
+        .validate()
+        .expect_err("no freeze height")
+        .to_string();
+    assert!(err.contains("format_freeze_height"), "{err}");
+    mainnet.format_freeze_height = 1_000;
+    mainnet
+        .validate()
+        .expect("a proof-of-work genesis with no committee");
+    // A testnet keeps its rule from genesis without naming one.
+    config().validate().expect("testnet");
+}
+
+#[test]
+fn a_value_bearing_format_freeze_height_above_the_schedule_horizon_is_refused() {
+    use custom_l1_node::genesis::launch_phase::MAX_FORMAT_FREEZE_HEIGHT;
+    let mut mainnet = config();
+    mainnet.chain_id = "maya-mainnet".to_string();
+    mainnet.format_freeze_height = MAX_FORMAT_FREEZE_HEIGHT;
+    mainnet.validate().expect("the ceiling itself");
+    for too_far in [MAX_FORMAT_FREEZE_HEIGHT + 1, u64::MAX] {
+        mainnet.format_freeze_height = too_far;
+        let err = mainnet
+            .validate()
+            .expect_err("endless launch phase")
+            .to_string();
+        assert!(err.contains("schedule horizon"), "{too_far}: {err}");
+    }
+    // The ceiling is a launch rule: a testnet is not bounded by it.
+    let mut testnet = config();
+    testnet.format_freeze_height = u64::MAX;
+    testnet.validate().expect("testnet");
 }

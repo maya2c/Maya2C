@@ -902,6 +902,28 @@ Eric decided the open items from the pre-freeze review. These are decisions only
 - **Watchdog alerts:** sent through ntfy.sh.
 - **BitLocker:** turned on for the validator PC before genesis.
 
+## 2026-11-21 — S-033 committee floor holds at mainnet bonds (Eric 2026-11-14)
+
+Founder-brief audit question 17. Eric 2026-11-14 ("I approve everything, proceed") took the
+recommended option A, "merge the fix before the freeze".
+
+- **The merged floor did not protect a mainnet validator.** #246 (46a97a61, in the freeze
+  bb4e0940) counted the floor after the 1% downtime slash, and mainnet bonds equal
+  `min_self_bond` exactly (`xtask genesis-check`), so a down validator fell below the
+  minimum and was jailed whatever the floor said. The brief assumed a fix only needed
+  merging; it needed a rule change (Standing Order 9: reported in PR #524).
+- **Chosen: option (a)** of the ADR-070 amendment 2026-11-21. The floor is counted before
+  the slash; a kept validator is unpaid but slashed only if it stays at or above
+  `min_self_bond`. Not (b), which removes the downtime slash for everyone at mainnet bonds,
+  and not (c), which reverses the tiny-bond decision. Consensus-visible, so re-freeze work:
+  PR #524 is retitled `[re-freeze]` and waits for Eric's merge with the re-genesis.
+- **Economics note for Eric:** at mainnet bonds a kept validator loses its epoch reward but
+  no bond. This is the one place the change touches economics; say so if you want (b) or
+  (c) instead.
+- **Beyond any fix**: more than f seated validators gone for good leaves no quorum to reseat
+  anyone (the 2f + 1 rule); recovery is the social re-genesis (`docs/audit/KNOWN_ISSUES.md` #18).
+- **Not decided here**: `cargo xtask go-no-go` counts every self-run `high` row that is not
+  `closed` as a NO-GO; S-033 is `fixed`, not `closed`.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -985,6 +1007,20 @@ Raised with Eric, not decided here: one gas-filling call per block crowds out ot
 - **Shortcuts kept:** finality is the node's checkpoint with committee signatures unverified, and the chain tag comes from the node's `get_chain_info`.
 - **Open anomaly:** one early manual run never saw the stamp land; it was not reproduced and its cause is unknown.
 
+## 2026-11-24 — Staking and decentralization guarantees (Eric 2026-11-24)
+
+Eric 2026-11-24 approved the recommended option for each item; each is built and described as a guarantee.
+
+- **S-033: option A alone.** The floor is counted before the downtime slash and a validator it keeps stays eligible (ADR-070 amendment 2026-11-21, STK-11). Option B, the genesis bond margin of the 2026-11-22 draft, is not taken: mainnet seats still bond exactly the minimum. *The committee can never shrink below four seats by downtime punishment alone;* a double-sign retires the key at once, and at the floor one retired key at a time keeps its seat, so two equivocators in a four-seat committee leave three (STK-14).
+- **CON-07: exits wait for a replacement.** A whole-bond unbond at the four-seat floor is accepted and deferred; a tombstone keeps its seat (at most one) until a replacement bonds; the slash is never deferred (ADR-070 amendment 2026-11-24, STK-13, STK-14).
+- **CON-05: attestation double-signs are slashable at the proposal rate** (ADR-028 amendment 2026-11-24, STK-15).
+- **CON-06: no operator holds more than 20% of the committee's voting weight while five or more operators sit**, enforced inside `stake_weights` in integers; stake above the cap still earns (ADR-040 amendment 2026-11-24, STK-16). Below five operators no weights can meet the cap and they are left unchanged, so a value-bearing genesis must bond at least five distinct operator addresses (STK-17).
+- **C4, C5:** the node refuses a genesis with more validators than `max_validators`, and a value-bearing genesis with fewer than seven (STK-17). The ceremony floor is the same constant.
+- **Staking rules in the genesis id:** slashing, jail, unbonding, downtime and commission are written in `bft.staking.rules` and hashed into the id; a value-bearing genesis must carry them; the launch values equal today's compiled values (ADR-028 amendment 2026-11-24, STK-18).
+- **G6: governance weight is locked stake only**, in the weight function itself (ADR-044 amendment 2026-11-24, STK-19).
+- **G4:** `ShieldedMaxPerBlock` is wired; the three VM keys nothing reads are no longer offered to a vote (ADR-082 amendment 2026-11-24, STK-20).
+- **Recorded in:** the ADR amendments above, `spec/06-staking.md`, `features.toml`, `docs/architecture-vision.md`. Consensus-visible: re-freeze, re-genesis.
+- **Review of PR #704 (same day, within Eric 2026-11-24):** the CON-06 product `w × level` overflowed u128 at mainnet stakes (wrapping in release, panicking in checked builds); it is now exact in 256 bits (STK-16). `genesis-check` now refuses `staking.rules` other than the ceremony's launch values. The documents now state what the cap and the held tombstone trade (ADR-040, ADR-070 amendments, STK-14, STK-16). **Open for Eric, not covered by the 11-24 decisions:** (1) a dual-threshold quorum so the cap never lowers attack cost against many small addresses; (2) the evidence window, `unbonding_epochs` = 7 (about eight hours with pruning) in the launch rules; (3) whether a held tombstone keeps its weight or holds the seat at zero weight.
 ## 2026-11-17 — PR #577 narrowed to the wasmtime pin; host-surface bounds left to #549 (Claude, under Eric 2026-11-17 pre-approval)
 
 - **Proposed 11-17, superseded by #641:** `WASMTIME_VERSION` corrected to the pinned `48.0.8`; the pin test now reads `crates/vm/Cargo.toml` and `Cargo.lock` instead of comparing the constant with itself; `config_digest` hashes the constant instead of a stale `48.0.1` literal (module-cache key only, held in memory, never in a state root).
@@ -1149,6 +1185,9 @@ on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
 
 curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for some points (upstream #934, fixed in 5.1.0 only). 4.1.3, which maya-vrf, maya-mev, maya-custody-mpc, the node, snow 0.10 and ed25519-dalek 2 require and which has no fixed release, picks that backend *at run time* when compiled on nightly, which this tree always is, on any CPU with avx512ifma + avx512vl. For maya-vrf that is a consensus divergence between validators on different hardware, not a red check. Decision: `.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` in a `[target.'cfg(all())']` table (joined with the per-target mold and getrandom flags instead of replaced by them, which a `[build] rustflags` would have been); 5.0.0 → 5.1.0 in every lockfile that had it; `RUSTSEC-2026-0620` ignored in `deny.toml` and `deny.tauri.toml` because 4.1.3 stays. Serial rather than AVX2 because the AVX2 path still lives inside the same `simd` backend that does the runtime AVX-512 selection, and serial is the one value both 4.x and 5.x build scripts accept unconditionally. It fails closed: maya-vrf, maya-mev and maya-custody-mpc `compile_error!` without the cfg, and their shared build script (`crates/build-guard/dalek_backend_build.rs`) refuses any `CARGO_CFG_CURVE25519_DALEK_BACKEND` but exactly `serial`, because dalek ignores the override once a second value is present. What anyone overriding flags must know: an environment `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replaces every config rustflag, so it must carry the cfg itself; cargo-fuzz, OSS-Fuzz, the Dockerfiles and `cargo xtask pgo` now do (docs/build.md). The cost of serial against AVX2 for VRF and ed25519 is not measured.
 
+## 2026-12-01 — the launch phase ends at a genesis format-freeze height, and the operator floor binds there (CON-22, STK-25)
+
+Owner decisions 2026-11-30 #1 and #3. `GenesisConfig.format_freeze_height` is a genesis value. It is folded into the id when non-zero, required on a value-bearing chain, and read through `ChainConfig::format_freeze_height`. Zero means no launch phase, so no existing genesis or id changes. The five-operator floor (STK-17) now binds from that height. Before it, a value-bearing genesis may bond exactly one operator, provided `bft.staking.single_operator` names it. The disclosure is part of the id and the commitment sheet, and it must match every bond. Inventing four operator addresses to pass the floor would have made the genesis misstate who runs the chain. Two to four operators stay refused, and the seven-seat floor is unchanged. The node, `genesis-ceremony` (`--format-freeze-height`, `--single-operator`) and `xtask genesis-check` apply the same rule. Built: the genesis-time check, judged at height 0, plus a height-parameterised `launch_phase::check_operator_floor`. Not built, and left for a decision: what a running node does at the freeze height if fewer than five operators are bonded, and whether the freeze height has an upper bound. ADR-082 and ADR-070 amendments 2026-12-01.
 ## 2026-12-05 — Genesis reservation numbers confirmed (ADR-156, spec/11)
 
 The owner confirms the renumbering in spec/11-registry.md: the genesis hooks take payload tags 69-74, state layers 22-26 (prefixes `pw:` and `pb:`), feature bits 47-62 and wire/txid kind 15, the next free values after ADR-086 and ADR-135. A read-only check of origin/master (60f77a14) and a separate design review both found no collision; ADR-135:119 names the same next-free values on its own. Released values (feature bits 11-17, wire and txid 11) stay unused before genesis, and ADR-108's bit 16 follows ADR-135's release. The registry gains R14, the signature-suite and KEM id tables, with `0x31` reserved for the Fortress suite (ML-DSA-87 + SLH-DSA-SHA2-256s), to be built after genesis; KEM `0x31` is a separate namespace. Recorded in the same review: block-time constants written for 15 s blocks get fixed before genesis in their own PR, and the u64 → u128 feature-set widening (#506, then #700) lands only if green by 2026-12-15, otherwise mainnet launches on u64.
@@ -1164,3 +1203,6 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too. `apps/dashboard`, `apps/hub/src-tauri` and `apps/wallet-gui/ui` take only pin-project-lite 0.2.19 (none of them resolves snow or wasmtime).
 - **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) passed unchanged on 48.0.11 in CI run 47543636236 at fe748fa7: job `nextest (core)` (ubuntu-26.04; `gas_golden_tests` 2/2 and `compiler_pin_tests` 5/5 PASS) and job `vm gas (aarch64)` (ubuntu-24.04-arm). Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
 - **Native code changes, fuel does not:** upstream 48.0.11 turns Cranelift LICM off whenever fuel metering is on (`wasmtime-internal-cranelift` `builder.rs` `set_tunables`: hoisted code in an untaken block was unmetered work, advisory 0638). `crates/vm` sets `consume_fuel(true)`, so fuel counts per instruction are unchanged (the golden vectors above), but the machine code Cranelift emits for loops differs from 48.0.10. The ADR-142 ns-per-fuel calibration was measured on the earlier compiler; on 48.0.11 it is MISSING until re-measured.
+## 2026-12-06 — the format-freeze height is capped at the schedule horizon, and the spec states that nothing enforces the operator floor in-run (CON-22, STK-25)
+
+Review of #704. A value-bearing genesis could name `format_freeze_height = u64::MAX` and keep the one-operator exception for ever; the node, `genesis-ceremony` and `xtask genesis-check` now refuse `F` above `MAX_FORMAT_FREEZE_HEIGHT` = `MAX_SCHEDULE_HORIZON_BLOCKS` = 31,536,000 on a value-bearing chain (a ceiling, not the launch value; the owner may lower it). The 2026-12-01 heading above says the floor "binds there": only the genesis-time half of decision 3 is built. CON-22 and STK-25 now say the floor is judged at height 0 only and that a client must not refuse a block for crossing `F`, so a second client built from the spec cannot split from this node. The in-run behaviour at `F` is NOT BUILT and goes to the owner, with refusal of blocks at `h ≥ F` (preceded by a public warning a lead ahead) recommended. ADR-070 and ADR-082 amendments 2026-12-06.

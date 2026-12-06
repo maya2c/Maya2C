@@ -37,6 +37,11 @@ const MINING_RESERVE_TAG: &[u8] = b"maya2c/mining/reserve/v1";
 const MAX_GENESIS_AGE_SECS: u64 = 365 * 86_400;
 /// Signing happens weeks before launch, so the timestamp may lead the check.
 const MAX_GENESIS_LEAD_SECS: u64 = 90 * 86_400;
+/// Highest format-freeze height a mainnet genesis may name (CON-22): the node's
+/// `launch_phase::MAX_FORMAT_FREEZE_HEIGHT`, which is governance's
+/// `MAX_SCHEDULE_HORIZON_BLOCKS`. Copied because xtask does not link the node;
+/// moving one without the other makes the gate and the node disagree.
+const MAX_FORMAT_FREEZE_HEIGHT: u64 = 31_536_000;
 
 #[derive(Deserialize)]
 struct Genesis {
@@ -52,6 +57,10 @@ struct Genesis {
     /// Scheduled protocol upgrades. None may be pending at launch.
     #[serde(default)]
     protocol_upgrades: Vec<serde_json::Value>,
+    /// Where the launch phase ends (CON-22). Absent is zero: no launch phase,
+    /// which a mainnet genesis may not have.
+    #[serde(default)]
+    format_freeze_height: u64,
     bft: Bft,
 }
 
@@ -131,7 +140,41 @@ struct Staking {
     /// Prices the mining reserve: the schedule counts epochs to the last height.
     #[serde(default)]
     epoch_blocks: Option<u64>,
+    /// The written staking rules (Eric 2026-11-24). The node bounds them only
+    /// loosely (`Params::is_valid`), so the launch gate holds them to
+    /// [`LAUNCH_STAKING_RULES`].
+    #[serde(default)]
+    rules: Option<StakingRules>,
+    /// The one operator bonding every seat, named for a launch run by one
+    /// operator before the format-freeze height (STK-25).
+    #[serde(default)]
+    single_operator: Option<String>,
 }
+
+/// `bft.staking.rules`, the six values the genesis id hashes (STK-18).
+#[derive(Deserialize, Debug, PartialEq, Eq)]
+struct StakingRules {
+    unbonding_epochs: u64,
+    double_sign_slash_bps: u16,
+    downtime_slash_bps: u16,
+    downtime_threshold_bps: u16,
+    jail_epochs: u64,
+    max_commission_bps: u16,
+}
+
+/// The rules a mainnet launches with: `genesis-ceremony`'s
+/// `LAUNCH_STAKING_RULES` (xtask does not link the node, so they are restated;
+/// the ceremony test `the_launch_rules_are_the_values_the_node_has_always_run`
+/// pins its side). A hand-written genesis with a zero slash, a one-epoch
+/// evidence window or a 100% commission would otherwise pass this gate.
+const LAUNCH_STAKING_RULES: StakingRules = StakingRules {
+    unbonding_epochs: 7,
+    double_sign_slash_bps: 5_000,
+    downtime_slash_bps: 100,
+    downtime_threshold_bps: 5_000,
+    jail_epochs: 2,
+    max_commission_bps: 2_000,
+};
 
 fn units_opt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u128>, D::Error> {
     units(d).map(Some)
@@ -390,6 +433,16 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
     if !g.bft.staking.stake_weighted {
         out.push("voting is not stake-weighted".to_string());
     }
+    match &g.bft.staking.rules {
+        None => out.push(
+            "staking.rules is unset: slashing, jail, unbonding and downtime would be the devnet defaults, outside the genesis id"
+                .to_string(),
+        ),
+        Some(rules) if *rules != LAUNCH_STAKING_RULES => out.push(format!(
+            "staking.rules differ from the launch rules: {rules:?}, expected {LAUNCH_STAKING_RULES:?}"
+        )),
+        Some(_) => {}
+    }
     if g.difficulty_bits == 0 && g.bft.mining.is_none() {
         out.push("difficulty_bits is 0 and no bft.mining: proof of work is free".to_string());
     }
@@ -401,15 +454,27 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         )),
         Some(_) => {}
     }
-    let mut per_operator: BTreeMap<&str, u128> = BTreeMap::new();
+    out.extend(launch_phase_rules(&g));
+    let mut per_operator: BTreeMap<String, u128> = BTreeMap::new();
     let mut total: u128 = 0;
     for b in &g.bft.staking.bonds {
-        let entry = per_operator.entry(b.operator.as_str()).or_default();
+        let entry = per_operator
+            .entry(normalized_address(&b.operator))
+            .or_default();
         *entry = entry.saturating_add(b.bond);
         total = total.saturating_add(b.bond);
     }
     if total == 0 {
         out.push("no stake bonded".to_string());
+        return Ok(out);
+    }
+    // A disclosed one-operator launch holds all the stake by design until the
+    // freeze height (owner decision 2026-11-30 #3); `launch_phase_rules` has
+    // already checked the disclosure is true.
+    if g.format_freeze_height != 0
+        && per_operator.len() == 1
+        && g.bft.staking.single_operator.is_some()
+    {
         return Ok(out);
     }
     for (operator, stake) in per_operator {
@@ -425,6 +490,39 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         }
     }
     Ok(out)
+}
+
+/// The launch phase (CON-22, STK-25): a mainnet genesis names where it ends,
+/// and a `single_operator` disclosure must name the operator of every bond.
+fn launch_phase_rules(g: &Genesis) -> Vec<String> {
+    let mut out = Vec::new();
+    if g.format_freeze_height == 0 {
+        out.push(
+            "format_freeze_height is unset: a mainnet genesis states the height its launch phase ends (CON-22)"
+                .to_string(),
+        );
+    } else if g.format_freeze_height > MAX_FORMAT_FREEZE_HEIGHT {
+        out.push(format!(
+            "format_freeze_height {} is above {MAX_FORMAT_FREEZE_HEIGHT}: a launch phase may not \
+             outlast the schedule horizon (CON-22)",
+            g.format_freeze_height
+        ));
+    }
+    if let Some(named) = &g.bft.staking.single_operator {
+        let named = normalized_address(named);
+        if g.bft
+            .staking
+            .bonds
+            .iter()
+            .any(|b| normalized_address(&b.operator) != named)
+        {
+            out.push(format!(
+                "single_operator {}… is not the operator of every bond (STK-25)",
+                &named[..named.len().min(12)]
+            ));
+        }
+    }
+    out
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -505,13 +603,58 @@ mod tests {
         let reserve = allocation(&mining_reserve_address(), RESERVE);
         let mining = mining();
         format!(
-            "{{\"difficulty_bits\":{difficulty},\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
+            "{{\"difficulty_bits\":{difficulty},\"format_freeze_height\":1000,\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
              {mining}\
              \"fees\":{{\"min_base_fee\":\"1000000\"}},\
              \"staking\":{{\"stake_weighted\":{weighted},\"epoch_blocks\":3600,\
              \"min_self_bond\":\"{FLOOR}\",\
-             \"min_delegation\":\"1000000000000000000000000\",\"bonds\":[{bonds}]}}}}}}"
+             \"min_delegation\":\"1000000000000000000000000\",\"bonds\":[{bonds}],{RULES}}}}}}}"
         )
+    }
+
+    /// The staking rules every passing fixture writes out.
+    const RULES: &str = "\"rules\":{\"unbonding_epochs\":7,\"double_sign_slash_bps\":5000,\"downtime_slash_bps\":100,\"downtime_threshold_bps\":5000,\"jail_epochs\":2,\"max_commission_bps\":2000}";
+
+    #[test]
+    fn unwritten_staking_rules_fail() {
+        let unset = genesis(20, true, &EVEN).replace(&format!(",{RULES}"), "");
+        let found = check(&unset).unwrap();
+        assert!(
+            found.iter().any(|p| p.contains("staking.rules is unset")),
+            "{found:?}"
+        );
+        assert!(
+            !check(&genesis(20, true, &EVEN))
+                .unwrap()
+                .iter()
+                .any(|p| p.contains("staking.rules")),
+            "written rules pass"
+        );
+    }
+
+    #[test]
+    fn staking_rules_other_than_the_launch_values_fail() {
+        for (field, value) in [
+            ("double_sign_slash_bps\":5000", "double_sign_slash_bps\":0"),
+            ("downtime_slash_bps\":100", "downtime_slash_bps\":0"),
+            ("jail_epochs\":2", "jail_epochs\":0"),
+            ("unbonding_epochs\":7", "unbonding_epochs\":1"),
+            ("max_commission_bps\":2000", "max_commission_bps\":10000"),
+        ] {
+            let changed = genesis(20, true, &EVEN).replace(field, value);
+            assert_ne!(
+                changed,
+                genesis(20, true, &EVEN),
+                "{field} is in the fixture"
+            );
+            let found = check(&changed).unwrap();
+            assert!(
+                found
+                    .iter()
+                    .any(|p| p.contains("staking.rules differ from the launch rules")),
+                "{value}: {found:?}"
+            );
+        }
     }
 
     const EVEN: [(&str, u128); 7] = [
@@ -527,6 +670,82 @@ mod tests {
     #[test]
     fn seven_even_operators_pass() {
         assert!(check(&genesis(20, true, &EVEN)).unwrap().is_empty());
+    }
+
+    /// Seven seats, every one bonded by operator `aa…`.
+    fn one_operator() -> String {
+        genesis(20, true, &[("aaaaaaaaaaaaaaaa", 100); 7])
+    }
+
+    fn disclosed(g: &str, operator: &str) -> String {
+        g.replace(
+            "\"bonds\":[",
+            &format!("\"single_operator\":\"{operator}\",\"bonds\":["),
+        )
+    }
+
+    /// Owner decision 2026-11-30 #3 (STK-25): one operator may run every seat
+    /// until the format-freeze height, if the genesis names it.
+    #[test]
+    fn one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap() {
+        let found = check(&one_operator()).unwrap();
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+        assert!(
+            check(&disclosed(&one_operator(), "0xAAAAAAAAAAAAAAAA"))
+                .unwrap()
+                .is_empty(),
+            "named, in any spelling of the address"
+        );
+        let found = check(&disclosed(&one_operator(), "bbbbbbbbbbbbbbbb")).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("not the operator of every bond")),
+            "{found:?}"
+        );
+        // A disclosure cannot excuse seven operators' worth of bonds either.
+        let found = check(&disclosed(&genesis(20, true, &EVEN), "aaaaaaaaaaaaaaaa")).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("not the operator of every bond")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_genesis_without_a_format_freeze_height_fails() {
+        let unset = genesis(20, true, &EVEN).replace("\"format_freeze_height\":1000,", "");
+        let found = check(&unset).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("format_freeze_height is unset")),
+            "{found:?}"
+        );
+        // Without a launch phase the one-operator excuse is gone as well.
+        let found = check(
+            &disclosed(&one_operator(), "aaaaaaaaaaaaaaaa")
+                .replace("\"format_freeze_height\":1000,", ""),
+        )
+        .unwrap();
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+    }
+
+    #[test]
+    fn a_format_freeze_height_above_the_schedule_horizon_fails() {
+        let at = |f: u64| {
+            genesis(20, true, &EVEN).replace(
+                "\"format_freeze_height\":1000,",
+                &format!("\"format_freeze_height\":{f},"),
+            )
+        };
+        let horizon = |found: &[String]| found.iter().any(|p| p.contains("schedule horizon"));
+        assert!(!horizon(&check(&at(MAX_FORMAT_FREEZE_HEIGHT)).unwrap()));
+        for f in [MAX_FORMAT_FREEZE_HEIGHT + 1, u64::MAX] {
+            let found = check(&at(f)).unwrap();
+            assert!(horizon(&found), "{f}: {found:?}");
+        }
     }
 
     #[test]

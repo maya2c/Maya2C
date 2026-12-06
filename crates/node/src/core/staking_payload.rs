@@ -108,10 +108,11 @@ pub enum StakingAction {
         /// Amount.
         amount: primitive_types::U256,
     },
-    /// Two conflicting signed proposals by one validator, evidence kind
+    /// Two conflicting signed proposals, or two attestations to different
+    /// blocks at one height (CON-05), by one validator; evidence kind
     /// [`EVIDENCE_KIND_EQUIVOCATION`]. Anyone may submit.
     ReportEquivocation {
-        /// The first signed vertex header.
+        /// The first signed vertex header or attestation frame.
         first: Vec<u8>,
         /// The second.
         second: Vec<u8>,
