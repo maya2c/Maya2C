@@ -1,6 +1,6 @@
 # Mainnet genesis ceremony — dry run
 
-2026-11-08. Throwaway keys in `D:\Temp\ceremony-dry-run` (off the repo drive), nothing
+2026-11-08. Throwaway keys in `<tmp>\ceremony-dry-run` (off the repo drive), nothing
 published, no real key touched. Fills the gap PR #374 left: "NOT VERIFIED: a real ceremony
 output run through genesis-check end to end."
 
@@ -50,7 +50,7 @@ genesis.json: 7 bonds, 7 distinct operators, every bond `10000000000000000000000
 genesis-check:
 
 ```
-genesis-check: PASS (D:\Temp\ceremony-dry-run\rehearsal\out/genesis.json)
+genesis-check: PASS (<tmp>\ceremony-dry-run\rehearsal\out/genesis.json)
 ```
 
 Seven validators from that genesis (the `ceremony-rehearsal` xtask, which re-runs the keys +

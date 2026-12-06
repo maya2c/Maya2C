@@ -206,7 +206,7 @@ below as open with its reason. Measurements are from this PC (Windows 11, the
 owner's machine, shared with other builds) on 2026-11-14;
 `crates/vm/tests/gas_adversarial_calibration_tests.rs` and
 `crates/node/tests/vm_gas_timing_tests.rs` (both `#[ignore]`d: timing) print
-them, and `reports/sessions/2026-11-14-vm-gas-caps-review.md` holds the runs.
+them, and `reports/evidence/2026-11-14-vm-gas-caps-review.md` holds the runs.
 
 ### What changed
 

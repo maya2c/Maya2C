@@ -61,7 +61,7 @@ GPU with Vulkan, Metal or DX12 through wgpu.
 **No.** `maya-testnet-1` ran for 7 days 15 hours 42 minutes without a halt. It was
 stopped on purpose at 2026-10-28 07:36 UTC, so the next build can start from a new
 genesis. The faucet and transfers are offline until then. The soak report is in
-[`reports/sessions/2026-10-28-testnet-stopped.md`](https://github.com/maya2c/Maya2C/blob/master/reports/sessions/2026-10-28-testnet-stopped.md).
+[`reports/evidence/2026-10-28-testnet-stopped.md`](https://github.com/maya2c/Maya2C/blob/master/reports/evidence/2026-10-28-testnet-stopped.md).
 
 ## What happens if an app or bridge on Maya2C is exploited?
 

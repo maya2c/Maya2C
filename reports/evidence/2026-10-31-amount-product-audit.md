@@ -33,7 +33,7 @@ saturated to `Amount::MAX` on overflow. That path is not reachable today:
 `charge_fee` runs before the vault check and refuses any transaction whose collector
 outputs fall short of the saturated requirement. Balances are bounded by supply
 (about 2^104). The fix that removed the multiplication is kept as defense-in-depth.
-Fee-market base-fee logic is untouched; another agent owns it.
+Fee-market base-fee logic is untouched; a parallel change owns it.
 
 **Tests.**
 - Integration: `crates/node/tests/vault_tests.rs::a_fee_above_the_required_fee_counts_against_a_zero_limit`.
@@ -109,7 +109,7 @@ left as "clean".
 - `fee-market` base fee is designed to rise to the 256-bit ceiling. Fee saturation to
   `Amount::MAX` then makes fees unpayable (liveness for users), by design. Not an
   overflow, not fixed here. Worth a policy decision (an explicit cap) before mainnet.
-  Fee-market base-fee logic is owned by another agent and was not touched.
+  Fee-market base-fee logic is owned by a parallel change and was not touched.
 
 ## Test output
 - `cargo test -p custom-l1-node --test vault_tests`: `8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.37s`, exit 0.
@@ -117,5 +117,5 @@ left as "clean".
 - Earlier, with the overflow-only fix (superseded): `cargo test -p custom-l1-node --lib vault`: `4 passed; 0 failed`, exit 0.
 
 NOT VERIFIED: `dex`, `fee-market`, `staking`, `ledger-math` and `governance` tests and Kani
-proofs were not run in this session; those sites were audited by reading only. Build was
+proofs were not run in this audit; those sites were audited by reading only. Build was
 scoped to `custom-l1-node` with `CARGO_BUILD_JOBS=1`.

@@ -24,7 +24,7 @@ own.
 | Transaction size 4 MiB (`MAX_TX_BYTES`), blob lengths via `read_byte_len`, vertex payload cap = `MAX_TX_BYTES` (#196, #201) | block/vertex/snapshot/undo decoding changes; mixed versions disagree on a large vertex | `wire` tests, `bft_node_tests` |
 | SettleDvp gated off, `dvp_activation` (ADR-061) | DvP was a stub the seller could not consent to | `features.toml` stub |
 | Channels in the undo journal (#196) | reorg across a channel op | undo tests |
-| Audit fixes (#200): identity revocation index, vault selection, preview key, `import_headers` refusals, DEX escrow `checked_sub` | selection and acceptance rules | `reports/sessions/2026-10-26-audit-findings.md` |
+| Audit fixes (#200): identity revocation index, vault selection, preview key, `import_headers` refusals, DEX escrow `checked_sub` | selection and acceptance rules | `reports/evidence/2026-10-26-audit-findings.md` |
 | **Undecided, would also need this genesis:** ADR-062 (sparse accounts tree, per-key staking), ADR-063 (header version byte, timestamp bound), DEX dust rule (H-1), governance quorum denominator (H-2), retarget window (audit 7) | each changes consensus bytes | audit report; Eric decides |
 
 ## 1. Before anything (no approval needed)
@@ -81,7 +81,7 @@ No `--difficulty-bits`: with a DAG-BFT committee the ceremony writes difficulty 
 given. `--council-max-pause-blocks` is 6 hours of blocks (ADR-050): 21600 at one block a second.
 `--timestamp` must be within 365 days before and 90 days after the moment `genesis-check` runs,
 or the check refuses it. Rehearse all of this first with `cargo xtask ceremony-rehearsal`
-(throwaway keys, seven local validators; `reports/sessions/2026-11-08-ceremony-dry-run.md`).
+(throwaway keys, seven local validators; `reports/evidence/2026-11-08-ceremony-dry-run.md`).
 
 **Address text (ADR-081), in the same change as the signed genesis:** register `maya-mainnet` in
 `Network::for_chain_id` (`crates/address/src/lib.rs`) and remove the `#[ignore]` on

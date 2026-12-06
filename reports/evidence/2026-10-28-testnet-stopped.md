@@ -19,13 +19,13 @@ stopped deliberately so the next build can start from a fresh genesis.
 ## How it was stopped (by PID and unit, never by image name)
 
 - PC: scheduled task `Maya2C testnet watchdog` disabled (it restarts validators), then
-  `Stop-Process -Id` 60544, 25404, 67480, 7240 (pc4, pc1, pc2, pc3): `stopped` ×4.
+  `Stop-Process -Id <pid>` for each of pc1..pc4: `stopped` ×4.
 - Oracle VM: `sudo systemctl disable --now maya2c-watch.timer maya2c-validator@1` →
   both `inactive`. Journal: `07:36:38 Stopped maya2c-validator@1.service`.
 - Left running: the observer peer `maya2c-peer@11` on the VM (non-voting), and the PC
   services (gateway, explorer, faucet, status, chat relay) that serve the frozen history.
   The status page now shows a halt from 07:36:32 UTC: that is this deliberate stop.
-- Data kept: `D:\Maya2C-validators\pc\pc{1..4}\data` and the VM's data dir. Not deleted.
+- Data kept: `<validators-dir>\pc\pc{1..4}\data` and the VM's data dir. Not deleted.
 
 ## Caveat (stated with the result)
 

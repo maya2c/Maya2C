@@ -120,7 +120,7 @@ cargo xtask genesis-check out/genesis.json
 from the production node, 7 operator addresses, 3 council keys, the ceremony with the values
 above (`--supply 0`, 1,000-coin bonds, reserve priced from `mining.json`), `genesis-check`, then
 7 validators from that genesis on this machine. Rehearse it before the real ceremony. Results and
-real output: `reports/sessions/2026-11-08-ceremony-dry-run.md`.
+real output: `reports/evidence/2026-11-08-ceremony-dry-run.md`.
 
 - The ceremony prints `total supply 122753829695366067419575633036805965021648`, which is the reserve
   plus 7 × 10^27 (seven 1,000-coin bonds), exactly. `genesis-check`: **PASS** (it prints only

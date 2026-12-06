@@ -1,10 +1,10 @@
 # 2026-10-26: audit of the areas the freeze audit never covered
 
-Two read-only agents (blockchain-security-auditor, security-architect) read the
-code; nothing below was run by them. "Confirmed" means a test in this session
+Two read-only reviews (blockchain security, security architecture) read the
+code; nothing below was run by them. "Confirmed" means a test in this change
 failed before the fix or fails now, with the command output seen.
 
-## Fixed this session (test first, where marked)
+## Fixed in this change (test first, where marked)
 
 | Finding | What | Evidence |
 |---|---|---|

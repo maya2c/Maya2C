@@ -3078,7 +3078,7 @@ paths = "`bins/pool-service`"
 tier = "extended"
 class = "REAL"
 status = "verified"
-note = "PPLNS accounting and treasury payouts over Stratum V2. B13, measured 2026-11-01 (reports/sessions/2026-11-01-pool-scale.md; perf profile on a 24-core Windows 11 PC, not the release profile). Saturation, 1,000 miners at 5 shares/s for 10 s: 1,727.3 accepted shares/s with 8 validator workers, 4,272.7 with one per core. 10,000 miners at 1 share/min, paced connects: 10,000 channels open, 0 failed, about 12 KiB per channel. Unpaced 10,000 connects: about a third refused (os error 10061) on both builds, cause not isolated. Same PR: handshake deadline 10 s, idle timeout 5 min, 50,000-connection cap, cleanup of channel and nonce range on early return (the leak fix has no automated test)."
+note = "PPLNS accounting and treasury payouts over Stratum V2. B13, measured 2026-11-01 (reports/evidence/2026-11-01-pool-scale.md; perf profile on a 24-core Windows 11 PC, not the release profile). Saturation, 1,000 miners at 5 shares/s for 10 s: 1,727.3 accepted shares/s with 8 validator workers, 4,272.7 with one per core. 10,000 miners at 1 share/min, paced connects: 10,000 channels open, 0 failed, about 12 KiB per channel. Unpaced 10,000 connects: about a third refused (os error 10061) on both builds, cause not isolated. Same PR: handshake deadline 10 s, idle timeout 5 min, 50,000-connection cap, cleanup of channel and nonce range on early return (the leak fix has no automated test)."
 tests = ["crate:maya-pool-service", "bins/pool-service/tests/ledger_tests.rs", "bins/pool-service/tests/transport_limits.rs", "bins/pool-service/tests/worker_simulation.rs"]
 
 [[subsystem]]
@@ -3686,7 +3686,7 @@ class = "REAL"
 status = "working"
 tests = [".github/workflows/join-scripts.yml", "crates/node/tests/pruned_node_tests.rs"]
 gate = "join-scripts.yml: install, sync, status and uninstall on ubuntu-24.04, macos-14 and windows-latest runners"
-note = "join-scripts.yml installs, syncs, checks status and uninstalls on real ubuntu-24.04, macos-14 and windows runners. First sync measured 35-45 min with testnet.3 and 13 min 35 s with the 4-in-flight prefetch (one run each, reports/sessions/2026-10-12-easy-join.md)."
+note = "join-scripts.yml installs, syncs, checks status and uninstalls on real ubuntu-24.04, macos-14 and windows runners. First sync measured 35-45 min with testnet.3 and 13 min 35 s with the 4-in-flight prefetch (one run each, reports/evidence/2026-10-12-easy-join.md)."
 
 [[subsystem]]
 id = "validator-power-guard"

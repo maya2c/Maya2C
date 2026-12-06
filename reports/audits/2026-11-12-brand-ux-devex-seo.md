@@ -342,7 +342,7 @@ claim whose evidence column says MISSING must not be published.
 | A transfer carries 11,165 bytes of signature (3,309 + 7,856). | `docs/hybrid-signatures.md`; `QuantumFacts.astro:28` |
 | Peer connections add ML-KEM-1024, with ML-KEM-768 as fallback, on top of Noise. Not externally reviewed. | `docs/pq-transport.md`; `features.toml` `p2p-mlkem-1024` (working) |
 | Blocks are final under DAG-BFT while fewer than a third of validators are faulty. | `features.toml` `dag-bft` (verified); ADR-027; `crates/node/tests/bft_node_tests.rs` |
-| The testnet ran 7 days 15 hours, blocks 0 to 393,812, with no halt, and was stopped on purpose on 2026-10-28. | `reports/sessions/2026-10-28-testnet-stopped.md` |
+| The testnet ran 7 days 15 hours, blocks 0 to 393,812, with no halt, and was stopped on purpose on 2026-10-28. | `reports/evidence/2026-10-28-testnet-stopped.md` |
 | Validators in that run were operated by the project. | `Hero3D.astro:36` ("project-run"); ADR-042 |
 | No external security audit has been completed. | `docs/site/authored/faq.md:83`; `docs/security-audit.md` |
 | Mainnet has not launched. | `docs/mainnet-v1-plan.md`; `public/progress.json` gates |

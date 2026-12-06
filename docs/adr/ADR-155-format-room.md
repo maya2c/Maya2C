@@ -212,7 +212,7 @@ Pending with items 3 to 5 (each later PR adds its line when it lands): 31
 ## Verification
 
 Red runs before each change and green runs after are in the pull requests and
-`reports/sessions/2026-11-24-format-room.md`. Item 7: `format_room_tests` (evidence
+`reports/evidence/2026-11-24-format-room.md`. Item 7: `format_room_tests` (evidence
 kinds 0, 1, 2 and unknown; the attestation index), `evidence_action` vectors
 in `consensus.json` and STF-10's `untouched-record-does-not-change-the-outcome`
 in `state_transitions.json`. Vectors: CON-18, CON-19 in

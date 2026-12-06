@@ -996,7 +996,7 @@ fn a_restarting_validator_catches_up_from_a_follower_source_alone() {
 /// simulator's `resend_interval_ms` of 0 (see `Mesh::new`); the engine left
 /// 60 blocks behind then never rejoining was an engine bug (certificates
 /// buffered before a resume were never drained). See
-/// reports/sessions/2026-11-08-behind-validator-stall.md.
+/// reports/evidence/2026-11-08-behind-validator-stall.md.
 fn assert_rejoined_without_stalling(engine: Engine) {
     let (start, lead, rejoined, trails) = follower_source_scenario(engine);
     assert!(

@@ -1,6 +1,6 @@
 # 2026-10-11 — container staging net + Kali RPC stress test
 
-Session goal (Eric): finish at least one gate or site update today; use the
+Goal (Eric): finish at least one gate or site update today; use the
 full PC (RTX 5070, 24 logical cores, 31 GB) and many virtual hosts rather than
 one; GUI/site upgrade; Kali WSL for a security stress test. Oracle Cloud is
 deferred, so this models a multi-host network locally.
@@ -11,7 +11,7 @@ All commands and their real output are below. Nothing here is gate 4: this is
 ## 1. CI unblocked (toward gate 7)
 
 PR #108 clippy was red: `clippy::unwrap_used` is denied in `--lib --bins`, and
-Nemotron's `attacknet-controller` had 12 `unwrap()`s in shipped code.
+the unreviewed `attacknet-controller` change had 12 `unwrap()`s in shipped code.
 
 - Fix: `f5069d97` — missing bootnode ports now error, clock-before-epoch maps
   to 0, empty height lists return "not yet" instead of panicking.

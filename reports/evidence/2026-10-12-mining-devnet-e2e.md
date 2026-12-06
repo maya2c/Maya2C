@@ -6,7 +6,7 @@ validator plus `maya2c-gpu-miner --mine`, both from `target/debug` on top of
 
 ## Setup
 
-- Work dir `D:/Temp/maya-mining-devnet`. Single validator committee, RPC `127.0.0.1:32500`.
+- Work dir `<tmp>/maya-mining-devnet`. Single validator committee, RPC `127.0.0.1:32500`.
 - Genesis: `bft.staking.epoch_blocks = 20`, fees on (base fee 1), `bft.mining`:
 
 | Field | Value |
@@ -140,7 +140,7 @@ The Hub window from the installer was NOT VERIFIED, because the GUI was not driv
 
 ## Linux packages (WSL Ubuntu 24.04)
 
-The Tauri Linux deps were installed in WSL. Then, from `/mnt/d/Maya2C`:
+The Tauri Linux deps were installed in WSL. Then, from `<repo>`:
 `CARGO_TARGET_DIR=/root/maya-target cargo xtask hub-bundle` (exit 0).
 
 ```
@@ -162,7 +162,7 @@ The Linux miner was run against `https://rpc.maya2c.dev/rpc`:
 
 - `cargo tauri android build --apk --debug` built with the JDK at `C:\Program Files\Java\jdk-21.0.12`. The system `JAVA_HOME` names a removed 21.0.11.
 - The x86_64 APK was installed on the `salon_avd` emulator (API 34), started `-read-only`. It showed the live public testnet with all four tabs.
-- Screenshots: session scratchpad only, not committed.
+- Screenshots: not committed.
 
 ## GPU mining (RTX 5070 Laptop)
 
@@ -188,7 +188,7 @@ Reconciliation: the reserve paid out 4,650,000 = 3,150,000 to the miner
 (45 × 70,000) + 5 boundaries × 300,000 to the committee. The rate is for the
 4 MiB test dataset; a mainnet-dataset (4 GiB) rate is MISSING.
 
-## Incident: the live seed was stopped four times by this session
+## Incident: the live seed was stopped four times by this work
 
 Stopping the local devnet with `taskkill /IM maya2c-node.exe` also killed the
 live maya-testnet-1 seed, which runs under the same image name. Watchdog
@@ -209,17 +209,17 @@ Cause:
 - `maya-explorer` (binary from 2026-10-04, in-memory index) was frozen at
   height 340,966. That is likely since the seed was restored from a snapshot
   on 2026-10-10, because the seed prunes to 3,600 blocks.
-- It restarted at 02:04, the time of this session's seed stop, and began again
+- It restarted at 02:04, the time of the last seed stop, and began again
   at genesis, where it stuck: `indexed 1 block(s), tip now 0`.
 - The site's hero and the network status read the explorer's `/api/blocks`
   and `/ws/blocks`, so they showed nothing new.
 
 Fix:
-- Another session committed `4cd2ecdc` (resume in the node's retained window).
+- A parallel change committed `4cd2ecdc` (resume in the node's retained window).
 - `cargo test -p maya-explorer`: 2 + 2 + 21 + 24 passed.
-- The release build was copied to `D:\Maya2C-testnet\bin\maya-explorer.exe`;
+- The release build was copied to `<testnet-dir>\bin\maya-explorer.exe`;
   the previous binary is in `bin\prev-20261012\`.
-- Only PID 36484 was restarted, with its own command line. The node and the
+- Only the explorer process was restarted (by PID), with its own command line. The node and the
   validators were not touched.
 
 After:

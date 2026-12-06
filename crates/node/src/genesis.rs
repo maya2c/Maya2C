@@ -204,7 +204,7 @@ impl CouncilGenesis {
 /// re-fetches every `anchor_timeout_ms / 2`, and that interval is also the
 /// window of each peer's fetch-reply budget; at 0 (a timeout of 0 or 1) all
 /// three limits switch off and a lagging validator's fetches multiply until
-/// they bury the honest traffic (reports/sessions/2026-11-08-behind-validator-stall.md).
+/// they bury the honest traffic (reports/evidence/2026-11-08-behind-validator-stall.md).
 /// 500 keeps the interval at 250 ms or more: above a WAN round trip, so a
 /// reply has time to arrive before it is asked for again, and a multiple of
 /// the node's 100 ms tick. `xtask genesis-check` holds the same number.

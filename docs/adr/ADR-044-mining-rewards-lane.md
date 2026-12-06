@@ -137,7 +137,7 @@ Still open:
 ## Changes from the first devnet run (2026-10-12)
 
 The first run of the real node and miner together
-(`reports/sessions/2026-10-12-mining-devnet-e2e.md`) paid one epoch and then
+(`reports/evidence/2026-10-12-mining-devnet-e2e.md`) paid one epoch and then
 stopped. Fixed:
 
 - **A share past the epoch's miner budget is refused.** Before, it applied,

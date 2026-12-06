@@ -48,7 +48,7 @@ and stress testing, not a decentralisation claim.
 ### Security and site
 - **Per-IP RPC rate limiter** verified under a ~4,000 req/s flood from Kali:
   50 req/s served, the rest 429, consensus unaffected. DoS behaviour as
-  designed (`reports/sessions/2026-10-11-stagenet-kali.md`).
+  designed (`reports/evidence/2026-10-11-stagenet-kali.md`).
 - **Content-Security-Policy** on every page of maya2c.dev; unique titles,
   descriptions and structured data across the site; an interactive mainnet
   gates dial on the home page.

@@ -40,6 +40,6 @@ release: nothing on the chain carries value.
 
 - A tiny DEX order can stop matching on its pair (H-1), and the governance
   quorum counts work credit in turnout but not in the eligible total (H-2).
-  Both are in `reports/sessions/2026-10-26-audit-findings.md`.
+  Both are in `reports/evidence/2026-10-26-audit-findings.md`.
 - Finalized throughput has one measurement from one machine (see `reports/bench/`);
   it is not a network figure.

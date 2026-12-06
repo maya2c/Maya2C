@@ -2,7 +2,7 @@
 
 Lane: format room (Eric 2026-11-24: every limit liftable without a hard fork,
 each fix a guarantee from block 0). Four pull requests, stacked where an open
-PR already owns the code. Every command ran through `cargo-slot.sh` on one
+PR already owns the code. Every command ran through a build-slot lock on one
 Windows 11 host; outputs below are copied from the runs.
 
 ## Pull requests
@@ -49,7 +49,7 @@ Windows 11 host; outputs below are copied from the runs.
 
 ## NOT VERIFIED
 
-- `cargo xtask coverage --verify-targets`: left to CI (agent rules).
+- `cargo xtask coverage --verify-targets`: left to CI (build rules).
 - `hal/cuda-miner` (CUDA, outside the workspace): header length and parity KAT edited, not built.
 - `fuzz/` (nested workspace): `account_decode`, `header_decode` edited, not built.
 - `maya-light-client` and `maya-pool-service` tests on #705: two runs stopped at

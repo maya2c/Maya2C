@@ -1,9 +1,9 @@
 # 2026-11-14 — ADR-142 review fixes (PR #549)
 
-Branch `refreeze/vm-gas-caps`, on top of `202d73f0`. Eric 2026-11-14 MCQ
+Branch `refreeze/vm-gas-caps`, on top of `202d73f0`. Eric 2026-11-14 decision
 ("cap + price now"); the PR #549 review's findings, fixed or recorded in the
-ADR-142 amendment. Machine: the owner's Windows 11 PC, shared with other
-agents' builds. Every command ran through `cargo-slot.sh`. Output below is
+ADR-142 amendment. Machine: one Windows 11 PC, shared with other
+builds. Every command ran through a build-slot lock. Output below is
 copied from the runs, trimmed to the lines that matter.
 
 ## Red, before the fixes
@@ -144,7 +144,7 @@ rules covered, 0 gaps` (GAS-1..GAS-7 covered).
 ## NOT VERIFIED
 
 - `cargo xtask coverage --verify-targets` and the workspace clippy ratchet:
-  left to CI (AGENT-RULES).
+  left to CI (build rules).
 - Pulley parity: `tier_differential_tests` is ignored on Windows; only CI
   on Linux runs it, now with failed-call gas, warm/cold compiled calls and
   storage reads in the corpus.

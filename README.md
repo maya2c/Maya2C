@@ -33,7 +33,7 @@
 > [!IMPORTANT]
 > **Status.** Mainnet is **not live**. The public testnet is **paused**: it ran
 > 7 days 15 hours with zero halts and was stopped on purpose on 2026-10-28
-> ([proof](reports/sessions/2026-10-28-testnet-stopped.md)).
+> ([proof](reports/evidence/2026-10-28-testnet-stopped.md)).
 > **Pre-audit:** no external audit yet. Validators are run by one operator at
 > launch; an external audit is planned after funding
 > ([ADR-042](docs/adr/ADR-042-solo-launch-path.md)). Shielded transfers stay

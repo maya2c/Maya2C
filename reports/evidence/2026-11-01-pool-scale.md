@@ -1,4 +1,4 @@
-# Session 2026-11-01: pool scale (B13, branch perf/pool-million-miners)
+# 2026-11-01: pool scale (B13, branch perf/pool-million-miners)
 
 Goal: find what limits `bins/pool-service` as concurrent miner connections grow, measure it on this PC, fix the measured top bottlenecks, and re-measure.
 
