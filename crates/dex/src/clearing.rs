@@ -231,9 +231,8 @@ pub fn clear_block(
             continue;
         }
         live[index] = true;
-        let pass = schedule(&order, &live).and_then(|schedule| {
-            run_pass(pools, swaps, &order, &live, &schedule, &mut budget)
-        });
+        let pass = schedule(&order, &live)
+            .and_then(|schedule| run_pass(pools, swaps, &order, &live, &schedule, &mut budget));
         match pass {
             Some(pass) => settled = pass,
             None => live[index] = false,

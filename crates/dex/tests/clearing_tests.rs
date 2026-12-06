@@ -490,7 +490,10 @@ fn a_batch_at_the_price_edge_cascades_one_intent_per_round() {
     let mut budget = u64::MAX;
     let outcome =
         maya_dex::batch::clear_batch_within(&edge_pool(), &intents, &mut budget).expect("clear");
-    assert!(outcome.cleared.is_empty(), "nothing can sell into a zero price");
+    assert!(
+        outcome.cleared.is_empty(),
+        "nothing can sell into a zero price"
+    );
     assert_eq!(outcome.skipped.len(), intents.len());
     assert_eq!(
         u64::MAX - budget,
@@ -562,5 +565,8 @@ fn doomed_routes_over_a_cascading_pool_spend_at_most_the_route_budget() {
 #[test]
 fn a_route_that_outbids_the_flood_settles_before_the_budget_is_spent() {
     let clearing = cascade_flood(100, 101);
-    assert!(paid(&clearing, 0xF0).is_some(), "weighed first, so it is paid");
+    assert!(
+        paid(&clearing, 0xF0).is_some(),
+        "weighed first, so it is paid"
+    );
 }

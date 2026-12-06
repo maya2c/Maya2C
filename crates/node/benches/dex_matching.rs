@@ -33,14 +33,14 @@ use maya_dex::batch::{
     MAX_BATCH_INTENTS, MAX_CLEARING_INTENTS, SwapIntent, clear_batch, clear_batch_within,
     round_cost,
 };
+use maya_dex::book::{Book, Order, Side};
 use maya_dex::clearing::{
     MAX_BLOCK_ROUTES, MAX_ROUTE_CLEARING_WORK, RouteHop, RouteIntent, clear_block,
 };
-use std::collections::BTreeMap;
-use maya_dex::book::{Book, Order, Side};
 use maya_dex::fees::FeeSchedule;
 use maya_dex::matching::{MatchLimits, match_book};
 use maya_dex::types::{Direction, PRICE_SCALE};
+use std::collections::BTreeMap;
 use std::hint::black_box;
 
 /// A pool deep enough that no benchmark trade exhausts it.
@@ -348,7 +348,10 @@ fn route_flood(pool: Pool, swaps: Vec<SwapIntent>) -> Flood {
 fn bench_block(c: &mut Criterion) {
     let mut group = c.benchmark_group("block");
     let cases = [
-        ("edge", route_flood(edge_pool(), edge_sellers(MAX_BATCH_INTENTS))),
+        (
+            "edge",
+            route_flood(edge_pool(), edge_sellers(MAX_BATCH_INTENTS)),
+        ),
         (
             "alternating",
             route_flood(deep_pool(), alternating_bounds(MAX_BATCH_INTENTS)),
@@ -394,5 +397,11 @@ fn bench_curve(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_curve, bench_matching, bench_batch, bench_block);
+criterion_group!(
+    benches,
+    bench_curve,
+    bench_matching,
+    bench_batch,
+    bench_block
+);
 criterion_main!(benches);

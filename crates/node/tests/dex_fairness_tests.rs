@@ -645,18 +645,17 @@ fn full_route_set(late_fee: u64) -> (Net, Net) {
     funded.push(&late);
     let world = world(&maker, &funded, &[], 0);
     world.turn_fees_on();
-    let route = route_through(
-        &world,
-        &[(world.pair, NATIVE_ASSET)],
-        ROUTE_IN,
-        U256::one(),
-    );
+    let route = route_through(&world, &[(world.pair, NATIVE_ASSET)], ROUTE_IN, U256::one());
 
     let mut txs = Vec::new();
     let mut first_fees = 0;
     for (index, sender) in senders.iter().enumerate() {
         for nonce in 0..ROUTE_SHARE {
-            let fee = if index == 0 && nonce == 0 { FEE - 1 } else { FEE };
+            let fee = if index == 0 && nonce == 0 {
+                FEE - 1
+            } else {
+                FEE
+            };
             if index == 0 {
                 first_fees += fee;
             }
@@ -695,7 +694,11 @@ fn a_full_route_set_evicts_its_cheapest_route_for_a_better_payer() {
         "the evicted route's input came back exactly, in its input asset"
     );
     assert!(first_asset > 0, "its other three routes still settled");
-    assert_eq!(late_native, -i128::from(ROUTE_IN), "the better payer's input was taken");
+    assert_eq!(
+        late_native,
+        -i128::from(ROUTE_IN),
+        "the better payer's input was taken"
+    );
     assert!(late_asset > 0, "and it settled");
 }
 
@@ -714,12 +717,7 @@ fn a_full_route_set_turns_away_a_lower_bid_as_a_no_op() {
 fn one_sender_cannot_hold_a_fifth_route_in_a_block() {
     let (maker, sender) = (key(), key());
     let world = world(&maker, &[&sender], &[], 0);
-    let route = route_through(
-        &world,
-        &[(world.pair, NATIVE_ASSET)],
-        ROUTE_IN,
-        U256::one(),
-    );
+    let route = route_through(&world, &[(world.pair, NATIVE_ASSET)], ROUTE_IN, U256::one());
     let block = block_of(
         (0..=ROUTE_SHARE)
             .map(|nonce| tx(route.clone(), nonce, &sender, None))
@@ -758,12 +756,8 @@ fn opposite_routes(forward_fee: u64, reverse_fee: u64) -> (Net, Net) {
         size,
         U256::one(),
     );
-    let net = |who: &HybridSigningKey| {
-        (
-            world.balance(&NATIVE_ASSET, who),
-            world.balance(&eur, who),
-        )
-    };
+    let net =
+        |who: &HybridSigningKey| (world.balance(&NATIVE_ASSET, who), world.balance(&eur, who));
     let (f0, r0) = (net(&forward), net(&reverse));
     world
         .db
@@ -787,12 +781,23 @@ fn of_two_settling_routes_in_opposite_orders_the_lighter_is_refunded() {
     let size = i128::from(POOL_SIDE / 100);
 
     let (forward, reverse) = opposite_routes(FEE, FEE + 1);
-    assert_eq!(forward, (0, 0), "the lighter forward route is refunded whole");
+    assert_eq!(
+        forward,
+        (0, 0),
+        "the lighter forward route is refunded whole"
+    );
     assert!(reverse.0 > 0, "the heavier reverse route was paid native");
     assert_eq!(reverse.1, -size, "and its EUR was taken");
 
     let (forward, reverse) = opposite_routes(FEE + 1, FEE);
-    assert_eq!(forward.0, -size, "the heavier forward route's input was taken");
+    assert_eq!(
+        forward.0, -size,
+        "the heavier forward route's input was taken"
+    );
     assert!(forward.1 > 0, "and it was paid EUR");
-    assert_eq!(reverse, (0, 0), "the lighter reverse route is refunded whole");
+    assert_eq!(
+        reverse,
+        (0, 0),
+        "the lighter reverse route is refunded whole"
+    );
 }
