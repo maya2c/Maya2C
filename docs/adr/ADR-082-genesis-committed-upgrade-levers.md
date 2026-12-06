@@ -460,8 +460,14 @@ sunsets (`docs/invariants.md` invariant 34, `crates/node/src/state/council.rs`):
    decision 2026-11-30 #18 sets the floor: a rotation's new threshold is at
    least the smaller of the threshold in force and the genesis threshold, the
    new set has at least 3 members, and the threshold drops by at most one per
-   rotation. PR #691 (L6.5) compiles and pins it. Until it lands, the
-   unbounded shrink is a known gap, not a kept design.
+   rotation. PR #691 (L6.5) compiles it as `maya_governance::council_floor`,
+   and the stacked PR on #544 (branch `genesis/council-rotation-floor`)
+   enforces it in `schedule_rotation` (spec CNL-5). The genesis threshold is
+   kept as its own record, `g:council-genesis`, seeded with the council, so
+   the version 2 and 3 council layouts and their known answers do not move.
+   A council record with no such record beside it cannot rotate (fail
+   closed). The floor composes with the strict majority, so 3-of-5 to 2-of-4
+   stays refused (2 of 4 is not a majority).
    *The lead gives visibility, not recourse:* nothing can veto or cancel a
    pending rotation except a later rotation by the same quorum. A
    compromised quorum can rotate to its own keys and the honest minority

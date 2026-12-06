@@ -961,6 +961,11 @@ impl GenesisConfig {
                 crate::state::council::COUNCIL_KEY.to_vec(),
                 council.record()?.encode(),
             );
+            // The rotation floor's anchor (CNL-5, owner decision 2026-11-30 #18).
+            records.insert(
+                crate::state::council::COUNCIL_GENESIS_THRESHOLD_KEY.to_vec(),
+                crate::state::council::encode_genesis_threshold(council.threshold),
+            );
         }
         Ok(records)
     }

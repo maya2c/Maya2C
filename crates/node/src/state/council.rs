@@ -26,7 +26,11 @@
 //! at least `COUNCIL_ROTATION_LEAD_BLOCKS`; [`CouncilRecord::at`] makes it the
 //! council from its activation height (ADR-082 amendment, 2026-11-14). It
 //! cannot recover a council that has lost its quorum: that still takes a
-//! re-genesis.
+//! re-genesis. It cannot weaken the council past a compiled floor (owner
+//! decision 2026-11-30 #18, CNL-5): at least three members, a threshold no
+//! lower than the smaller of the one in force and the genesis one, and at
+//! most one lower per rotation. The genesis threshold is kept beside the
+//! record ([`COUNCIL_GENESIS_THRESHOLD_KEY`]) for that check.
 //!
 //! Present only when genesis names a council; otherwise council actions are
 //! refused and no record exists.
@@ -56,6 +60,35 @@ use maya_governance::limits::{
 
 /// The council record, under the governance prefix.
 pub const COUNCIL_KEY: &[u8] = b"g:council";
+
+/// The genesis council's threshold, written once at genesis and never again:
+/// the rotation floor (CNL-5) is measured against it. A record of its own
+/// rather than a council record field, so the record layouts (versions 2 and
+/// 3, pinned by known answers) stay as they are.
+pub const COUNCIL_GENESIS_THRESHOLD_KEY: &[u8] = b"g:council-genesis";
+
+/// Layout version of the genesis threshold record: `1 threshold`.
+const GENESIS_THRESHOLD_VERSION: u8 = 1;
+
+/// Encodes the genesis threshold record.
+#[must_use]
+pub fn encode_genesis_threshold(threshold: u8) -> Vec<u8> {
+    vec![GENESIS_THRESHOLD_VERSION, threshold]
+}
+
+/// Decodes the genesis threshold record.
+///
+/// # Errors
+///
+/// [`NodeError::Decode`] for any other length or version.
+pub fn decode_genesis_threshold(bytes: &[u8]) -> Result<u8> {
+    match bytes {
+        [GENESIS_THRESHOLD_VERSION, threshold] => Ok(*threshold),
+        _ => Err(NodeError::Decode(
+            "council genesis threshold record".to_string(),
+        )),
+    }
+}
 
 /// The council as the state holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -338,9 +371,14 @@ impl StateDB {
                 rotation,
                 acceptances,
             } => {
+                let genesis_threshold = self
+                    .record(overlay, COUNCIL_GENESIS_THRESHOLD_KEY)?
+                    .map(|bytes| decode_genesis_threshold(&bytes))
+                    .transpose()?;
                 return Self::schedule_rotation(
                     overlay,
                     council,
+                    genesis_threshold,
                     rotation,
                     acceptances,
                     chain,
@@ -455,10 +493,13 @@ impl StateDB {
 
     /// Records a rotation the council in force approved (founder audit Q8).
     /// Every new member must have signed its acceptance. It replaces any
-    /// pending one, and must clear the lead from this block.
+    /// pending one, must clear the lead from this block, and must keep the
+    /// compiled floor against the threshold in force and the genesis one
+    /// (owner decision 2026-11-30 #18, CNL-5).
     fn schedule_rotation(
         overlay: &mut Overlay,
         mut council: CouncilRecord,
+        genesis_threshold: Option<u8>,
         rotation: &Rotation,
         acceptances: &[Box<[u8; SIGNATURE_LENGTH]>],
         chain: &ChainTag,
@@ -471,6 +512,24 @@ impl StateDB {
         };
         if let Err(why) = check_member_set(rotation.threshold, &rotation.members) {
             return refuse(why);
+        }
+        // A quorum approves its own successor, so without a floor a 2-of-3
+        // council could hand itself to one key. `council` is the council in
+        // force at this height, so a pending rotation that has not taken over
+        // does not count as the current threshold. Fail closed: a council
+        // with no genesis threshold on record cannot rotate at all.
+        let Some(genesis_threshold) = genesis_threshold else {
+            return refuse(
+                "no genesis threshold is on record, so the floor cannot be checked".into(),
+            );
+        };
+        if let Err(why) = maya_governance::council_floor::check_rotation_floor(
+            genesis_threshold,
+            council.threshold,
+            rotation.threshold,
+            rotation.members.len(),
+        ) {
+            return refuse(why.to_string());
         }
         if acceptances.len() != rotation.members.len() {
             return refuse(format!(
@@ -593,6 +652,16 @@ mod tests {
             pending: None,
             last_sunset_at: None,
             last_pause_end: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn the_genesis_threshold_record_has_one_form() {
+        // CNL-5's anchor: `1 threshold`, two bytes, nothing else decodes.
+        assert_eq!(encode_genesis_threshold(2), vec![1, 2]);
+        assert_eq!(decode_genesis_threshold(&[1, 2]).unwrap(), 2);
+        for bad in [&[][..], &[1][..], &[2, 2][..], &[1, 2, 0][..]] {
+            assert!(decode_genesis_threshold(bad).is_err(), "{bad:?}");
         }
     }
 
