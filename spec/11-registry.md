@@ -371,7 +371,10 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c dag-bft vertex batch v1` | BFT vertex batch root | live | `dag-bft/vertex.rs` |
 | `maya2c/work-block/v1` | work block id | live | `dag-bft/nakamoto.rs` |
 | `maya2c signer handshake v1` | remote signer channel | live | `signer/channel.rs` |
-| `maya2c/security-council/v2` | council action signing | live | `node/core/council_payload.rs` |
+| `maya2c/security-council/v2` | council action signing, without the member-set digest | retired | replaced by v3 (spec/03 CNL-1) |
+| `maya2c/security-council/v3` | council action signing over the member-set digest | live | `node/core/council_payload.rs` |
+| `maya2c/security-council/members/v1` | council member-set digest (spec/03 CNL-1) | live | `node/core/council_payload.rs` |
+| `maya2c/security-council/rotation-accept/v1` | council rotation acceptance signing (spec/03 CNL-4) | live | `node/core/council_payload.rs` |
 | `maya2c.agility.rotate.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |
 | `maya2c.agility.commit-recovery.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |
 | `maya2c.agility.vault-claim.v1` | suite migration | live | `crypto-pq/agility/migration.rs` |

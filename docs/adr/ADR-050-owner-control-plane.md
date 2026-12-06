@@ -21,7 +21,7 @@ So the answer is: **full, strong control over layer 1, and over layer 2 only bou
 - **A security council at genesis:** ML-DSA-65 member keys and a strict-majority threshold.
 - **Its one power:**
   - It pauses **one module** for at most `max_pause_blocks`, or ends a pause early.
-  - The modules are Channels, Dex, Shielded, Oracle, Governance, Vm, Sealed, Identity, Rwa, Htlc, ThreatIntel, Iot and Vault.
+  - The modules are Channels, Dex, Shielded, Oracle, Governance, Vm, Sealed, Identity, Rwa, Htlc, ThreatIntel, Iot and Vault. *Superseded in part by the ADR-082 amendment of 2026-11-14: the council can neither pause nor resume Governance (CNL-2).*
   - It **cannot** move funds, mint or rewrite blocks.
 - **The automatic circuit breaker** (`invariant_guard`) halts a module after an invariant anomaly.
 - **The live testnet genesis has no `security_council`,** so today nobody can pause anything.
@@ -45,7 +45,7 @@ So the answer is: **full, strong control over layer 1, and over layer 2 only bou
 - **Mainnet genesis includes a `security_council`** of 3 ML-DSA-65 keys with threshold 2, each held on a different device and each generated on a dedicated offline machine (amended 2026-12-06 by ADR-183; which devices hold them is not recorded in the repository).
 
   No single stolen device can pause anything, and losing one device locks nobody out.
-- **Bounded pause.** `max_pause_blocks` is 6 hours of blocks (value set 2026-10-19, see below; the block count is computed at the ceremony). A pause is an on-chain, public transaction; it expires on its own, and renewing it needs a fresh 2-of-3.
+- **Bounded pause.** `max_pause_blocks` is 6 hours of blocks (value set 2026-10-19, see below; the block count is computed at the ceremony). A pause is an on-chain, public transaction; it expires on its own, and renewing it needs a fresh 2-of-3. *Superseded in part by the ADR-082 amendment of 2026-11-14: a renewal is also refused until `COUNCIL_RENEWAL_COOLDOWN_BLOCKS` after the last council pause of that module ended (CNL-3).*
 - **Nothing more.** No freeze of balances, no forced transfers, no history rewrite, no fee or emission change. Those go through on-chain governance later, with a timelock, and are out of this ADR.
 - **The chain-wide halt** stays what it is in every BFT chain: honest validators stop signing. With the foundation set on one PC (ADR-047), that is our own watchdog.
 
