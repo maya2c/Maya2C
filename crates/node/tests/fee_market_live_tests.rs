@@ -34,6 +34,7 @@ fn user() -> HybridSigningKey {
 fn chain(dir: &TempDir) -> Chain {
     let validator = keys::signing_key_from_seed(&[1; 32]).unwrap();
     let config = GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "fee-live".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
@@ -152,6 +153,23 @@ fn the_base_fee_falls_on_empty_blocks_and_never_below_its_floor() {
         last < Amount::from_u64(BASE_FEE / 2),
         "twenty empty blocks left the base fee at {last}"
     );
+}
+
+/// The other half of ADR-191: every byte a transaction paid for counts toward
+/// the base-fee step, all of its serialized length, no more and no less.
+#[test]
+fn every_priced_byte_counts_toward_the_base_fee_step() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir);
+    let parent = c.state().committed_fees().unwrap().unwrap();
+    let size = u64::try_from(transfer(100, Some(0), 0).to_bytes().len()).unwrap();
+    let paid = transfer(100, Some(BASE_FEE * size), 0);
+    let block = c.candidate_block(1_000_001, vec![paid]).unwrap();
+    c.insert_block(block).unwrap();
+
+    let after = c.state().committed_fees().unwrap().unwrap();
+    assert_ne!(parent.next(size).base_fee, parent.next(0).base_fee);
+    assert_eq!(after.base_fee, parent.next(size).base_fee);
 }
 
 /// The sizes the fee parameters are derived from (reports/18-economics.md §3a).

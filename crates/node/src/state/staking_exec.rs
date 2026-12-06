@@ -8,14 +8,16 @@
 //! the next committee chosen.
 
 use maya_stateless_core::amount::{to_amount, to_u256};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use maya_dag_bft::{Equivocation, Message};
+use maya_dag_bft::Equivocation;
 use maya_staking::{Effect, Participation};
 
 use crate::consensus::bft::attest::{ATTEST_FRAME, Attestation};
 use crate::consensus::bft::auth::MlDsaAuthenticator;
-use crate::consensus::bft::{Envelope, unseal};
+use crate::consensus::bft::unseal;
+use crate::consensus::bft::wire::decode_signed_header;
 use crate::core::block::BlockHeader;
 use crate::core::codec::MAX_RECORD_BYTES;
 use crate::core::staking_payload::StakingAction;
@@ -240,9 +242,9 @@ impl StateDB {
         Ok(())
     }
 
-    /// Checks two `Propose` frames, or two attestation frames (CON-05), are a
-    /// real equivocation by a member of the
-    /// committee of the epoch they name, and returns its id and that epoch.
+    /// Checks two signed vertex headers (CON-18), or two attestation frames
+    /// (CON-05), are a real equivocation by a member of the committee of the
+    /// epoch they name, and returns its id and that epoch.
     ///
     /// The evidence window (STK-21) is checked on the decoded frames' epoch
     /// before any committee is read or signature verified: two ML-DSA-87
@@ -255,20 +257,16 @@ impl StateDB {
         first: &[u8],
         second: &[u8],
     ) -> Result<([u8; 32], u64)> {
-        // An attestation frame's first byte is never an engine frame's
-        // (`attest::ATTEST_FRAME`), so the evidence names its own kind and no
-        // pair can be read as the other kind.
+        // An attestation frame's first byte (`attest::ATTEST_FRAME`) is never
+        // a signed header's version byte (`wire::HEADER_VERSION`), so the
+        // evidence names its own kind and no pair can be read as the other.
         if first.first() == Some(&ATTEST_FRAME) || second.first() == Some(&ATTEST_FRAME) {
             return self.verify_attestation_equivocation(overlay, staking, first, second);
         }
-        let proposal = |frame: &[u8]| -> Result<(maya_dag_bft::Vertex, Vec<u8>)> {
-            match Envelope::decode(frame)?.message {
-                Message::Propose { vertex, signature } => Ok((vertex, signature)),
-                _ => Err(NodeError::Decode("evidence is not a proposal".to_string())),
-            }
-        };
-        let (a, sa) = proposal(first)?;
-        let (b, sb) = proposal(second)?;
+        // Signed headers (NEW-1): the signature covers the header's digest,
+        // so the batch is never needed to prove the offence.
+        let (a, sa) = decode_signed_header(first)?;
+        let (b, sb) = decode_signed_header(second)?;
         admissible(staking, a.epoch)?;
         let committee = self.evidence_committee(overlay, a.epoch)?;
         let keys: Arc<[VerifyingKey]> = self.validator_keys(&committee)?.into();
@@ -379,6 +377,16 @@ impl StateDB {
             rounds: 0,
             expected: std::mem::take(&mut record.expected),
             authored: std::mem::take(&mut record.authored),
+            // Owner decision 2026-11-30 #22, strict (STK-23): refill slots
+            // go only to newcomers with proven liveness, meaning they attested
+            // through the last epoch. Only members of the ending committee
+            // sign checkpoints, and a member is never a newcomer, so no
+            // newcomer can meet that and the set is empty: newcomers take
+            // growth slots only. A liveness source for validators outside
+            // the committee (a probation seat, or a signed liveness action)
+            // would fill this set; that relaxes the rule and is an owner
+            // decision with its own activation height.
+            proven_live: Some(BTreeSet::new()),
         };
         // The epoch's tips (ADR-029); zero where fees are off. Taken out of
         // the collector here and fully paid out or burned by `end_epoch`.

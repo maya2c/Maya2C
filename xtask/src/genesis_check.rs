@@ -37,6 +37,11 @@ const MINING_RESERVE_TAG: &[u8] = b"maya2c/mining/reserve/v1";
 const MAX_GENESIS_AGE_SECS: u64 = 365 * 86_400;
 /// Signing happens weeks before launch, so the timestamp may lead the check.
 const MAX_GENESIS_LEAD_SECS: u64 = 90 * 86_400;
+/// Highest format-freeze height a mainnet genesis may name (CON-22): the node's
+/// `launch_phase::MAX_FORMAT_FREEZE_HEIGHT`, which is governance's
+/// `MAX_SCHEDULE_HORIZON_BLOCKS`. Copied because xtask does not link the node;
+/// moving one without the other makes the gate and the node disagree.
+const MAX_FORMAT_FREEZE_HEIGHT: u64 = 31_536_000;
 
 #[derive(Deserialize)]
 struct Genesis {
@@ -52,6 +57,10 @@ struct Genesis {
     /// Scheduled protocol upgrades. None may be pending at launch.
     #[serde(default)]
     protocol_upgrades: Vec<serde_json::Value>,
+    /// Where the launch phase ends (CON-22). Absent is zero: no launch phase,
+    /// which a mainnet genesis may not have.
+    #[serde(default)]
+    format_freeze_height: u64,
     bft: Bft,
 }
 
@@ -136,6 +145,10 @@ struct Staking {
     /// [`LAUNCH_STAKING_RULES`].
     #[serde(default)]
     rules: Option<StakingRules>,
+    /// The one operator bonding every seat, named for a launch run by one
+    /// operator before the format-freeze height (STK-25).
+    #[serde(default)]
+    single_operator: Option<String>,
 }
 
 /// `bft.staking.rules`, the six values the genesis id hashes (STK-18).
@@ -300,7 +313,7 @@ fn normalized_address(address: &str) -> String {
 /// empty means the genesis passes. The clock is a parameter so the window is
 /// testable and the policy never reads the wall clock itself.
 /// The launch rules that concern money, time and upgrades: no premine, no
-/// pending upgrade, a sane timestamp, and a tail. Split out of [`problems`] so
+/// pending upgrade, a sane timestamp, and a tail. Split out of [`problems_at`] so
 /// each function stays readable.
 fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
     let mut out = Vec::new();
@@ -341,9 +354,34 @@ fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
     out
 }
 
-fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
+/// `Params::DEVNET.unbonding_epochs` (crates/staking) and the node's
+/// `TARGET_BLOCK_TIME`, repeated because xtask does not link the node.
+const UNBONDING_EPOCHS: u64 = 7;
+const TARGET_BLOCK_SECS: u64 = 15;
+
+/// A genesis-only node measures its unbonding window at the target block time
+/// (`rejoin::block_interval_secs` with no history). A launch later than that
+/// window after the genesis timestamp makes every production node's tip look
+/// time-old, so it refuses to start unless its operator names the genesis
+/// (`--trusted-block 0:<genesis id>`, ADR-043 amendment 2026-11-24).
+fn launch_window_rule(g: &Genesis, launch: u64) -> Option<String> {
+    let window = UNBONDING_EPOCHS
+        .saturating_mul(g.bft.staking.epoch_blocks?)
+        .saturating_mul(TARGET_BLOCK_SECS);
+    (g.timestamp.saturating_add(window) < launch).then(|| {
+        format!(
+            "timestamp {} is more than the {window} s unbonding window before the launch ({launch}): every production node would refuse to start on genesis alone until its operator passes --trusted-block 0:<genesis id>. Re-sign the genesis with a timestamp nearer launch",
+            g.timestamp
+        )
+    })
+}
+
+/// Every problem with the genesis `text`, checked at `now` and for a planned
+/// `launch` (the launch-window rule).
+fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String> {
     let g: Genesis = serde_json::from_str(text).map_err(|e| format!("not a genesis file: {e}"))?;
     let mut out = launch_rules(&g, now);
+    out.extend(launch_window_rule(&g, launch));
     if g.bft.validators.len() < MIN_VALIDATORS {
         out.push(format!(
             "{} validators, need at least {MIN_VALIDATORS}",
@@ -416,6 +454,7 @@ fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
         )),
         Some(_) => {}
     }
+    out.extend(launch_phase_rules(&g));
     // Operators as the node reads them, so one address spelled two ways is
     // one operator for the 20% cap here as it is on the chain.
     let mut per_operator: BTreeMap<[u8; 32], u128> = BTreeMap::new();
@@ -434,11 +473,20 @@ fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
         *entry = entry.saturating_add(b.bond);
         total = total.saturating_add(b.bond);
     }
+    // A disclosed one-operator launch before the freeze height (owner
+    // decision 2026-11-30 #3, STK-25); `launch_phase_rules` has already
+    // checked the disclosure names the operator of every bond.
+    let one_operator_launch = g.format_freeze_height != 0
+        && per_operator.len() == 1
+        && g.bft.staking.single_operator.is_some();
     // STK-24: the dual quorum counts at most MAX_SEATS_PER_OPERATOR seats per
     // operator, so the seven validators are seven seats only when no
-    // operator runs more than its seats' worth of them.
+    // operator runs more than its seats' worth of them. Waived in a
+    // one-operator launch, as the node waives it (STK-17): the seat floor
+    // gives one operator four seats, and seats under one party protect
+    // nothing. The seven-validator count still binds.
     let seats = maya_staking::seat_count(operators, maya_staking::MAX_SEATS_PER_OPERATOR);
-    if seats < MIN_VALIDATORS {
+    if !one_operator_launch && seats < MIN_VALIDATORS {
         out.push(format!(
             "{seats} seats (at most {} per operator, STK-24), need at least {MIN_VALIDATORS}",
             maya_staking::MAX_SEATS_PER_OPERATOR
@@ -446,6 +494,11 @@ fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
     }
     if total == 0 {
         out.push("no stake bonded".to_string());
+        return Ok(out);
+    }
+    // A disclosed one-operator launch holds all the stake by design until the
+    // freeze height.
+    if one_operator_launch {
         return Ok(out);
     }
     for (operator, stake) in per_operator {
@@ -471,16 +524,56 @@ fn operator_identity(operator: &str) -> Option<[u8; 32]> {
     <[u8; 32]>::try_from(bytes.as_slice()).ok()
 }
 
+/// The launch phase (CON-22, STK-25): a mainnet genesis names where it ends,
+/// and a `single_operator` disclosure must name the operator of every bond.
+fn launch_phase_rules(g: &Genesis) -> Vec<String> {
+    let mut out = Vec::new();
+    if g.format_freeze_height == 0 {
+        out.push(
+            "format_freeze_height is unset: a mainnet genesis states the height its launch phase ends (CON-22)"
+                .to_string(),
+        );
+    } else if g.format_freeze_height > MAX_FORMAT_FREEZE_HEIGHT {
+        out.push(format!(
+            "format_freeze_height {} is above {MAX_FORMAT_FREEZE_HEIGHT}: a launch phase may not \
+             outlast the schedule horizon (CON-22)",
+            g.format_freeze_height
+        ));
+    }
+    if let Some(named) = &g.bft.staking.single_operator {
+        let named = normalized_address(named);
+        if g.bft
+            .staking
+            .bonds
+            .iter()
+            .any(|b| normalized_address(&b.operator) != named)
+        {
+            out.push(format!(
+                "single_operator {}… is not the operator of every bond (STK-25)",
+                &named[..named.len().min(12)]
+            ));
+        }
+    }
+    out
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
-    let path = args
-        .first()
-        .ok_or("usage: cargo xtask genesis-check <genesis.json>")?;
+    const USAGE: &str = "usage: cargo xtask genesis-check <genesis.json> [--launch UNIX_SECS]";
+    let path = args.first().ok_or(USAGE)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| format!("system clock is before 1970: {e}"))?
         .as_secs();
-    let found = problems(&text, now)?;
+    // The planned launch, for a check run at the ceremony; the clock otherwise.
+    let launch = match &args[1..] {
+        [] => now,
+        [flag, secs] if flag == "--launch" => secs
+            .parse()
+            .map_err(|_| format!("--launch {secs}: not unix seconds"))?,
+        _ => return Err(USAGE.to_string()),
+    };
+    let found = problems_at(&text, now, launch)?;
     if found.is_empty() {
         println!("genesis-check: PASS ({path})");
         return Ok(());
@@ -503,6 +596,11 @@ mod tests {
     /// The node's `lifetime_emission` of the mainnet schedule at 3,600-block
     /// epochs (`deploy/genesis/mainnet/README.md`).
     const RESERVE: &str = "122753829695359067419575633036805965021648";
+
+    /// Checked at `now`, launching at `now`.
+    fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
+        problems_at(text, now, now)
+    }
 
     fn check(text: &str) -> Result<Vec<String>, String> {
         problems(text, NOW)
@@ -554,7 +652,7 @@ mod tests {
         let reserve = allocation(&mining_reserve_address(), RESERVE);
         let mining = mining();
         format!(
-            "{{\"difficulty_bits\":{difficulty},\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
+            "{{\"difficulty_bits\":{difficulty},\"format_freeze_height\":1000,\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
              {mining}\
              \"fees\":{{\"min_base_fee\":\"1000000\"}},\
              \"staking\":{{\"stake_weighted\":{weighted},\"epoch_blocks\":3600,\
@@ -621,6 +719,97 @@ mod tests {
     #[test]
     fn seven_even_operators_pass() {
         assert!(check(&genesis(20, true, &EVEN)).unwrap().is_empty());
+    }
+
+    /// Seven seats, every one bonded by operator `aa…`.
+    fn one_operator() -> String {
+        genesis(20, true, &[("aaaaaaaaaaaaaaaa", 100); 7])
+    }
+
+    fn disclosed(g: &str, operator: &str) -> String {
+        g.replace(
+            "\"bonds\":[",
+            &format!("\"single_operator\":\"{operator}\",\"bonds\":["),
+        )
+    }
+
+    /// Owner decision 2026-11-30 #3 (STK-25): one operator may run every seat
+    /// until the format-freeze height, if the genesis names it.
+    #[test]
+    fn one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap() {
+        let found = check(&one_operator()).unwrap();
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+        let spelled = format!("0x{}", address_of("aaaaaaaaaaaaaaaa").to_uppercase());
+        let found = check(&disclosed(&one_operator(), &spelled)).unwrap();
+        assert!(
+            found.is_empty(),
+            "named, in any spelling of the address: {found:?}"
+        );
+        let found = check(&disclosed(&one_operator(), "bbbbbbbbbbbbbbbb")).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("not the operator of every bond")),
+            "{found:?}"
+        );
+        // A disclosure cannot excuse seven operators' worth of bonds either.
+        let found = check(&disclosed(&genesis(20, true, &EVEN), "aaaaaaaaaaaaaaaa")).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("not the operator of every bond")),
+            "{found:?}"
+        );
+    }
+
+    /// The one-operator launch waives STK-24's seven seats only inside the
+    /// launch phase: a disclosed one-operator genesis with no freeze height
+    /// is refused on its seats (and on the cap), not just on the missing
+    /// height.
+    #[test]
+    fn the_seat_waiver_needs_the_launch_phase() {
+        let named = disclosed(&one_operator(), &address_of("aaaaaaaaaaaaaaaa"));
+        let found = check(&named).unwrap();
+        assert!(!found.iter().any(|p| p.contains("seats")), "{found:?}");
+        let unfrozen = named.replace("\"format_freeze_height\":1000,", "");
+        let found = check(&unfrozen).unwrap();
+        assert!(found.iter().any(|p| p.contains("seats")), "{found:?}");
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+    }
+
+    #[test]
+    fn a_genesis_without_a_format_freeze_height_fails() {
+        let unset = genesis(20, true, &EVEN).replace("\"format_freeze_height\":1000,", "");
+        let found = check(&unset).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("format_freeze_height is unset")),
+            "{found:?}"
+        );
+        // Without a launch phase the one-operator excuse is gone as well.
+        let found = check(
+            &disclosed(&one_operator(), &address_of("aaaaaaaaaaaaaaaa"))
+                .replace("\"format_freeze_height\":1000,", ""),
+        )
+        .unwrap();
+        assert!(found.iter().any(|p| p.contains("cap is 20%")), "{found:?}");
+    }
+
+    #[test]
+    fn a_format_freeze_height_above_the_schedule_horizon_fails() {
+        let at = |f: u64| {
+            genesis(20, true, &EVEN).replace(
+                "\"format_freeze_height\":1000,",
+                &format!("\"format_freeze_height\":{f},"),
+            )
+        };
+        let horizon = |found: &[String]| found.iter().any(|p| p.contains("schedule horizon"));
+        assert!(!horizon(&check(&at(MAX_FORMAT_FREEZE_HEIGHT)).unwrap()));
+        for f in [MAX_FORMAT_FREEZE_HEIGHT + 1, u64::MAX] {
+            let found = check(&at(f)).unwrap();
+            assert!(horizon(&found), "{f}: {found:?}");
+        }
     }
 
     #[test]
@@ -915,7 +1104,9 @@ mod tests {
             )
         };
         assert!(problems(&at(NOW), NOW).unwrap().is_empty());
-        assert!(problems(&at(NOW - 364 * DAY), NOW).unwrap().is_empty());
+        // Launching at its own timestamp, a genesis checked 364 days later passes.
+        let old = NOW - 364 * DAY;
+        assert!(problems_at(&at(old), NOW, old).unwrap().is_empty());
         assert!(problems(&at(NOW + 89 * DAY), NOW).unwrap().is_empty());
         let stale = problems(&at(NOW - 366 * DAY), NOW).unwrap();
         assert!(
@@ -926,6 +1117,20 @@ mod tests {
         assert!(
             future.iter().any(|p| p.contains("after the check")),
             "{future:?}"
+        );
+    }
+
+    #[test]
+    fn a_launch_past_the_unbonding_window_of_the_genesis_timestamp_is_refused() {
+        // 7 epochs of 3,600 blocks at 15 s: 378,000 s. A production node holding
+        // only this genesis would refuse to start one second past it.
+        let window = 7 * 3_600 * 15;
+        let g = genesis(20, true, &EVEN);
+        assert!(problems_at(&g, NOW, NOW + window).unwrap().is_empty());
+        let late = problems_at(&g, NOW, NOW + window + 1).unwrap();
+        assert!(
+            late.iter().any(|p| p.contains("--trusted-block 0:")),
+            "{late:?}"
         );
     }
 

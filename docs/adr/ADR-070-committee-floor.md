@@ -159,9 +159,10 @@ floor the held tombstone's post-slash stake may exceed `f` on its own: three mem
 and the tombstone at `11m`, slashed 50% to `5.5m`, give `W = 8.5m`, `f ≈ 2.83m`, quorum
 `≈ 5.67m`, and the tombstone with any one other member (`6.5m`) is a quorum. Two such quorums
 share only the tombstone, so on that chain the proven equivocator alone can sign conflicting
-certificates. (Superseded by the third-round amendment below: it now votes with zero, so
-the three members that still vote are the whole quorum and the example no longer arises.
-A one-seat-one-vote chain has no weights to zero and keeps the seat account above.)
+certificates. That was the hold before STK-22: since it, a stake-weighted chain gives a held
+tombstone weight 0 and no seat (ADR-040, `spec/06-staking.md` STK-22), so the three members
+that still vote are the whole quorum and the example above no longer arises. A
+one-seat-one-vote chain has no weights to zero and keeps the seat account above.
 
 ## Amendment 2026-11-24 (third round): a held tombstone votes with zero weight
 
@@ -236,3 +237,74 @@ staking test above); `a_held_tombstone_votes_with_zero_weight_and_the_chain_runs
 (`crates/node/tests/bft_staking_tests.rs`). Red before the change: the dag-bft test did
 not compile (no `voters`), and with `[5, 5, 5, 0]` read as `[5, 5, 5, 1]`, as
 `Committee::weighted` used to, the set `{0, 1, 3}` weighs 11 of 16, a quorum.
+
+## Amendment 2026-12-01: the operator floor binds from the format-freeze height (STK-25)
+
+Owner decision 2026-11-30 #3. STK-17 refused a value-bearing genesis bonded by fewer
+than five distinct operators, because the 20% operator cap (CON-06, STK-16) cannot hold
+below five. The launch runs on one machine under one operator. The only way it could pass
+STK-17 was to invent four more operator addresses, and then the genesis would misstate who
+runs the chain. Decision 3 refuses that: the floor binds at the format-freeze height
+(CON-22, ADR-082 amendment 2026-12-01), and the genesis names the single operator.
+
+- A genesis with `F = 0` must bond five distinct operators, as before.
+- A genesis with `F > 0` may instead bond exactly one operator, and then
+  `bft.staking.single_operator` must name that address. Naming it is the disclosure: it
+  is in the file, in the genesis id, and on the ceremony's commitment sheet
+  ("launch phase ... one operator, <address>, runs every seat").
+- Two to four operators are refused at every height, because only the honest
+  one-operator launch is excused. A disclosure that does not match every bond is refused
+  on any chain. So is a disclosure beside five or more operators.
+- The seven-seat floor (C5) is unchanged. Seven validators survive two faults whoever
+  runs them.
+
+What the one-operator phase means, stated plainly: below five operators STK-16 returns
+the weights uncapped, so the one operator holds the whole vote until others bond. That
+is the launch as it is, written in the genesis rather than hidden behind invented
+addresses.
+
+Built in this amendment: the genesis-time check. The genesis is judged at height 0
+against the freeze height (`launch_phase::check_operator_floor`), and the ceremony and
+`xtask genesis-check` apply the same rule. Not built: an in-run check at the freeze height
+itself. Nothing in this change stops a chain from passing `F` with one operator. What a
+node does there (halt through the ADR-082 path, refuse blocks, or something else) changes
+liveness and is a separate decision. The height-parameterised check is in place for it.
+
+Tests: `crates/node/src/genesis/launch_phase.rs`
+(`one_disclosed_operator_is_accepted_until_the_freeze_height_and_refused_at_it` and five
+more), `crates/node/tests/bft_staking_tests.rs`
+(`the_loader_refuses_a_committee_outside_its_bounds`, extended), `genesis-ceremony`
+(`a_one_operator_launch_names_its_operator_and_its_freeze_height`) and `xtask`
+(`one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap`,
+`a_genesis_without_a_format_freeze_height_fails`).
+
+## Amendment 2026-12-06: decision 3 is half built, and the spec now says which half
+
+Review of #704. Decision 3 has two halves: allow the disclosed one-operator launch at
+genesis, and enforce the five-operator floor at the format-freeze height. Only the first
+is built. The earlier spec text (CON-22 "binds at heights `h ≥ F`", STK-25 "binds at and
+after `F`") described the second as if it were a rule. A client built from that text
+would refuse blocks at `h ≥ F` under one operator while this node accepts them, which is
+a consensus split, so the text is corrected rather than left aspirational:
+
+- STK-25 now says the floor is judged on the genesis only, at height 0; that no rule
+  checks the operator count at a running height; and that a client must not refuse a
+  block for it. CON-22 says the same of `F` in general.
+- The in-run check is NOT BUILT. It is the open half of decision 3 and needs an owner
+  choice of behaviour, because each option changes liveness:
+  1. *Refuse blocks* at `h ≥ F` while the epoch's committee has fewer than five distinct
+     operators. Bonds land only in blocks, so a chain that reaches `F` short of
+     operators halts and cannot recover in-run; recovery is a coordinated restart with a
+     new `F`, which the launch phase already allows (halt, never corrupt).
+  2. *Refuse the epoch boundary* at the first boundary at or after `F` that would seat
+     fewer than five operators, keeping the previous committee: liveness holds, but the
+     one operator keeps the vote, so the floor is not enforced.
+  3. *Warn only* (node-local, not consensus): an operator-visible alarm ahead of `F`.
+  Recommendation: 1, preceded by 3 from `F - MIN_UPGRADE_LEAD_BLOCKS`, so the shortfall
+  is public a month ahead. It is the only option in which the floor binds, and the halt
+  it risks is the recoverable kind.
+- `F` is now bounded above (ADR-082 amendment 2026-12-06), so the exception cannot be
+  made permanent by the choice of `F`.
+
+L4.1 is not complete until that choice is made and built, with a node-level test that
+runs a one-operator chain to `F - 1` and to `F`.

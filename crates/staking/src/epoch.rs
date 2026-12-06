@@ -54,8 +54,7 @@ pub const MAX_HELD_TOMBSTONES: usize = (MIN_COMMITTEE - 1) / 3;
 /// (disclosed in STK-23; the owner's decision).
 #[must_use]
 pub const fn entry_limit(seated: usize) -> usize {
-    let half_faults = seated.saturating_sub(1) / 3 / 2;
-    let grow = if half_faults == 0 { 1 } else { half_faults };
+    let grow = growth_limit(seated);
     let refill = MIN_COMMITTEE.saturating_sub(seated);
     if refill > grow { refill } else { grow }
 }
@@ -75,6 +74,72 @@ pub struct Participation {
     pub expected: BTreeMap<ValidatorId, u64>,
     /// Slots whose anchor committed, per validator.
     pub authored: BTreeMap<ValidatorId, u64>,
+    /// Validators outside the ending committee with proven liveness
+    /// (owner decision 2026-11-30 #22), or `None` where the caller has no
+    /// liveness source and STK-23 applies unchanged.
+    ///
+    /// With `Some`, the refill term of [`entry_limit`] (the slots past its
+    /// growth term) is filled only from validators in the set: a newcomer
+    /// that never showed it was online can still take a growth slot, which
+    /// the fault budget covers from seven seats up, but never one of the
+    /// refill slots that once let three never-online newcomers hold three of
+    /// four seats. What counts as proof is the caller's. The node passes an
+    /// empty set (STK-23, strict): the decision's proof is attesting through
+    /// the last epoch, only members attest, and a member is never a
+    /// newcomer, so no newcomer has it and every newcomer takes a growth slot
+    /// or none. `None` (no gate) is for the simulator and the tests.
+    pub proven_live: Option<BTreeSet<ValidatorId>>,
+}
+
+/// The growth term of [`entry_limit`]: half the seat-fault budget of
+/// `seated` seats, at least one. The refill term is what `entry_limit` adds
+/// past it.
+#[must_use]
+pub const fn growth_limit(seated: usize) -> usize {
+    let half_faults = seated.saturating_sub(1) / 3 / 2;
+    if half_faults == 0 { 1 } else { half_faults }
+}
+
+/// STK-23's admission walk over `ranked`, the eligible validators in rank
+/// order (stake descending, ties by id), each with whether it was a member
+/// of the ending committee. Members always pass; a newcomer passes while
+/// fewer than `entries` newcomers have, and, when it is not in
+/// `proven_live`, while fewer than `unproven` such newcomers have (owner
+/// decision 2026-11-30 #22). The first `max` that pass form the committee,
+/// in rank order. `None` for `proven_live` treats every newcomer as live.
+///
+/// The node passes `entries = entry_limit(seated)`, `unproven =
+/// growth_limit(seated)` and an empty `proven_live` (STK-23); a chain with
+/// no committee yet passes `usize::MAX` for both. Public so the conformance
+/// vectors (`spec/tests/consensus.json`, `committee_entry`) can be replayed
+/// against the walk the node runs.
+#[must_use]
+pub fn admit(
+    ranked: impl IntoIterator<Item = (ValidatorId, bool)>,
+    mut entries: usize,
+    mut unproven: usize,
+    max: usize,
+    proven_live: Option<&BTreeSet<ValidatorId>>,
+) -> Vec<ValidatorId> {
+    ranked
+        .into_iter()
+        .filter(|(id, member)| {
+            if *member {
+                return true;
+            }
+            let live = proven_live.is_none_or(|set| set.contains(id));
+            if entries == 0 || (!live && unproven == 0) {
+                return false;
+            }
+            entries -= 1;
+            if !live {
+                unproven -= 1;
+            }
+            true
+        })
+        .take(max)
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// What an epoch boundary did.
@@ -128,7 +193,7 @@ impl Staking {
         self.validators.retain(|id, v| {
             v.status == Status::Tombstoned || !v.total().is_zero() || unbonding.contains(id)
         });
-        self.active = self.next_committee();
+        self.active = self.next_committee(participation.proven_live.as_ref());
         out.active.clone_from(&self.active);
         Ok(out)
     }
@@ -184,33 +249,40 @@ impl Staking {
     /// skips a member of the ending committee; a newcomer it admits can still
     /// outrank one out of a full committee. A chain with no committee yet
     /// seats the top `max_validators` at once.
-    fn next_committee(&self) -> Vec<ValidatorId> {
+    ///
+    /// With `proven_live` (owner decision 2026-11-30 #22), a newcomer outside
+    /// the set is admitted only while fewer than [`growth_limit`] such
+    /// newcomers have been: the refill slots go to proven-live validators
+    /// only. Admission still walks the ranking once, so which newcomers join
+    /// depends only on stake, ids and the set.
+    fn next_committee(&self, proven_live: Option<&BTreeSet<ValidatorId>>) -> Vec<ValidatorId> {
         let max = usize::from(self.params.max_validators);
         let ranked = self.ranked();
         let seated = |id: &ValidatorId| self.active.contains(id);
-        let mut entries = if self.active.is_empty() {
-            usize::MAX
+        // (all newcomers, newcomers without proven liveness) still admissible.
+        let (entries, unproven) = if self.active.is_empty() {
+            (usize::MAX, usize::MAX)
         } else {
             let operators = ranked
                 .iter()
                 .filter(|s| seated(&s.id))
                 .filter_map(|s| self.validators.get(&s.id))
                 .map(|v| v.operator);
-            entry_limit(seat_count(operators, MAX_SEATS_PER_OPERATOR).min(max))
+            let seats = seat_count(operators, MAX_SEATS_PER_OPERATOR).min(max);
+            let unproven = if proven_live.is_some() {
+                growth_limit(seats)
+            } else {
+                usize::MAX
+            };
+            (entry_limit(seats), unproven)
         };
-        let mut next: Vec<ValidatorId> = ranked
-            .into_iter()
-            .filter(|s| {
-                if seated(&s.id) {
-                    return true;
-                }
-                let admit = entries > 0;
-                entries = entries.saturating_sub(1);
-                admit
-            })
-            .take(max)
-            .map(|s| s.id)
-            .collect();
+        let mut next = admit(
+            ranked.into_iter().map(|s| (s.id, seated(&s.id))),
+            entries,
+            unproven,
+            max,
+            proven_live,
+        );
         let held = self
             .active
             .iter()

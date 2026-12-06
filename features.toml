@@ -2018,7 +2018,7 @@ paths = "`crates/vm`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
+tests = ["crate:maya-vm", "crates/node/tests/contract_tests.rs", "crates/node/tests/vm_gas_tests.rs", "crates/node/tests/sealed_tests.rs", "crates/vm/tests/gas_pricing_tests.rs", "crates/vm/tests/gas_hardening_tests.rs", "crates/vm/tests/depth_limit_tests.rs", "crates/vm/tests/cache_tests.rs", "crates/vm/tests/compiler_pin_tests.rs", "crates/vm/tests/fuel_calibration_tests.rs", "crates/vm/tests/gas_golden_tests.rs", "crates/vm/tests/host_surface_tests.rs", "crates/vm/tests/tensor_gas_tests.rs", "crates/vm/tests/token_swap_tests.rs", "crates/vm/tests/vm_tests.rs", "crates/vm/tests/zkml_host_tests.rs"]
 
 [[subsystem]]
 id = "historical-pruning-archive-bootstrap"
@@ -2050,7 +2050,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crate:maya-governance", "crates/governance/tests/limits_tests.rs", "crates/node/tests/governance_tests.rs", "crates/node/tests/treasury_tests.rs"]
-note = "Block-validity parameters (tags 2-8, 17, 18) bind MIN_UPGRADE_LEAD_BLOCKS after execution via g:pending:<tag> (ADR-082 amendment 2026-11-15; governance_tests.rs a_block_validity_parameter_takes_effect_only_at_its_scheduled_height, a_later_passed_change_to_a_waiting_validity_rule_replaces_it, a_replacement_executed_the_block_before_activation_keeps_the_old_value_out, a_mixed_proposal_applies_its_price_at_once_and_waits_for_its_ceiling, a_waiting_change_is_under_the_state_root_and_one_out_of_range_is_dropped; for the ADR-142 gas caps a_passed_block_gas_cap_binds_only_after_the_validity_rule_lead, a_waiting_block_gas_cap_out_of_range_at_promotion_is_dropped). Re-freeze 2026-11-24 (Eric): a vote weighs locked stake only, never work credit (G6, STK-19); every key a vote can change is read by the node: ShieldedMaxPerBlock is wired, the three unread VM keys are refused as unknown (G4, STK-20)."
+note = "Block-validity parameters (tags 2-8, 17, 18) bind MIN_UPGRADE_LEAD_BLOCKS after execution via g:pending:<tag> (ADR-082 amendment 2026-11-15; governance_tests.rs a_block_validity_parameter_takes_effect_only_at_its_scheduled_height, a_later_passed_change_to_a_waiting_validity_rule_replaces_it, a_replacement_executed_the_block_before_activation_keeps_the_old_value_out, a_mixed_proposal_applies_its_price_at_once_and_waits_for_its_ceiling, a_waiting_change_is_under_the_state_root_and_one_out_of_range_is_dropped; for the ADR-142 gas caps a_passed_block_gas_cap_binds_only_after_the_validity_rule_lead, a_waiting_block_gas_cap_out_of_range_at_promotion_is_dropped). Re-freeze 2026-11-24 (Eric): a vote weighs locked stake only, never work credit (G6, STK-19); every key a vote can change is read by the node: ShieldedMaxPerBlock is wired, the three unread VM keys are refused as unknown (G4, STK-20). ADR-180 (a partial measure; the governance off-until-genesis-height gate that closes low-turnout capture is still open): a closed vote with turnout below MIN_QUORUM_WEIGHT (100,000 coins) is rejected (CON-26), and DefaultSignatureSuite may be voted only to a two-family suite, today 0x30 (CON-27; narrows governance-suite-downgrade, does not close it: the compiled default 0x11 is one family, 0x11->0x30 lowers recorded PQ bits 256->128 and cannot be voted back, a ScheduleUpgrade sunset of 0x30 is not covered); governance_tests.rs governance_turnout_floor_*, governance_default_suite_a_single_family_default_cannot_be_proposed."
 
 [[subsystem]]
 id = "amount-256"
@@ -2071,18 +2071,19 @@ paths = "`crates/fee-market`, `crates/node/src/state/fees.rs`, `crates/node/src/
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-fee-market", "crates/node/tests/fee_market_tests.rs", "crates/node/tests/fee_market_live_tests.rs"]
-note = "Live where genesis sets bft.fees (ADR-029). The node burns 100% of the base fee and pools tips for stakers (spec 04-fees v0.2.0 FEE-1 with bps 0, FEE-7; no treasury share exists to vote in). ADR-071 (Proposed on master): the base-fee rise is at most parent/denominator per block, and the fee is capped at MAX_BASE_FEE_PER_BYTE (7,567,158,531,971,244,797 base units: option B, 0.1 MAYA per 13,215-byte transfer, the value in limits.rs). The ceiling value awaits the economics decision; PR #293 would accept the option. Clamp tests: crates/fee-market/tests/base_fee_clamp_tests.rs."
+tests = ["crate:maya-fee-market", "crates/node/tests/fee_market_tests.rs", "crates/node/tests/fee_market_live_tests.rs", "crates/node/tests/mining_rewards_tests.rs"]
+note = "Live where genesis sets bft.fees (ADR-029). The node burns 100% of the base fee and pools tips for stakers (spec 04-fees v0.3.0 FEE-1 with bps 0, FEE-7; no treasury share exists to vote in). ADR-191: the step counts only bytes the base fee priced, so a fee-free mining share cannot raise the base fee (FEE-5; mining_rewards_tests pins it). ADR-071 (Proposed on master): the base-fee rise is at most parent/denominator per block, and the fee is capped at MAX_BASE_FEE_PER_BYTE (7,567,158,531,971,244,797 base units: option B, 0.1 MAYA per 13,215-byte transfer, the value in limits.rs). The ceiling value awaits the economics decision; PR #293 would accept the option. Clamp tests: crates/fee-market/tests/base_fee_clamp_tests.rs."
 
 [[subsystem]]
 id = "neural-base-fee-gain"
 name = "Neural base-fee gain"
 domain = "Consensus and execution"
-paths = "`crates/fee-market/src/model/`, `crates/node/src/neural_gas/`, `bins/neural-gas-trainer`"
+paths = "`crates/neural-fee`, `bins/neural-gas-trainer`"
 tier = "extended"
 class = "RESEARCH"
 status = "working"
-tests = ["crate:maya-neural-gas-trainer", "bins/neural-gas-trainer/tests/evaluation_tests.rs", "crates/node/tests/neural_fee_tests.rs"]
+tests = ["crate:maya-neural-fee", "crate:maya-neural-gas-trainer", "bins/neural-gas-trainer/tests/evaluation_tests.rs", "crates/node/tests/fee_market_tests.rs"]
+note = "Not linked by the node (ADR-029 amendment 2026-11-14, Eric: founder audit Q19 A). Model + rule moved out of maya-fee-market; the node's feature extractor was deleted. Guard: fee_market_tests::the_launch_binary_carries_no_neural_fee_model walks Cargo.lock from custom-l1-node and maya2c-node. `cargo tree -e normal,build -p <pkg> | rg -i neural` prints zero lines for both (2026-11-23); `-i maya-neural-fee` only errors \"did not match any packages\", which is not the proof. Green 2026-11-23: maya-neural-fee 18 tests, maya-neural-gas-trainer 12, node fee_market_tests 9. FAILING: the trainer `-- --check` weight-drift check (same at 3735252d, before the move; BACKLOG P6), so 'working' covers the model crate and the trainer tests, not the committed weights. Reviving it is a hard fork."
 
 [[subsystem]]
 id = "multi-shard-asynchronous-dag-narwhal-tusk"
@@ -3043,7 +3044,7 @@ paths = "`crates/node/src/state/mining.rs`, `crates/node/src/state/mining_exec.r
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:custom-l1-node", "crates/node/tests/mining_rewards_tests.rs"]
+tests = ["crate:custom-l1-node", "crates/node/tests/mining_rewards_tests.rs", "crates/node/tests/mempool_resubmission_tests.rs"]
 note = "ADR-044. Miners never order blocks; shares are MiningShare transactions checked by hashimoto_light against a per-epoch target and paid from MINING_RESERVE, never minted. get_mining_work RPC hands each miner its header. The CLI miner (--mine) hashes on CPU in light mode; the GPU dataset path is not wired. Off on a chain whose genesis has no bft.mining; not yet on the testnet."
 
 [[subsystem]]
@@ -3088,8 +3089,8 @@ paths = "`bins/genesis-ceremony/src/main.rs`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crates/node/tests/genesis_tests.rs"]
-note = "Multi-party genesis key ceremony, distinct from the genesis file writer."
+tests = ["crates/node/tests/genesis_tests.rs", "crate:genesis-ceremony"]
+note = "Multi-party genesis key ceremony, distinct from the genesis file writer. Keys only on an offline machine (network-interface check, fail closed off Linux) with optional dice mixed into OS randomness (ADR-183)."
 
 [[subsystem]]
 id = "benchmark-suite"
@@ -3159,7 +3160,7 @@ paths = "`crates/crypto-pq/src/envelope.rs`, `crates/crypto-pq/src/agility/`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-crypto-pq", "crates/crypto-pq/tests/agility_migration_tests.rs", "crates/node/tests/suite_parity_tests.rs", "crates/node/tests/suite_envelope_live_tests.rs"]
+tests = ["crate:maya-crypto-pq", "crates/crypto-pq/tests/agility_migration_tests.rs", "crates/node/tests/suite_parity_tests.rs", "crates/node/tests/verify_differential_tests.rs", "crates/node/tests/suite_envelope_live_tests.rs"]
 note = "Wire v7, live from genesis (ADR-013): consensus verifies under crypto::suites::verification_policy() (genesis schedule, mainnet rules, no state read); the mempool reads DefaultSignatureSuite. 1,000,000-account emergency migration is a SIM (keyed-hash authorization); real signatures cover the same paths in unit tests."
 
 [[subsystem]]
@@ -3224,7 +3225,7 @@ domain = "Consensus and execution"
 paths = "`crates/history-compactor`"
 tier = "core"
 class = "RESEARCH"
-status = "working"
+status = "verified"
 tests = ["crate:maya-history-compactor", "crates/history-compactor/tests/compaction_tests.rs"]
 note = "Master Prompt 3 §6, accumulator half only. 1M blocks fold in 0.31 s; pruned node holds 7 peaks (224 B); max proof 818 B (reports/03-state.md). Not a validity proof: recursive STARK folding is not started."
 
@@ -3236,8 +3237,8 @@ paths = "`crates/dag-bft`, `crates/node/src/consensus/bft/`, `bins/maya2c-node/s
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-dag-bft", "crates/dag-bft/tests/modes_sim.rs", "crates/dag-bft/tests/auth_and_restart.rs", "crates/dag-bft/tests/adversarial_schedules.rs", "crates/node/tests/bft_node_tests.rs", "crates/node/tests/bft_follower_tests.rs", "crates/node/tests/block_bytes_tests.rs", "crates/dag-bft/tests/property_tests.rs", "crates/node/tests/consensus_conformance.rs"]
-note = "ADR-015. Dual quorum (CON-20, ADR-040 amendment 2026-11-24, Eric third round): every certificate, round, parent set and finality checkpoint needs two thirds of the stake weight and two thirds of the seats, and an anchor commits on f + 1 of each; safe while the faulty side holds at most a third of either, so finalizing alone needs two thirds of the weight and two thirds of the voters (stake_split_over_a_few_capped_addresses_cannot_finalize_alone, stake_on_a_few_heavy_seats_cannot_commit_alone); beside a tombstone held at weight 0 every quorum is all the voters whatever their stakes (unequal_stakes_beside_a_held_seat_need_every_voter, two_voters_beside_a_held_seat_never_make_conflicting_checkpoints), and liveness is that of three voters; seats join at the STK-23 rate, so cheap seats added to capped stake reach no quorum in one epoch (cheap_seats_added_to_capped_stake_reach_no_quorum_in_one_epoch) and absent seats are jailed before they stop finality. A zero-weight (held tombstone) member counts for neither measure (a_zero_weight_seat_is_seated_but_never_counted). Seats are fixed members, at most one per operator (STK-24, Eric 2026-11-28), filled to four by the seat floor where fewer operators hold voters (dual-quorum review 2026-11-29): one operator's absent validators are one absent seat, and cheap validators under capped operators add no seat (absent_validators_of_one_operator_are_one_absent_seat, cheap_validators_under_capped_operators_add_no_seat, quorums_over_a_seat_subset_overlap_in_more_than_the_faulty_seats). Open for Eric before genesis: a patient attacker that keeps seats online can still reach a third of the seats in a few epochs and halt (never fork) the chain (ADR-040 amendment, options table). Node vote signatures are ML-DSA-87 validator signatures over VOTE_DOMAIN (ADR-051 option 3; crates/node/src/consensus/bft/auth.rs). Every validator and council key names its suite (ADR-153, spec CRY-7): a new signature family is an upgrade to a compiled list, not a format change. Block byte cap (ADR-072, Proposed): MAX_BLOCK_BYTES 5 MiB, block_bytes_tests.rs. All three modes run under maya-sim. Ordering figures only (no signatures, execution or disk) — not TPS. Wired into the node by ADR-027: blocks derived from committed anchors, signed votes, a safety log (bft_node_tests.rs; cargo xtask localnet). Catch-up by certificate replay (ADR-052): paged, verified, streamed; release cost 98.5 s for a 3,600-block epoch at n=7 (cert_replay_measure.rs, ignored); cross-epoch and forged-evidence tests in bft_follower_tests.rs. Adversarial schedules (adversarial_schedules.rs): the real engine against a network that reorders, drops and duplicates, and a Byzantine seat that equivocates and certifies any quorum it harvests; agreement, certificate uniqueness and post-GST liveness checked, three engine mutations shown caught (2026-10-28). Bounded random search, not a proof."
+tests = ["crate:maya-dag-bft", "crates/dag-bft/tests/modes_sim.rs", "crates/dag-bft/tests/auth_and_restart.rs", "crates/dag-bft/tests/adversarial_schedules.rs", "crates/node/tests/bft_node_tests.rs", "crates/node/tests/bft_follower_tests.rs", "crates/node/tests/block_bytes_tests.rs", "crates/dag-bft/tests/property_tests.rs", "crates/node/tests/consensus_conformance.rs", "crates/node/tests/format_room_tests.rs"]
+note = "ADR-015. Dual quorum (CON-20, ADR-040 amendment 2026-11-24, Eric third round): every certificate, round, parent set and finality checkpoint needs two thirds of the stake weight and two thirds of the seats, and an anchor commits on f + 1 of each; safe while the faulty side holds at most a third of either, so finalizing alone needs two thirds of the weight and two thirds of the voters (stake_split_over_a_few_capped_addresses_cannot_finalize_alone, stake_on_a_few_heavy_seats_cannot_commit_alone); beside a tombstone held at weight 0 every quorum is all the voters whatever their stakes (unequal_stakes_beside_a_held_seat_need_every_voter, two_voters_beside_a_held_seat_never_make_conflicting_checkpoints), and liveness is that of three voters; seats join at the STK-23 rate, so cheap seats added to capped stake reach no quorum in one epoch (cheap_seats_added_to_capped_stake_reach_no_quorum_in_one_epoch) and absent seats are jailed before they stop finality. A zero-weight (held tombstone) member counts for neither measure (a_zero_weight_seat_is_seated_but_never_counted). Seats are fixed members, at most one per operator (STK-24, Eric 2026-11-28), filled to four by the seat floor where fewer operators hold voters (dual-quorum review 2026-11-29): one operator's absent validators are one absent seat, and cheap validators under capped operators add no seat (absent_validators_of_one_operator_are_one_absent_seat, cheap_validators_under_capped_operators_add_no_seat, quorums_over_a_seat_subset_overlap_in_more_than_the_faulty_seats). Open for Eric before genesis: a patient attacker that keeps seats online can still reach a third of the seats in a few epochs and halt (never fork) the chain (ADR-040 amendment, options table). Node vote signatures are ML-DSA-87 validator signatures over VOTE_DOMAIN (ADR-051 option 3; crates/node/src/consensus/bft/auth.rs). Format room (ADR-155): the vertex digest hashes a parents root and a batch root, so equivocation evidence is two signed headers, each at most 101 bytes plus the largest validator signature (4,728 with ML-DSA-87), at any block size (CON-18); certificate records carry a version byte and every validator id on the BFT wire is four bytes, an id above 65,535 refused (CON-19); format_room_tests.rs and consensus.json vectors. Every validator and council key names its suite (ADR-153, spec CRY-7): a new signature family is an upgrade to a compiled list, not a format change. Block byte cap (ADR-072, Proposed): MAX_BLOCK_BYTES 5 MiB, block_bytes_tests.rs. All three modes run under maya-sim. Ordering figures only (no signatures, execution or disk) — not TPS. Wired into the node by ADR-027: blocks derived from committed anchors, signed votes, a safety log (bft_node_tests.rs; cargo xtask localnet). Catch-up by certificate replay (ADR-052): paged, verified, streamed; release cost 98.5 s for a 3,600-block epoch at n=7 (cert_replay_measure.rs, ignored); cross-epoch and forged-evidence tests in bft_follower_tests.rs. Adversarial schedules (adversarial_schedules.rs): the real engine against a network that reorders, drops and duplicates, and a Byzantine seat that equivocates and certifies any quorum it harvests; agreement, certificate uniqueness and post-GST liveness checked, three engine mutations shown caught (2026-10-28). Bounded random search, not a proof."
 
 [[subsystem]]
 id = "vm-execution-tiers"
@@ -3345,9 +3346,9 @@ domain = "Consensus and execution"
 paths = "`crates/state-sync`"
 tier = "core"
 class = "RESEARCH"
-status = "working"
+status = "verified"
 tests = ["crates/state-sync/tests/sync_tests.rs"]
-note = "Master Prompt 14 §2. Liars banned, every record imported once; 100M-account run in reports/14-scale.md."
+note = "Master Prompt 14 §2. Liars banned, every record imported once; 100M-account run in reports/14-scale.md. Red-team tests (wrong-index chunk, sibling added/dropped/moved, interior-node second preimage, unsolicited/duplicate/post-ban replies) were mutation-checked: dropping the index check or the chunk domain tag fails them."
 
 
 [[subsystem]]
@@ -3392,7 +3393,7 @@ tier = "core"
 class = "REAL"
 status = "planned"
 tests = []
-note = "Master Prompt 12 §5. Gate and history format built and self-tested; the nightly job runs only on a fixed-spec runner named by BENCH_RUNNER, and none is registered, so it is not live."
+note = "Master Prompt 12 §5. Gate and history format built and self-tested. It enforces only on a fixed-spec runner named by BENCH_RUNNER, and none is registered, so it is not live; until then nightly.yml runs it on a GitHub-hosted runner with --report-only (prints regressions, never fails, records no history)."
 
 [[subsystem]]
 id = "remote-validator-signer"
@@ -3402,8 +3403,8 @@ paths = "`crates/signer`, `bins/maya2c-signer`, `crates/node/src/consensus/bft/r
 tier = "core"
 class = "REAL"
 status = "working"
-tests = ["crates/signer/tests/signer_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
-note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (round, author) slot, signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
+tests = ["crates/signer/tests/signer_tests.rs", "crates/signer/tests/epoch_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
+note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (epoch, round, author) slot, and the slot is inside the signed bytes (CT-05, spec CON-21), so a relabelled request cannot buy a second signature for one real slot; the epoch is signed and keys the records because rounds restart every epoch (2026-11-30), with the current and previous epoch kept, older ones refused, and one more than 2 ahead refused until the operator runs `maya2c-signer open-epoch`; signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
 
 [[subsystem]]
 id = "sealed-validator-keys"
@@ -3412,9 +3413,9 @@ domain = "Cryptography and key management"
 paths = "`crates/signer/src/sealed.rs`, `bins/maya2c-node/src/validator_key.rs`, `bins/l1-wallet/src/staking.rs`"
 tier = "core"
 class = "REAL"
-status = "working"
+status = "verified"
 tests = ["crates/signer/tests/sealed_tests.rs", "crate:maya-signer", "crate:maya2c-node", "crate:l1-wallet"]
-note = "ADR-049. Argon2id + ChaCha20-Poly1305 with every cleartext field bound as AAD; production builds refuse plaintext keys. P2 red team 2026-11-14 (tests re-run 2026-11-17): sealed_tests.rs fails closed on a relabelled kind, format/KDF swap, nonce tamper, ciphertext transplant, truncation and non-file input; dropping kind from the AAD turns it red. The production refusal tests (validator_key.rs, cfg(feature = \"production\")) are not in any CI test job; CI builds that feature only in release-binaries.yml, so the entry is held at working until a CI test job runs `--features production`. The live testnet keys are not migrated yet; the passphrase file is not yet DPAPI/TPM-protected. Not externally reviewed."
+note = "ADR-049. Argon2id + ChaCha20-Poly1305 with every cleartext field bound as AAD; production builds refuse plaintext keys. P2 red team 2026-11-14 (tests re-run 2026-11-17): sealed_tests.rs fails closed on a relabelled kind, format/KDF swap, nonce tamper, ciphertext transplant, truncation and non-file input; dropping kind from the AAD turns it red. The production refusal tests (validator_key.rs, cfg(feature = \"production\")) run in CI: ci.yml job `nextest (core)`, step `Test (production feature, validator keys)` (`-p maya2c-node --no-default-features --features production`). New key files are owner-only on Unix (mode 0600) and inherit the directory ACL on Windows until the Windows DACL change lands (audit NEW-01). The live testnet keys are not migrated yet; the passphrase file is not yet DPAPI/TPM-protected. Not externally reviewed."
 
 [[subsystem]]
 id = "dos-guard"
@@ -3567,8 +3568,8 @@ paths = "`crates/staking`, `crates/node/src/state/staking.rs`, `crates/node/src/
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-staking", "crates/staking/tests/scenario.rs", "crates/staking/tests/committee_exits.rs", "crates/staking/tests/committee_entry.rs", "crates/staking/tests/offender_unbond.rs", "crates/node/tests/bft_staking_tests.rs", "crates/node/tests/bft_follower_tests.rs"]
-note = "STK-23 entry limit (dual-quorum review 2026-11-25): at most max(1, floor(f/2)) newcomers per epoch, refilled to MIN_COMMITTEE, so seats that never come online are jailed before they can stop finality under the dual quorum (committee_entry.rs; bft_staking_tests absent_cheap_seats_join_one_per_epoch_so_*); f is counted in seats per operator (STK-24, validators_of_one_operator_count_as_one_seat_for_the_entry_limit). STK-24 (Eric 2026-11-28, seat rule (c)): an operator holds one seat in the dual quorum's seat measure however many validators it registers, assigned at the boundary and frozen with the weights in k:cmw (committee_votes.rs; bft_staking_tests absent_validators_of_one_operator_cannot_halt_a_weighted_chain, cheap_validators_under_capped_operators_cannot_finalize_alone); it binds one operator address in a committee of four or more operators, not a party with many (ADR-040 amendment 2026-11-28), and makes that party's patient attack cheaper where honest operators run several validators (4 bonds against 15, honest_operators_running_several_validators_make_the_patient_attack_cheaper). Seat floor (dual-quorum review 2026-11-29): below four operators further voters hold seats until four do, so the floors that count validators keep one seat fault and four validators of one operator admit one newcomer, not three (a_committee_of_one_operator_admits_one_newcomer_and_goes_on_without_it, whole_bond_exits_down_to_one_operator_still_leave_four_seats, downtime_jailing_never_leaves_fewer_than_four_seats; bft_staking_tests a_single_operator_committee_goes_on_without_one_validator, absent_cheap_seats_join_one_per_epoch_beside_a_one_operator_*); its price, for Eric, is in ADR-040's 2026-11-29 amendment. Self-run pre-audit 2026-10-29 (S-001, S-006): records decode past the wire count cap, dust undelegations refused, same-epoch unbonding merged, and growth past 8 MiB refused per transaction, never for evidence. S-033 committee floor (ADR-070, amended 2026-11-21; option A chosen by Eric 2026-11-24): counted before the downtime slash, and a kept validator is not slashed below min_self_bond, so the floor holds at mainnet bonds (docs/audit/FINDINGS.md). Re-freeze 2026-11-24 (Eric): a whole-bond exit or a tombstone at the floor waits for a replacement (CON-07, STK-13/14), attestation double-signs are slashable at the proposal rate (CON-05, STK-15), no operator holds more than 20% of the committee weight (CON-06, STK-16), the node refuses a genesis over max_validators or a value-bearing one under seven seats, under five distinct bond operators (below which the 20% cap cannot hold), or without written staking rules, and those rules are hashed into the genesis id (STK-17/18). The cap is exact at every stake size (256-bit product, full-u64 tests), and genesis-check refuses staking rules other than the launch values. Third round (Eric 2026-11-24): double-sign evidence is admissible for exactly the unbonding period and reaches every stake that backed the offence epoch, unbonding funds included (STK-21, ADR-028); a tombstone the floor holds in its seat votes with zero weight and is not a voter for the count rule, so the floor keeps four seats and the safety of three (STK-22, ADR-070). Stated trade-offs: the cap bounds each operator address, not each owner (ADR-040); a held tombstone leaves three voters who must all be online, so one offline halts the chain until it returns, for good if it never does (ADR-070, STK-14, STK-22); unbonding_epochs is 7 (about seven hours at 3,600-block epochs), and the evidence window moves with it; a one-seat-one-vote devnet still counts a held seat (ADR-070). Not an external audit."
+tests = ["crate:maya-staking", "crates/staking/tests/scenario.rs", "crates/staking/tests/committee_exits.rs", "crates/staking/tests/committee_entry.rs", "crates/staking/tests/committee_liveness.rs", "crates/staking/tests/offender_unbond.rs", "crates/node/tests/bft_staking_tests.rs", "crates/node/tests/bft_follower_tests.rs"]
+note = "Owner decision 2026-11-30 #22, strict (STK-23): STK-23's refill slots (past the growth term) go only to newcomers with proven liveness, and the node passes an empty set because only members attest, so at most growth_limit(seated) newcomers join per boundary (committee_liveness.rs; bft_staking_tests a_never_online_newcomer_takes_no_refill_slot_on_the_chain; consensus.json committee_entry). The liveness source that would relax it (probation seat or signed liveness action) is NOT BUILT and open for Eric (ADR-040 amendment 2026-12-06). STK-23 entry limit (dual-quorum review 2026-11-25): at most max(1, floor(f/2)) newcomers per epoch, refilled to MIN_COMMITTEE, so seats that never come online are jailed before they can stop finality under the dual quorum (committee_entry.rs; bft_staking_tests absent_cheap_seats_join_one_per_epoch_so_*); f is counted in seats per operator (STK-24, validators_of_one_operator_count_as_one_seat_for_the_entry_limit). STK-24 (Eric 2026-11-28, seat rule (c)): an operator holds one seat in the dual quorum's seat measure however many validators it registers, assigned at the boundary and frozen with the weights in k:cmw (committee_votes.rs; bft_staking_tests absent_validators_of_one_operator_cannot_halt_a_weighted_chain, cheap_validators_under_capped_operators_cannot_finalize_alone); it binds one operator address in a committee of four or more operators, not a party with many (ADR-040 amendment 2026-11-28), and makes that party's patient attack cheaper where honest operators run several validators (4 bonds against 15, honest_operators_running_several_validators_make_the_patient_attack_cheaper). Seat floor (dual-quorum review 2026-11-29): below four operators further voters hold seats until four do, so the floors that count validators keep one seat fault and four validators of one operator admit one newcomer, not three (a_committee_of_one_operator_admits_one_newcomer_and_goes_on_without_it, whole_bond_exits_down_to_one_operator_still_leave_four_seats, downtime_jailing_never_leaves_fewer_than_four_seats; bft_staking_tests a_single_operator_committee_goes_on_without_one_validator, absent_cheap_seats_join_one_per_epoch_beside_a_one_operator_*); its price, for Eric, is in ADR-040's 2026-11-29 amendment. Self-run pre-audit 2026-10-29 (S-001, S-006): records decode past the wire count cap, dust undelegations refused, same-epoch unbonding merged, and growth past 8 MiB refused per transaction, never for evidence. S-033 committee floor (ADR-070, amended 2026-11-21; option A chosen by Eric 2026-11-24): counted before the downtime slash, and a kept validator is not slashed below min_self_bond, so the floor holds at mainnet bonds (docs/audit/FINDINGS.md). Re-freeze 2026-11-24 (Eric): a whole-bond exit or a tombstone at the floor waits for a replacement (CON-07, STK-13/14), attestation double-signs are slashable at the proposal rate (CON-05, STK-15), no operator holds more than 20% of the committee weight (CON-06, STK-16), the node refuses a genesis over max_validators or a value-bearing one under seven seats, under five distinct bond operators (below which the 20% cap cannot hold), or without written staking rules, and those rules are hashed into the genesis id (STK-17/18). Since 2026-12-01 (owner decisions 1 and 3) the five-operator floor is judged on the genesis at height 0 against format_freeze_height (CON-22, required on a value-bearing chain, at most the 31,536,000-block schedule horizon, hashed into the id): a genesis may bond one operator if bft.staking.single_operator names it (STK-25; launch_phase.rs tests, genesis_tests.rs), and is then excused STK-17's seven seats but not its seven validators (bft_staking_tests a_disclosed_one_operator_weighted_launch_is_not_refused_for_its_seats). NOT BUILT: any in-run check at the freeze height; a chain can pass F with one operator (open part of owner decision 3). The cap is exact at every stake size (256-bit product, full-u64 tests), and genesis-check refuses staking rules other than the launch values. Third round (Eric 2026-11-24): double-sign evidence is admissible for exactly the unbonding period and reaches every stake that backed the offence epoch, unbonding funds included (STK-21, ADR-028); a tombstone the floor holds in its seat votes with zero weight and is not a voter for the count rule, so the floor keeps four seats and the safety of three (STK-22, ADR-070). Stated trade-offs, open for Eric: the cap bounds each operator address, not each owner (ADR-040); a held tombstone leaves three voters who must all be online, so one offline halts the chain until it returns, for good if it never does (ADR-070, STK-14, STK-22); unbonding_epochs is 7 (about seven hours at 3,600-block epochs), and the evidence window moves with it; a one-seat-one-vote devnet still counts a held seat (ADR-070). Not an external audit."
 
 [[subsystem]]
 id = "security-council-pause"
@@ -3744,6 +3745,17 @@ tests = ["crate:maya-sentinel"]
 note = "ADR-077 live layer; runbook docs/runbooks/sentinel.md. Read-only: getter RPC calls, never signs or submits. Detects halt, fork, supply mismatch and split, supply fall (warning), peer floor, unreachable node, stranding, and (ADR-101 phase 1) sentinel blind, finality lag (get_checkpoint), per-validator liveness (get_bft_status, watched nodes only), plus a dead-man heartbeat file checked by --check-heartbeat. Stranding reads get_mempool_info size (before ADR-101 it read a pending field the node never served); a node that does not serve it is logged as idle, not silently skipped. Netfault (#453) cases are modelled RPC replays in tests/fault_scenarios.rs, not relay runs. The #454 supply-audit detector is not built (#454 unmerged). Equivocation is not detected: no RPC exposes evidence. The ntfy topic comes from MAYA2C_SENTINEL_NTFY_TOPIC and has no default."
 
 [[subsystem]]
+id = "supply-audit"
+name = "Supply audit: maya2c-audit supply (no-mint, emission and fee-sink checks from public RPC)"
+domain = "Security and macro engines"
+paths = "`bins/maya2c-audit`"
+tier = "extended"
+class = "REAL"
+status = "working"
+tests = ["crate:maya2c-audit"]
+note = "ADR-098. Standalone: depends on maya-amount, maya-ledger-math and maya-spec-ref, never on the node. Checks: total supply equals the genesis total at the tip; reserve reconciles to its genesis allocation from height 1; per-epoch reserve decrease lies in [committee, committee + miner budget] (spec/09 MINE-1, MINE-2, MINE-4); fee burn <= fees collected and collector accounting exact off boundary. Unavailable data is NOT VERIFIED, never a pass. Fixture tests cover each fault. A devnet run is recorded in the PR report; without one it is NOT RUN. Not checked: genesis id, account enumeration, committee/miner split inside an epoch, base fee."
+
+[[subsystem]]
 id = "public-invariant-monitor"
 name = "Public invariant monitor (third-party checks over public RPC)"
 domain = "Operations"
@@ -3874,3 +3886,14 @@ class = "REAL"
 status = "stub"
 tests = ["crate:attacknet-controller"]
 note = "Scaffold. Process kill (by data dir, zero matches is an error) and start are real; every other fault returns a not-implemented error since 2026-11-10 (before that, many logged Ok without acting). Its scenario verdicts and reports/attacknet/runs/ are not evidence; use cargo xtask attacknet."
+
+[[subsystem]]
+id = "pq-peer-auth"
+name = "Post-quantum peer authentication"
+domain = "Kernel, networking and transport"
+paths = "`crates/crypto-pq/src/peer_auth.rs`"
+tier = "core"
+class = "RESEARCH"
+status = "working"
+tests = ["crate:maya-crypto-pq"]
+note = "ADR-152. Static ML-KEM-1024 identity per node, mutual implicit authentication by encapsulation plus key confirmation, pinned or trust-on-first-use. Sans-IO core tested in memory (round trip, impersonator without the decapsulation key, pin mismatch, tampered ciphertext, relayed binding). Not wired into the libp2p upgrade stack: the swarm does not use it yet."

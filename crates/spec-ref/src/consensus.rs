@@ -1,5 +1,6 @@
 //! `spec/05-consensus.md` CON-5 to CON-8 and CON-20, `spec/06-staking.md`
-//! STK-24 (the seats CON-20 counts), and `spec/02-transactions.md` TX-4.
+//! STK-23 (who joins the next committee) and STK-24 (the seats CON-20
+//! counts), and `spec/02-transactions.md` TX-4.
 //!
 //! 256-bit arithmetic is written out here on four little-endian `u64` limbs,
 //! slowly and plainly, rather than borrowed from the node's `U256`.
@@ -461,4 +462,47 @@ pub fn operator_seats(
         seats[i] = true;
     }
     seats
+}
+
+/// STK-23: the most newcomers a committee whose staying members hold `seats`
+/// seats admits on the chain. `entry_limit(seats)` is
+/// `max(MIN_COMMITTEE - seats, max(1, ((seats - 1) / 3) / 2))`; the part past
+/// the growth term `max(1, ((seats - 1) / 3) / 2)` (the refill slots) is open
+/// only to newcomers with proven liveness, and on the chain no newcomer has
+/// it, because only members attest (owner decision 2026-11-30 #22). So the
+/// limit is the growth term.
+#[must_use]
+pub fn newcomer_limit(seats: usize) -> usize {
+    // The refill term, SEAT_FLOOR - seats, is open to proven-live newcomers
+    // only, and there are none.
+    (seats.saturating_sub(1) / 3 / 2).max(1)
+}
+
+/// STK-23: the next committee from the eligible validators in rank order
+/// (stake descending, ties by id), each marked as a member of the ending
+/// committee or not. Members always join; newcomers join while fewer than
+/// [`newcomer_limit`]`(seats)` have; the first `max_validators` of those that
+/// join form the committee, in rank order. (Held tombstones, STK-14, are
+/// appended after this and are not part of the walk.)
+#[must_use]
+pub fn committee_entry(
+    ranked: &[([u8; 32], bool)],
+    seats: usize,
+    max_validators: usize,
+) -> Vec<[u8; 32]> {
+    let limit = newcomer_limit(seats);
+    let mut newcomers = 0;
+    let mut out = Vec::new();
+    for (id, member) in ranked {
+        if out.len() == max_validators {
+            break;
+        }
+        if *member {
+            out.push(*id);
+        } else if newcomers < limit {
+            newcomers += 1;
+            out.push(*id);
+        }
+    }
+    out
 }

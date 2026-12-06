@@ -6,7 +6,7 @@
 //! implementation and a liability, and the liability here is the durable one —
 //! the tests would be passing against the store that does not hold the money.
 //!
-//! The crash-safety tests are the exception and run only against RocksDB, since
+//! The crash-safety tests are the exception and run only against `RocksDB`, since
 //! reopening a `MemoryLedger` is not a meaningful operation.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]

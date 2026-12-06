@@ -795,3 +795,79 @@ Tests:
 
 Consensus-visible: the seats frozen in `k:cmw` change for every committee whose voters span
 fewer than four operators. This is part of the same re-freeze.
+
+## Amendment 2026-12-06: refill slots only for proven-live newcomers (owner decision 2026-11-30 #22), and the seat waiver of a one-operator launch
+
+### What decision 22 says, and which slots it touches
+
+Decision 22: STK-23's refill lets never-online newcomers fill seats; refill only from candidates
+with proven liveness ("they attested through the last epoch"). `entry_limit(seated)` has two
+terms, and the decision is read as touching only one of them:
+
+- the **growth slots**, `growth_limit(seated) = max(1, ⌊⌊(seated − 1) ÷ 3⌋ ÷ 2⌋)`: half the seat
+  faults the committee tolerates. From seven seats up the fault budget covers a growth newcomer
+  that never comes online; below seven the `max(1, …)` term is the price already disclosed in
+  STK-23. These stay open to any newcomer, or the committee could never grow at all.
+- the **refill slots**, what `MIN_COMMITTEE − seated` adds past the growth term when the
+  committee holds fewer than four seats. The fault budget covers none of them: this is the term
+  that once let three never-online newcomers hold three of four seats. Decision 22 closes these
+  to newcomers without proven liveness.
+
+### Why no newcomer can prove liveness today, and what the chain does about it
+
+Only members of the ending committee sign checkpoint attestations (ADR-038), and a member of the
+ending committee is never a newcomer to the next one. Anchor participation (STK-11) is counted
+from headers, again only for members. So no consensus-visible record shows that a validator
+outside the committee is online, and under the decision's own definition no newcomer is proven
+live. The node therefore passes an empty liveness set (`staking_exec.rs`,
+`Participation::proven_live = Some(∅)`), and the refill slots stay empty: on the chain at most
+`growth_limit(seated)` newcomers join per boundary. A committee below four seats regains one seat
+per boundary instead of all at once. This is the strict form, in force from genesis, following
+the decisions file's rule "strict at genesis, relax later by schedule": a later liveness source
+admits more newcomers than today, so adding it loosens the rule, and loosening needs its own
+activation height but no fight over value already at risk.
+
+### The liveness source: open, two candidates (owner question)
+
+| Candidate | How it proves liveness | What it costs |
+|---|---|---|
+| **probation seat** (recommended) | a newcomer serves its first committee epoch with weight 0 and no seat, like a held tombstone (STK-22); its anchor participation, already counted from headers, decides at the next boundary whether it is proven live | no new transaction kind, signing domain or state prefix; a new committee rule and vectors. Open sub-question: whether a probationer leads anchor slots. If it does, a dark probationer costs its anchor slots every epoch it is held; if it does not, its liveness has to be judged on something other than anchor slots (for example, its votes) |
+| **signed liveness action** | a newcomer signs a recent block id in a transaction; a fresh signature is the proof | a registry number (transaction kind), a signing domain, and a record of recent block ids in state for the check; proves that a key signed, not that a node is following the chain |
+
+Either one fills the set `staking_exec.rs` passes today as empty; the staking crate's gate
+(`maya_staking::admit`) already takes any set. Neither is built.
+
+### The seat waiver of a disclosed one-operator launch (STK-17, STK-25)
+
+Merging #704 (decision 3: the operator floor binds at the format-freeze height; before it, one
+operator may run the chain if the genesis names it) into this PR met STK-17's seven-seat rule: a
+stake-weighted value-bearing genesis needs its bonds' operators to hold seven seats, and the seat
+floor gives one operator four. The disclosed one-operator genesis that decision 3 allows was
+refused ("operators hold 4"), and two tests went red
+(`genesis-ceremony` `a_one_operator_launch_names_its_operator_and_its_freeze_height`, `xtask`
+`one_disclosed_operator_passes_and_an_undisclosed_one_fails_the_cap`). The seven seats are now
+waived in exactly the case the operator floor is: before the freeze height, one distinct operator
+bonded, and `single_operator` naming it (`launch_phase::one_operator_launch`). Seats under one
+party protect nothing against that party, and requiring seven would only make the genesis invent
+operators, which decision 3 refuses. The seven validators (C5) still bind. The node checks the
+seats after the operator floor, so an undisclosed one-operator genesis is told to name its
+operator. `xtask genesis-check` applies the same waiver.
+
+### Evidence (2026-12-06)
+
+- `crates/staking/tests/committee_liveness.rs`: the gate for any set, plus
+  `the_cap_limits_how_many_unproven_newcomers_join_not_where_they_rank` and
+  `an_unproven_newcomer_ranked_first_still_leaves_the_refill_slot_to_a_live_one`.
+- `crates/node/tests/bft_staking_tests.rs`: `a_never_online_newcomer_takes_no_refill_slot_on_the_chain`
+  (a one-seat chain and three absent registrants: one joins, not three) and
+  `a_disclosed_one_operator_weighted_launch_is_not_refused_for_its_seats`.
+- `crates/node/src/genesis/launch_phase.rs`:
+  `the_one_operator_launch_holds_before_the_freeze_height_and_ends_at_it` (accepted at `F − 1`,
+  not at `F`).
+- Vectors: STK-23's `committee_entry` cases in `spec/tests/consensus.json`, replayed by the node
+  (`consensus_conformance.rs`, against `maya_staking::admit` with the node's arguments) and by
+  `spec/verifier-ts/verify.ts`.
+
+Consensus-visible: the next committee changes at every boundary whose staying members hold fewer
+than three seats and that has more than one newcomer outranking the rest. Part of the same
+re-freeze.
