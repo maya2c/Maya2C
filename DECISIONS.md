@@ -1171,7 +1171,7 @@ CON-14 fixed the outer form of the rules digest and left its two inputs to
 tooling; ADR-160 pinned a zero label until that tooling existed. The inputs
 are now defined in spec/12: the spec bundle is every file under `spec/` read
 from one commit's git tree (so line-ending conversion and uncommitted edits
-cannot move it), and the constants digest is over `spec/constants.toml`, 211
+cannot move it), and the constants digest is over `spec/constants.toml`, 213
 consensus constants that a node test holds equal to the compiled values.
 `cargo xtask rules-digest` computes both and the digest without building the
 node; `release-check` refuses a production build whose pinned digest differs.

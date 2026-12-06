@@ -425,6 +425,11 @@ type = "u32"
 value = "64"
 
 [[constant]]
+path = "custom_l1_node::crypto::suites::MIN_GOVERNED_DEFAULT_FAMILIES"
+type = "u8"
+value = "2"
+
+[[constant]]
 path = "custom_l1_node::crypto::validator_keys::PUBLIC_KEY_LEN"
 type = "usize"
 value = "2592"
@@ -798,6 +803,11 @@ value = "5001"
 path = "maya_governance::limits::MIN_QUORUM_BPS"
 type = "u32"
 value = "1000"
+
+[[constant]]
+path = "maya_governance::limits::MIN_QUORUM_COINS"
+type = "u128"
+value = "100000"
 
 [[constant]]
 path = "maya_governance::limits::MIN_TIMELOCK_BLOCKS"

@@ -34,7 +34,7 @@ The requirement from the hooks is narrow and strict:
    uncommitted edits irrelevant by construction. Everything under `spec/` is in,
    prose included: an interpretation of which files are "normative" would be one
    more thing two implementers could disagree on.
-2. **A constants table in the spec** (RID-2): `spec/constants.toml`, 211 rows of
+2. **A constants table in the spec** (RID-2): `spec/constants.toml`, 213 rows of
    `path`, `type`, `value` for the consensus constants the node compiles as plain
    unsigned integers, with a node integration test holding every row equal to the
    compiled value and every listed constant to a row. Values are canonical decimal
