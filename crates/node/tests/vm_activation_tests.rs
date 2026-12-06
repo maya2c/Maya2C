@@ -216,6 +216,38 @@ fn the_compiled_default_runs_the_vm_from_block_zero() {
     );
 }
 
+/// ADR-181: no feature schedule turns the VM on. The VM height is a genesis
+/// parameter, so a schedule that activates every dark feature at block zero
+/// leaves a genesis's `VM_NEVER` in place.
+///
+/// The literal names every field: a feature bit added later fails to compile
+/// here, and whoever adds a VM bit has to decide this test's assertion again.
+#[test]
+fn vm_sandbox_escape_key_theft_a_full_feature_schedule_does_not_enable_the_vm() {
+    let everything = custom_l1_node::upgrade::FeatureActivations {
+        dvp: 0,
+        iot: 0,
+        threat_intel: 0,
+        stateless: 0,
+        work_claim: 0,
+        htlc_lattice: 0,
+        zkml: 0,
+        rwa_strict: 0,
+    };
+    for height in [0, 1, 1_000_000, u64::MAX - 1] {
+        let context = BlockContext::at_height(height)
+            .with_vm_activation(VM_NEVER)
+            .with_features(everything);
+        assert!(!context.vm_active(), "height {height}");
+        assert_eq!(context.vm_activation, VM_NEVER);
+        // In either order.
+        let context = BlockContext::at_height(height)
+            .with_features(everything)
+            .with_vm_activation(VM_NEVER);
+        assert!(!context.vm_active(), "height {height}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // the genesis parameter
 // ---------------------------------------------------------------------------

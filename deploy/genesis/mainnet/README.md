@@ -116,13 +116,16 @@ cargo xtask genesis-check out/genesis.json
 
 ## Dry run (2026-11-08, throwaway keys, nothing published)
 
-`cargo xtask ceremony-rehearsal` repeats the whole run in one command: 7 validator keys, each
-created inside its own `maya2c-signer`, 7 operator addresses, 3 council keys, the ceremony with
-the values above (`--supply 0`, 1,000-coin bonds, reserve priced from `mining.json`),
-`genesis-check`, then 7 production-build validators from that genesis on this machine, each
-signing through its signer with `--remote-signer` (a production build refuses `--validator-key`,
-ADR-181). Rehearse it before the real ceremony. Results and
-real output: `reports/sessions/2026-11-08-ceremony-dry-run.md`.
+`cargo xtask ceremony-rehearsal` repeats the whole run in one command: 7 validator keys, 7
+operator addresses, 3 council keys, the ceremony with the values above (`--supply 0`, 1,000-coin
+bonds, reserve priced from `mining.json`), `genesis-check`, then 7 production-build validators
+from that genesis on this machine. Rehearse it before the real ceremony. Results and real output
+of the 2026-11-08 run: `reports/sessions/2026-11-08-ceremony-dry-run.md`.
+
+That run made sealed key files and started each validator with `--validator-key`. Since
+ADR-181 a mainnet node refuses `--validator-key`, so the rehearsal now creates each key inside
+its own `maya2c-signer` and starts each validator with `--remote-signer`. **That version has not
+been run yet**; run it before the real ceremony and record the output beside the 2026-11-08 one.
 
 - The ceremony prints `total supply 122753829695366067419575633036805965021648`, which is the reserve
   plus 7 × 10^27 (seven 1,000-coin bonds), exactly. `genesis-check`: **PASS** (it prints only

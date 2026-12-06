@@ -83,8 +83,10 @@ jobs:
             cargo build --release --locked --target ${{ matrix.target }} \
               -p maya2c-node --no-default-features --features production
           fi
+          # maya2c-signer: a mainnet node refuses --validator-key and signs
+          # through it (ADR-033, ADR-181), so it ships with the node.
           cargo build --release --locked --target ${{ matrix.target }} \
-            -p l1-wallet -p maya2c-peerid -p maya2c-cli
+            -p l1-wallet -p maya2c-peerid -p maya2c-cli -p maya2c-signer
 
       # A binary that does not start is worse than no binary.
       - name: Smoke test
@@ -94,6 +96,7 @@ jobs:
           "$dir/maya2c-node${{ matrix.exe }}" --help | head -1
           "$dir/l1-wallet${{ matrix.exe }}" --version
           "$dir/maya2c${{ matrix.exe }}" --version
+          "$dir/maya2c-signer${{ matrix.exe }}" --version
           # A production build writes sealed keys only (ADR-049).
           head -c 32 /dev/urandom | base64 > "$RUNNER_TEMP/v.pass"
           "$dir/maya2c-node${{ matrix.exe }}" --validator-passphrase-file "$RUNNER_TEMP/v.pass" \
@@ -112,7 +115,7 @@ jobs:
         run: |
           name=maya2c-${{ matrix.target }}
           mkdir -p "dist/$name"
-          for b in maya2c-node l1-wallet maya2c-peerid maya2c; do
+          for b in maya2c-node l1-wallet maya2c-peerid maya2c maya2c-signer; do
             cp "target/${{ matrix.target }}/release/$b${{ matrix.exe }}" "dist/$name/"
           done
           cp LICENSE* README.md "dist/$name/" 2>/dev/null || true

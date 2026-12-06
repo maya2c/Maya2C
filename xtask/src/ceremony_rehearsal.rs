@@ -13,10 +13,11 @@
 //!    and every bond exactly `--min-self-bond`.
 //! 3. `cargo xtask genesis-check` on the output.
 //! 4. Seven signers, then seven production validators from that genesis, each
-//!    signing through its own signer (`--remote-signer`): a production build
-//!    refuses `--validator-key` (ADR-181), so this is the only way a mainnet
-//!    validator signs, and the rehearsal runs it. The checks: one chain with
-//!    blocks committed, `get_chain_info` names `maya-mainnet`, `get_supply`
+//!    signing through its own signer (`--remote-signer`): a node serving a
+//!    mainnet chain id refuses `--validator-key` (ADR-181), so this is the
+//!    only way a mainnet validator signs, and the rehearsal runs it. The
+//!    checks: one chain with blocks committed, `get_chain_info` names
+//!    `maya-mainnet`, `get_supply`
 //!    equals reserve + 7 x bond, addresses print as `maya1…`, and (unless
 //!    `--no-mining`) a mined share is paid from the reserve with nothing
 //!    minted. Mining opens at the first epoch boundary, 3,600 blocks in.

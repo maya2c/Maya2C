@@ -390,12 +390,13 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
     if g.shielded_activation_height != Some(u64::MAX) {
         out.push("shielded pool is not off: its circuit is unaudited (ADR-037)".to_string());
     }
-    // Contract code runs in the validator's process; until the VM has had an
-    // external review a sandbox escape there is a key theft (ADR-181). Absent
+    // Contract code runs in the validator's process; until a reviewed
+    // activation height is written down, a sandbox escape there is a key theft
+    // (ADR-181). Absent
     // is refused too: it means block zero.
     if g.vm_activation_height != Some(u64::MAX) {
         out.push(
-            "contract VM is not off: it runs in the validator process unreviewed (ADR-181)"
+            "contract VM is not off: it runs in the validator process, and no reviewed activation height is written down (ADR-181)"
                 .to_string(),
         );
     }

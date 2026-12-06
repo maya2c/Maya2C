@@ -17,8 +17,8 @@ optional in every build.
 So one sandbox escape in the engine or in a host function, triggered by a
 deployment anyone can pay for, reaches the key of every validator that
 executes the block, all at once. A stolen validator key signs equivocations
-that slash its bond, and enough of them stop finality. The VM has had no
-external review.
+that slash its bond, and enough of them stop finality. No reviewed
+activation height for the VM is written down.
 
 The two halves of the risk differ in how they can be fixed:
 
@@ -51,16 +51,29 @@ The two halves of the risk differ in how they can be fixed:
   exactly `u64::MAX`, absent included; and the node refuses at start to serve
   a value-bearing chain whose genesis lets the VM run (`check_vm_guard`). A
   reviewed mainnet height is a deliberate code change to all three, never a
-  flag.
-- **A production node refuses `--validator-key`.** A `--features production`
-  build of `maya2c-node` stops before reading the key file and tells the
-  operator to use `--remote-signer`. An observer (neither flag) still starts.
-  Devnet and testnet builds keep the key-file path.
+  flag. The node and the ceremony use one rule for "value-bearing": any chain
+  id containing "mainnet", case and spaces ignored.
+- **A mainnet node refuses `--validator-key`, in every build.** Once the
+  genesis is read, and before the state opens or the key file is read,
+  `maya2c-node` serving a value-bearing chain id given `--validator-key` stops
+  and tells the operator to use `--remote-signer` (`check_signer_source`,
+  called with the VM guard through `check_chain_start`). An observer (neither
+  flag) still starts. The refusal is keyed to the chain id, not to the
+  `production` build feature: the published release binaries are production
+  builds, and testnet validators start them with `--validator-key`
+  (`scripts/join-testnet.sh`, the testnet VM installer). A testnet holds no
+  value and keeps its key-file path; a mainnet start never loads one.
+- **`maya2c-signer` ships in the release archives** beside `maya2c-node`
+  (`release-binaries.yml`), so the one signing path mainnet allows comes with
+  the binaries an operator downloads.
 
 Enabling the VM on mainnet later is a protocol upgrade: a binary that appends
 a feature bit for it (bits are append-only, ADR-082) and a schedule entry at a
 height written down after the review. This ADR does not add that bit; the
-chain has nothing to enable until the review exists.
+chain has nothing to enable until that height exists. Today no feature
+schedule can move the VM height: `BlockContext::with_features` leaves it
+alone (pinned by
+`vm_sandbox_escape_key_theft_a_full_feature_schedule_does_not_enable_the_vm`).
 
 ## Consequences
 
@@ -68,24 +81,28 @@ chain has nothing to enable until the review exists.
   (tokens, NFTs, games) waits for the review and the upgrade.
 - Every genesis that names no VM height, every existing test and the testnet
   run as before: the compiled default is zero.
-- A mainnet operator must run `maya2c-signer`. A production binary given
-  `--validator-key` refuses to start, with the fix in the message.
-  `cargo xtask ceremony-rehearsal` runs its seven production validators the
-  mainnet way, each through its own `maya2c-signer`, so the one signing path
-  mainnet allows is rehearsed end to end.
-- Open: the published release binaries are production builds, and
-  `scripts/join-testnet.sh` starts them with `--validator-key`. A testnet
-  validator that upgrades to a release carrying this change stops at start
-  until that script moves to `maya2c-signer` (which the release does not yet
-  ship) or the refusal is keyed to the chain id rather than the build feature.
-  That choice is left to review; it is not made here.
+- A mainnet operator must run `maya2c-signer`. A node given a mainnet
+  genesis and `--validator-key` refuses to start, with the fix in the
+  message. `cargo xtask ceremony-rehearsal` is written to run its seven
+  production validators the mainnet way, each through its own
+  `maya2c-signer`; that version of the rehearsal has not been run yet
+  (the 2026-11-08 record is of the earlier key-file version).
+- Testnet validators that upgrade to a release carrying this change keep
+  starting with `--validator-key`: the refusal reads the chain id, and
+  `maya-testnet-1` is not value-bearing.
 - `cargo xtask proving` sets the VM off in its genesis as mainnet has it
   (`proving::as_mainnet`), so the proving chain does not run contracts that
   mainnet refuses.
 - The remote signer moves the key out of the node process, not off the
   machine: a sandbox escape followed by a local privilege escalation still
-  reaches it. Running the signer on separate hardware is an operator choice
-  this ADR does not enforce.
+  reaches it. **Open:** the finding's register entry asks that a remote
+  signer count only when it runs under a separate OS account (or separate
+  hardware). Nothing enforces that: over its TCP channel the node cannot see
+  which account the signer runs as. This narrows the key-theft path, it does
+  not close it; on mainnet the sandbox half is closed by the VM being off,
+  and what remains is the network and RPC stack's own memory-disclosure
+  surface. Whether to require and check separate accounts is a security
+  decision left to the owner.
 - Mempool admission does not check the gate yet. A contract transaction sent
   to a mainnet node waits in the pool and is passed over by every block, and a
   signed deployment still has its module's shape scanned at admission

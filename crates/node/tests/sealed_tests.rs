@@ -1129,3 +1129,51 @@ fn a_sealed_call_over_the_sealed_budget_is_refused_before_it_runs() {
     fixture.apply(reveal, 5).expect("the reveal block applies");
     assert!(wrote(&fixture, &ids[1]), "the honest sealed call must run");
 }
+
+// ---------------------------------------------------------------------------
+// the VM activation height (ADR-181)
+// ---------------------------------------------------------------------------
+
+/// A sealed deployment revealed while the VM is off is a no-op: the reveal
+/// block applies, the envelope is consumed, no code is stored and the sender
+/// pays nothing at reveal. The same envelope with the VM on deploys, so the
+/// test fails if the gate stops reaching the revealed path.
+#[test]
+fn vm_sandbox_escape_key_theft_a_sealed_deploy_revealed_with_the_vm_off_deploys_nothing() {
+    use custom_l1_node::state::context::{VM_ACTIVATION_HEIGHT, VM_NEVER};
+
+    for (vm_activation, deploys) in [(VM_NEVER, false), (VM_ACTIVATION_HEIGHT, true)] {
+        let sender = generate_signing_key().expect("key");
+        let keepers = keepers(3);
+        let mut funded = vec![(sender.address(), 1_000_000u64)];
+        funded.extend(keepers.iter().map(|(key, _)| (key.address(), 10_000u64)));
+        let fixture = fixture(&funded);
+        let at = |height: u64| BlockContext::at_height(height).with_vm_activation(vm_activation);
+
+        let code = wasm(WRITER_WAT);
+        let (envelope, id) = fixture.seal(&contract_deploy(code.clone()), &sender, 0, 5);
+        fixture
+            .db
+            .apply_block(&block_of(vec![envelope]), at(1))
+            .expect("a sealed envelope is included whatever it holds");
+        let before = fixture.balance(&sender.address());
+
+        fixture
+            .db
+            .apply_block(&block_of(fixture.shares(&id, 5, 3, &keepers)), at(5))
+            .expect("the reveal block applies either way");
+
+        let nonce = u64::from_le_bytes(id[..8].try_into().unwrap());
+        let contract =
+            custom_l1_node::core::payload::derive_contract_id(&sender.address(), nonce, &code);
+        assert_eq!(
+            fixture.db.get_code(&contract).expect("read").is_some(),
+            deploys,
+            "vm_activation {vm_activation}"
+        );
+        assert!(!fixture.is_pending(&id, 5), "consumed either way");
+        if !deploys {
+            assert_eq!(fixture.balance(&sender.address()), before, "no gas spent");
+        }
+    }
+}

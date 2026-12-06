@@ -137,8 +137,8 @@ pub struct GenesisConfig {
     ///
     /// Contract code runs inside the validator's process, so a sandbox escape
     /// there reaches whatever that process holds. A value-bearing genesis
-    /// names `u64::MAX` ([`crate::state::context::VM_NEVER`]) until the VM has
-    /// had an external review. Absent means block zero, what every genesis
+    /// names `u64::MAX` ([`crate::state::context::VM_NEVER`]) until a reviewed
+    /// activation height is written down. Absent means block zero, what every genesis
     /// before ADR-181 meant, and leaves the genesis id as it was; present, it
     /// is committed into the id (`chain_id_commitment`), so two operators who
     /// disagree about whether contracts run disagree about block zero.

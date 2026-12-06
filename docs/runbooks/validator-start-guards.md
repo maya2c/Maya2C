@@ -4,23 +4,30 @@ Start-up checks that protect a validator from its own machine, its own
 network and its own process. None changes consensus: they decide whether a
 node starts, and what it dials.
 
-## Key outside the node (production builds)
+## Key outside the node (mainnet)
 
-A `--features production` build refuses `--validator-key` and stops before it
-reads the file (ADR-181). The node runs contract code, the RPC server and the
-network stack; a key loaded into that process is one sandbox escape or memory
-disclosure away from theft. A mainnet validator signs through `maya2c-signer`
-with `--remote-signer <ADDR>`, `--signer-pin`, `--validator-pubkey` and
-`--signer-identity` (ADR-033). With neither flag the node starts as an
-observer. A build without the `production` feature (`cargo build`, the
-localnet and proving harnesses) still accepts `--validator-key`. The published
-release binaries are production builds, so they refuse it on every chain,
-testnet included (ADR-181, Consequences). `cargo xtask ceremony-rehearsal`
-shows the remote-signer start for seven validators.
+A node whose genesis names a value-bearing chain id (any id containing
+"mainnet", case and spaces ignored) refuses `--validator-key`, in every build,
+and stops before it opens the state or reads the file (ADR-181). The node runs
+contract code, the RPC server and the network stack; a key loaded into that
+process is one sandbox escape or memory disclosure away from theft. A mainnet
+validator signs through `maya2c-signer` (in the release archives beside
+`maya2c-node`) with `--remote-signer <ADDR>`, `--signer-pin`,
+`--validator-pubkey` and `--signer-identity` (ADR-033). With neither flag the
+node starts as an observer.
 
-The same binary also refuses to serve a mainnet genesis whose contract VM can
-run (`vm_activation_height` other than `u64::MAX`). Mainnet launches with the
-VM off until it has had an external review.
+Testnets, devnets and the localnet and proving harnesses keep
+`--validator-key`, release binaries included: the check reads the chain id,
+not the build. `cargo xtask ceremony-rehearsal` is written to start seven
+mainnet validators through their signers; that version has not been run yet.
+
+The signer is a separate process, not a separate account: nothing checks
+that it runs as another OS user, so a local privilege escalation after a
+node compromise still reaches it. Run it under its own account.
+
+The same check refuses to serve a mainnet genesis whose contract VM can run
+(`vm_activation_height` other than `u64::MAX`). Mainnet launches with the VM
+off until a reviewed activation height is written down.
 
 ## Windows power plan
 

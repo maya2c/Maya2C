@@ -327,7 +327,8 @@ fn shielded_activation_for(chain_id: &str, circuit_audited: bool) -> u64 {
 ///
 /// Any name containing "mainnet" counts, so `maya2c-mainnet` or `maya-mainnet-1`
 /// cannot skip the premine, council and shielded guards by spelling. The node's
-/// startup guard still matches only the exact names it lists (not changed here).
+/// start guards (`bins/maya2c-node`, `is_value_bearing`) apply the same rule
+/// (ADR-181).
 fn is_value_bearing(chain_id: &str) -> bool {
     chain_id.trim().to_ascii_lowercase().contains("mainnet")
 }
@@ -474,8 +475,9 @@ fn launch_config(
 /// The `vm_activation_height` a genesis for `chain_id` gets (ADR-181).
 ///
 /// A value-bearing chain gets "never": contract code runs in the validator's
-/// process, and the VM has had no external review. Any other genesis names
-/// none, which is block zero, so a testnet keeps its contracts and its id.
+/// process, and no reviewed activation height is written down. Any other
+/// genesis names none, which is block zero, so a testnet keeps its contracts
+/// and its id.
 /// A reviewed mainnet height is a deliberate change here and in
 /// `cargo xtask genesis-check`, never a flag an operator can pass by mistake.
 fn vm_activation_for(chain_id: &str) -> Option<u64> {

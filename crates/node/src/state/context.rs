@@ -103,8 +103,8 @@ pub const VM_ACTIVATION_HEIGHT: u64 = 0;
 
 /// The VM activation height meaning "never" (ADR-181). Contract code runs in
 /// the validator's process, so mainnet launches with deploy and call refused
-/// until a later upgrade schedules a height after an external review. Turning
-/// it on later is an upgrade; turning it off once contracts hold value is not.
+/// until a later upgrade schedules a reviewed, written-down height. Turning it
+/// on later is an upgrade; turning it off once contracts hold value is not.
 pub const VM_NEVER: u64 = u64::MAX;
 
 /// First height at which RWA delivery-versus-payment swaps execute: none.
