@@ -233,10 +233,20 @@ fn governance_default_suite_is_ml_dsa_87_and_is_checked_by_the_node() {
         )
         .is_err()
     );
+    // A single-family suite is refused as a voted default (ADR-180); the
+    // two-family hybrid is admitted.
     assert!(
         suites::check_parameter(
             ParameterKey::DefaultSignatureSuite,
             Amount::from_u64(0x21),
+            &custom_l1_node::crypto::suites::SuiteSunsets::EMPTY
+        )
+        .is_err()
+    );
+    assert!(
+        suites::check_parameter(
+            ParameterKey::DefaultSignatureSuite,
+            Amount::from_u64(0x30),
             &custom_l1_node::crypto::suites::SuiteSunsets::EMPTY
         )
         .is_ok()

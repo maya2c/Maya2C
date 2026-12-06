@@ -59,6 +59,8 @@ fn the_wasmtime_version_pin_has_not_drifted() {
         manifest.lines().any(|l| l.trim_start().starts_with(&pin)),
         "WASMTIME_VERSION {WASMTIME_VERSION} is not the wasmtime pin in crates/vm/Cargo.toml"
     );
+    // The lock, and the Cranelift crates the `=` pin does not hold, are
+    // checked package by package in tests/compiler_pin_tests.rs.
 }
 
 #[test]
@@ -588,7 +590,9 @@ fn gas_exhaustion_discards_the_writes_that_preceded_it() {
     );
 
     let baseline = MemoryState::default();
-    let execution = vm.execute(&module, CONTRACT, &[], 200_000, baseline);
+    // Enough for the upfront price (ADR-142: length and shape) and the write,
+    // so the loop is what runs out.
+    let execution = vm.execute(&module, CONTRACT, &[], 2_000_000, baseline);
 
     assert!(matches!(execution.outcome, Err(VmError::OutOfGas { .. })));
 

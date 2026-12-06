@@ -398,3 +398,18 @@ fn an_emergency_never_retires_both_families() {
         })
     );
 }
+
+#[test]
+fn the_migration_window_is_thirty_days_at_one_block_per_second() {
+    // 30 d * 86_400 s/d at 1 block/s. The old 172_800 was 30 d only at 15 s.
+    assert_eq!(MIN_MIGRATION_WINDOW, 2_592_000);
+}
+
+#[test]
+fn the_emergency_window_is_three_days_at_one_block_per_second() {
+    // 3 d * 86_400 s/d at 1 block/s. The old 17_280 was 3 d only at 15 s, and
+    // 4.8 h at the real rate: too short for holders to move their funds.
+    assert_eq!(MIN_EMERGENCY_WINDOW, 259_200);
+    // The emergency path is a shortcut, never a longer road.
+    const { assert!(MIN_EMERGENCY_WINDOW < MIN_MIGRATION_WINDOW) };
+}

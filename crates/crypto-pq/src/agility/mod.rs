@@ -25,20 +25,24 @@ use crate::suite::{SuiteFamily, SuiteId};
 /// The floor below which the audit flags a suite: NIST category 1.
 pub const MIN_PQ_SECURITY_BITS: u16 = 128;
 
-/// The floor for the *default* suite, the one new accounts are created under:
-/// NIST category 3 (ADR-082 amendment, G23). Above [`MIN_PQ_SECURITY_BITS`]
-/// on purpose: a suite at the category-1 floor may still sign, but governance
-/// can never make it what every new account gets.
+/// The floor for a *single-family* default suite, the one new accounts are
+/// created under: NIST category 3 (ADR-082 amendment, G23; CRY-9). Above
+/// [`MIN_PQ_SECURITY_BITS`] on purpose: a one-family suite at the category-1
+/// floor may still sign, but governance can never make it what every new
+/// account gets. A hybrid is not held to it: see [`SuitePolicy::may_be_default`].
 pub const MIN_DEFAULT_PQ_SECURITY_BITS: u16 = 192;
 
-/// The shortest ordinary migration window: sized as about 30 days at 15 s
-/// blocks, which is 2 days at the measured DAG-BFT rate of about one block a
-/// second (`docs/block-time.md`, open item 4; ADR-082 H3 counts it as 2 days).
-pub const MIN_MIGRATION_WINDOW: u64 = 172_800;
+/// The shortest ordinary migration window: 30 days at one block per second
+/// (`round_interval_ms` 500, an anchor every two rounds; `docs/block-time.md`).
+/// It was 172,800, which was 30 days only at 15-second blocks and 2 days at the
+/// real rate (Eric, 2026-12-05: fixed before genesis).
+pub const MIN_MIGRATION_WINDOW: u64 = 2_592_000;
 
-/// The shortest *emergency* window: about 3 days. For a suite that has been
-/// broken in public, a month of exposure is worse than a rushed migration.
-pub const MIN_EMERGENCY_WINDOW: u64 = 17_280;
+/// The shortest *emergency* window: 3 days at one block per second. It was
+/// 17,280, which was 3 days only at 15-second blocks and 4.8 hours at the real
+/// rate, too short for holders to react. For a suite that has been broken in
+/// public, a month of exposure is worse than a rushed migration.
+pub const MIN_EMERGENCY_WINDOW: u64 = 259_200;
 
 /// Which network a policy governs. Only devnet admits Ed25519.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

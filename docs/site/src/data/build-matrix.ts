@@ -83,8 +83,14 @@ function windowsSteps(version: string): Step[] {
     ...winget,
     {
       title: "Install Git, Rust and LLVM",
-      body: ["LLVM provides `lld-link`, the linker this repository uses on Windows, and `libclang` for RocksDB."],
-      command: "winget install --id Git.Git -e\nwinget install --id Rustlang.Rustup -e\nwinget install --id LLVM.LLVM -e",
+      body: [
+        "LLVM provides `lld-link`, the linker this repository uses on Windows, and `libclang` for RocksDB.",
+        "Rustup is installed with no toolchain of its own: the one this repository builds with is the nightly its `rust-toolchain.toml` names, installed in the last step.",
+      ],
+      // `--override` replaces winget's silent switches (`-y -q`), which would
+      // otherwise let rustup-init install its default, stable.
+      command:
+        'winget install --id Git.Git -e\nwinget install --id Rustlang.Rustup -e --override "-y --default-toolchain none"\nwinget install --id LLVM.LLVM -e',
       lang: "powershell",
     },
     {
