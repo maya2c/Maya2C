@@ -63,6 +63,7 @@ mod safety_guard;
 mod update_notice;
 mod validator_key;
 use custom_l1_node::consensus::bft::catchup::Anchor;
+use custom_l1_node::consensus::bft::doppelganger::{InstanceLock, Listen};
 use import::{backfill_loop, block_import_loop};
 use pruning::{open_or_bootstrap, pruning_loop, pruning_services};
 
@@ -217,6 +218,9 @@ struct Args {
     /// Start a validator with no BFT safety log on a recent chain (audit L-2).
     /// The operator's statement that this key never signed in this epoch.
     never_signed: bool,
+    /// How long a validator listens for another instance of its key before
+    /// it signs (ADR-182).
+    doppelganger: Listen,
     /// DAG-BFT: catch up through this peer's attested checkpoint and follow
     /// attested blocks (ADR-038), for a node that was down too long to rejoin.
     catch_up_from: Vec<String>,
@@ -296,6 +300,7 @@ impl Default for Args {
             trusted_block: None,
             allow_unconfirmed_start: false,
             never_signed: false,
+            doppelganger: Listen::DEFAULT,
             catch_up_from: Vec::new(),
             allow_private_peers: false,
             allow_unpinned_bootnodes: false,
@@ -365,6 +370,11 @@ fn print_usage() {
          --i-know-this-validator-never-signed  start a committee validator whose <data-dir>/bft is missing\n                           \
          on a recent chain. Only for a key that signed nothing this epoch: otherwise it can sign\n                           \
          a round twice, which is equivocation and is slashed\n  \
+         --doppelganger-rounds <N>  a validator listens for N new certified rounds (default 8),\n                           \
+         and at least 5 s plus up to 5 s at random, before it signs; it refuses to sign if it\n                           \
+         sees its own key signing elsewhere, then or later (ADR-182). 0 turns the listen off\n  \
+         --doppelganger-window-ms <MS>  longest that listen lasts before the random part (default\n                           \
+         15000), for a committee that restarts all at once and has no rounds to show\n  \
          --allow-sleep        Windows: start a validator even if the AC power plan can sleep the PC\n  \
          --validator-key <PATH>  DAG-BFT validator key; without it the node observes\n  \
          --generate-validator-key <PATH>  write a new validator key, print its public key;\n                           \
@@ -456,6 +466,8 @@ fn parse_args_from(arguments: impl Iterator<Item = String>) -> Result<Args, Box<
                 args.allow_unconfirmed_start = true;
             }
             "--i-know-this-validator-never-signed" => args.never_signed = true,
+            "--doppelganger-rounds" => args.doppelganger.rounds = value()?.parse()?,
+            "--doppelganger-window-ms" => args.doppelganger.window_ms = value()?.parse()?,
             "--catch-up-from" => args.catch_up_from.push(value()?),
             "--allow-private-peers" => args.allow_private_peers = true,
             "--allow-unpinned-bootnodes" => args.allow_unpinned_bootnodes = true,
@@ -869,6 +881,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if mode == "dag-bft" && args.mine {
         return Err("--mine is a proof-of-work flag; this genesis runs dag-bft".into());
     }
+    // Before anything opens `bft/` or the state: a second process on this data
+    // directory stops here, not after both have signed (ADR-182). Held until
+    // `main` returns; the OS releases it however the process ends.
+    let _instance_lock = match &config.bft {
+        Some(_) => {
+            let lock = InstanceLock::acquire(&args.data_dir.join(bft::BFT_DIR))?;
+            println!("instance:    locked {}", lock.path().display());
+            Some(lock)
+        }
+        None => None,
+    };
 
     check_shielded_guard(
         &config.chain_id,
@@ -1116,6 +1139,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
             args.allow_unconfirmed_start,
         )
         .await?;
+        // ADR-182: a validator starts as an observer and takes its key back only
+        // after a listen that saw no other instance of that key signing.
+        let listen_key = setup.signer.clone().filter(|_| args.doppelganger.enabled());
+        let start_setup = match listen_key {
+            Some(_) => custom_l1_node::consensus::bft::BftSetup {
+                signer: None,
+                ..setup.clone()
+            },
+            None => setup.clone(),
+        };
         // Certificate replay (ADR-052) verifies against the committee alone and
         // would ignore the trusted block, so a node held to one skips it.
         // Otherwise a node that comes back from a replay is a full engine, so it
@@ -1123,7 +1156,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let replayed = if args.catch_up_from.is_empty() || anchor != Anchor::Unanchored {
             None
         } else {
-            match bft::sync_certificates(&args.catch_up_from, &chain, &setup, &args.data_dir).await
+            match bft::sync_certificates(&args.catch_up_from, &chain, &start_setup, &args.data_dir)
+                .await
             {
                 Ok((url, driver, opening)) => {
                     println!(
@@ -1142,7 +1176,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let synced = replayed.as_ref().map(|(url, _, _)| url.clone());
         let (mut driver, opening) = match replayed {
             Some((_, driver, opening)) => (driver, opening),
-            None => bft::open(&setup, &args.data_dir, &chain)?,
+            None => bft::open(&start_setup, &args.data_dir, &chain)?,
         };
         let mut rescue_requests = None;
         if let Some(first) = args.catch_up_from.first() {
@@ -1179,9 +1213,28 @@ async fn main() -> Result<(), Box<dyn Error>> {
         // reachable source, or none serving the chain through it, nothing was
         // caught up, and the node does not start (B49).
         rejoin::require_reached(&lock_chain(&chain), anchor)?;
+        // After catch-up, so the listen starts from the tip this node will
+        // sign above, and its window is spent on the live network.
+        match listen_key {
+            Some(key) => {
+                driver.begin_listen(key, args.doppelganger, &lock_chain(&chain), bft::now_ms())?;
+                println!(
+                    "doppelganger: listening for {} rounds or {} ms before signing (ADR-182)",
+                    args.doppelganger.rounds, args.doppelganger.window_ms
+                );
+            }
+            None if setup.signer.is_some() => eprintln!(
+                "warning: doppelganger listen off: this validator signs at once, and a second \
+                 instance of its key on another host would not be noticed (ADR-182)"
+            ),
+            None => {}
+        }
         let size = setup.committee.len();
         match driver.validator_id() {
             Some(id) => println!("dag-bft:     validator {id} of {size}"),
+            None if driver.is_listening() => {
+                println!("dag-bft:     validator of {size}, observing until the listen ends");
+            }
             None => println!("dag-bft:     observer of {size} validators"),
         }
         critical.spawn(bft::bft_loop(
