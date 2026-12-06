@@ -513,7 +513,24 @@ impl StateDB {
         if let Err(why) = check_member_set(rotation.threshold, &rotation.members) {
             return refuse(why);
         }
-        let _ = genesis_threshold;
+        // A quorum approves its own successor, so without a floor a 2-of-3
+        // council could hand itself to one key. `council` is the council in
+        // force at this height, so a pending rotation that has not taken over
+        // does not count as the current threshold. Fail closed: a council
+        // with no genesis threshold on record cannot rotate at all.
+        let Some(genesis_threshold) = genesis_threshold else {
+            return refuse(
+                "no genesis threshold is on record, so the floor cannot be checked".into(),
+            );
+        };
+        if let Err(why) = maya_governance::council_floor::check_rotation_floor(
+            genesis_threshold,
+            council.threshold,
+            rotation.threshold,
+            rotation.members.len(),
+        ) {
+            return refuse(why.to_string());
+        }
         if acceptances.len() != rotation.members.len() {
             return refuse(format!(
                 "{} acceptances for {} members",
