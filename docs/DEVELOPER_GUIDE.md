@@ -2,7 +2,7 @@
 
 From a fresh clone to a change that is ready for review. The measured build
 figures and machine limits live in [build.md](build.md); the rules every change
-follows live in [CLAUDE.md](../CLAUDE.md) and [invariants.md](invariants.md).
+follows live in [ENGINEERING_RULES.md](ENGINEERING_RULES.md) and [invariants.md](invariants.md).
 How the node fits together: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 1. Toolchain
