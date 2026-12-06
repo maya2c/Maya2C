@@ -23,7 +23,7 @@ fn account(balance: u64, nonce: u64) -> Value {
 fn state(tree: &VerifiedTree<[u8; 32]>, key: &Key) -> AccountState {
     tree.get(key)
         .expect("opened")
-        .map(|value| AccountState::decode(&value))
+        .map(|value| AccountState::decode(&value).expect("kind 0"))
         .unwrap_or_default()
 }
 
@@ -44,13 +44,15 @@ fn the_account_encoding_is_balance_then_nonce_little_endian() {
         nonce: 2,
     }
     .encode();
-    // ADR-046: a 32-byte little-endian U256 balance, then the u64 nonce.
+    // ADR-046: a 32-byte little-endian U256 balance, then the u64 nonce;
+    // ADR-155: then auth kind 0.
     let mut one = [0u8; 32];
     one[0] = 1;
     assert_eq!(encoded[..32], one);
-    assert_eq!(encoded[32..], 2u64.to_le_bytes());
+    assert_eq!(encoded[32..40], 2u64.to_le_bytes());
+    assert_eq!(encoded[40..], [0]);
     assert_eq!(
-        AccountState::decode(&encoded),
+        AccountState::decode(&encoded).unwrap(),
         AccountState {
             balance: U256::from(1u64),
             nonce: 2
@@ -189,4 +191,28 @@ fn a_recipient_the_witness_does_not_open_is_unverifiable_not_invalid() {
         apply_transfer(&mut tree, alice, 0, [(bob, U256::from(1u64))]).expect_err("unopened");
     assert!(!error.is_invalid());
     assert_eq!(error, Error::Unverifiable(Defect::Unopened { key: bob }));
+}
+
+#[test]
+fn a_leaf_of_an_auth_kind_this_build_does_not_execute_is_refused_not_rewritten() {
+    // ADR-155 / ROOT-1: a record of any auth kind but 0 is refused at decode,
+    // never read as kind 0. A stateless verifier that spent such a leaf under
+    // kind-0 rules, and wrote it back as kind 0, would compute a post-root no
+    // full node computes. It cannot decide the block, so it says so.
+    let (alice, bob) = (key(1), key(2));
+    let mut kind_one = account(100, 0);
+    kind_one[40] = 1;
+    let refused = |e: &Error| matches!(e, Error::Unverifiable(Defect::Ineligible(_)));
+
+    let mut as_sender = tree(&[(alice, kind_one), (bob, account(0, 0))], &[alice, bob]);
+    let err = apply_transfer(&mut as_sender, alice, 0, [(bob, U256::from(1u64))]).unwrap_err();
+    assert!(refused(&err), "sender: {err:?}");
+
+    let mut as_recipient = tree(&[(alice, account(100, 0)), (bob, kind_one)], &[alice, bob]);
+    let err = apply_transfer(&mut as_recipient, alice, 0, [(bob, U256::from(1u64))]).unwrap_err();
+    assert!(refused(&err), "recipient: {err:?}");
+    assert_eq!(
+        AccountState::decode(&kind_one).unwrap_err(),
+        Error::Unverifiable(Defect::Ineligible("account auth kind other than 0")),
+    );
 }
