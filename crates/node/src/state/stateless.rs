@@ -314,6 +314,7 @@ pub fn verify_block_under(
     block
         .check_tx_root()
         .map_err(|error| StatelessError::Unverifiable(error.to_string()))?;
+    check_senders(block)?;
     check_eligible(block, &witness.layers)?;
 
     let StateWitness { accounts, layers } = witness;
@@ -346,6 +347,20 @@ pub fn verify_block_under(
             hex::encode(block.header.state_root),
             hex::encode(executed)
         )));
+    }
+    Ok(())
+}
+
+/// STF-11 for the stateless path: a body that names a keyless protocol address
+/// as a sender is invalid, as `StateDB::stage_transaction` finds it. Checked
+/// once the body is known to be the header's (`tx_root`) and before anything
+/// that needs the witness, because the verdict needs no state: a block that
+/// full nodes refuse is `Invalid` here too, never merely `Unverifiable`, so a
+/// light client and a full node cannot split on it (ADR-157).
+fn check_senders(block: &Block) -> core::result::Result<(), StatelessError> {
+    for tx in &block.transactions {
+        crate::state::keyless::check_sender(&tx.sender())
+            .map_err(|error| StatelessError::Invalid(error.to_string()))?;
     }
     Ok(())
 }

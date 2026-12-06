@@ -1157,7 +1157,8 @@ sender is on it is invalid before every other rule, its signatures included
 (spec/03 STF-11). It was already true that nobody holds a key for them, but
 only as a consequence of how addresses are derived; a future suite or policy
 format could break that silently. Now it is a rule with vectors, checked at
-apply and at mempool admission. Paying these addresses is unaffected. The
+apply, at mempool admission and preflight, and by the stateless verifier the
+light client uses, so a light client cannot accept a block full nodes refuse. Paying these addresses is unaffected. The
 promise-bond address follows the other reserves' ASCII-tag form; whether
 genesis funds it is a separate decision (owner decision 2026-11-30, hook
 X14).
