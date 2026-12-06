@@ -205,14 +205,7 @@ pub fn fetch(
     committee: &[VerifyingKey],
     votes: Option<&CommitteeVotes>,
 ) -> Result<Vec<Block>> {
-    fetch_capped(
-        from,
-        source,
-        committee,
-        votes,
-        MAX_ATTESTED_GAP_BYTES,
-        None,
-    )
+    fetch_capped(from, source, committee, votes, MAX_ATTESTED_GAP_BYTES, None)
 }
 
 /// [`fetch`], returning at most about `max_bytes` of blocks per call. With
