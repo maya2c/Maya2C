@@ -371,8 +371,10 @@ fn a_council_sunset_cannot_retire_a_whole_signature_family() {
 
 #[test]
 fn a_council_sunset_has_no_emergency_window_so_no_path_exits_a_frozen_vault_early() {
-    // H3: the emergency window is a governance-only path. A council sunset with
-    // one is refused even at the full lead.
+    // H3: no council act takes the emergency window, even at the full lead.
+    // The council's own check refuses it before admission does (CON-25 is the
+    // second wall), and the message pins which one fired, so this test fails
+    // if the council check is ever removed and only admission is left.
     use custom_l1_node::state::upgrades::SunsetSpec;
     use maya_crypto_pq::agility::MIN_EMERGENCY_WINDOW;
     use maya_crypto_pq::suite::SuiteId;
@@ -388,7 +390,12 @@ fn a_council_sunset_has_no_emergency_window_so_no_path_exits_a_frozen_vault_earl
             emergency: true,
         }],
     };
-    assert!(mine(&mut c, vec![council(emergency, 0, &[0, 1], 0)]).is_err());
+    let refused = mine(&mut c, vec![council(emergency, 0, &[0, 1], 0)])
+        .expect_err("a council emergency sunset is refused");
+    assert!(
+        refused.contains("a council sunset has no emergency window"),
+        "refused, but not by the council's own check: {refused}"
+    );
     assert!(
         c.state()
             .effective_schedule()

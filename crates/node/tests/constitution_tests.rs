@@ -163,10 +163,10 @@ fn cns3_one_suite_of_a_family_may_go_on_an_ordinary_window() {
 
 #[test]
 fn cns3_a_vote_marking_its_sunsets_emergency_still_cannot_retire_a_family() {
-    // Any passed governance proposal can set the emergency flag; nothing
-    // proves the family is broken. So the flag does not lift the floor, in
-    // either family, and an emergency of one suite while the family keeps
-    // another stays possible.
+    // Nothing in a vote proves a family is broken, so the flag does not lift
+    // the floor, in either family. Since CON-25 no entry may carry the flag at
+    // all, so even an emergency of one suite that keeps the floor is refused,
+    // and by CON-25 rather than by the floor.
     let hash_based = sunsets(vec![
         spec(SuiteId::SlhDsaSha2_128s, true),
         spec(SuiteId::SlhDsaShake256f, true),
@@ -186,7 +186,9 @@ fn cns3_a_vote_marking_its_sunsets_emergency_still_cannot_retire_a_family() {
         "CNS-3",
     );
     let one = sunsets(vec![spec(SuiteId::SlhDsaSha2_128s, true)]);
-    admit(&empty_schedule(), &one, SuiteId::MlDsa87).unwrap();
+    refused_by(admit(&empty_schedule(), &one, SuiteId::MlDsa87), "CON-25");
+    let ordinary = sunsets(vec![spec(SuiteId::SlhDsaSha2_128s, false)]);
+    admit(&empty_schedule(), &ordinary, SuiteId::MlDsa87).unwrap();
 }
 
 #[test]
