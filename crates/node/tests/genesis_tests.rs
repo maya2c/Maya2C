@@ -563,7 +563,10 @@ fn a_value_bearing_format_freeze_height_above_the_schedule_horizon_is_refused() 
     mainnet.validate().expect("the ceiling itself");
     for too_far in [MAX_FORMAT_FREEZE_HEIGHT + 1, u64::MAX] {
         mainnet.format_freeze_height = too_far;
-        let err = mainnet.validate().expect_err("endless launch phase").to_string();
+        let err = mainnet
+            .validate()
+            .expect_err("endless launch phase")
+            .to_string();
         assert!(err.contains("schedule horizon"), "{too_far}: {err}");
     }
     // The ceiling is a launch rule: a testnet is not bounded by it.
