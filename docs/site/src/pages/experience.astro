@@ -2,18 +2,36 @@
 // The "Experience Maya2C" hub: every part of the network as something to
 // touch, one short line each, every item clickable through to the real
 // thing (owner rule, 2026-10-04: graphics over text, click to learn more).
-// All data is live from the public endpoints; nothing here is simulated.
+// Network data comes from the public endpoints when a testnet runs; nothing
+// here is simulated. While TESTNET_PAUSED (src/data/network.ts) is true those
+// hosts answer 502, so the page calls none of them, links none of them, and
+// says the testnet is paused (decided 2026-11-30). Turning the flag false with
+// the next network restores the live tiles, the block stream and the RPC
+// buttons in the same change.
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import DeliveryStates from "../components/DeliveryStates.astro";
+import { TESTNET_PAUSED } from "../data/network";
 
-const orbs = [
+type Tone = "live" | "built" | "paused";
+type Orb = { title: string; line: string; href: string; tone: Tone };
+
+const PAUSED_LINE = "Back with the next genesis";
+const PAUSED_HREF = "/guides/testnet/";
+// A tile that needs the running testnet: paused, and pointed at the page that
+// says why, until the next network.
+const needsNet = (o: Orb): Orb => (TESTNET_PAUSED ? { ...o, line: PAUSED_LINE, href: PAUSED_HREF, tone: "paused" } : o);
+
+const orbs: Orb[] = [
   { title: "Fields", line: "Every field, and what is real in each", href: "/fields/", tone: "built" },
-  { title: "Explorer", line: "Every block, and what each transaction does", href: "https://explorer.maya2c.dev/", tone: "live" },
-  { title: "Uptime", line: "Every halt, since genesis", href: "https://status.maya2c.dev/", tone: "live" },
-  { title: "Free test coins", line: "Fund any address in one click", href: "/guides/testnet/#2-take-free-test-coins", tone: "live" },
+  needsNet({ title: "Explorer", line: "Every block, and what each transaction does", href: "https://explorer.maya2c.dev/", tone: "live" }),
+  TESTNET_PAUSED
+    ? { title: "Uptime", line: "Every halt, on the record", href: "/health/", tone: "built" }
+    : { title: "Uptime", line: "Every halt, since genesis", href: "https://status.maya2c.dev/", tone: "live" },
+  needsNet({ title: "Free test coins", line: "Fund any address in one click", href: "/guides/testnet/#2-take-free-test-coins", tone: "live" }),
   { title: "Wallet", line: "Desktop and command line", href: "/guides/wallet/", tone: "built" },
   { title: "Maya Chat", line: "Post-quantum messenger, with delivery receipts", href: "https://github.com/maya2c/Maya2C/releases", tone: "built" },
-  { title: "API", line: "REST and JSON-RPC, public", href: "/guides/api/", tone: "live" },
+  // The guide stays useful while paused; the "live" mark would be false.
+  { title: "API", line: "REST and JSON-RPC, public", href: "/guides/api/", tone: TESTNET_PAUSED ? "built" : "live" },
   { title: "Signatures", line: "How every transaction is signed", href: "/guides/signatures/", tone: "built" },
   { title: "Contracts", line: "WebAssembly on the chain", href: "/guides/contracts/", tone: "built" },
   { title: "Run a validator", line: "Join the committee", href: "/guides/validators/", tone: "built" },
@@ -32,23 +50,32 @@ const sizes = [
 const maxBytes = Math.max(...sizes.map((s) => s.bytes));
 ---
 
-<StarlightPage frontmatter={{ title: "Experience Maya2C", description: "Touch every part of the Maya2C network: live blocks, real API calls, post-quantum signatures, wallet, chat and more.", template: "splash" }}>
+<StarlightPage frontmatter={{ title: "Experience Maya2C", description: TESTNET_PAUSED ? "Touch every part of Maya2C: post-quantum signatures, wallet, chat, contracts and more. The public testnet is paused until the next genesis." : "Touch every part of the Maya2C network: live blocks, real API calls, post-quantum signatures, wallet, chat and more.", template: "splash" }}>
   <section class="xp-live" aria-label="Live">
     <article class="orb-panel" id="xp-blocks">
       <div class="pulse-orb" id="blockOrb" aria-hidden="true"><span id="blockNum">—</span></div>
       <h2>Live blocks</h2>
-      <p id="blockState">Connecting to maya-testnet-1…</p>
-      <a href="https://explorer.maya2c.dev/">Open the explorer →</a>
+      {TESTNET_PAUSED ? (
+        <>
+          <p id="blockState">The public testnet is paused, so no blocks are streaming. It comes back with the next genesis.</p>
+          <a href={PAUSED_HREF}>Why it is paused →</a>
+        </>
+      ) : (
+        <>
+          <p id="blockState">Connecting to maya-testnet-1…</p>
+          <a href="https://explorer.maya2c.dev/">Open the explorer →</a>
+        </>
+      )}
     </article>
 
     <article class="orb-panel" id="xp-rpc">
       <h2>Call the network</h2>
       <div class="pills" role="group" aria-label="JSON-RPC method">
-        <button type="button" data-m="get_chain_info">Chain info</button>
-        <button type="button" data-m="get_bft_status">Consensus</button>
-        <button type="button" data-m="get_checkpoint">Checkpoint</button>
+        <button type="button" data-m="get_chain_info" disabled={TESTNET_PAUSED}>Chain info</button>
+        <button type="button" data-m="get_bft_status" disabled={TESTNET_PAUSED}>Consensus</button>
+        <button type="button" data-m="get_checkpoint" disabled={TESTNET_PAUSED}>Checkpoint</button>
       </div>
-      <pre id="rpcOut" aria-live="polite">Pick a call. It runs against rpc.maya2c.dev.</pre>
+      <pre id="rpcOut" aria-live="polite">{TESTNET_PAUSED ? "The public testnet is paused, so there is no network to call. These calls come back with the next genesis." : "Pick a call. It runs against rpc.maya2c.dev."}</pre>
       <a href="/guides/api/">Learn more →</a>
     </article>
   </section>
@@ -82,11 +109,16 @@ const maxBytes = Math.max(...sizes.map((s) => s.bytes));
         </a>
       ))}
     </div>
-    <p class="legend"><span class="tone-live"></span>live now <span class="tone-built"></span>built and tested</p>
+    <p class="legend">
+      {!TESTNET_PAUSED && <><span class="tone-live"></span>live now </>}
+      <span class="tone-built"></span>built and tested
+      {TESTNET_PAUSED && <><span class="tone-paused"></span>paused until the next genesis</>}
+    </p>
   </section>
 </StarlightPage>
 
 <script>
+  import { TESTNET_PAUSED } from "../data/network";
   const fmt = (n: number) => n.toLocaleString("en-US");
   const orb = document.getElementById("blockOrb");
   const num = document.getElementById("blockNum");
@@ -114,10 +146,11 @@ const maxBytes = Math.max(...sizes.map((s) => s.bytes));
     };
     ws.onerror = () => ws.close();
   }
-  stream();
+  // Paused: the explorer and RPC hosts answer 502, so neither is called.
+  if (!TESTNET_PAUSED) stream();
 
   const out = document.getElementById("rpcOut");
-  document.querySelectorAll<HTMLButtonElement>("#xp-rpc button").forEach((btn) => {
+  if (!TESTNET_PAUSED) document.querySelectorAll<HTMLButtonElement>("#xp-rpc button").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!out) return;
       out.textContent = "Calling " + btn.dataset.m + "…";
@@ -172,10 +205,15 @@ const maxBytes = Math.max(...sizes.map((s) => s.bytes));
   .orb:hover, .orb:focus-visible { transform: scale(1.06); border-color: var(--cherenkov); }
   .orb:hover .glow, .orb:focus-visible .glow { opacity: 1; }
   .orb.tone-live { border-color: rgba(69,224,160,.55); }
+  .orb.tone-paused { border-style: dashed; }
+  .orb.tone-paused b { color: var(--muted); }
+  .pills button:disabled { cursor: not-allowed; opacity: .55; }
+  .pills button:disabled:hover { transform: none; background: rgba(31, 181, 194,.14); }
   .legend { display: flex; gap: 18px; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; margin: 0; }
   .legend span { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: -10px; }
   .legend .tone-live { border: 2px solid var(--verified); }
   .legend .tone-built { border: 2px solid var(--glass-edge); }
+  .legend .tone-paused { border: 2px dashed var(--glass-edge); }
   @media (max-width: 760px) { .xp-live { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .pulse-orb.beat, .orb, .pills button { animation: none; transition: none; } }
 </style>

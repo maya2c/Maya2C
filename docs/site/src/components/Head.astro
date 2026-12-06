@@ -7,6 +7,7 @@
 import Default from "@astrojs/starlight/components/Head.astro";
 import Maintenance from "./Maintenance.astro";
 import ogPages from "../data/og-pages.json";
+import { TESTNET_PAUSED } from "../data/network";
 // Body font, preloaded so text paints in the brand face without a swap on every page.
 import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
 
@@ -65,8 +66,8 @@ const ld = graph.length ? JSON.stringify({ "@context": "https://schema.org", "@g
 <meta name="twitter:title" content={title} />
 {description && <meta name="twitter:description" content={description} />}
 <link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin />
-{/* The home hero fetches these at once; opening the connections early saves a round trip. */}
-{parts.length === 0 && (
+{/* The home hero fetches these at once; opening the connections early saves a round trip. Not while the testnet is paused: both hosts answer 502 (src/data/network.ts). */}
+{parts.length === 0 && !TESTNET_PAUSED && (
   <>
     <link rel="preconnect" href="https://explorer.maya2c.dev" crossorigin />
     <link rel="preconnect" href="https://rpc.maya2c.dev" crossorigin />
