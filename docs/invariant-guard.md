@@ -31,7 +31,7 @@ So the guard has exactly two outcomes:
 | Kind | Example | Outcome |
 |---|---|---|
 | Conservation | a block creates a unit of an asset from nothing | the block is **invalid**; nothing commits, no breaker is written |
-| Anomaly | a pool is suddenly worth less per share | the block **commits**, and the module is halted for 100 blocks |
+| Anomaly | a pool is suddenly worth less per share | the block **commits**, and the module is halted for 3,600 blocks (one hour) |
 
 A conservation failure has no innocent reading, so it is refused exactly as a
 wrong state root is refused (invariant 24). An anomaly does have one — a
@@ -157,7 +157,7 @@ So this is a rate limit, not a correctness rule, and it is set high on purpose.
 Half the pool in one block is far beyond ordinary traffic —
 `MAX_SHIELDED_PER_BLOCK` is 64 joinsplits — while still leaving a large
 legitimate exit room to clear. The cost of a false positive is that an unusually
-large withdrawal waits 100 blocks; the cost of not having it is that a break
+large withdrawal waits 3,600 blocks; the cost of not having it is that a break
 drains the pool in one block and the first anyone knows is the balance.
 
 #### And the floor under it — `SHIELDED_DRAIN_FLOOR = 1_000_000`
@@ -165,7 +165,7 @@ drains the pool in one block and the first anyone knows is the balance.
 A rate with no floor is not a safety rule, it is a lever. `before` is the pool's
 balance immediately prior to the block, so on a thin pool "half of it" is a
 small absolute number — and anybody holding that much can trip the breaker at
-will, halting **every other user's** shielded transactions for a hundred blocks,
+will, halting **every other user's** shielded transactions for an hour,
 for the price of one fee, every window, indefinitely. The same arithmetic makes
 an honest large exit from a young pool a false positive whose blast radius is
 the whole module rather than the withdrawer.
@@ -237,10 +237,12 @@ if it is to survive somebody adding a module.
 g:guard:<module tag>  ->  module | invariant | tripped_at | until
 ```
 
-`until = tripped_at + 100`, saturating. A hundred blocks is roughly twenty-five
-minutes at this chain's target spacing — long enough that a human sees the
-alert, short enough that a false positive is an outage measured in minutes
-rather than a governance emergency. Nothing re-arms it automatically: it
+`until = tripped_at + 3,600`, saturating: one hour at one block per second
+(60 × 60 s ÷ 1 s). Until 2026-12 it was 100, written as "roughly twenty-five
+minutes" for 15-second blocks; at the measured one-second spacing it lasted
+100 seconds (ADR-190). An hour is long enough that a human sees the alert and a
+council quorum can sign a pause, short enough that a false positive is one
+module out for an hour rather than a governance emergency. Nothing re-arms it automatically: it
 expires, and if the condition still holds the next block trips it again.
 
 A module that trips while already halted has its window extended from the new
