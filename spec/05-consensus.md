@@ -67,7 +67,7 @@ checkpoint, never the incoming height alone. Nothing (first attestations or
 partial sets) is kept more than 128 heights below the local tip, and an
 attestation below that is dropped unverified, except at the newest
 checkpoint's height, where the checkpoint's own signatures are the first half
-a second block pairs with. Detection is windowed and the pair is reported, not
+a second block from one of its signers pairs with. Detection is windowed and the pair is reported, not
 kept. A validator writes each height and block it attests to `attest.log` and
 fsyncs it before signing; a failed append is cut back to the last whole
 record. After a restart it attests nothing at or below the highest height

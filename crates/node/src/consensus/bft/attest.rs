@@ -371,7 +371,9 @@ pub enum Collected {
     /// It completed a quorum: the newest checkpoint.
     Checkpoint(Checkpoint),
     /// The validator attested a different block at a height it had already
-    /// attested: evidence of a broken or malicious node, kept for staking.
+    /// attested: evidence of a broken or malicious node. The caller reports
+    /// it; nothing persists it or turns it into a slashing transaction yet
+    /// (ADR-038, "What this does not close").
     Equivocation(Box<(Attestation, Attestation)>),
 }
 
@@ -852,31 +854,47 @@ mod tests {
     fn nothing_at_stake_a_far_ahead_attestation_does_not_erase_the_evidence_below_it() {
         // One committee member signs a junk block far above the checkpoint —
         // as far as the driver lets in (tip + ATTEST_AHEAD = 64), or just past
-        // the pending window. Pruning `seen` against that height dropped the
-        // checkpoint signers' first halves, and the second block they then
-        // signed at a checkpointed height came back `Ignored`, not evidence.
+        // the pending window. Pruning `seen` against that height dropped every
+        // first half below it, and the second block then signed there came
+        // back `Ignored`, not evidence.
+        //
+        // The double sign is at height 9, below the checkpoint at 10, not at
+        // 10 itself: a second block at the checkpointed height pairs with the
+        // checkpoint's own signatures whatever `seen` holds, so only a height
+        // other than the checkpoint's shows whether `seen` survived. Pruning at
+        // `ahead - PENDING_HEIGHTS` (10 or 11) drops height 9 and fails this.
         let (signing, committee) = keys(4);
         for ahead in [10 + PENDING_HEIGHTS, 10 + PENDING_HEIGHTS + 1] {
             for tip in [None, Some(10)] {
-                let mut collector = checkpointed_at_ten(&signing, &committee);
+                let mut collector = Collector::default();
                 if let Some(tip) = tip {
                     collector.set_tip(tip);
                 }
+                assert_eq!(
+                    collector
+                        .add(attest(&signing, 1, 9, 5), &CHAIN, &committee, None)
+                        .unwrap(),
+                    Collected::Counted
+                );
+                for v in 0..3 {
+                    collector
+                        .add(attest(&signing, v, 10, 1), &CHAIN, &committee, None)
+                        .unwrap();
+                }
+                assert_eq!(collector.newest().map(|c| c.height), Some(10));
                 assert_eq!(
                     collector
                         .add(attest(&signing, 3, ahead, 9), &CHAIN, &committee, None)
                         .unwrap(),
                     Collected::Counted
                 );
-                assert!(
-                    matches!(
-                        collector
-                            .add(attest(&signing, 0, 10, 2), &CHAIN, &committee, None)
-                            .unwrap(),
-                        Collected::Equivocation(_)
-                    ),
-                    "a double sign at the checkpoint after one at {ahead} (tip {tip:?})"
-                );
+                let Collected::Equivocation(pair) = collector
+                    .add(attest(&signing, 1, 9, 6), &CHAIN, &committee, None)
+                    .unwrap()
+                else {
+                    panic!("a double sign at 9 after one at {ahead} (tip {tip:?})");
+                };
+                assert_eq!((pair.0.block, pair.1.block), ([5; 32], [6; 32]));
             }
         }
     }

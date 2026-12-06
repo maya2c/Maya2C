@@ -273,15 +273,31 @@ collection: no validity rule, no encoding, no state root changes.
 
 **Consequences.** A late attestation inside the window now costs one ML-DSA
 verification where it cost none. Replays of the block already held for a slot
-are still dropped first, so for validly signed frames that is at most one
-verification per member per height; a forged frame costs one verification
-each, as an on-time forged frame always has. The collector holds at most one
+are still dropped first, so a validly signed frame is usually verified once
+per member per height. Three cases cost more: a forged frame costs one
+verification each, as an on-time forged frame always has; a replayed second
+block of an equivocation is verified and reported each time it arrives (also
+true before this change); and with the checkpoint stalled more than 128 below
+the tip, a non-signer's late attestation at the checkpointed height is pruned
+by the next fresh one, so each replay of it after a prune is verified again.
+Gossip's own frame check verifies every attestation frame in any case, so
+none of these is a new amplification. The collector holds at most one
 first attestation per member per height from 128 below the tip to 64 above it,
 193 heights, and each partial-set signature is a second copy of one of those:
 at most `2 x 193 x committee` signatures, 2 x 193 x 100 x 4,627 bytes, about
 179 MB at the 100-seat maximum with the checkpoint stalled and every member
 attesting 64 heights ahead (computed, not measured; less while checkpoints
-keep up, since partial sets at or below a checkpoint are dropped).
+keep up, since partial sets at or below a checkpoint are dropped). That figure
+is per collector: after an epoch switch the closing epoch's collector keeps
+its own first attestations and partial sets until the next switch, so the
+node's worst case is about twice it, some 357 MB, for that span.
+
+The epoch-directory fsync is fail-closed: on a POSIX filesystem that refuses
+a directory fsync (some FUSE and network mounts return EINVAL), the safety
+store does not open, so neither does the BFT driver. A safety log whose name
+cannot be made durable is the hazard this change exists to close, so the node
+refuses rather than run without it; such a node needs its data directory on a
+local filesystem.
 
 A refusal after a crash costs a checkpoint, never safety; so does a failed
 append, and an uncuttable one costs every checkpoint until a restart.
@@ -291,7 +307,11 @@ close it. Detection is windowed: a second block signed more than 64 heights
 below the newest checkpoint, or more than 128 below the local tip at any height
 but the checkpointed one, is dropped unverified and leaves no evidence. A
 coalition of a third that withholds attestations can stall the checkpoint and
-age heights out of that window; only the checkpointed height stays covered.
+age heights out of that window; only the checkpointed height stays covered,
+and only for the members whose signatures the checkpoint holds. A member that
+was not among them can sign two blocks at a checkpoint stalled more than 128
+below the tip: its first is held below the cap, pruned by the next fresh
+attestation, and its second is then taken for a first.
 And the evidence is detected, not kept: the pair is reported in the driver's
 notices and then dropped. Persisting it and turning it into a slashing
 transaction waits on the attestation-evidence kind being activated, so a

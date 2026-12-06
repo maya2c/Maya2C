@@ -521,6 +521,11 @@ fn read_attested(path: &Path) -> Result<AttestLog> {
 /// could otherwise lose a freshly created `attest.log` whose records were
 /// already fsync'd. Windows exposes no directory fsync through `std`, and
 /// NTFS journals the entry with its metadata.
+///
+/// Fail-closed on purpose: a filesystem that refuses a directory fsync
+/// (EINVAL on some FUSE and network mounts) cannot promise the log's name
+/// survives a crash, which is the hazard this exists to close, so the store
+/// refuses to open there rather than run without it (ADR-038).
 fn sync_dir(dir: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(dir)

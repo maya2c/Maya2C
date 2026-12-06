@@ -148,10 +148,13 @@ fn nothing_at_stake_an_attestation_the_log_did_not_take_is_never_signed() {
 
 #[test]
 fn nothing_at_stake_a_peer_attesting_far_ahead_cannot_erase_evidence_below_the_tip() {
-    // Tip 20, checkpoint at 19. A committee member signs a junk block at the
-    // highest height the driver lets in, then a second block at the
-    // checkpointed height 19. Pruning against the far-ahead height dropped
-    // its first attestation at 19, and the second came back as no evidence.
+    // Tip 20, checkpoint at 19. A committee member attests BLOCK_A at 18,
+    // signs a junk block at the highest height the driver lets in (84), then
+    // BLOCK_B at 18. Pruning against the far-ahead height (84 - 64 = 20)
+    // dropped its first attestation at 18, and the second came back as no
+    // evidence. The double sign is at 18, not at the checkpointed 19: a
+    // second block at 19 pairs with the checkpoint's own signatures whatever
+    // the collector still holds, so it could not show the pruning bug.
     let root = TempDir::new().unwrap();
     let mut chain = chain_at(&root, 20);
     let mut driver = validator_zero(&root, &mut chain, None);
@@ -162,6 +165,9 @@ fn nothing_at_stake_a_peer_attesting_far_ahead_cannot_erase_evidence_below_the_t
             .unwrap()
             .encode()
     };
+    driver
+        .on_frame(&mut chain, 0, &frame(1, 18, BLOCK_A))
+        .unwrap();
     for v in 1..=3 {
         driver
             .on_frame(&mut chain, 0, &frame(v, 19, BLOCK_A))
@@ -173,12 +179,12 @@ fn nothing_at_stake_a_peer_attesting_far_ahead_cannot_erase_evidence_below_the_t
         .on_frame(&mut chain, 0, &frame(1, ahead, BLOCK_B))
         .unwrap();
     let step = driver
-        .on_frame(&mut chain, 0, &frame(1, 19, BLOCK_B))
+        .on_frame(&mut chain, 0, &frame(1, 18, BLOCK_B))
         .unwrap();
     assert!(
         step.notices
             .iter()
-            .any(|n| n.contains("attested two blocks at height 19")),
+            .any(|n| n.contains("attested two blocks at height 18")),
         "{:?}",
         step.notices
     );

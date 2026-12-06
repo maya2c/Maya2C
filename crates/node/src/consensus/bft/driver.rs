@@ -696,7 +696,7 @@ impl BftDriver {
                 closing.weights.as_deref(),
             ) {
                 step.notices.push(format!(
-                    "validator {} attested two blocks at height {} of epoch {} — evidence held",
+                    "validator {} attested two blocks at height {} of epoch {} — evidence reported, not kept",
                     pair.1.validator, pair.1.height, pair.1.epoch
                 ));
             }
@@ -711,7 +711,7 @@ impl BftDriver {
                 .add(attestation, tag, &self.committee, self.weights.as_deref())
         {
             step.notices.push(format!(
-                "validator {} attested two blocks at height {} — evidence held",
+                "validator {} attested two blocks at height {} — evidence reported, not kept",
                 pair.1.validator, pair.1.height
             ));
         }
