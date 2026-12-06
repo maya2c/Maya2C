@@ -83,11 +83,7 @@ fn apply(db: &StateDB, kinds: Vec<(TxKind, u64)>, key: &HybridSigningKey, height
             .map(|(kind, nonce)| signed(kind, nonce, key))
             .collect(),
     );
-    db.apply_block(
-        &block,
-        open(height),
-    )
-    .expect("apply");
+    db.apply_block(&block, open(height)).expect("apply");
 }
 
 fn try_apply(
@@ -97,11 +93,8 @@ fn try_apply(
     key: &HybridSigningKey,
     height: u64,
 ) -> Result<(), NodeError> {
-    db.apply_block(
-        &block_of(vec![signed(kind, nonce, key)]),
-        open(height),
-    )
-    .map(|_| ())
+    db.apply_block(&block_of(vec![signed(kind, nonce, key)]), open(height))
+        .map(|_| ())
 }
 
 /// A context with the dark RWA paths open: swaps (ADR-061) and eligibility

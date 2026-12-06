@@ -58,8 +58,10 @@ pub fn max_free_share_bytes() -> usize {
         pq_suite::REGISTRY
             .iter()
             .map(|info| {
-                let mut tx =
-                    Transaction::with_kind(TxKind::MiningShare(MiningShare { epoch: 0, nonce: 0 }), 0);
+                let mut tx = Transaction::with_kind(
+                    TxKind::MiningShare(MiningShare { epoch: 0, nonce: 0 }),
+                    0,
+                );
                 tx.suite_auth = Some(Box::new(SuiteAuth {
                     suite: info.id,
                     public_key: vec![0; info.public_key_len],

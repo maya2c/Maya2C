@@ -96,8 +96,11 @@ fn the_bound_is_the_largest_one_key_share_in_the_registry() {
 #[test]
 fn a_hybrid_signed_free_share_is_inside_the_bound() {
     let mut tx = empty_share();
-    tx.sign(&signing_key_from_seed(&[5; 32]).unwrap(), &common::test_chain())
-        .unwrap();
+    tx.sign(
+        &signing_key_from_seed(&[5; 32]).unwrap(),
+        &common::test_chain(),
+    )
+    .unwrap();
     assert!(tx.to_bytes().len() <= max_free_share_bytes());
 
     let dir = TempDir::new().unwrap();

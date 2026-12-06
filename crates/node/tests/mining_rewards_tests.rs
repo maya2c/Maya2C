@@ -698,7 +698,12 @@ fn to_collector(amount: u64) -> TxOutput {
 /// The base fee a one-output paying share owes at this chain's base fee of 1
 /// per byte. The encoding's size does not depend on the amount.
 fn paying_share_due() -> u64 {
-    u64::try_from(paying_share(1, 0, 1, vec![to_collector(0)]).to_bytes().len()).unwrap()
+    u64::try_from(
+        paying_share(1, 0, 1, vec![to_collector(0)])
+            .to_bytes()
+            .len(),
+    )
+    .unwrap()
 }
 
 /// Funds the miner by paying it one free share at `H1`, and returns the work
