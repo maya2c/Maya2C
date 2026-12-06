@@ -14,7 +14,7 @@
 //! honest history from the forged one by signatures alone when both carry a
 //! quorum, and committing to either is how a fork becomes permanent.
 //!
-//! Two kinds of evidence:
+//! Three kinds of evidence:
 //!
 //! - [`Evidence::Certificates`]: two certificates for one `(epoch, round,
 //!   author)` slot with different vertices, each with a quorum of valid
@@ -38,7 +38,7 @@ use maya_dag_bft::{Authenticator, Certificate, Committee, Digest, ValidatorId};
 use super::attest::Checkpoint;
 use super::auth::MlDsaAuthenticator;
 use super::certsync::verify_certificate;
-use super::wire::{decode_certificate, encode_certificate};
+use super::wire::{decode_certificate, encode_certificate, id_from_wire};
 use crate::consensus::halt::{self, HaltReason, HaltRecord};
 use crate::consensus::{BlockId, Chain};
 use crate::core::ChainTag;
@@ -319,7 +319,7 @@ impl Evidence {
                 out.extend_from_slice(&c.block);
                 out.extend_from_slice(&len_u16(c.signatures.len()).to_le_bytes());
                 for (index, signature) in &c.signatures {
-                    out.extend_from_slice(&index.to_le_bytes());
+                    out.extend_from_slice(&u32::from(*index).to_le_bytes());
                     out.extend_from_slice(&len_u16(signature.len()).to_le_bytes());
                     out.extend_from_slice(signature);
                 }
@@ -328,12 +328,12 @@ impl Evidence {
                 out.push(KIND_VOTES);
                 out.extend_from_slice(&pair.epoch.to_le_bytes());
                 out.extend_from_slice(&pair.round.to_le_bytes());
-                out.extend_from_slice(&pair.author.to_le_bytes());
+                out.extend_from_slice(&u32::from(pair.author).to_le_bytes());
                 for side in &pair.sides {
                     out.extend_from_slice(&side.digest);
                     out.extend_from_slice(&len_u16(side.votes.len()).to_le_bytes());
                     for (voter, signature) in side.votes.iter().zip(&side.signatures) {
-                        out.extend_from_slice(&voter.to_le_bytes());
+                        out.extend_from_slice(&u32::from(*voter).to_le_bytes());
                         out.extend_from_slice(&len_u16(signature.len()).to_le_bytes());
                         out.extend_from_slice(signature);
                     }
@@ -373,7 +373,7 @@ impl Evidence {
                 let count = r.u16()?;
                 let mut signatures = std::collections::BTreeMap::new();
                 for _ in 0..count {
-                    let index = r.u16()?;
+                    let index = r.id()?;
                     let len = usize::from(r.u16()?);
                     if len > MAX_VALIDATOR_SIGNATURE_LEN {
                         return Err(refuse("signature too long"));
@@ -392,7 +392,7 @@ impl Evidence {
             KIND_VOTES => {
                 let epoch = r.u64()?;
                 let round = r.u64()?;
-                let author = r.u16()?;
+                let author = r.id()?;
                 let first = r.quorum_votes()?;
                 let second = r.quorum_votes()?;
                 Self::Votes(Box::new(VotePair {
@@ -419,6 +419,10 @@ fn len_u16(len: usize) -> u16 {
     u16::try_from(len).unwrap_or(u16::MAX)
 }
 
+/// Smallest encoding of one vote in a [`QuorumVotes`]: a four-byte id and a
+/// two-byte signature length.
+const MIN_VOTE_BYTES: usize = 4 + 2;
+
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -435,6 +439,12 @@ impl<'a> Reader<'a> {
             self.take(2)?.try_into().map_err(|_| refuse("u16"))?,
         ))
     }
+    /// A validator id: four bytes on the wire like every id on the DAG-BFT
+    /// topic, refused when all ones or wider than this build's index
+    /// (CON-19), so widening the committee later changes no encoding.
+    fn id(&mut self) -> Result<ValidatorId> {
+        id_from_wire(self.u32()?)
+    }
     fn u32(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(
             self.take(4)?.try_into().map_err(|_| refuse("u32"))?,
@@ -448,15 +458,16 @@ impl<'a> Reader<'a> {
     fn quorum_votes(&mut self) -> Result<QuorumVotes> {
         let digest: Digest = self.take(32)?.try_into().map_err(|_| refuse("digest"))?;
         let count = usize::from(self.u16()?);
-        // Each vote takes at least four bytes, so a count the frame cannot
-        // hold is refused before anything is allocated for it.
-        if count.saturating_mul(4) > self.0.len() {
+        // Each vote takes at least six bytes (a four-byte id and a two-byte
+        // signature length), so a count the frame cannot hold is refused
+        // before anything is allocated for it.
+        if count.saturating_mul(MIN_VOTE_BYTES) > self.0.len() {
             return Err(refuse("truncated"));
         }
         let mut votes = Vec::with_capacity(count);
         let mut signatures = Vec::with_capacity(count);
         for _ in 0..count {
-            votes.push(self.u16()?);
+            votes.push(self.id()?);
             let len = usize::from(self.u16()?);
             if len > MAX_VALIDATOR_SIGNATURE_LEN {
                 return Err(refuse("signature too long"));
@@ -673,6 +684,48 @@ mod tests {
             signatures: std::collections::BTreeMap::new(),
         });
         assert_eq!(checkpoint.gossip_frame_within(1), None);
+    }
+
+    /// Every validator id in an evidence frame is four bytes (CON-19): the
+    /// checkpoint signer, the slot author and each voter. All ones and any
+    /// value wider than this build's index are refused, as `wire.rs` refuses
+    /// them, so a later wider committee changes no encoding and an old node
+    /// never misreads a new one's evidence as a narrower id.
+    #[test]
+    fn evidence_ids_are_four_bytes_and_reserved_or_wide_ids_are_refused() {
+        // Offsets: frame byte, version, kind, then the kind's fields.
+        const SIGNER_AT: usize = 3 + 8 + 8 + 32 + 2;
+        const AUTHOR_AT: usize = 3 + 8 + 8;
+        const VOTER_AT: usize = AUTHOR_AT + 4 + 32 + 2;
+        let checkpoint = Evidence::Checkpoint(Checkpoint {
+            epoch: 2,
+            height: 9,
+            block: [5; 32],
+            signatures: [(3, vec![2; 4])].into_iter().collect(),
+        })
+        .encode();
+        let votes = Evidence::Certificates(Box::new((cert(1), cert(2))))
+            .compact()
+            .unwrap()
+            .encode();
+        assert_eq!(checkpoint[SIGNER_AT..SIGNER_AT + 4], 3u32.to_le_bytes());
+        assert_eq!(votes[AUTHOR_AT..AUTHOR_AT + 4], 1u32.to_le_bytes());
+        assert_eq!(votes[VOTER_AT..VOTER_AT + 4], 0u32.to_le_bytes());
+        for (frame, at) in [
+            (&checkpoint, SIGNER_AT),
+            (&votes, AUTHOR_AT),
+            (&votes, VOTER_AT),
+        ] {
+            for id in [u32::MAX, u32::from(u16::MAX) + 1] {
+                let mut bad = frame.clone();
+                bad[at..at + 4].copy_from_slice(&id.to_le_bytes());
+                let err = Evidence::decode(&bad).unwrap_err();
+                assert!(
+                    err.to_string().contains("reserved") || err.to_string().contains("wider"),
+                    "id {id:#x} at {at}: {err}"
+                );
+            }
+        }
     }
 
     #[test]

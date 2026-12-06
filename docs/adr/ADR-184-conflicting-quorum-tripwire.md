@@ -27,9 +27,9 @@ Before this ADR the node saw such evidence and carried on:
   not compared with anything.
 
 So two finalized histories could form while every node stayed up. The
-survival design for a break of both signature families, and the worst case
-"a supermajority of validator keys captured", both rely on the chain halting
-rather than forking. Nothing made that true for BFT safety faults.
+project's stated rule for its worst cases, a supermajority of validator keys
+captured or a break of both signature families, is that the chain halts
+rather than forks. Nothing made that true for BFT safety faults.
 
 ## Decision
 
@@ -39,9 +39,9 @@ rather than forking. Nothing made that true for BFT safety faults.
    detail and the evidence file's name. The first reason wins: a second trip
    never overwrites it. An unreadable flag still halts. Nothing in the node
    clears it; the operator does, with `maya2c-node --clear-halt`, after
-   reviewing the evidence. The reason is an enum so a later halt (the
-   break-glass halt of the dual-family plan) sets the same flag with a reason
-   of its own; every consumer reads only whether the flag exists.
+   reviewing the evidence. The reason is an enum so a later halt (for
+   example an operator-triggered emergency halt, not built here) sets the same
+   flag with a reason of its own; every consumer reads only whether the flag exists.
 
 2. **A halted node takes no part in finality and keeps serving reads.** The
    driver proposes, votes, attests and builds nothing; `certsync` fetches
@@ -90,6 +90,13 @@ rather than forking. Nothing made that true for BFT safety faults.
      can make them near-full on purpose), the node gossips this vote pair
      instead (kind 3) and keeps the full pair on disk. A committee whose
      votes alone exceed the bound gets a notice and no gossip.
+   - **Ids are four bytes.** Every validator id in an evidence frame (the
+     checkpoint signer, the slot author, each voter) is a u32, and `0xFFFFFFFF`
+     or an id above this build's 16-bit index is refused at decode, as for
+     every other id on the DAG-BFT wire (spec CON-19, ADR-155). Evidence is
+     kept on disk and an undecodable frame is judged forged, so a narrower id
+     here would make a later, wider committee's evidence look forged to old
+     nodes.
    - **Again, not once.** A halted node gossips its evidence at the halt, at
      every restart, and again every 60 s of its ticks
      (`tripwire::EVIDENCE_REGOSSIP_MS`): the binary drops a publish that finds
@@ -101,7 +108,7 @@ rather than forking. Nothing made that true for BFT safety faults.
 
 ## Consequences
 
-- D2 ("halt rather than fork") now holds for BFT safety faults a node can see.
+- "Halt rather than fork" now holds for BFT safety faults a node can see.
   It is a fail-stop: once more than f keys are captured, liveness is given up
   on purpose. Bringing the chain back is a human decision (re-key, re-genesis
   or clearing the flag), never an automatic one, and never an AI's (ADR-077).
@@ -122,8 +129,9 @@ rather than forking. Nothing made that true for BFT safety faults.
 - Evidence of two near-full vertices exceeds the 5 MiB gossip bound on a BFT
   frame; it travels in compact form (decision 4). An earlier draft of this ADR
   said compact evidence needed a re-genesis change to the vertex digest. That
-  was wrong: votes sign the digest, not the vertex, so nothing about the
-  digest has to change.
+  was wrong: a vote signs the slot (epoch, round, author) and the vertex
+  digest, not the vertex itself (CON-21), so nothing about the digest has to
+  change.
 - Spreading narrows the gap; it does not close it. Evidence reaches only nodes
   connected to a halted node or to one that relays it, and a captured quorum
   that shows each side only to a disjoint part of the network can keep two
@@ -148,8 +156,19 @@ rather than forking. Nothing made that true for BFT safety faults.
   second checkpoint at an already checkpointed height is not formed locally;
   attestation equivocation is not yet slashable. Both belong to the
   attestation-evidence work, not to this ADR.
-- The break-glass halt reuses the flag (`HaltReason` gains a variant); the
-  import refusal and RPC report come with it for free.
+- A later emergency halt can reuse the flag (`HaltReason` gains a variant);
+  the import refusal and RPC report come with it for free. Not built here.
+- A replayed honest checkpoint of the current or closing epoch is valid kind 2
+  evidence that halts nobody whose history matches, yet it is relayed, and
+  each quorum-sized subset of its signatures is a distinct frame that costs a
+  receiver a quorum of signature checks; each evidence frame is also verified
+  twice (gossip check and halt path). A moderate amplification, not an abuse
+  path to a halt; a dedup cache or rate limit is follow-up work.
+- Two conflicting certificates that both wait in the engine's parent buffer
+  are not compared; the later one is dropped. A re-broadcast of it still
+  trips the node. The binary's own schedule-halt check in `main.rs` still
+  calls the schedule directly; only the library's three checks share
+  `Chain::check_upgrade_halt`.
 
 ## Tests
 

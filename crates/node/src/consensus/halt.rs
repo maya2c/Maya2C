@@ -18,8 +18,9 @@
 //! 3. **Only an operator clears it** ([`clear`], the node's `--clear-halt`).
 //!    Nothing a peer sends can, and nothing in the node calls [`clear`].
 //!
-//! The record names its reason, so the break-glass halt (ADR-184 "Later") sets
-//! the same flag with a reason of its own; every consumer of the flag reads
+//! The record names its reason, so a later halt (an emergency halt is one
+//! candidate, ADR-184 Consequences; not built) sets the same flag with a
+//! reason of its own; every consumer of the flag reads
 //! only whether it is present.
 //!
 //! An unreadable or corrupt flag still halts: a damaged file must never be the
