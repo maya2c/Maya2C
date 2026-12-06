@@ -248,6 +248,11 @@ record (ADR-155). Every account is authorized by its key, which is kind 0, so
 kind 0 is `live`; `Account::decode` accepts 0 and refuses every other kind,
 and the test checks that against this table.
 
+An account has exactly one kind: the values are not flags and do not
+combine. A property of one key, such as a lease or a delegation parent, is a
+field of that key's session record, not a kind (ADR-175, ADR-177); whether
+kinds 2 to 4 get an account-level meaning is for the ADR that builds each.
+
 <!-- registry:auth -->
 | Kind | Meaning | Status | Owner |
 |---|---|---|---|
@@ -437,7 +442,7 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c.dualkem.v1` | dual KEM combiner | live | `crypto-pq/kem_suite/dual.rs` |
 | `maya2c.successor-claim.v1` | ownership claim on a successor chain | reserved | hook X17 |
 | `maya2c.kill-ticket.v1` | pre-signed revocation of an agent's authority | reserved | hook X4 |
-| `maya2c.island-batch.v1` | offline payment batch | reserved | hook X10 |
+| `maya2c.island-batch.v1` | offline payment statement, settled in batches | reserved | hook X10 |
 | `maya2c.beacon-checkpoint.v1` | compact signed checkpoint | reserved | hooks X8, X21 |
 
 ## R12. Annex item types

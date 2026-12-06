@@ -58,19 +58,34 @@ them; the exact bytes, limits and errors belong to that ADR.
 - **Signed by the authority above the key.** The account's own key (or,
   under ADR-177, the delegating key one level up) signs the ticket. A key
   cannot sign its own ticket in a way that keeps itself alive.
-- **Bound to one chain and one key.** The signed bytes start with the
-  domain, then the chain tag (TX-5), the account, and the hash of the key it
-  revokes. Redeeming it twice, or after the key is already gone, is refused
-  and costs the redeemer's fee only.
+- **Bound to one chain and one key instance.** The signed bytes start with
+  the domain, then the chain tag (TX-5), the account, the hash of the key it
+  revokes, and the height at which that key's session record was created
+  (or a per-account key-generation counter; the building ADR picks one).
+  A key that is revoked and later re-added gets a new session record, so
+  every ticket issued for its earlier instance no longer matches and is
+  refused. A ticket may also carry an expiry height. Redeeming it twice, or
+  after the key is already gone, is refused and costs the redeemer's fee
+  only.
 - **The redeemer pays.** `RedeemKillTicket` is an ordinary transaction from
   any account, carrying the ticket. The fee comes from the redeemer, so an
   owner who is offline needs no funded hot key to stop an agent.
-- **A lease is a height, renewed by the owner.** Auth kind 2 means "this key
-  acts only while its lease record says the height is below `lease_until`".
-  The record sits under the `ka:` layer that ADR-086 and ADR-135 claim, not
-  in the 41-byte account record. Renewal is an owner-signed account-authority
-  action; a delegated key cannot renew itself. A compiled maximum lease
-  length bounds how far one renewal reaches.
+- **A lease is a height, renewed by the owner, and it belongs to the key.**
+  A leased key acts only while the height is below `lease_until`, a field of
+  that key's `ka:s:` session record (ADR-107), under the `ka:` layer that
+  ADR-086 and ADR-135 claim, not in the 41-byte account record. Whether a
+  transaction was signed by a leased key is read from the session record the
+  frame names, not from the account's auth kind. Renewal is an owner-signed
+  account-authority action; a delegated key cannot renew itself. A compiled
+  maximum lease length bounds how far one renewal reaches.
+- **Auth kinds do not combine.** R8 is one byte per account, so an account
+  has exactly one kind; kinds are not flags. An account with session keys
+  under ADR-107 (kind 1, smart policy) can still have leased keys, because
+  the lease is per key, not per account. Kind 2 is therefore not needed to
+  mark a leased key. What kind 2 denotes at account level (for example, an
+  agent account whose own key is leased from a controlling account), or
+  whether it stays unused, is an open question for the building ADR; a kind
+  that is never assigned stays reserved and is never reused.
 - **No clock.** Lease and ticket deadlines are block heights, compared with
   the height of the block being applied, as invariant 9 already does for
   oracle freshness. Consensus code reads no wall-clock time.
@@ -82,8 +97,9 @@ them; the exact bytes, limits and errors belong to that ADR.
 ## Activation path
 
 1. The building PR writes the spec rules, the ticket's byte layout with
-   vectors, and the tests below; it flips tag 70, auth kind 2 and the
-   domain from `reserved` to `dormant` (refused by name) in the same commit.
+   vectors, and the tests below; it flips tag 70, the domain and, if it
+   gives kind 2 an account-level meaning, auth kind 2 from `reserved` to
+   `dormant` (refused by name) in the same commit.
 2. It depends on ADR-107 (session keys, feature bit 45 `ACCOUNT_POLICY`) and
    on ADR-086's account-authority frame (bit 9). A ticket has nothing to
    revoke before session keys exist.
@@ -103,6 +119,8 @@ When built (named now so the building PR starts from them):
 `a_ticket_signed_by_the_revoked_key_itself_is_refused`,
 `a_ticket_for_another_chain_tag_is_refused`,
 `a_ticket_redeemed_twice_is_refused_and_charges_only_the_fee`,
+`a_ticket_for_a_revoked_then_readded_key_is_refused`,
+`a_ticket_past_its_expiry_height_is_refused` (if expiry is adopted),
 `a_leased_key_is_refused_at_lease_until_and_accepted_one_block_before`,
 `a_delegated_key_cannot_renew_its_own_lease`.
 

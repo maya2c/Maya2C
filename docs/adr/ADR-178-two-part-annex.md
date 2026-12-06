@@ -2,7 +2,7 @@
 
 - **Status:** proposed, 2026-12-06. Paper: no node code decodes wire 15 or any annex item. The numbers are rows in [spec/11-registry.md](../../spec/11-registry.md), refused by their decoders today (REG-1).
 - **Decision owner:** Eric, owner decision 2026-11-30 (hook X20, accepted). The frame outline below is a technical default for the ADR that builds it.
-- **Related:** ADR-156 (the registry), ADR-171 (hook X11, the two-part transaction leaf; PR #654), ADR-155 (wire 14, the reserved access-list frame), ADR-086 and [prior-art/clear-signing.md](../prior-art/clear-signing.md) (clear signing), ADR-030 (vault delay, invariant 32), ADR-177 (hook X19, mandate reference); spec/02 (transaction frames), spec/11 R5, R6 and R12.
+- **Related:** ADR-156 (the registry), ADR-171 (hook X11, the two-part transaction leaf; PR #654), ADR-155 (wire 14, the reserved access-list frame), ADR-086 and [prior-art/clear-signing.md](../prior-art/clear-signing.md) (clear signing), ADR-030 (vault delay, invariant 32), ADR-177 (hook X19, mandate reference); invariant 33 (the block byte cap, `MAX_BLOCK_BYTES`); spec/02 (transaction frames), spec/11 R5, R6 and R12.
 
 ## Context
 
@@ -52,34 +52,49 @@ txid kind is hashed, never decoded, and follows its wire row.
   `C = H(domain ‖ salt ‖ user bytes)`, under a domain the building PR adds to
   R11. The salt travels **inside** the erasable part, so once the part is
   dropped nobody can confirm a guess of its content against `C`.
-- **No consensus rule reads the erasable part.** Not its length, not its
-  content, not whether it is present. A block whose erasable parts are all
-  stripped verifies, executes and produces the same state root.
-- **Fees.** Attaching bytes is not free, but the fee rule cannot read the
-  erasable part either, or a stripped block would no longer verify its fees.
-  So the signed bytes carry the erasable part's declared length next to `C`,
-  and the base fee prices that declared length. The mempool and relays
-  refuse a frame whose erasable part does not match its declared length and
-  `C`. Block validity never checks it: if it did, a node that had dropped the
-  bytes and a node that still held mismatched ones would disagree about the
-  same block. A mismatched part that reaches a block is junk any node may
-  drop.
+- **The erasable bytes are not in the block's wire form.** A block carries
+  each transaction's `C` and the part's declared length, both inside the
+  signed bytes; the erasable bytes themselves travel beside the block as a
+  sidecar keyed by `(txid, C)`. A block therefore has one wire form, whether
+  a node holds its sidecars, never received them or has dropped them, so
+  two nodes cannot see one block at two sizes.
+- **No consensus rule reads the erasable bytes.** Not their content, not
+  whether a node holds them. Consensus reads only the signed declared
+  length. A block whose sidecars are all absent verifies, executes and
+  produces the same state root.
+- **The byte cap counts the declared length.** Invariant 33 today refuses a
+  block whose wire form is over `MAX_BLOCK_BYTES`. The building ADR amends
+  it so that the counted size is the wire form plus the sum of the declared
+  erasable lengths, and extends `block_bytes_tests.rs` to pin that. Without
+  the amendment a proposer could fill blocks with sidecar bytes the cap
+  never sees; with it, the cap bounds what a full node may be asked to fetch
+  exactly as before.
+- **Fees.** Attaching bytes is not free. The base fee prices the signed
+  declared length, never the bytes, so a node without the sidecar computes
+  the same fee.
+- **A sidecar either matches or is refused.** A node, mempool or relay
+  refuses a sidecar whose length is not the declared length or whose hash
+  under the salt is not `C`, and never forwards it. That is a relay rule,
+  not a block-validity rule: the block is valid without its sidecar, and no
+  node has to download a byte beyond the declared length to know that.
 - **`display_digest`** is the hash of what the signing wallet showed, plus a
   renderer id (0 = none). Consensus never reads it. A guardian device may
   compare it with its own rendering and cancel through the vault delay
   (invariant 32), which is the one slow-down path this chain has. No
   renderer id is assigned at genesis; each renderer is pinned by its own ADR
   with vectors.
-- **`effects_digest`** is the hash of the change set the signer expected,
-  under the canonical encoding in spec/03. Matching it exactly fails when
+- **`effects_digest`** is the hash of the change set the signer expected.
+  spec/03 defines no change-set encoding today; the building ADR defines one
+  there, with vectors, before the item type leaves `reserved`. Matching it exactly fails when
   other transactions touch the same state, so it is a check a wallet or a
   guardian applies, not one consensus applies.
 
 ## Activation path
 
 1. The building PR writes the frame in spec/02 with vectors (including a
-   block that verifies with every erasable part stripped), updates the
-   spec-ref decoder and the TS verifier, and flips wire 15 and the item
+   block that verifies with every erasable part stripped), amends invariant
+   33 to count declared erasable lengths, updates the spec-ref decoder and
+   the TS verifier, and flips wire 15 and the item
    types it defines from `reserved` to `dormant`.
 2. A release whose compiled mainnet allow-list includes bit 60, then an
    ADR-082 scheduled upgrade, flips the rows to `live`.
@@ -91,7 +106,10 @@ At genesis: the SP2 rows. `reservation_table_tests.rs` checks that
 `FeatureSet`.
 
 When built: `a_block_with_every_erasable_part_stripped_verifies_to_the_same_root`,
-`changing_one_erasable_byte_changes_the_txid`,
+`changing_one_erasable_byte_without_c_is_a_mismatch_and_the_txid_is_unchanged`,
+`changing_c_changes_the_txid`,
+`a_sidecar_longer_or_shorter_than_its_declared_length_is_refused_by_relays`,
+`the_block_byte_cap_counts_declared_erasable_lengths`,
 `an_annex_item_out_of_order_or_repeated_is_refused`,
 `an_item_type_without_its_feature_bit_is_refused`,
 `no_consensus_path_reads_the_erasable_part` (a mutation test that feeds
@@ -119,6 +137,10 @@ random erasable bytes and expects identical execution).
   hardware-wallet encoder would change for parts that stay empty until
   activation; the same reasoning ADR-155 gave for wire 14. The expiry those
   frames need (decision 4) is added to them directly (TX-7, PR #573).
-- **Validators re-render the display text and refuse a mismatch.** Another
-  chain shipped this and later removed it; rendering rules drift between
-  implementations. Only the unread digest is kept.
+- **Validators re-render the display text and refuse a mismatch.** Rendering
+  rules drift between implementations, so a renderer bug in one client would
+  become a consensus split. Only the unread digest is kept.
+- **Erasable bytes inside the block's wire form.** Then a node that kept
+  them and a node that dropped them see one block at two sizes, and a block
+  near the invariant-33 cap is valid for one and refused by the other.
+  Rejected in favour of the sidecar.

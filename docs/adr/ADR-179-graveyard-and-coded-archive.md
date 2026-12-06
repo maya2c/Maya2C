@@ -8,9 +8,10 @@
 
 spec/11 R13 holds a written promise: "No record leaves the state except
 under a rule published at genesis, or into the permanent graveyard." The
-first half covers removals the genesis rules already define, such as
-ADR-158's pruning of settled governance records (GOV-6), which is a rule
-published at genesis and does not need a graveyard. The second half is for
+first half covers removals the genesis rules already define. ADR-158's
+pruning of settled governance records (GOV-6, open PR #500) is one if #500
+lands before genesis; otherwise its pruning goes through the graveyard like
+any later removal. The second half is for
 every removal a later upgrade introduces: it must leave a permanent marker
 under the state root, so anyone can later prove what was removed, when and
 under which rule.
@@ -52,7 +53,8 @@ takes one through R3, checked against REG-4.
   activation, so no existing position moves. Its place in `LAYER_ORDER` is
   then permanent.
 - **Only removals defined after genesis go through it.** A rule published at
-  genesis (GOV-6) removes records without a leaf, as R13 allows. A later
+  genesis removes records without a leaf, as R13 allows; GOV-6 is such a
+  rule only if PR #500 lands before genesis, and otherwise writes leaves. A later
   upgrade that removes records must write leaves; the building ADR adds the
   admission check that refuses an upgrade which removes records without
   doing so, if the constitution module (hook X9) can see that from the entry,

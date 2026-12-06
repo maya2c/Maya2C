@@ -18,9 +18,9 @@ that limit. Here the limit is an amount the owner locks on chain before going
 offline.
 
 What must exist at genesis so that this can be added later without a fork:
-a payload tag for settling a batch, an account auth kind that marks an
-account with a live offline allowance, a feature bit, and a signing domain
-for the offline payments themselves. None of these needs a field in any
+a payload tag for settling a batch, an account auth kind held in case the
+building ADR needs one (see "Auth kinds do not combine" below), a feature
+bit, and a signing domain for the offline payments themselves. None of these needs a field in any
 genesis record; the allowance lives in its own record, created when the
 owner opts in.
 
@@ -44,23 +44,36 @@ vectors.
 
 - **Opt in by locking.** An owner moves an amount into an island allowance:
   a lock posted by its owner under a published rule, which is one of the
-  cases spec/11 R13's balance promise allows. The account's auth kind
-  becomes 4, which tells the apply path that the locked part is not
-  spendable online while the allowance stands.
+  cases spec/11 R13's balance promise allows. The allowance is its own
+  record, and the apply path reads that record to keep the locked part from
+  being spent online while the allowance stands.
+- **Auth kinds do not combine.** R8 is one byte per account, so an account
+  has exactly one kind. If opting in set the kind to 4, an account with
+  ADR-107 session keys (kind 1) could not opt in. The building ADR either
+  reads the allowance from its own record and leaves kind 4 unused, or
+  defines kind 4 so that it does not exclude another kind; a kind never
+  assigned stays reserved and is never reused.
 - **Offline payments are signed statements, not transactions.** Each is
   signed under `maya2c.island-batch.v1` by the account's key and names the
-  chain tag, the payer, the payee, the amount and a per-payer sequence
-  number. Two statements with one sequence number are an equivocation,
-  provable from the two signatures alone.
+  chain tag, the payer, the allowance it draws on (its id or opening
+  height), the payee, the amount and a per-payer sequence number. Binding
+  the allowance means a statement from a closed allowance cannot settle
+  against a later one. Two statements with one sequence number under one
+  allowance are an equivocation, provable from the two signatures alone.
+  The domain is named for the batches statements settle in; what is signed
+  under it is the single statement.
 - **Settlement is a transaction anyone sends.** `IslandSettle` carries a
-  batch of statements. The apply path checks each signature, pays out of
-  the allowance in a deterministic order, and never beyond it. Who submits
-  first does not decide who is paid; the order is fixed by the statements
-  themselves (for example by sequence number), so a well-connected receiver
-  cannot jump the queue.
+  batch of statements. The apply path checks each signature and records the
+  statements against the allowance; it does not pay as each batch arrives.
+  Payouts become final when the settlement window closes, computed from
+  every statement settled in the window, in an order fixed by the statements
+  themselves (by sequence number or pro rata, open question 4) and never
+  beyond the allowance. Because a later batch cannot claw back an earlier
+  payout, paying at window close is what makes "who submits first does not
+  decide who is paid" true: a well-connected receiver cannot jump the queue.
 - **Bounded window.** An allowance has a settlement window counted in
-  blocks. After it closes, the unspent remainder returns to the owner and
-  later statements are refused. Heights, never clock time: an offline device
+  blocks. When it closes, the recorded statements are paid, the unspent
+  remainder returns to the owner, and later statements are refused. Heights, never clock time: an offline device
   knows the last height it saw, and the window is long enough to cover a
   realistic outage.
 - **Receivers carry bounded risk, and know it.** A wallet shows a receiver
@@ -86,8 +99,8 @@ vectors.
 ## Activation path
 
 1. The building PR writes spec rules, the statement and batch layouts with
-   vectors, and the tests below, and flips tag 71, auth kind 4 and the
-   domain from `reserved` to `dormant` in the same commit.
+   vectors, and the tests below, and flips tag 71, the domain and (if it
+   assigns it) auth kind 4 from `reserved` to `dormant` in the same commit.
 2. A release whose compiled mainnet allow-list includes bit 51, then an
    ADR-082 scheduled upgrade under the compiled leads, flips the rows to
    `live`.
@@ -101,6 +114,8 @@ domain is distinct, prefix-free (REG-3) and absent from node code.
 When built: `settlement_never_pays_beyond_the_allowance`,
 `two_statements_with_one_sequence_number_are_provable_equivocation`,
 `settlement_order_does_not_depend_on_who_submits_first`,
+`nothing_is_paid_before_the_window_closes`,
+`a_statement_bound_to_a_closed_allowance_does_not_settle_against_a_new_one`,
 `a_statement_after_the_window_is_refused_and_the_remainder_returns`,
 `the_locked_amount_is_not_spendable_online_while_the_allowance_stands`,
 `a_statement_for_another_chain_tag_is_refused`.

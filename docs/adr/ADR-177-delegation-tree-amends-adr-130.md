@@ -68,8 +68,19 @@ Rules the building ADR keeps:
   before it ever refuses.
 - **The class is decidable from the chain.** Whether an owner key or a
   delegated key authorized a transaction follows from committed state alone:
-  the auth kind (3 for delegated authority) and the session record the frame
-  names. No one has to infer it from behaviour.
+  the frame names the session record that signed, and that record's `parent`
+  and `depth` say whether it is owner-added or delegated. No one has to infer
+  it from behaviour. The account's auth kind cannot answer this: it is one
+  byte per account, and one account holds owner keys and delegated keys at
+  once.
+- **Auth kinds do not combine.** R8 kinds are mutually exclusive per account;
+  they are not flags. The delegation fields above are per key and live in
+  the session record, so an account with ADR-107 session keys (kind 1) can
+  hold a delegation tree, and ADR-175's per-key leases apply at every level
+  of it, without any second kind. What kind 3 denotes at account level (for
+  example, an account whose whole authority is delegated from another
+  account), or whether it stays unused, is an open question for the building
+  ADR; a kind never assigned stays reserved and is never reused.
 
 ### The question for the owner: `purpose_hash`
 
@@ -105,7 +116,8 @@ ADR-107's session record is built, because that is when the layout is fixed.
    ADR-130 is amended (or this section is withdrawn).
 2. ADR-107 (feature bit 45 `ACCOUNT_POLICY`) is built with the session
    record including the fields above. The building PR writes spec rules and
-   vectors and flips auth kind 3 and layer 26 to `dormant`.
+   vectors and flips layer 26 (and auth kind 3, if it gives that kind an
+   account-level meaning) to `dormant`.
 3. A release whose compiled mainnet allow-list includes bit 59, then an
    ADR-082 scheduled upgrade, flips the rows to `live`.
 
