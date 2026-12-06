@@ -995,6 +995,15 @@ Two findings that contradict the brief, reported rather than worked around (Stan
 - **Invariant 24** now names `check_declared_root` and the full rebuild as the reference.
 - **Still open, for Eric:** (a) or (b) above. Not decided by this revision. Until (a), the
   brief's per-block cost goal is not delivered on the genesis chain.
+
+### Decided 2026-12-06: (a), the sparse accounts tree from genesis
+
+Eric confirmed (a). This PR (#540) stays the dark cache it is: merged alone it changes no root.
+The activation at genesis, the genesis root-format change, the `spec/03-state.md` rule and
+vectors for the sparse root, and moving light-client SPV off the dense `account_proof` are #703,
+stacked on this branch. Until #703 merges, the per-block cost goal is still not delivered on the
+genesis chain.
+
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
