@@ -10,12 +10,17 @@ use maya_amount::Amount;
 
 const H: u64 = 1_000;
 
+// Decision 2 (owner, 2026-11-30): every new account starts under two
+// signature families, so a break of one assumption alone forges nothing.
 #[test]
-fn genesis_defaults_to_ml_dsa_87() {
-    assert_eq!(
-        SuitePolicy::genesis(Network::Mainnet).default_suite(),
-        SuiteId::MlDsa87
-    );
+fn genesis_defaults_to_the_two_family_hybrid() {
+    for network in [Network::Mainnet, Network::Testnet, Network::Devnet] {
+        assert_eq!(
+            SuitePolicy::genesis(network).default_suite(),
+            SuiteId::HybridMlDsa65SlhDsa128s,
+            "{network:?}"
+        );
+    }
 }
 
 #[test]
@@ -76,8 +81,15 @@ fn a_deprecation_runs_its_schedule() {
 fn deprecation_rules_are_enforced() {
     let policy = SuitePolicy::genesis(Network::Mainnet);
     assert_eq!(
-        policy.with_deprecation(SuiteId::MlDsa87, H, MIN_MIGRATION_WINDOW, false),
-        Err(PolicyError::DeprecatingDefault(SuiteId::MlDsa87))
+        policy.with_deprecation(
+            SuiteId::HybridMlDsa65SlhDsa128s,
+            H,
+            MIN_MIGRATION_WINDOW,
+            false
+        ),
+        Err(PolicyError::DeprecatingDefault(
+            SuiteId::HybridMlDsa65SlhDsa128s
+        ))
     );
     assert!(matches!(
         policy.with_deprecation(SuiteId::MlDsa65, H, MIN_MIGRATION_WINDOW - 1, false),
@@ -259,13 +271,21 @@ fn rotation_to_a_deprecated_suite_is_refused() {
 // G13: whatever the schedule, one lattice and one hash-based suite outlive it.
 #[test]
 fn a_sunset_that_would_leave_no_hash_based_suite_is_refused() {
-    let one = SuitePolicy::genesis(Network::Mainnet)
-        .with_deprecation(SuiteId::SlhDsaSha2_128s, H, MIN_MIGRATION_WINDOW, false)
-        .expect("the other hash-based suite stays live");
-    assert!(
-        one.with_deprecation(SuiteId::SlhDsaShake256f, H, MIN_MIGRATION_WINDOW, false)
-            .is_err(),
-        "both SLH-DSA suites retired: a lattice break would leave nothing to move to"
+    // The lattice default, so the hybrid can be retired at all.
+    let ordinary = |p: &SuitePolicy, s| p.with_deprecation(s, H, MIN_MIGRATION_WINDOW, false);
+    let lattice_default = SuitePolicy::genesis(Network::Mainnet)
+        .with_default(SuiteId::MlDsa87)
+        .expect("permitted");
+    let one = ordinary(&lattice_default, SuiteId::HybridMlDsa65SlhDsa128s)
+        .and_then(|p| ordinary(&p, SuiteId::SlhDsaSha2_128s))
+        .expect("SLH-DSA-SHAKE-256f stays live");
+    assert_eq!(
+        ordinary(&one, SuiteId::SlhDsaShake256f),
+        Err(PolicyError::LastOfFamily {
+            suite: SuiteId::SlhDsaShake256f,
+            family: SuiteFamily::HashBased
+        }),
+        "every suite containing SLH-DSA retired: a lattice break would leave nothing to move to"
     );
 }
 
@@ -284,32 +304,77 @@ fn a_sunset_that_would_leave_no_lattice_suite_is_refused() {
     );
 }
 
+// Decision 2: the floor is one pure ML-DSA suite and one suite containing
+// SLH-DSA. A hybrid is forged only by breaking both halves, so after a lattice
+// break a live hybrid still demands an SLH-DSA signature: somewhere to move to.
 #[test]
-fn a_hybrid_does_not_count_toward_either_family() {
-    // The hybrid stays live, but it needs its SLH-DSA half to verify, so it is
-    // no refuge once hash-based signatures fall: still refused.
-    let one = SuitePolicy::genesis(Network::Mainnet)
-        .with_deprecation(SuiteId::SlhDsaShake256f, H, MIN_MIGRATION_WINDOW, false)
-        .expect("one hash-based suite left");
-    assert!(
-        one.with_deprecation(SuiteId::SlhDsaSha2_128s, H, MIN_MIGRATION_WINDOW, false)
-            .is_err()
-    );
-    // Retiring the hybrid itself touches no floor.
-    assert!(
-        one.with_deprecation(
-            SuiteId::HybridMlDsa65SlhDsa128s,
-            H,
-            MIN_MIGRATION_WINDOW,
-            false
-        )
-        .is_ok()
+fn the_hybrid_holds_the_hash_based_floor() {
+    let ordinary = |p: &SuitePolicy, s| p.with_deprecation(s, H, MIN_MIGRATION_WINDOW, false);
+    let hybrid_only = ordinary(&SuitePolicy::genesis(Network::Mainnet), SuiteId::SlhDsaSha2_128s)
+        .and_then(|p| ordinary(&p, SuiteId::SlhDsaShake256f))
+        .expect("the hybrid default still carries SLH-DSA");
+    assert!(hybrid_only.may_sign(SuiteId::HybridMlDsa65SlhDsa128s, H + MIN_MIGRATION_WINDOW));
+    // Once the hybrid is not the default, it is the last suite containing
+    // SLH-DSA, and an ordinary schedule may not retire it.
+    let moved = hybrid_only
+        .with_default(SuiteId::MlDsa87)
+        .expect("lattice default");
+    assert_eq!(
+        ordinary(&moved, SuiteId::HybridMlDsa65SlhDsa128s),
+        Err(PolicyError::LastOfFamily {
+            suite: SuiteId::HybridMlDsa65SlhDsa128s,
+            family: SuiteFamily::HashBased
+        })
     );
 }
 
-// G23: the default is an allow-list of suites at category 3 or above.
 #[test]
-fn the_default_is_one_of_the_category_3_suites_off_devnet() {
+fn the_hybrid_does_not_hold_the_lattice_floor() {
+    // The lattice floor asks for a pure ML-DSA suite: compact signatures, and
+    // the only suite a hardware wallet signs today (0x10).
+    let ordinary = |p: &SuitePolicy, s| p.with_deprecation(s, H, MIN_MIGRATION_WINDOW, false);
+    let one = ordinary(&SuitePolicy::genesis(Network::Mainnet), SuiteId::MlDsa65)
+        .expect("ML-DSA-87 stays live");
+    assert!(one.may_sign(SuiteId::HybridMlDsa65SlhDsa128s, H));
+    assert_eq!(
+        ordinary(&one, SuiteId::MlDsa87),
+        Err(PolicyError::LastOfFamily {
+            suite: SuiteId::MlDsa87,
+            family: SuiteFamily::Lattice
+        })
+    );
+}
+
+#[test]
+fn an_emergency_sunset_of_the_hybrid_does_not_open_the_hash_based_family() {
+    // The exception is for a broken family, shown by an emergency entry for a
+    // pure SLH-DSA suite. Retiring the hybrid in a hurry (a bug in the pairing,
+    // say) is no evidence that SLH-DSA fell.
+    let lattice_default = SuitePolicy::genesis(Network::Mainnet)
+        .with_default(SuiteId::MlDsa87)
+        .expect("permitted");
+    let hurried = lattice_default
+        .with_deprecation(
+            SuiteId::HybridMlDsa65SlhDsa128s,
+            H,
+            MIN_EMERGENCY_WINDOW,
+            true,
+        )
+        .and_then(|p| p.with_deprecation(SuiteId::SlhDsaSha2_128s, H, MIN_MIGRATION_WINDOW, false))
+        .expect("SLH-DSA-SHAKE-256f stays live");
+    assert_eq!(
+        hurried.with_deprecation(SuiteId::SlhDsaShake256f, H, MIN_MIGRATION_WINDOW, false),
+        Err(PolicyError::LastOfFamily {
+            suite: SuiteId::SlhDsaShake256f,
+            family: SuiteFamily::HashBased
+        })
+    );
+}
+
+// G23 as amended by decision 2: the default is an allow-list, the one-family
+// suites at category 3 or above, plus the two-family hybrid.
+#[test]
+fn the_default_is_a_category_3_suite_or_the_hybrid_off_devnet() {
     for network in [Network::Mainnet, Network::Testnet] {
         let policy = SuitePolicy::genesis(network);
         let allowed: Vec<SuiteId> = SuiteId::ALL
@@ -318,15 +383,23 @@ fn the_default_is_one_of_the_category_3_suites_off_devnet() {
             .collect();
         assert_eq!(
             allowed,
-            [SuiteId::MlDsa65, SuiteId::MlDsa87, SuiteId::SlhDsaShake256f],
+            [
+                SuiteId::MlDsa65,
+                SuiteId::MlDsa87,
+                SuiteId::SlhDsaShake256f,
+                SuiteId::HybridMlDsa65SlhDsa128s
+            ],
             "{network:?}"
         );
     }
-    // A category-1 suite may still sign; it just cannot be what every new
-    // account is created under.
+    // A one-family category-1 suite may still sign; it just cannot be what
+    // every new account is created under.
     let mainnet = SuitePolicy::genesis(Network::Mainnet);
     assert!(mainnet.may_sign(SuiteId::SlhDsaSha2_128s, H));
-    assert!(mainnet.may_sign(SuiteId::HybridMlDsa65SlhDsa128s, H));
+    assert_eq!(
+        mainnet.with_default(SuiteId::SlhDsaSha2_128s),
+        Err(PolicyError::DefaultNotPermitted(SuiteId::SlhDsaSha2_128s))
+    );
 }
 
 // G13 and a real break: the floor must not stand in the way of the response.
@@ -388,6 +461,7 @@ fn an_emergency_never_retires_both_families() {
     let emergency = |p: &SuitePolicy, s| p.with_deprecation(s, H, MIN_EMERGENCY_WINDOW, true);
     let hash_gone = emergency(&classical, SuiteId::SlhDsaSha2_128s)
         .and_then(|p| emergency(&p, SuiteId::SlhDsaShake256f))
+        .and_then(|p| emergency(&p, SuiteId::HybridMlDsa65SlhDsa128s))
         .expect("lattice suites still live");
     let one_lattice = emergency(&hash_gone, SuiteId::MlDsa65).expect("ML-DSA-87 left");
     assert_eq!(

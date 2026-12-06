@@ -467,8 +467,12 @@ fn a_genesis_names_only_valid_suite_deprecations() {
     assert!(config.validate().is_err(), "sunset before announcement");
     config.suite_deprecations[0].sunset_height = 100 + MIN_MIGRATION_WINDOW;
     assert!(config.validate().is_ok());
-    config.suite_deprecations[0].suite = 0x11;
+    // The genesis default is the hybrid (decision 2): a genesis may not
+    // retire it, and ML-DSA-87 is now an ordinary suite it may.
+    config.suite_deprecations[0].suite = 0x30;
     assert!(config.validate().is_err(), "the genesis default suite");
+    config.suite_deprecations[0].suite = 0x11;
+    assert!(config.validate().is_ok(), "ML-DSA-65 outlives it");
     config.suite_deprecations[0].suite = 0x10;
 
     assert_eq!(

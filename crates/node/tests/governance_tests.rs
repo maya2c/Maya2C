@@ -721,8 +721,8 @@ fn governance_turnout_floor_the_floor_counts_turnout_across_voters() {
 fn governance_default_suite_a_single_family_default_cannot_be_proposed() {
     // A captured majority's cheapest crypto downgrade is the default suite
     // every new account is created under. Only a suite that needs two
-    // independent signature families to forge may be voted in (ADR-180); the
-    // compiled ML-DSA-87 default stays in force until such a vote passes.
+    // independent signature families to forge may be voted in (ADR-180). The
+    // compiled default is already that suite, the hybrid (decision 2).
     let fixture = fixture();
     fixture.lock(0, 4_000_000, 200_000, 1);
     for (height, suite) in (2u64..).zip([0x10u64, 0x11, 0x20, 0x21]) {

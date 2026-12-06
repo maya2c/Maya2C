@@ -205,16 +205,17 @@ fn past_activation_v7_verifies_and_the_policy_applies() {
 }
 
 #[test]
-fn governance_default_suite_is_ml_dsa_87_and_is_checked_by_the_node() {
+fn governance_default_suite_is_the_hybrid_and_is_checked_by_the_node() {
+    // Decision 2: every new account starts under two signature families.
     let table = ParameterTable::new();
     assert_eq!(
         suites::default_suite(&table).expect("default"),
-        SuiteId::MlDsa87
+        SuiteId::HybridMlDsa65SlhDsa128s
     );
-    // A registered, permitted suite below category 3 is refused as the
-    // default (G23): the hybrid's weaker half is category 1.
-    let hybrid = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(0x30));
-    assert!(suites::default_suite(&hybrid).is_err());
+    // A registered, permitted one-family suite below category 3 is refused
+    // as the default (CRY-9).
+    let small = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(0x20));
+    assert!(suites::default_suite(&small).is_err());
     let slh = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(0x21));
     assert_eq!(
         suites::default_suite(&slh).expect("0x21"),

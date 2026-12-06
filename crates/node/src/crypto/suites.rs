@@ -59,7 +59,8 @@ pub fn suite_for_default(raw: maya_dex::Amount) -> Result<SuiteId> {
         .and_then(|v| u8::try_from(v).ok())
         .ok_or_else(|| NodeError::SignatureSuite(format!("default suite {raw} is not a byte")))?;
     let suite = SuiteId::try_from(byte).map_err(|e| NodeError::SignatureSuite(e.to_string()))?;
-    // The default rule, not just "permitted": category 3 or above (G23).
+    // The default rule, not just "permitted": a one-family suite at category
+    // 3 or above, or the two-family hybrid (CRY-9).
     if SuitePolicy::genesis(Network::Mainnet).may_be_default(suite) {
         Ok(suite)
     } else {
@@ -89,8 +90,8 @@ pub const fn signature_families(suite: SuiteId) -> u8 {
 }
 
 /// Fewest signature families a suite needs before governance may make it the
-/// default (ADR-180). The compiled default is not held to it: it is in force
-/// before any vote, and this rule is about what a vote may change it *to*.
+/// default (ADR-180). The rule is about what a vote may change the default
+/// *to*; the compiled default, the hybrid since decision 2, meets it anyway.
 pub const MIN_GOVERNED_DEFAULT_FAMILIES: u8 = 2;
 
 /// The node-side half of a parameter change's validation: governance's own
@@ -170,8 +171,9 @@ pub fn verification_policy(sunsets: &SuiteSunsets) -> Result<SuitePolicy> {
     let genesis = SuitePolicy::genesis(Network::Mainnet);
     // `may_sign` never reads the default, so here it is a placeholder. It must
     // not be a suite the schedule retires, or no schedule could ever retire
-    // ML-DSA-87 after a lattice break (G13). The live default is governance's,
-    // checked against the schedule in `admit` and in [`policy`].
+    // the compiled default (the hybrid, decision 2) whatever broke (G13). The
+    // live default is governance's, checked against the schedule in `admit`
+    // and in [`policy`].
     let retired = |s: SuiteId| sunsets.entries().any(|e| e.suite == s);
     let mut policy = if retired(genesis.default_suite()) {
         let placeholder = SuiteId::ALL
@@ -353,14 +355,20 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_cannot_retire_every_hash_based_suite() {
-        // G13, through the path genesis and every upgrade take.
-        assert!(SuiteSunsets::new(&[sunset(SuiteId::SlhDsaSha2_128s)]).is_ok());
+    fn a_schedule_cannot_retire_every_suite_containing_slh_dsa() {
+        // G13 as amended by decision 2, through the path genesis and every
+        // upgrade take: the hybrid carries SLH-DSA, so it holds the floor.
         let both = [
             sunset(SuiteId::SlhDsaSha2_128s),
             sunset(SuiteId::SlhDsaShake256f),
         ];
-        assert!(SuiteSunsets::new(&both).is_err());
+        assert!(SuiteSunsets::new(&both).is_ok());
+        let all = [
+            sunset(SuiteId::SlhDsaSha2_128s),
+            sunset(SuiteId::SlhDsaShake256f),
+            sunset(SuiteId::HybridMlDsa65SlhDsa128s),
+        ];
+        assert!(SuiteSunsets::new(&all).is_err());
     }
 
     #[test]
@@ -383,13 +391,18 @@ mod tests {
     }
 
     #[test]
-    fn a_category_1_suite_may_not_be_the_default() {
-        // G23: the governance default is an allow-list, not the 0x10..=0x30 range.
+    fn a_one_family_category_1_suite_may_not_be_the_default() {
+        // CRY-9: the default is an allow-list, not the 0x10..=0x30 range. The
+        // hybrid is on it at its recorded 128 bits because a forger must break
+        // both of its families (decision 2).
         let byte = |s: SuiteId| maya_dex::Amount::from_u64(u64::from(s.to_byte()));
-        for suite in [SuiteId::SlhDsaSha2_128s, SuiteId::HybridMlDsa65SlhDsa128s] {
-            assert!(suite_for_default(byte(suite)).is_err(), "{suite:?}");
-        }
-        for suite in [SuiteId::MlDsa65, SuiteId::MlDsa87, SuiteId::SlhDsaShake256f] {
+        assert!(suite_for_default(byte(SuiteId::SlhDsaSha2_128s)).is_err());
+        for suite in [
+            SuiteId::MlDsa65,
+            SuiteId::MlDsa87,
+            SuiteId::SlhDsaShake256f,
+            SuiteId::HybridMlDsa65SlhDsa128s,
+        ] {
             assert_eq!(suite_for_default(byte(suite)).unwrap(), suite);
         }
     }
@@ -419,10 +432,12 @@ mod tests {
         }
         assert_eq!(signature_families(SuiteId::HybridMlDsa65SlhDsa128s), 2);
         assert_eq!(signature_families(SuiteId::MlDsa87), 1);
-        // The compiled default is read, not voted, and stays readable.
+        // The compiled default is read, not voted, and stays readable. It is
+        // the two-family hybrid (decision 2), so no vote is needed to reach
+        // the only suite a vote may choose.
         assert_eq!(
             default_suite(&ParameterTable::new()).unwrap(),
-            SuiteId::MlDsa87
+            SuiteId::HybridMlDsa65SlhDsa128s
         );
     }
 }

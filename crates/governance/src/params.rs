@@ -293,15 +293,19 @@ impl ParameterKey {
             // excludes Ed25519 (0x01) by construction. A byte inside the range
             // that names no suite is refused by the node when it reads the
             // table (`crypto::suites::default_suite`), because this crate has
-            // no dependencies and cannot know the registry. ML-DSA-87 (0x11)
-            // is the brief's mainnet default. A *vote* may set only a suite
-            // with two signature families (today 0x30); the node refuses the
-            // rest in `crypto::suites::check_parameter` (ADR-180). The minimum
-            // stays 0x10 because the compiled default must lie in its range.
+            // no dependencies and cannot know the registry. The compiled
+            // default is the hybrid 0x30 (owner decision 2, 2026-11-30): every
+            // new account starts under two signature families, so a break of
+            // one assumption alone forges nothing. It was ML-DSA-87 (0x11),
+            // one family. A *vote* may set only a suite with two signature
+            // families (today 0x30); the node refuses the rest in
+            // `crypto::suites::check_parameter` (ADR-180). The minimum stays
+            // 0x10: a hardware wallet signs 0x10 only, and the range is a
+            // byte bound, not the allow-list (CRY-9).
             Self::DefaultSignatureSuite => Bounds {
                 min: Amount::from_u64(0x10),
                 max: Amount::from_u64(0x30),
-                default: Amount::from_u64(0x11),
+                default: Amount::from_u64(0x30),
             },
             // ADR-142. Gas is priced at about 1 ns of measured native work
             // per unit, so these are time bounds. The default lets one call
