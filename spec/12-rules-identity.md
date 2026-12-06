@@ -6,8 +6,8 @@ document commits to, and the log of conformance vectors those rules were
 tested against (hooks X7, X12, X13; [ADR-174](../docs/adr/ADR-174-rules-identity.md)).
 
 Every value here is computed from the published spec and nothing else: no
-binary, no build host, no git history beyond the one commit named. BLAKE3 is
-the only primitive. Two implementations exist, written apart:
+binary, no build host, no git history beyond the one commit named. Every hash
+is BLAKE3. Two implementations exist, written apart:
 `cargo xtask rules-digest` (Rust, `xtask/src/rules_digest.rs` and
 `vectors_root.rs`) and `node spec/verifier-ts/rules_identity.ts`
 (TypeScript, its own BLAKE3). CI runs both on Linux and on Windows and
