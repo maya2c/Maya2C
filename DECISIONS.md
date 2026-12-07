@@ -1113,6 +1113,28 @@ Eric pre-approved Claude's recommendation (2026-11-17) to move PR #584 into re-f
 - **FEE-8 vectors** now include refused cases (`share_fee`, `FeeTooLow`); `due` is replayed against the node's `required_fee`, the accept/refuse half is the vector's own comparison, and `charge_fee`'s comparison is pinned in `mining_rewards_tests.rs`; the rule is no longer tagged positive-only. A fee-free share's auth bytes stay bounded by `MAX_SIGNERS` and the share and block caps, not by the fee (recorded in ADR-144).
 - **Confidential-AI** participants refuse a second share set and a second masked input per instance (RESEARCH crate, not consensus).
 - **Dropped from #584 as duplicates or conflicts:** the settlement range recheck is carried by #575; the work-claim schedule refusal conflicts with #570/#506, which make unimplemented bits halt at activation rather than refuse at construction.
+
+## 2026-11-24 — DEX: one clearing per pool per block, and a batch open to a better bid (Eric 2026-11-24)
+
+Eric 2026-11-24 chose the recommended option for both DEX items (second round, decisions 9 and 10). Recorded in [ADR-154](docs/adr/ADR-154-dex-one-clearing-per-pool.md); spec DEX-1 to DEX-4.
+
+- **SwapRoute sandwich (decision 9):** routes are staged like swaps and every pool clears exactly once per block, routes' legs in the same uniform-price batch as plain swaps, pools in a topological order of the routes' paths. Nobody can trade in front of a route. A route that would need a pool to clear twice (a cycle with a route that already joined) is a no-op; a route naming one pool twice is refused. At most 64 routes per block.
+- **Routes join in fee order, one at a time (review of #699, within decisions 9 and 10, Eric 2026-11-24):** a route joins the clearing only if the whole set, itself included, still settles; otherwise it is refunded and is in no pass. A refunded route therefore leaves no trace, and only a better-paying route that settles can keep a route out. Replaces identifier-order admission decided once and removing every failing route per pass, which let a route doomed to a refund void an honest one. Removing only the route that fails at the latest pool was rejected: a victim whose last leg comes after the attacker's failing pool is removed first.
+- **256-intent cap (decision 10):** a full batch evicts its cheapest intent (fee paid to the collector, then reverse identifier) for a better-paying one and refunds it; a lower bid is a no-op, never a block error. One sender holds at most 16 of a pair's batch and 4 of a block's routes.
+- **Sealed reveals rank above plaintext intents** for eviction (Claude's choice inside decision 10: a sealed trade cannot rebid). Eric may override.
+- **Consensus change, pre-genesis re-freeze:** state roots differ for any block with a route; the testnet needs a re-genesis to carry it.
+
+## 2026-11-29 — DEX: the route passes share one work budget (review of #699)
+
+- **`MAX_ROUTE_CLEARING_WORK` = 2^17 work units per block** (a unit is one intent priced in one round of a pool's shrink loop). Each route attempt re-clears every pool the routes cross, and a cascading batch is quadratic, so 64 doomed routes over one cascading pool re-ran its clearing 64 times. When the budget runs out, the attempt that hit it and every lighter route are refunded. Pools no route touches clear once, outside the budget. Sized at about four full 256-intent cascades. A per-block shrink-round budget was the reviewer's first option. Reusing a pool's outcome across passes was rejected: each candidate adds a leg, so the inputs change on every pass. A lower `MAX_BLOCK_ROUTES` was also rejected: one cascade still costs the same. Claude's choice inside decisions 9 and 10, at the reviewer's request; Eric may override.
+- **Open for Eric, not decided here:** (1) a route refunded for a hub-pair order conflict is consumed and its fee spent, so at most one direction of each hub-routed pair settles per block; keep that, or carry such a route into the next block. (2) A sealed reveal outranks every plaintext route block-wide, so 64 sealed doomed routes evict every plaintext route for 64 envelope fees; ratify it, weigh a reveal by its `Seal` fee, or let a reveal fill a free slot but never evict. Both are written into ADR-154.
+
+## 2026-11-30 — DEX: the three points #699 left open (Eric 2026-11-30)
+
+- **Hub-pair conflicts kept for launch.** A route refunded for a pool-order conflict is consumed, so at most one direction of each hub-routed pair settles per block. Carrying it into the next block's clearing would add cross-block state to consensus with no testnet behind it. ADR-154 section 1.
+- **A sealed reveal is weighed by its `Seal` fee.** The envelope record stores what the `Seal` transaction paid the collector, and the reveal enters a full batch or route set with that weight instead of `U256::MAX`. No free eviction: an envelope paying the minimum no longer displaces plaintext intents that paid more. The record layout changes (fee after the sender; trailing bytes refused); the launch genesis installs no committee, so no launch chain holds an old record. ADR-154 section 2, DEX-3.
+- **`MAX_ROUTE_CLEARING_WORK` stays 2^17.** Its worst case is measured before the format-freeze height and the bound lowered if it exceeds the block's time budget. That measurement is not part of this change.
+
 ## 2026-11-24 — Call depth is bounded by the wasm, not the native stack (re-freeze R-6, G4 option b)
 
 Recursion used to stop where wasmtime's native stack check fired, and that

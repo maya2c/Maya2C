@@ -29,11 +29,18 @@
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use maya_dex::amm::Pool;
-use maya_dex::batch::{MAX_BATCH_INTENTS, SwapIntent, clear_batch};
+use maya_dex::batch::{
+    MAX_BATCH_INTENTS, MAX_CLEARING_INTENTS, SwapIntent, clear_batch, clear_batch_within,
+    round_cost,
+};
 use maya_dex::book::{Book, Order, Side};
+use maya_dex::clearing::{
+    MAX_BLOCK_ROUTES, MAX_ROUTE_CLEARING_WORK, RouteHop, RouteIntent, clear_block,
+};
 use maya_dex::fees::FeeSchedule;
 use maya_dex::matching::{MatchLimits, match_book};
 use maya_dex::types::{Direction, PRICE_SCALE};
+use std::collections::BTreeMap;
 use std::hint::black_box;
 
 /// A pool deep enough that no benchmark trade exhausts it.
@@ -161,9 +168,9 @@ fn bench_batch(c: &mut Criterion) {
         });
     }
 
-    // The adversarial case: every intent's bound fails, so the fixed-point loop
-    // removes one per round and re-prices. This is the quadratic path, and the
-    // number it produces is the one that justifies `MAX_BATCH_INTENTS`.
+    // Every intent's bound fails at once, so the loop removes all of them in
+    // its first round: one pricing round, not a cascade. Kept for comparison
+    // with the figure recorded before the cascades below existed.
     let hostile: Vec<SwapIntent> = (0..MAX_BATCH_INTENTS)
         .map(|index| SwapIntent {
             id: [index as u8; 32],
@@ -181,6 +188,194 @@ fn bench_batch(c: &mut Criterion) {
         });
     });
 
+    // The real cascades: one intent dropped per round, for the whole batch.
+    for count in [MAX_BATCH_INTENTS, MAX_CLEARING_INTENTS] {
+        let edge = edge_sellers(count);
+        let edge_pool = edge_pool();
+        report_work(&format!("edge_cascade_{count}"), &edge_pool, &edge);
+        group.bench_function(format!("edge_cascade_{count}"), |b| {
+            b.iter(|| {
+                let outcome = clear_batch(black_box(&edge_pool), black_box(&edge)).expect("clear");
+                black_box(outcome.skipped.len())
+            });
+        });
+
+        let alternating = alternating_bounds(count);
+        report_work(&format!("alternating_cascade_{count}"), &pool, &alternating);
+        group.bench_function(format!("alternating_cascade_{count}"), |b| {
+            b.iter(|| {
+                let outcome =
+                    clear_batch(black_box(&pool), black_box(&alternating)).expect("clear");
+                black_box(outcome.skipped.len())
+            });
+        });
+    }
+
+    group.finish();
+}
+
+/// A pool at the lowest usable spot price: one quote unit per `PRICE_SCALE`
+/// base units. `ensure_priced` accepts it, and every base-to-quote batch
+/// against it prices to zero, so the loop drops one seller per round.
+fn edge_pool() -> Pool {
+    Pool::empty(FeeSchedule::standard())
+        .add_liquidity(
+            maya_ledger_math::Amount::from_u128(10u128.pow(27)),
+            maya_ledger_math::Amount::from_u64(1_000),
+        )
+        .expect("seed")
+        .pool
+}
+
+fn intent_id(tag: u8, index: usize) -> [u8; 32] {
+    let mut id = [tag; 32];
+    id[..8].copy_from_slice(&(index as u64).to_le_bytes());
+    id
+}
+
+/// `count` sellers into [`edge_pool`].
+fn edge_sellers(count: usize) -> Vec<SwapIntent> {
+    (0..count)
+        .map(|index| SwapIntent {
+            id: intent_id(0xEE, index),
+            trader: intent_id(0xEE, index),
+            direction: Direction::BaseToQuote,
+            amount_in: maya_ledger_math::Amount::from_u64(10u64.pow(18) + index as u64),
+            min_out: maya_ledger_math::Amount::from_u64(1),
+        })
+        .collect()
+}
+
+/// `count` intents on [`deep_pool`] whose bounds make every round price the
+/// whole batch and then drop exactly one: sellers and buyers alternate in the
+/// drop order, each larger than the last, and each bound is one unit above
+/// what its intent is paid in the round it is meant to fall in. The payout
+/// loop then runs over every survivor every round, the most expensive round
+/// the loop has. `report_work` prints whether the construction held.
+fn alternating_bounds(count: usize) -> Vec<SwapIntent> {
+    let pool = deep_pool();
+    let mut intents: Vec<SwapIntent> = (0..count)
+        .map(|index| SwapIntent {
+            id: intent_id(0xA1, index),
+            trader: intent_id(0xA1, index),
+            direction: if index % 2 == 0 {
+                Direction::BaseToQuote
+            } else {
+                Direction::QuoteToBase
+            },
+            amount_in: maya_ledger_math::Amount::from_u64(1_000_000 + index as u64 * 10_000),
+            min_out: maya_ledger_math::Amount::ZERO,
+        })
+        .collect();
+    // Intent `m` is the `m`-th to fall. Its payout at every earlier round is
+    // the most its bound may ask; its payout at round `m`, plus one, is the
+    // least that makes it fall there.
+    let mut floor = vec![maya_ledger_math::Amount::MAX; count];
+    let mut at_turn = vec![maya_ledger_math::Amount::ZERO; count];
+    for round in 0..count {
+        let outcome = clear_batch(&pool, &intents[round..]).expect("price");
+        for trade in &outcome.cleared {
+            let index = intents
+                .iter()
+                .position(|intent| intent.id == trade.id)
+                .expect("known");
+            if index == round {
+                at_turn[index] = trade.amount_out;
+            } else {
+                floor[index] = floor[index].min(trade.amount_out);
+            }
+        }
+    }
+    for (index, intent) in intents.iter_mut().enumerate() {
+        let bound = at_turn[index].checked_add(maya_ledger_math::Amount::from_u64(1));
+        intent.min_out = bound
+            .filter(|bound| *bound <= floor[index])
+            .unwrap_or(floor[index]);
+    }
+    intents
+}
+
+/// Prints the work a batch takes, in `round_cost` units, beside a full
+/// cascade of its size, so the output says whether the case really cascades.
+fn report_work(name: &str, pool: &Pool, intents: &[SwapIntent]) {
+    let mut budget = u64::MAX;
+    let outcome = clear_batch_within(pool, intents, &mut budget).expect("clear");
+    let full: u64 = (1..=intents.len()).map(round_cost).sum();
+    eprintln!(
+        "{name}: {} work units (a full cascade of {} is {full}); {} cleared",
+        u64::MAX - budget,
+        intents.len(),
+        outcome.cleared.len()
+    );
+}
+
+type Flood = (
+    BTreeMap<[u8; 32], Pool>,
+    BTreeMap<[u8; 32], Vec<SwapIntent>>,
+    Vec<RouteIntent>,
+);
+
+/// The route-pass attack at the block's route ceiling: a full batch of
+/// `swaps` on one pool, and `MAX_BLOCK_ROUTES` routes through it whose final
+/// bound nothing meets, so none joins and each pass re-clears that pool.
+fn route_flood(pool: Pool, swaps: Vec<SwapIntent>) -> Flood {
+    let hub = [0xE0; 32];
+    let exit = [0xE1; 32];
+    let pools = BTreeMap::from([(hub, pool), (exit, deep_pool())]);
+    let swaps = BTreeMap::from([(hub, swaps)]);
+    let routes = (0..MAX_BLOCK_ROUTES)
+        .map(|index| RouteIntent {
+            id: intent_id(0xC0, index),
+            trader: intent_id(0xC0, index),
+            hops: vec![
+                RouteHop {
+                    pair: hub,
+                    direction: Direction::BaseToQuote,
+                },
+                RouteHop {
+                    pair: exit,
+                    direction: Direction::BaseToQuote,
+                },
+            ],
+            amount_in: maya_ledger_math::Amount::from_u64(1_000),
+            min_out: maya_ledger_math::Amount::MAX,
+            weight: maya_ledger_math::Amount::from_u64(index as u64),
+        })
+        .collect();
+    (pools, swaps, routes)
+}
+
+fn bench_block(c: &mut Criterion) {
+    let mut group = c.benchmark_group("block");
+    let cases = [
+        (
+            "edge",
+            route_flood(edge_pool(), edge_sellers(MAX_BATCH_INTENTS)),
+        ),
+        (
+            "alternating",
+            route_flood(deep_pool(), alternating_bounds(MAX_BATCH_INTENTS)),
+        ),
+    ];
+    for (name, (pools, swaps, routes)) in &cases {
+        let clearing = clear_block(pools, swaps, routes).expect("clear");
+        let joined = clearing
+            .routes
+            .iter()
+            .filter(|route| route.amount_out.is_some())
+            .count();
+        eprintln!(
+            "{name}_flood_{MAX_BLOCK_ROUTES}_routes: route work {} of {MAX_ROUTE_CLEARING_WORK}; {joined} routes joined",
+            clearing.route_work
+        );
+        group.bench_function(format!("{name}_flood_{MAX_BLOCK_ROUTES}_routes"), |b| {
+            b.iter(|| {
+                let clearing = clear_block(black_box(pools), black_box(swaps), black_box(routes))
+                    .expect("clear");
+                black_box(clearing.route_work)
+            });
+        });
+    }
     group.finish();
 }
 
@@ -202,5 +397,11 @@ fn bench_curve(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_curve, bench_matching, bench_batch);
+criterion_group!(
+    benches,
+    bench_curve,
+    bench_matching,
+    bench_batch,
+    bench_block
+);
 criterion_main!(benches);

@@ -27,14 +27,15 @@ use custom_l1_node::core::dex_payload::{AssetRegistration, PoolCreation, SwapReq
 use custom_l1_node::core::governance_payload::StakeLock;
 use custom_l1_node::core::sealed_payload::{RevealShare, SealedEnvelope};
 use custom_l1_node::core::{
-    Block, BlockHeader, Transaction, TxKind, derive_envelope_id, envelope_aad,
+    Block, BlockHeader, Transaction, TxKind, TxOutput, derive_envelope_id, envelope_aad,
 };
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, generate_signing_key};
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
 use custom_l1_node::error::NodeError;
 use custom_l1_node::sealed::{
-    CommitteeRecord, MAX_REVEAL_DELAY, MIN_REVEAL_DELAY, envelope_key, share_key,
+    CommitteeRecord, EnvelopeRecord, MAX_REVEAL_DELAY, MIN_REVEAL_DELAY, envelope_key, share_key,
 };
+use custom_l1_node::state::fees::{FEE_COLLECTOR, FEE_KEY, FeeRecord};
 use custom_l1_node::state::{
     Account, Address, BlockContext, Direction, NATIVE_ASSET, StateDB, derive_asset_id,
     derive_pair_id,
@@ -1128,4 +1129,254 @@ fn a_sealed_call_over_the_sealed_budget_is_refused_before_it_runs() {
     reveal.extend(fixture.shares(&honest_id, 5, 3, &honest_keepers));
     fixture.apply(reveal, 5).expect("the reveal block applies");
     assert!(wrote(&fixture, &ids[1]), "the honest sealed call must run");
+}
+
+// ---------------------------------------------------------------------------
+// a revealed swap's rank in a full batch (DEX-3)
+// ---------------------------------------------------------------------------
+
+/// What a full pair's batch did with a revealed swap whose `Seal` paid
+/// `seal_fee`, every plaintext intent in the batch having paid [`FLOOD_FEE`].
+struct FullBatchReveal {
+    /// Quote asset the revealed swap received.
+    victim_out: u64,
+    /// Native coin the victim spent after the seal block: the swap's input if
+    /// the reveal took a slot, nothing if it was outbid.
+    victim_swapped: u64,
+    /// Native coin the flooders spent in the reveal block.
+    flood_spent: u64,
+    /// The weight the envelope record carried into the reveal block.
+    recorded_fee: U256,
+}
+
+/// Fee every plaintext intent in the full batch pays.
+const FLOOD_FEE: u64 = 50_000;
+/// A pair's batch: `MAX_BATCH_INTENTS`.
+const BATCH: u64 = 256;
+/// One sender's share of it.
+const SHARE: u64 = 16;
+/// Each flooder's swap input.
+const SWAP_IN: u64 = 1_000;
+/// The revealed swap's input.
+const VICTIM_IN: u64 = 20_000;
+
+/// A transaction from `key` that pays `fee` to the collector.
+fn paying(kind: TxKind, nonce: u64, key: &HybridSigningKey, fee: u64) -> Transaction {
+    let mut tx = Transaction::with_kind(kind, nonce);
+    tx.outputs = vec![TxOutput {
+        amount: primitive_types::U256::from(fee),
+        recipient: FEE_COLLECTOR,
+    }];
+    tx.sign(key, &common::test_chain()).expect("sign");
+    tx
+}
+
+fn revealed_swap_meets_a_full_batch(seal_fee: u64) -> FullBatchReveal {
+    let maker = generate_signing_key().expect("key");
+    let victim = generate_signing_key().expect("key");
+    let flooders: Vec<HybridSigningKey> = (0..BATCH / SHARE)
+        .map(|_| generate_signing_key().expect("key"))
+        .collect();
+    let keepers = keepers(3);
+
+    let maker_address = maker.address();
+    let mut funded = vec![
+        (maker_address, 1_000_000_000u64),
+        (victim.address(), 1_000_000u64),
+    ];
+    funded.extend(flooders.iter().map(|key| (key.address(), 1_000_000u64)));
+    funded.extend(keepers.iter().map(|(key, _)| (key.address(), 1_000_000u64)));
+    let fixture = fixture(&funded);
+
+    let asset = derive_asset_id(&maker_address, 0, &symbol("USD"));
+    let pair = derive_pair_id(&NATIVE_ASSET, &asset, 30);
+    fixture
+        .apply(
+            vec![
+                signed(
+                    TxKind::RegisterAsset(AssetRegistration {
+                        symbol: symbol("USD"),
+                        total_supply: primitive_types::U256::from(4_000_000_000u64),
+                    }),
+                    0,
+                    &maker,
+                ),
+                signed(
+                    TxKind::CreatePool(PoolCreation {
+                        asset_a: NATIVE_ASSET,
+                        asset_b: asset,
+                        lp_fee_bps: 30,
+                        amount_a: primitive_types::U256::from(100_000_000u64),
+                        amount_b: primitive_types::U256::from(400_000_000u64),
+                    }),
+                    1,
+                    &maker,
+                ),
+            ],
+            1,
+        )
+        .expect("market");
+
+    // Fees on from here, so every intent's weight is the fee its transaction
+    // paid, the `Seal` that carries the revealed swap included.
+    let record = FeeRecord {
+        base_fee: maya_dex::Amount::from_u64(1),
+        min_base_fee: maya_dex::Amount::from_u64(1),
+        target_block_bytes: 1_000_000,
+        change_denominator: 8,
+    };
+    fixture
+        .db
+        .raw_put_for_test(FEE_KEY, &record.encode())
+        .expect("fees on");
+
+    let swap = |amount: u64| {
+        TxKind::Swap(SwapRequest {
+            pair,
+            direction: Direction::BaseToQuote.tag(),
+            amount_in: primitive_types::U256::from(amount),
+            min_out: primitive_types::U256::from(0),
+            deadline: 10,
+        })
+    };
+    let (sealed, id) = fixture.seal(&swap(VICTIM_IN), &victim, 0, 4);
+    let envelope = paying(sealed.kind, 0, &victim, seal_fee);
+    fixture.apply(vec![envelope], 2).expect("include");
+    let recorded_fee = fixture
+        .db
+        .pending_envelope(4, &id)
+        .expect("read")
+        .expect("envelope is pending")
+        .fee;
+    let victim_before = fixture.balance(&victim.address());
+
+    // The batch is full before the reveal runs, every plaintext intent paying
+    // `FLOOD_FEE`.
+    let mut reveal = Vec::new();
+    for flooder in &flooders {
+        for nonce in 0..SHARE {
+            reveal.push(paying(swap(SWAP_IN), nonce, flooder, FLOOD_FEE));
+        }
+    }
+    let payload =
+        maya_mev::SealedPayload::decode(&fixture.stored_ciphertext(&id, 4)).expect("decode");
+    for (secret, (key, nonce)) in fixture.secrets.iter().zip(&keepers) {
+        let share = secret.decryption_share(&payload).expect("share");
+        reveal.push(paying(
+            TxKind::RevealShare(RevealShare {
+                envelope: id,
+                member: share.index,
+                share: share.share.to_bytes(),
+                proof: share.proof.encode(),
+            }),
+            *nonce,
+            key,
+            FLOOD_FEE,
+        ));
+    }
+    let flood_before: u64 = flooders.iter().map(|f| fixture.balance(&f.address())).sum();
+    fixture.apply(reveal, 4).expect("reveal block");
+
+    let victim_out: u64 = fixture
+        .db
+        .asset_balance(&asset, &victim.address())
+        .expect("balance")
+        .try_into()
+        .expect("fits u64");
+    let flood_spent = flood_before
+        - flooders
+            .iter()
+            .map(|f| fixture.balance(&f.address()))
+            .sum::<u64>();
+    FullBatchReveal {
+        victim_out,
+        victim_swapped: victim_before - fixture.balance(&victim.address()),
+        flood_spent,
+        recorded_fee,
+    }
+}
+
+#[test]
+fn a_revealed_swap_whose_seal_paid_more_evicts_the_cheapest_plaintext_intent() {
+    let outcome = revealed_swap_meets_a_full_batch(2 * FLOOD_FEE);
+    assert_eq!(
+        outcome.recorded_fee,
+        U256::from(2 * FLOOD_FEE),
+        "the envelope record carries what its Seal paid the collector"
+    );
+    assert!(
+        outcome.victim_out > 0,
+        "the revealed swap took a place in the full batch"
+    );
+    assert_eq!(
+        outcome.victim_swapped, VICTIM_IN,
+        "its input went into escrow"
+    );
+    assert_eq!(
+        outcome.flood_spent,
+        (BATCH - 1) * SWAP_IN + BATCH * FLOOD_FEE,
+        "exactly one plaintext intent was evicted, and its input refunded"
+    );
+}
+
+#[test]
+fn a_revealed_swap_whose_seal_paid_less_is_outbid_like_any_lower_bid() {
+    // A reveal is weighed by the fee its `Seal` paid (ADR-154 section 2). At
+    // `U256::MAX` an envelope paying the minimum evicted a plaintext intent
+    // that paid far more, and 64 of them emptied a block's route slots.
+    let outcome = revealed_swap_meets_a_full_batch(FLOOD_FEE / 2);
+    assert_eq!(outcome.recorded_fee, U256::from(FLOOD_FEE / 2));
+    assert_eq!(outcome.victim_out, 0, "the outbid reveal did not trade");
+    assert_eq!(
+        outcome.victim_swapped, 0,
+        "an outbid reveal is a no-op: nothing taken, so nothing to refund"
+    );
+    assert_eq!(
+        outcome.flood_spent,
+        BATCH * SWAP_IN + BATCH * FLOOD_FEE,
+        "no plaintext intent was evicted"
+    );
+}
+
+#[test]
+fn an_envelope_record_round_trips_its_seal_fee_and_refuses_trailing_bytes() {
+    let record = EnvelopeRecord {
+        sender: [7u8; 32],
+        fee: U256::MAX - U256::from(1u8),
+        ciphertext: vec![1, 2, 3],
+    };
+    let bytes = record.encode();
+    assert_eq!(EnvelopeRecord::decode(&bytes).expect("decode"), record);
+
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(EnvelopeRecord::decode(&longer).is_err(), "trailing byte");
+    assert!(
+        EnvelopeRecord::decode(&bytes[..bytes.len() - 1]).is_err(),
+        "truncated"
+    );
+}
+
+/// The envelope record's layout changed (the Seal fee, ADR-154 §2) with no
+/// reader for the older one, and settling an undecodable record fails the
+/// block. That is safe only while no chain can hold an older record, which
+/// needs a sealed committee, which only a genesis installs. This pins that no
+/// genesis the repository ships sets one (#699 review); a genesis that turns
+/// the sealed mempool on starts with the current layout. The mainnet genesis
+/// is not in the tree yet: the ceremony writes it, and neither the ceremony
+/// nor `maya2c-genesis` has a code path that sets `sealed`. When it lands,
+/// add it here.
+#[test]
+fn no_shipped_genesis_installs_a_sealed_committee() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let shipped = ["docs/site/public/testnet/genesis.json"];
+    for path in shipped {
+        let text = std::fs::read_to_string(root.join(path)).expect(path);
+        let json: serde_json::Value = serde_json::from_str(&text).expect(path);
+        assert!(
+            json.get("sealed").is_none(),
+            "{path} installs a sealed committee: an envelope record written \
+             before ADR-154 §2 could exist on that chain"
+        );
+    }
 }

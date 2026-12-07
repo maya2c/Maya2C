@@ -134,6 +134,9 @@ impl StateDB {
     ///   in the past, or beyond [`MAX_REVEAL_DELAY`].
     /// - [`NodeError::SealedBlockLimit`] past [`MAX_SEALED_PER_BLOCK`].
     /// - [`NodeError::SealedEnvelopeExists`] for a repeated identifier.
+    ///
+    /// `fee` is what the `Seal` transaction paid the collector. It is stored
+    /// with the envelope and becomes the revealed action's DEX weight.
     pub(crate) fn stage_envelope(
         &self,
         overlay: &mut Overlay,
@@ -141,6 +144,7 @@ impl StateDB {
         nonce: u64,
         envelope: &SealedEnvelope,
         context: BlockContext,
+        fee: primitive_types::U256,
     ) -> Result<()> {
         // Refuse before anything else if there is nobody to open it. An
         // envelope accepted onto a committee-less chain would be an envelope
@@ -189,6 +193,7 @@ impl StateDB {
             key,
             EnvelopeRecord {
                 sender: *sender,
+                fee,
                 ciphertext: envelope.ciphertext.clone(),
             }
             .encode(),
@@ -337,6 +342,13 @@ impl StateDB {
                 // node fork the chain.
                 continue;
             };
+            // Unlike a bad key, an undecodable value under a well-formed key
+            // fails the block: `stage_envelope` is its only writer, the layout
+            // has one version (no shipped genesis installs a committee, so no
+            // older record exists; see `EnvelopeRecord::decode`), so every
+            // honest node holds the same bytes and decodes them alike. A node
+            // whose own storage is damaged refuses the block alone, which
+            // costs it a resync, not the chain a fork.
             let record = EnvelopeRecord::decode(&bytes)?;
 
             let shares = self.gather_shares(overlay, context.height, &id)?;
@@ -369,11 +381,11 @@ impl StateDB {
                 // (ADR-142, GAS-2), and nothing else. Copying the overlay for
                 // each of up to 128 reveals was O(staged state) work apiece.
                 if matches!(kind, TxKind::CallContract(_) | TxKind::DeployContract(_)) {
-                    let _ = self.apply_revealed(overlay, &record.sender, &id, &kind, context);
+                    let _ = self.apply_revealed(overlay, &record, &id, &kind, context);
                 } else {
                     let mut attempt = overlay.clone();
                     if self
-                        .apply_revealed(&mut attempt, &record.sender, &id, &kind, context)
+                        .apply_revealed(&mut attempt, &record, &id, &kind, context)
                         .is_ok()
                     {
                         *overlay = attempt;
@@ -421,7 +433,7 @@ impl StateDB {
     fn apply_revealed(
         &self,
         overlay: &mut Overlay,
-        sender: &Address,
+        record: &EnvelopeRecord,
         id: &[u8; 32],
         kind: &TxKind,
         context: BlockContext,
@@ -431,7 +443,13 @@ impl StateDB {
                 .try_into()
                 .expect("a 32-byte identifier has eight leading bytes"),
         );
-        self.apply_kind_for(overlay, sender, nonce, kind, context)
+        // Weighed by what its `Seal` paid, as a plaintext intent is weighed by
+        // what its transaction paid (ADR-154 section 2, DEX-3). A sealed trade
+        // cannot rebid, but it chose its bid when it was sealed. Ranking every
+        // reveal above every plaintext intent let an envelope paying the
+        // minimum evict any plaintext intent, and 64 doomed sealed routes
+        // empty a block's route slots.
+        self.apply_kind_for(overlay, &record.sender, nonce, kind, context, record.fee)
     }
 }
 

@@ -91,6 +91,14 @@ pub enum NodeError {
     #[error("storage error: {0}")]
     Storage(String),
 
+    /// Another instance of this validator is running: on this host (its BFT
+    /// directory is locked) or on the network (a frame signed with its key
+    /// that its own safety log does not hold). Separate from
+    /// [`NodeError::Storage`] because the remedy is not a disk: it is finding
+    /// and stopping the other instance before either signs again (ADR-182).
+    #[error("another instance of this validator: {0}")]
+    DuplicateInstance(String),
+
     /// The transaction's nonce did not match the sender's expected next nonce.
     ///
     /// This is the condition that rejects a replayed or double-spent
@@ -632,9 +640,10 @@ pub enum NodeError {
         height: u64,
     },
 
-    /// More swaps were staged against one pool in one block than its batch may
-    /// clear.
-    #[error("pool {pair} already holds {limit} swaps for this block")]
+    /// One sender staged more of a pool's batch in one block than its share
+    /// cap allows (ADR-154). A full batch from many senders is not an error:
+    /// a better-paying intent evicts the cheapest, and a worse one is a no-op.
+    #[error("sender already holds {limit} of pool {pair}'s swaps for this block")]
     TooManySwaps {
         /// Pool involved.
         pair: String,

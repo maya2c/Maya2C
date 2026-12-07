@@ -3,10 +3,12 @@
 
 use std::sync::LazyLock;
 
+use maya_crypto_pq::multisig::{Approval, MultisigPolicy, PolicyKey};
 use maya_crypto_pq::suite as pq_suite;
 use primitive_types::U256;
 
 use crate::core::mining_payload::MiningShare;
+use crate::core::multisig_tx::MultisigAuth;
 use crate::core::suite_tx::SuiteAuth;
 use crate::core::{Transaction, TxKind};
 use crate::error::{NodeError, Result};
@@ -46,33 +48,64 @@ pub fn required_fee(fees: &FeeRecord, tx: &Transaction, size: usize) -> U256 {
 /// carries about 800 KB of approvals. One signer's frame is what a miner needs,
 /// so that is the bound.
 ///
-/// Measured by encoding an empty share under every suite in the registry
-/// (wire version 7, one key, one signature) and taking the largest, so a
-/// change to the frame layout or the registry moves the bound with it. The
+/// Measured by encoding an empty share under every suite in the registry, as
+/// a wire-version-7 frame (one key, one signature) and as a version-8 frame
+/// from a 1-of-1 policy (one key, one approval), and taking the largest, so a
+/// change to the frame layout or the registry moves the bound with it. A miner
+/// whose account is a 1-of-1 policy signs with one key too, and its frame
+/// carries a little policy framing the v7 frame does not; leaving it out
+/// would refuse a single-signature share for its framing (#699 review). The
 /// hybrid (v6) frame carries the hybrid suite's key and signature with less
-/// framing than its v7 form, so it is inside the bound. A v8 share counts by
-/// its bytes like any other: a small policy fits, a wide one does not.
+/// framing than its v7 form, so it is inside the bound. A wider v8 share
+/// counts by its bytes like any other: a small policy fits, a wide one does
+/// not.
 #[must_use]
 pub fn max_free_share_bytes() -> usize {
     static BOUND: LazyLock<usize> = LazyLock::new(|| {
         pq_suite::REGISTRY
             .iter()
-            .map(|info| {
-                let mut tx = Transaction::with_kind(
-                    TxKind::MiningShare(MiningShare { epoch: 0, nonce: 0 }),
-                    0,
-                );
-                tx.suite_auth = Some(Box::new(SuiteAuth {
-                    suite: info.id,
-                    public_key: vec![0; info.public_key_len],
-                    signature: Some(vec![0; info.signature_len]),
-                }));
-                tx.to_bytes().len()
-            })
+            .flat_map(|info| [Some(suite_share_bytes(info)), one_of_one_share_bytes(info)])
+            .flatten()
             .max()
             .unwrap_or(0)
     });
     *BOUND
+}
+
+/// An empty share with no authorization, the base both frames add to.
+fn empty_share() -> Transaction {
+    Transaction::with_kind(TxKind::MiningShare(MiningShare { epoch: 0, nonce: 0 }), 0)
+}
+
+/// The encoded size of an empty v7 share under one `info` key.
+fn suite_share_bytes(info: &pq_suite::SuiteInfo) -> usize {
+    let mut tx = empty_share();
+    tx.suite_auth = Some(Box::new(SuiteAuth {
+        suite: info.id,
+        public_key: vec![0; info.public_key_len],
+        signature: Some(vec![0; info.signature_len]),
+    }));
+    tx.to_bytes().len()
+}
+
+/// The encoded size of an empty v8 share from a 1-of-1 `info` policy, or
+/// `None` for a suite a policy may not hold (a classical one).
+fn one_of_one_share_bytes(info: &pq_suite::SuiteInfo) -> Option<usize> {
+    let policy = MultisigPolicy::new(
+        1,
+        vec![PolicyKey {
+            suite: info.id,
+            public_key: vec![0; info.public_key_len],
+        }],
+    )
+    .ok()?;
+    let approval = Approval {
+        index: 0,
+        signature: vec![0; info.signature_len],
+    };
+    let mut tx = empty_share();
+    tx.multisig = Some(Box::new(MultisigAuth::new(policy, vec![approval]).ok()?));
+    Some(tx.to_bytes().len())
 }
 
 impl StateDB {
