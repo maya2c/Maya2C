@@ -36,7 +36,7 @@ maya-build-guard = { path = "../build-guard" }
 # Pinned exactly. This is a release candidate on a pre-1.0 line, and it sits in
 # the consensus path: a patch bump that changed an encoding would silently fork
 # the chain. The pin is what makes that a build failure instead.
-slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"] }
+slh-dsa = { version = "=0.2.0", features = ["zeroize"] }
 
 # ML-KEM-768 (FIPS 203), the transport's key encapsulation.
 #
