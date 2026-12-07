@@ -68,12 +68,14 @@ cargo xtask genesis-check out/genesis.json
 - `--council-max-pause-blocks 21600` is ADR-050's 6 hours of blocks at one block a second.
   Recompute it if the block rate is not about one a second.
 - `--supply 0` is the only mainnet path (ADR-044, Eric 2026-11-07): no premine; genesis holds
-  only the keyless mining reserve and the disclosed minimum validator bonds (7 x
+  only the keyless mining reserve, the disclosed minimum validator bonds (7 x
   min-self-bond = 7 × 1,000 = 7,000 coins, about 0.036% of the 19.69M era issuance; DECISIONS
-  2026-11-08). The bonds are minted value, which is why they are disclosed. The ceremony
-  refuses any other supply on `maya-mainnet`, and writes no root key and no treasury.
-  `genesis-check` refuses any allocation that is not the reserve, and a reserve that is not
-  exactly the schedule's `lifetime_emission`.
+  2026-11-08) and the disclosed canary bounties (5 × 1,000 coins, about 0.025%; spec/11 R16,
+  ADR-198; the amount is a proposal awaiting the owner, DECISIONS 2026-12-07). The bonds and
+  bounties are minted value, which is why they are disclosed; no one holds a key to a canary
+  address. The ceremony refuses any other supply on `maya-mainnet`, and writes no root key and
+  no treasury. `genesis-check` refuses any allocation that is not the reserve or a listed
+  canary's bounty, and a reserve that is not exactly the schedule's `lifetime_emission`.
 - `validators.txt`: one line per validator, `label key operator bond`, with at least 7
   validators and no operator above 20% of the bonded stake. Every bond is exactly
   `--min-self-bond` (1,000 coins, DECISIONS 2026-11-08); the ceremony and `genesis-check` both
@@ -92,7 +94,11 @@ cargo xtask genesis-check out/genesis.json
   2026-10-30 (DECISIONS.md).
 - `genesis-check` refuses a file that breaks any of these rules (`xtask/src/genesis_check.rs`,
   `problems` and `launch_rules`):
-  - **No premine:** every allocation is the keyless mining reserve, and nothing else is funded.
+  - **No premine:** every allocation is the keyless mining reserve or a canary's bounty, and
+    nothing else is funded.
+  - **Canaries:** exactly one at index 0 under each mainnet suite (`0x10`, `0x11`, `0x20`,
+    `0x21`, `0x30`), each funded once with exactly the bounty (spec/11 R16). The node
+    re-derives every canary key and address when it loads the file.
   - **No pending upgrade:** `protocol_upgrades` is empty.
   - **Clock:** the timestamp is at most 365 days old and at most 90 days ahead of the check.
   - **Tail:** `bft.mining.tail_epoch_reward` is above zero.

@@ -42,6 +42,7 @@ fn config(
         treasury: None,
         protocol_upgrades: Vec::new(),
         suite_deprecations,
+        canaries: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
         bft: None,

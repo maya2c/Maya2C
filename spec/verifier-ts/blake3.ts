@@ -1,8 +1,11 @@
 // BLAKE3, written from the BLAKE3 specification's reference implementation
 // (github.com/BLAKE3-team/BLAKE3, reference_impl/reference_impl.rs) for the
 // independent verifier. No dependency: a second opinion that imported the
-// same hash library as the node would share its bugs. Hash mode only, 32-byte
-// output. Checked against the official test vectors by `selftest()`.
+// same hash library as the node would share its bugs. Hash and derive-key
+// modes, with 32 bytes of output or any length of extendable output.
+// Checked against the official test vectors by `selftest()`; the extendable
+// output past 32 bytes is checked by the canary vectors (spec/11 R16), which
+// the official BLAKE3 crate produced.
 
 const IV = new Uint32Array([
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -105,7 +108,7 @@ function parentOutput(left: Uint32Array, right: Uint32Array, key: Uint32Array, m
   return { cv: key.slice(), block, blockLen: BLOCK_LEN, counter: 0, flags: PARENT | mode };
 }
 
-function hashWith(input: Uint8Array, key: Uint32Array, mode: number): Uint8Array {
+function hashWith(input: Uint8Array, key: Uint32Array, mode: number, outLen = 32): Uint8Array {
   const chunks = Math.max(1, Math.ceil(input.length / CHUNK_LEN));
   const stack: Uint32Array[] = [];
   let out: Output | undefined;
@@ -125,13 +128,16 @@ function hashWith(input: Uint8Array, key: Uint32Array, mode: number): Uint8Array
   while (stack.length > 0) {
     node = parentOutput(stack.pop() as Uint32Array, chainingValue(node), key, mode);
   }
-  const s = compress(node.cv, node.block, node.counter, node.blockLen, node.flags | ROOT);
-  const bytes = new Uint8Array(32);
-  for (let i = 0; i < 8; i++) {
-    bytes[4 * i] = s[i] & 0xff;
-    bytes[4 * i + 1] = (s[i] >>> 8) & 0xff;
-    bytes[4 * i + 2] = (s[i] >>> 16) & 0xff;
-    bytes[4 * i + 3] = (s[i] >>> 24) & 0xff;
+  // Extendable output: the root is compressed once per 64-byte block, with
+  // the output block's number as the counter, and all 16 words are output.
+  const bytes = new Uint8Array(outLen);
+  for (let t = 0; t * BLOCK_LEN < outLen; t++) {
+    const s = compress(node.cv, node.block, t, node.blockLen, node.flags | ROOT);
+    for (let i = 0; i < 16 && t * BLOCK_LEN + 4 * i < outLen; i++) {
+      for (let j = 0; j < 4 && t * BLOCK_LEN + 4 * i + j < outLen; j++) {
+        bytes[t * BLOCK_LEN + 4 * i + j] = (s[i] >>> (8 * j)) & 0xff;
+      }
+    }
   }
   return bytes;
 }
@@ -147,6 +153,14 @@ export function deriveKey(context: string, material: Uint8Array): Uint8Array {
   const key = new Uint32Array(8);
   for (let i = 0; i < 8; i++) key[i] = (ctx[4 * i] | (ctx[4 * i + 1] << 8) | (ctx[4 * i + 2] << 16) | (ctx[4 * i + 3] << 24)) >>> 0;
   return hashWith(material, key, DERIVE_KEY_MATERIAL);
+}
+
+/** Derive-key mode with `outLen` bytes of extendable output. */
+export function deriveKeyXof(context: string, material: Uint8Array, outLen: number): Uint8Array {
+  const ctx = hashWith(new TextEncoder().encode(context), IV, DERIVE_KEY_CONTEXT);
+  const key = new Uint32Array(8);
+  for (let i = 0; i < 8; i++) key[i] = (ctx[4 * i] | (ctx[4 * i + 1] << 8) | (ctx[4 * i + 2] << 16) | (ctx[4 * i + 3] << 24)) >>> 0;
+  return hashWith(material, key, DERIVE_KEY_MATERIAL, outLen);
 }
 
 /** Official BLAKE3 test vectors: input byte i is i % 251; first 32 output bytes. */
@@ -172,6 +186,12 @@ const DERIVE_VECTORS: Array<[number, string]> = [
 ];
 
 export function selftest(): void {
+  // Extendable output: its first 32 bytes are the hash, at every length.
+  for (const [len, want] of DERIVE_VECTORS) {
+    const input = Uint8Array.from({ length: len }, (_, i) => i % 251);
+    const got = toHex(deriveKeyXof(DERIVE_CONTEXT, input, 131).subarray(0, 32));
+    if (got !== want) throw new Error(`BLAKE3 derive-key XOF prefix self-test failed at length ${len}: ${got}`);
+  }
   for (const [len, want] of VECTORS) {
     const input = Uint8Array.from({ length: len }, (_, i) => i % 251);
     const got = toHex(blake3(input));

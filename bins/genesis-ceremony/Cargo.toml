@@ -13,6 +13,8 @@ description = "The multi-party genesis key ceremony"
 [dependencies]
 # Amounts are 256-bit (ADR-046), the node's U256.
 primitive-types.workspace = true
+# The coin's base-unit scale, for the canary bounty (spec/11 R16).
+maya-amount = { path = "../../crates/amount" }
 custom-l1-node = { path = "../../crates/node" }
 # Only to ask whether the shielded circuit is audited (ADR-037).
 maya-zk-stark = { path = "../../crates/zk-stark" }

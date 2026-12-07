@@ -3777,6 +3777,7 @@ dependencies = [
  "custom-l1-node",
  "getrandom 0.4.3",
  "hex",
+ "maya-amount",
  "maya-signer",
  "maya-zk-stark",
  "primitive-types",

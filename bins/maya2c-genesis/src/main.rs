@@ -208,6 +208,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         // No upgrades scheduled: a schedule is a governance decision.
         protocol_upgrades: Vec::new(),
         suite_deprecations: Vec::new(),
+        canaries: Vec::new(),
         security_council: None,
         // Absent: the shielded pool stays off (P4). Turning it on is named in
         // the genesis file, by hand or by the ceremony.
