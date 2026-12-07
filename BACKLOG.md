@@ -195,6 +195,15 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
 - **Fee-free share authorization size.** Eric decided (decision 24): (c) the mempool
   refuses a free share larger than the largest single-signature frame (done, ADR-144 §4);
   (b) the same cap as a block validity rule, still to land with #695 (`state/mining_exec.rs`).
+  The bound counts a 1-of-1 v8 policy frame of every suite as well as the v7 frame
+  (review of #699), so a consensus cap built on it admits a single-key policy miner.
+- **DEX rules with independent vectors, before the format-freeze height.** DEX-1..DEX-4
+  (spec/02, ADR-154) are pinned only by the node's and `maya-dex`'s tests. DEX-2's work
+  budget cuts off routes at an exact round count that depends on the shrink loop's drop
+  order, tie-breaks and `round_cost`, none written in the spec. Specify the shrink loop
+  in spec/02, implement `clear_block` in `crates/spec-ref`, emit vectors (a budget
+  cut-off case included) and replay them in `spec/verifier-ts`. Found in review of #699
+  (2026-12-07).
 
 ## P1 — mainnet launch gates (docs/mainnet-v1-plan.md)
 

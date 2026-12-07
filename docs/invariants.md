@@ -47,8 +47,16 @@ phase that did it.
    `crates/node/tests/dex_fairness_tests.rs` pins both (`a_full_pair_*`,
    `a_full_route_set_*`, and two settling routes in opposite orders:
    `of_two_settling_routes_in_opposite_orders_the_lighter_is_refunded`). A refunded route is in
-   no clearing pass, so it cannot turn another route's success into a loss
-   (`a_doomed_route_cannot_void_an_honest_route_on_a_pool_it_skewed`).
+   no clearing pass, so it moves no pool another route settles against
+   (`crates/dex/tests/clearing_tests.rs`
+   `a_doomed_route_cannot_void_an_honest_route_on_a_pool_it_skewed`,
+   `a_failing_reverse_route_with_a_smaller_id_cannot_void_a_route`, replayed
+   on the node in `dex_fairness_tests.rs`). The stated
+   exception is the shared route work budget, `MAX_ROUTE_CLEARING_WORK`: a
+   failed pass still spends it, so heavier routes can use it up and refund
+   every lighter one
+   (`doomed_routes_over_a_cascading_pool_spend_at_most_the_route_budget`).
+   Such a refund is a loss of this kind too, never an `Err`.
 8. **Every trading record's prior value goes in the undo journal.** A reorg that
    left a pool holding the abandoned chain's reserves is not a detectable
    corruption — it is two plausible numbers that go on quoting a price. The same

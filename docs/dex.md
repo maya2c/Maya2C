@@ -217,10 +217,11 @@ dropped, and the alternative is taking the assets anyway.
 
 `TxKind::SwapRoute` is an atomic multi-hop swap. Every leg settles or none
 does: a route that misses its final bound, or crosses a pool that cannot price
-it, is refunded whole and leaves no trace: routes join the block's clearing one
-at a time in fee order, each only if the whole set still settles, so the block
-clears exactly the routes that joined and a refunded route cannot have moved a
-pool another route settled against or kept another route out. A
+it, is refunded whole: routes join the block's clearing one at a time in fee
+order, each only if the whole set still settles, so the block clears exactly
+the routes that joined and a refunded route cannot have moved a pool another
+route settled against. Its failed pass does spend the block's route work
+budget, the one way a refunded route can affect others (below). A
 route visits each pool at most once; a revisiting route is refused, because a
 pool clears once per block and the second visit could never execute.
 
@@ -251,9 +252,16 @@ so the state root does not depend on where a route sat. Two routes that need
 opposite orders cannot both be served while each pool clears once. Routes join
 heaviest first (the fee paid, then the smaller identifier; a sealed reveal
 by its `Seal` fee), and one that would close a cycle with routes already in is a
-no-op that keeps its input. Only a route ahead of it that settles can keep a
-route out: a cheaper route, or one that fails, cannot, and a ground identifier
-wins only a tie between equal fees. Opposite flows through a hub pair
+no-op that keeps its input. A refunded route moves no pool and fixes no
+order. Within the work budget (Bounds, `MAX_ROUTE_CLEARING_WORK`), only a
+route ahead of it that settles can keep a route out: a cheaper route, or one
+that fails, cannot, and a ground identifier wins only a tie between equal
+fees. The exception is the budget itself: a failed pass still spends it, so
+heavier routes, doomed ones included, can use it up on a cascading pool and
+refund every lighter route, even one on unrelated pools
+(`clearing_tests.rs`
+`doomed_routes_over_a_cascading_pool_spend_at_most_the_route_budget`). Doing
+so means outbidding each route shut out. Opposite flows through a hub pair
 (`X->N->Y` beside `Y->N->X`) conflict this way, and the losing route is not
 deferred: it is refunded and consumed, its nonce spent and its fee kept, so a
 wallet must re-sign and resubmit it, or split the trade into two plain swaps.

@@ -337,6 +337,13 @@ impl EnvelopeRecord {
     /// Returns [`NodeError::Decode`] if the record is truncated or has bytes
     /// past its ciphertext. Only `stage_envelope` writes this record, so a
     /// trailing byte is damage, not a newer layout.
+    ///
+    /// The layout gained `fee` in ADR-154 §2 with no reader for the older one.
+    /// That is safe only because no chain holds an older record: an envelope
+    /// needs a sealed committee, which only `GenesisConfig::sealed` installs,
+    /// and no shipped genesis sets it (`sealed_tests.rs`
+    /// `no_shipped_genesis_installs_a_sealed_committee`). A genesis that
+    /// enables the sealed mempool starts with this layout.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut reader = ByteReader::new(bytes);
         let sender = reader.read_array::<32>()?;

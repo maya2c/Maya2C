@@ -342,6 +342,13 @@ impl StateDB {
                 // node fork the chain.
                 continue;
             };
+            // Unlike a bad key, an undecodable value under a well-formed key
+            // fails the block: `stage_envelope` is its only writer, the layout
+            // has one version (no shipped genesis installs a committee, so no
+            // older record exists; see `EnvelopeRecord::decode`), so every
+            // honest node holds the same bytes and decodes them alike. A node
+            // whose own storage is damaged refuses the block alone, which
+            // costs it a resync, not the chain a fork.
             let record = EnvelopeRecord::decode(&bytes)?;
 
             let shares = self.gather_shares(overlay, context.height, &id)?;

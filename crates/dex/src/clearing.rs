@@ -35,15 +35,26 @@
 //! clearing recomputed from the original pools. Otherwise it is refunded and
 //! the set stays as it was.
 //!
-//! Two guarantees follow:
+//! Two guarantees follow, with one exception, the work budget below:
 //!
-//! - **A refunded route leaves no trace.** The block clears exactly the set
-//!   that joined, so a route that misses its bound, on purpose or not, cannot
-//!   have moved a pool another route settled against, and cannot have kept
-//!   another route out.
-//! - **Only a route ahead of it that settles can keep a route out.** A route
-//!   that pays less, or one that fails, never displaces it. A ground
-//!   identifier wins only a tie between equal fees.
+//! - **A refunded route moves no pool and fixes no order.** The block clears
+//!   exactly the set that joined, so a route that misses its bound, on
+//!   purpose or not, cannot have moved a pool another route settled against,
+//!   and its path adds no edge to the precedence graph.
+//! - **Within the budget, only a route ahead of it that settles can keep a
+//!   route out.** A route that pays less never displaces it, and neither does
+//!   a failing one while the budget lasts. A ground identifier wins only a
+//!   tie between equal fees.
+//!
+//! **The exception.** A refunded route's failed pass still spends the shared
+//! work budget. Routes heavier than a given route, even ones bound to fail,
+//! can use up [`MAX_ROUTE_CLEARING_WORK`] by crossing a cascading pool, and
+//! every lighter route is then refunded, including one that crosses only
+//! unrelated pools (`clearing_tests.rs`
+//! `doomed_routes_over_a_cascading_pool_spend_at_most_the_route_budget`). Doing
+//! so means outbidding every route it shuts out; a route that outbids the
+//! flood is weighed first and settles
+//! (`a_route_that_outbids_the_flood_settles_before_the_budget_is_spent`).
 //!
 //! There are at most `routes` passes, each bounded by [`MAX_BLOCK_ROUTES`] and
 //! [`crate::batch::MAX_CLEARING_INTENTS`]. A pass re-clears every pool the

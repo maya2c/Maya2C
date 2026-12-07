@@ -96,12 +96,22 @@ needs two executions on one pool with the victim between them; a pool has one.
 A trader who joins the victim's batch gets the victim's price, not a better
 one.
 
-**The guarantee, for refunds:** a refunded route leaves no trace. The block
-clears exactly the routes that joined, so a route that misses its bound, on
-purpose or not, cannot have moved a pool another route settled against, and
-cannot have kept another route out. Only a route ahead of it in fee order that
-settles can keep a route out; an identifier ground to be small wins only a tie
-between equal fees.
+**The guarantee, for refunds:** a refunded route moves no pool and fixes no
+order. The block clears exactly the routes that joined, so a route that misses
+its bound, on purpose or not, cannot have moved a pool another route settled
+against, and its path adds nothing to the pool order. Within the work budget,
+only a route ahead of it in fee order that settles can keep a route out; an
+identifier ground to be small wins only a tie between equal fees.
+
+**The exception, the work budget:** a refunded route's failed pass still
+spends `MAX_ROUTE_CLEARING_WORK`. Routes heavier than a given route, doomed
+ones included, can use it up by crossing a cascading pool, and every lighter
+route is then refunded, even one that crosses only unrelated pools
+(`clearing_tests.rs`
+`doomed_routes_over_a_cascading_pool_spend_at_most_the_route_budget`). The
+cost is outbidding every route shut out, in one block, with at most four
+routes per sender; a route that pays more than the flood is weighed first and
+settles (`a_route_that_outbids_the_flood_settles_before_the_budget_is_spent`).
 
 *Amended 2026-11-24 after review of #699.* The first version removed every
 failing route in one pass and admitted routes in identifier order once, before

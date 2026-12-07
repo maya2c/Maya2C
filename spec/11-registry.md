@@ -63,6 +63,13 @@ is never used.
 | 74 | `Rekey` | reserved | owner decision 2026-11-30: a reservation on paper, no design |
 | 75-255 | — | unassigned | — |
 
+Tag 38, `RecordEligibility`, is inside the `live` range for the decoder but
+**executor-gated**: the executor refuses it below
+`RWA_ELIGIBILITY_ACTIVATION_HEIGHT`, which is `u64::MAX` (spec/02 RWA-1,
+ADR-144 §5). It is not marked `dormant` because REG-1 would then refuse it at
+decode; refusing it in the executor gives the refusal its own error,
+`RwaEligibilityInactive`. A block holding it is invalid either way.
+
 ## R2. State layers (`StateLayer`)
 
 The layer tag (`state/proof.rs`, `StateLayer::from_tag`) and the BLAKE3

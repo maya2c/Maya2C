@@ -6,7 +6,7 @@
 //! relays and every validator verifies, for free. The pool refuses a free
 //! share larger than the largest single-signature frame, before it reads
 //! state or checks a signature. One key's frame, of any suite in the
-//! registry, stays inside the bound.
+//! registry, stays inside the bound, whether v7 or a 1-of-1 v8 policy.
 //!
 //! The bound is checked first in share admission, so these tests need no
 //! mining chain: a frame the bound refuses fails with `MempoolRejected`, and
@@ -71,6 +71,28 @@ fn wide_share(m: usize) -> Transaction {
     tx
 }
 
+/// An empty share from a 1-of-1 `suite` policy: one key, one approval, the
+/// frame a miner whose account is a single-key policy sends. `None` for a
+/// suite a policy may not hold (a classical one).
+fn one_of_one_share(suite: SuiteId) -> Option<Transaction> {
+    let info = suite.info();
+    let policy = MultisigPolicy::new(
+        1,
+        vec![PolicyKey {
+            suite,
+            public_key: vec![1; info.public_key_len],
+        }],
+    )
+    .ok()?;
+    let approval = Approval {
+        index: 0,
+        signature: vec![2; info.signature_len],
+    };
+    let mut tx = empty_share();
+    tx.multisig = Some(Box::new(MultisigAuth::new(policy, vec![approval]).unwrap()));
+    Some(tx)
+}
+
 fn pool(dir: &TempDir) -> Mempool {
     Mempool::new(Arc::new(common::bound_state(dir.path())))
 }
@@ -83,7 +105,13 @@ fn refused_for_size(err: &NodeError) -> bool {
 fn the_bound_is_the_largest_one_key_share_in_the_registry() {
     let largest = REGISTRY
         .iter()
-        .map(|info| suite_share(info.id).to_bytes().len())
+        .flat_map(|info| {
+            [
+                Some(suite_share(info.id).to_bytes().len()),
+                one_of_one_share(info.id).map(|tx| tx.to_bytes().len()),
+            ]
+        })
+        .flatten()
         .max()
         .unwrap();
     assert_eq!(max_free_share_bytes(), largest);
@@ -116,6 +144,29 @@ fn a_one_key_free_share_of_every_suite_passes_the_bound() {
         let err = pool.validate(&suite_share(info.id)).unwrap_err();
         assert!(!refused_for_size(&err), "{:?}: {err:?}", info.id);
     }
+}
+
+/// A 1-of-1 policy is one signature with a little policy framing; the bound
+/// must not refuse it for that framing (#699 review).
+#[test]
+fn a_one_of_one_multisig_free_share_of_every_suite_passes_the_bound() {
+    let dir = TempDir::new().unwrap();
+    let pool = pool(&dir);
+    let mut checked = 0;
+    for info in &REGISTRY {
+        let Some(tx) = one_of_one_share(info.id) else {
+            continue;
+        };
+        assert!(
+            tx.to_bytes().len() <= max_free_share_bytes(),
+            "{:?}",
+            info.id
+        );
+        let err = pool.validate(&tx).unwrap_err();
+        assert!(!refused_for_size(&err), "{:?}: {err:?}", info.id);
+        checked += 1;
+    }
+    assert!(checked > 0, "at least one suite can hold a policy");
 }
 
 #[test]

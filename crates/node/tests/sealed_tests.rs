@@ -1356,3 +1356,27 @@ fn an_envelope_record_round_trips_its_seal_fee_and_refuses_trailing_bytes() {
         "truncated"
     );
 }
+
+/// The envelope record's layout changed (the Seal fee, ADR-154 §2) with no
+/// reader for the older one, and settling an undecodable record fails the
+/// block. That is safe only while no chain can hold an older record, which
+/// needs a sealed committee, which only a genesis installs. This pins that no
+/// genesis the repository ships sets one (#699 review); a genesis that turns
+/// the sealed mempool on starts with the current layout. The mainnet genesis
+/// is not in the tree yet: the ceremony writes it, and neither the ceremony
+/// nor `maya2c-genesis` has a code path that sets `sealed`. When it lands,
+/// add it here.
+#[test]
+fn no_shipped_genesis_installs_a_sealed_committee() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let shipped = ["docs/site/public/testnet/genesis.json"];
+    for path in shipped {
+        let text = std::fs::read_to_string(root.join(path)).expect(path);
+        let json: serde_json::Value = serde_json::from_str(&text).expect(path);
+        assert!(
+            json.get("sealed").is_none(),
+            "{path} installs a sealed committee: an envelope record written \
+             before ADR-154 §2 could exist on that chain"
+        );
+    }
+}
