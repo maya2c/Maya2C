@@ -612,7 +612,7 @@ jobs:
       # certificate for this job's GitHub OIDC token and logs the signature in
       # the public Rekor transparency log. A bundle per file, plus one for
       # SHA256SUMS. Bundles are not listed in SHA256SUMS (they come after it).
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign every file (cosign, keyless)
         working-directory: dist
         run: |
@@ -651,7 +651,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-09-29
         with:
           toolchain: nightly-2026-07-15
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Verify release (self-check)
         env:
           GH_TOKEN: ${{ github.token }}
