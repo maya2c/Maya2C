@@ -45,6 +45,7 @@ fn config(protocol_upgrades: Vec<ProtocolUpgrade>) -> GenesisConfig {
         treasury: None,
         protocol_upgrades,
         suite_deprecations: Vec::new(),
+        canaries: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
         bft: None,

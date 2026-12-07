@@ -16,6 +16,7 @@
 
 pub mod balance;
 pub mod bft;
+pub mod canary;
 pub mod consensus;
 pub mod fees;
 pub mod header;

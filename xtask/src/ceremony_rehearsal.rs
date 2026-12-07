@@ -386,12 +386,17 @@ fn rehearse(opts: &Opts) -> Result<()> {
         format!("get_chain_info chain_id {}", info["chain_id"]),
     );
 
+    // The ceremony funds one bounty per canary (spec/11 R16).
+    let bounties = Amount::from_u128(genesis_check::CANARY_BOUNTY)
+        .checked_mul(Amount::from_u64(genesis_check::CANARY_SUITES.len() as u64))
+        .ok_or("bounties overflow")?;
     let expected = amount(&json!(reserve))?
         .checked_add(
             Amount::from_u128(bond)
                 .checked_mul(Amount::from_u64(u64::from(VALIDATORS)))
                 .ok_or("bonds overflow")?,
         )
+        .and_then(|sum| sum.checked_add(bounties))
         .ok_or("supply overflow")?;
     let supply = rpc(0, "get_supply", &json!([]))?;
     println!("ceremony-rehearsal: get_supply {supply}");
@@ -407,7 +412,9 @@ fn rehearse(opts: &Opts) -> Result<()> {
     // staking holds, so this is the genesis total supply.
     checks.check(
         total == expected,
-        format!("get_supply total {total} == reserve {reserve} + 7 x {bond} = {expected}"),
+        format!(
+            "get_supply total {total} == reserve {reserve} + 7 x {bond} + canary bounties {bounties} = {expected}"
+        ),
     );
 
     let text = rpc(0, "get_balance", &json!([RESERVE_ADDRESS]))?["address_text"].clone();

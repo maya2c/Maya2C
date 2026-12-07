@@ -195,6 +195,7 @@ fn a_witness_from_a_state_holding_stateless_and_upgrade_records_verifies() {
             activation_height: 1_000_000,
         }],
         suite_deprecations: Vec::new(),
+        canaries: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
         bft: None,

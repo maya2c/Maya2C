@@ -30,7 +30,7 @@ against a live server on its own.
 
 1. `cargo xtask genesis-check <genesis.json>` passes on the candidate file. It enforces
    (`xtask/src/genesis_check.rs`, the full list is in `deploy/genesis/mainnet/README.md`):
-   no premine (only the keyless reserve is funded); `protocol_upgrades` empty; timestamp
+   no premine (only the keyless reserve and the five canary bounties are funded; spec/11 R16); `protocol_upgrades` empty; timestamp
    within 365 days old and 90 days ahead; tail above zero; reserve exactly the lifetime
    emission; at least 7 validators; `anchor_timeout_ms` at least 500; staking floors set
    (1,000 coins self-bond, 1 coin delegation); every bond equal to `min_self_bond`; no
@@ -91,7 +91,8 @@ or the check refuses it. Rehearse all of this first with `cargo xtask ceremony-r
 keyless mining reserve and the disclosed minimum validator bonds (7 x min-self-bond = 7,000 coins at 1,000 each; DECISIONS 2026-11-08). The ceremony
 refuses any other supply on `maya-mainnet`, and writes no root key and no treasury. Amounts are base
 units, 24 decimals (ADR-068): one coin is 10^24. **The chain's total supply is
-`--mining-reserve` + the sum of the bonds**, and nothing else. `--mining-reserve` is the
+`--mining-reserve` + the sum of the bonds + the canary bounties** (5 × 1,000 coins, spec/11 R16,
+a proposal awaiting the owner), and nothing else. `--mining-reserve` is the
 lifetime emission (`deploy/genesis/mainnet/README.md`), not cap - supply - bonds. Every bond is
 exactly `--min-self-bond`, which is 1,000 coins (`1000000000000000000000000000` base units; the genesis-check floor). `validators.txt` lines are `label key operator bond`.
 Check the printed `total supply` line before signing: it must equal the reserve plus
@@ -131,8 +132,9 @@ chain-id.
   `bft.fees.min_base_fee` to at least `1000000` (the 18-decimal equivalent of 1 unit); the
   constant stays 1 so test genesis files keep working.
 - **Supply:** there is no protocol-wide cap. Total supply is exactly what genesis allocates:
-  `--mining-reserve` + bonds (`--supply 0`: no premine; genesis holds only the keyless mining
-  reserve and the disclosed minimum validator bonds, 7 x min-self-bond = 7,000 coins), printed as `total supply` before
+  `--mining-reserve` + bonds + canary bounties (`--supply 0`: no premine; genesis holds only the keyless mining
+  reserve, the disclosed minimum validator bonds, 7 x min-self-bond = 7,000 coins, and the disclosed
+  canary bounties, 5 x 1,000 coins), printed as `total supply` before
   signing. The four
   halving eras issue 19,687,500 coins in total; the tail then pays forever (ADR-068), so the
   reserve holds the lifetime emission (about 1.23 × 10^17 coins) and the total is far above

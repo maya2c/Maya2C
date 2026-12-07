@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { blake3, deriveKey, fromHex, selftest, toHex } from "./blake3.ts";
+import { blake3, deriveKey, deriveKeyXof, fromHex, selftest, toHex } from "./blake3.ts";
 
 const TESTS = join(dirname(fileURLToPath(import.meta.url)), "..", "tests");
 const U64_MAX = (1n << 64n) - 1n;
@@ -425,6 +425,54 @@ function consensus(): number {
   return replayed;
 }
 
-const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), keys: keys.size };
+// ------------------------------------------------------------ canaries (R16)
+// CAN-1..4, from spec/11 R16: the key is BLAKE3-XOF in derive-key mode over
+// the transcript, the address is the suite-tagged account address, and the
+// checks run count, order, then each entry's suite, key and address.
+const CANARY_KEY_LEN: Record<number, number> = { 0x10: 1952, 0x11: 2592, 0x20: 32, 0x21: 64, 0x30: 1984 };
+
+function canaryTranscript(chain: string, suite: number, index: bigint): Uint8Array {
+  const id = text(chain);
+  return concat(le64(BigInt(id.length)), id, Uint8Array.of(suite), leN(index, 4));
+}
+
+function canaryRefusal(chain: string, list: Array<{ suite: number; index: bigint; key: string; address: string }>): string | null {
+  if (list.length > 16) return "TooMany";
+  for (let i = 1; i < list.length; i++) {
+    const [a, b] = [list[i - 1], list[i]];
+    if (a.suite > b.suite || (a.suite === b.suite && a.index >= b.index)) return "NotAscending";
+  }
+  for (const e of list) {
+    const len = CANARY_KEY_LEN[e.suite];
+    if (len === undefined) return "IneligibleSuite";
+    const key = deriveKeyXof("maya2c canary v1", canaryTranscript(chain, e.suite, e.index), len);
+    if (toHex(key) !== e.key) return "WrongKey";
+    const address = deriveKey("maya2c 2026-09-21 suite-tagged account address v1", concat(Uint8Array.of(e.suite), key));
+    if (toHex(address) !== e.address) return "WrongAddress";
+  }
+  return null;
+}
+
+function canaries(): number {
+  const doc = load("canaries.json");
+  const base = fromHex(doc.base);
+  let replayed = 0;
+  for (const c of doc.cases) {
+    const list = c.canaries.map((e: any) => ({ suite: parseInt(e.suite, 16), index: BigInt(e.index), key: e.public_key, address: e.address }));
+    list.forEach((e: any, i: number) => check(toHex(canaryTranscript(c.chain_id, e.suite, e.index)) === c.transcripts[i], `${c.id}: transcript ${i}`));
+    const refusal = canaryRefusal(c.chain_id, list);
+    check((refusal ?? "ok") === (c.expect.result === "ok" ? "ok" : c.expect.error), `${c.id}: ${refusal ?? "ok"} vs ${c.expect.error ?? "ok"}`);
+    if (refusal === null) {
+      const fold = list.length === 0
+        ? base
+        : deriveKey("maya2c genesis canaries v1", concat(base, le64(BigInt(list.length)), ...list.map((e: any) => concat(Uint8Array.of(e.suite), leN(e.index, 4), fromHex(e.address)))));
+      check(toHex(fold) === c.expect.commitment, `${c.id}: CAN-4 commitment`);
+    }
+    replayed++;
+  }
+  return replayed;
+}
+
+const counts = { state_transitions: stateTransitions(keys), encoding: encoding(), fees: fees(), headers: headers(), mining: mining(), consensus_signed_bytes: consensus(), canaries: canaries(), keys: keys.size };
 console.log(`verifier-ts (independent, signatures trusted from vectors): ${JSON.stringify(counts)} cases, ${failures} mismatches`);
 process.exit(failures === 0 ? 0 : 1);

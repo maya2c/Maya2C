@@ -34,6 +34,8 @@ use crate::state::context::SHIELDED_NEVER;
 use crate::state::{Account, Address, StateDB};
 use crate::upgrade::{ProtocolUpgrade, UpgradeSchedule};
 
+pub mod canary;
+
 /// A 256-bit amount as the 32 little-endian bytes the genesis id hashes.
 fn amount_bytes(value: U256) -> [u8; 32] {
     let mut out = [0u8; 32];
@@ -133,6 +135,14 @@ pub struct GenesisConfig {
     /// names `0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shielded_activation_height: Option<u64>,
+    /// Canary keys (hook X1, spec/11 R16): one public key per signature suite
+    /// that nobody holds a secret for, derived from the chain id, so a spend
+    /// from its address shows the suite broken. In the document from block 0
+    /// because a canary's age is part of its evidence. [`canary::check`]
+    /// re-derives every entry at load. Empty leaves the genesis id as it was;
+    /// non-empty, it is committed into the id (`chain_id_commitment`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub canaries: Vec<canary::CanaryGenesis>,
 }
 
 /// One suite deprecation as a genesis file names it (ADR-082).
@@ -724,6 +734,7 @@ impl GenesisConfig {
         }
         self.upgrade_schedule()?;
         self.suite_sunsets()?;
+        canary::check(&self.chain_id, &self.canaries)?;
 
         if self.pow_limit_bits > self.difficulty_bits {
             return Err(NodeError::Decode(format!(
@@ -1100,7 +1111,8 @@ impl GenesisConfig {
         let base = self.shielded_commitment(base);
         let base = self.pow_limit_commitment(base);
         let base = self.upgrade_commitment(base);
-        self.suite_sunset_commitment(base)
+        let base = self.suite_sunset_commitment(base);
+        canary::commitment(base, &self.canaries)
     }
 
     /// Folds an explicit shielded activation into the id. Only when the field
@@ -1383,6 +1395,7 @@ mod tests {
             treasury: None,
             protocol_upgrades: Vec::new(),
             suite_deprecations: Vec::new(),
+            canaries: Vec::new(),
             security_council: None,
             shielded_activation_height: None,
             bft: Some(BftGenesis {
@@ -1428,6 +1441,7 @@ mod tests {
             treasury: None,
             protocol_upgrades: Vec::new(),
             suite_deprecations: Vec::new(),
+            canaries: Vec::new(),
             security_council: None,
             shielded_activation_height: None,
             bft: Some(BftGenesis {
@@ -1479,6 +1493,7 @@ mod tests {
             treasury: None,
             protocol_upgrades: Vec::new(),
             suite_deprecations: Vec::new(),
+            canaries: Vec::new(),
             security_council: None,
             shielded_activation_height: None,
             bft: Some(BftGenesis {

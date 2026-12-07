@@ -13,9 +13,11 @@ because the shielded-pool circuit is unaudited (`bins/genesis-ceremony`).
    protocol-upgrade schedule (empty at launch), genesis validators with their
    signer public keys. Every participant signs the file's BLAKE3 digest.
 2. **Run** `genesis-ceremony` with those inputs on an offline machine. It
-   writes no root key and no treasury. It funds only the keyless reserve,
-   which holds the schedule's lifetime emission, and writes `genesis.json`
-   and the commitment sheet.
+   writes no root key and no treasury. It funds the keyless reserve,
+   which holds the schedule's lifetime emission, and the five canary
+   addresses (spec/11 R16; keys derived from the chain id, no secret exists),
+   and writes `genesis.json` and the commitment sheet, which lists the
+   canaries.
 3. **Independent reproduction.** At least three participants recompute the
    genesis state root and block id from `genesis.json` on their own
    machines and compare with the commitment sheet. Any difference stops the

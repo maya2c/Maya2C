@@ -3897,3 +3897,14 @@ class = "RESEARCH"
 status = "working"
 tests = ["crate:maya-crypto-pq"]
 note = "ADR-152. Static ML-KEM-1024 identity per node, mutual implicit authentication by encapsulation plus key confirmation, pinned or trust-on-first-use. Sans-IO core tested in memory (round trip, impersonator without the decapsulation key, pin mismatch, tampered ciphertext, relayed binding). Not wired into the libp2p upgrade stack: the swarm does not use it yet."
+
+[[subsystem]]
+id = "genesis-canaries"
+name = "Genesis canaries (hook X1, genesis part)"
+domain = "Consensus and execution"
+paths = "`crates/node/src/genesis/canary.rs`, `bins/genesis-ceremony/src/main.rs`, `xtask/src/genesis_check.rs`"
+tier = "core"
+class = "REAL"
+status = "working"
+tests = ["crates/node/tests/canary_genesis_tests.rs", "crate:custom-l1-node", "crate:genesis-ceremony"]
+note = "ADR-198, spec/11 R16 (CAN-1..4), vectors spec/tests/canaries.json (spec-ref, verifier-ts). One key per mainnet suite derived from the chain id by BLAKE3-XOF (no secret ever existed), re-derived at load, folded into the genesis id; the ceremony writes and, on a value-bearing chain, funds them; genesis-check requires the launch list. Bounty (1,000 coins each) is a proposal awaiting the owner. Nothing reacts to a spend yet: ProveCanary (tag 69) and CANARY_SUNSET (bit 47) are reserved. Crypto review of the no-secret argument is open (for ML-DSA a derived key almost surely has no secret, so key-recovery-only attacks are not detected)."

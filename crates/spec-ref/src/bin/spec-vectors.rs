@@ -1250,6 +1250,7 @@ fn main() {
         ("headers.json", header_vectors(&k)),
         ("consensus.json", consensus_vectors()),
         ("mining.json", mining_vectors()),
+        ("canaries.json", maya_spec_ref::canary::vectors()),
     ];
     let mut stale = Vec::new();
     for (name, doc) in outputs {

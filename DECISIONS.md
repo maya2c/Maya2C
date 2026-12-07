@@ -1178,3 +1178,28 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too. `apps/dashboard`, `apps/hub/src-tauri` and `apps/wallet-gui/ui` take only pin-project-lite 0.2.19 (none of them resolves snow or wasmtime).
 - **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) passed unchanged on 48.0.11 in CI run 47543636236 at fe748fa7: job `nextest (core)` (ubuntu-26.04; `gas_golden_tests` 2/2 and `compiler_pin_tests` 5/5 PASS) and job `vm gas (aarch64)` (ubuntu-24.04-arm). Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
 - **Native code changes, fuel does not:** upstream 48.0.11 turns Cranelift LICM off whenever fuel metering is on (`wasmtime-internal-cranelift` `builder.rs` `set_tunables`: hoisted code in an untaken block was unmetered work, advisory 0638). `crates/vm` sets `consume_fuel(true)`, so fuel counts per instruction are unchanged (the golden vectors above), but the machine code Cranelift emits for loops differs from 48.0.10. The ADR-142 ns-per-fuel calibration was measured on the earlier compiler; on 48.0.11 it is MISSING until re-measured.
+
+## 2026-12-07 — Genesis canaries fixed in the genesis document (hook X1, ADR-198); bounty amounts proposed for the owner
+
+The genesis document lists one canary per mainnet suite (ML-DSA-65, ML-DSA-87,
+SLH-DSA-SHA2-128s, SLH-DSA-SHAKE-256f, the hybrid): a public key derived from
+the chain id by BLAKE3 extendable output, so no one ever held its secret, and
+a forged signature under it is public evidence that the suite is broken. The
+list is re-derived at load and folded into the genesis id (spec/11 R16,
+CAN-1 to CAN-4), because a canary's age counts only from the block it was
+published in. What a spend triggers (`ProveCanary`, `CANARY_SUNSET`) stays
+reserved. The cryptography review is open: for ML-DSA a derived key almost
+surely has no secret at all, so a canary catches forgeries that need no key,
+not attacks that only recover keys (ADR-198).
+
+**Decision row for Eric (owner decision 2026-11-30: "Claude proposes, Eric signs off before genesis").**
+
+| Item | Proposed | Sized against | Alternatives |
+|---|---|---|---|
+| X1 canary bounty | **1,000 coins per canary, 5 canaries = 5,000 coins**, minted at genesis to the canary addresses (no key exists for them) | One validator seat's bond. 5,000 is 0.0254% of the 19,687,500 coins the four halving eras pay; with the 7,000 bond coins, 12,000 coins (0.061%) are minted outside the mining reserve. The reserve itself (about 1.23 x 10^17 coins, the lifetime emission to the last height) is untouched: genesis-check holds it to the schedule exactly. | 0: the list without a bounty (still detects, but pays no one to show a break). 10,000 each: 50,000 coins, 0.25%. |
+| X14 promise bond | **10,000 coins** in the one keyless `PROMISE_BOND` allocation (build item L8.5, not in this change) | A breach of a compiled promise is a whole-chain event, so it gets twice the canaries' total; 0.0508% of the halving-era issuance. Paid only for a valid breach proof once `ProveBreach` (tag 72) is activated. | 0: the keyless address only, no allocation (the build map's cut). |
+
+The canary number is wired as `CANARY_BOUNTY_COINS` (`bins/genesis-ceremony`)
+and `CANARY_BOUNTY` (`xtask/src/genesis_check.rs`); merging the PR that
+carries them is the sign-off, and a different number is a change to those two
+constants only. The X14 number is a proposal and is wired nowhere yet.

@@ -66,6 +66,7 @@ fn genesis_config() -> GenesisConfig {
         treasury: None,
         protocol_upgrades: Vec::new(),
         suite_deprecations: Vec::new(),
+        canaries: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
         bft: Some(BftGenesis {

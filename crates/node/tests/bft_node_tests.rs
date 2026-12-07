@@ -146,6 +146,7 @@ fn seed_newer_version(state_dir: &PathBuf) {
             features: FeatureSet::default(),
         }],
         suite_deprecations: Vec::new(),
+        canaries: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
         bft: None,

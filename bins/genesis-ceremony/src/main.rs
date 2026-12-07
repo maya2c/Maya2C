@@ -46,13 +46,29 @@ use std::path::{Path, PathBuf};
 use custom_l1_node::core::codec::ByteReader;
 use custom_l1_node::crypto::hybrid;
 use custom_l1_node::genesis::{
-    Allocation, BPS_DENOMINATOR, GenesisConfig, MAX_TREASURY_SHARE_BPS, TreasuryGenesis,
+    Allocation, BPS_DENOMINATOR, GenesisConfig, MAX_TREASURY_SHARE_BPS, TreasuryGenesis, canary,
 };
 use custom_l1_node::state::mining::{DagProfile, MINING_RESERVE, MiningGenesis};
 
 mod committee;
 mod council;
 mod entropy;
+
+/// Bounty each canary holds on a value-bearing chain, in whole coins
+/// (hook X1, spec/11 R16).
+///
+/// **Proposed, awaiting the owner's sign-off** (DECISIONS.md 2026-12-07,
+/// decision row "canary bounties"): one validator seat's bond each, five
+/// canaries, 5,000 coins in all. They are minted and disclosed like the
+/// bonds, held by addresses no one has a key for, and move only if a suite
+/// is broken. `cargo xtask genesis-check` holds the same number.
+const CANARY_BOUNTY_COINS: u64 = 1_000;
+
+/// [`CANARY_BOUNTY_COINS`] in base units.
+fn canary_bounty() -> primitive_types::U256 {
+    primitive_types::U256::from(CANARY_BOUNTY_COINS)
+        * primitive_types::U256::from(maya_amount::ONE_COIN)
+}
 
 /// Default number of root keys.
 ///
@@ -444,6 +460,19 @@ fn launch_config(
     {
         staking.stake_weighted = true;
     }
+    // Canaries (hook X1, spec/11 R16): every genesis lists one per mainnet
+    // suite, so a testnet rehearses the list and its derivation. Only a
+    // value-bearing chain funds them: it has no treasury, and on a chain
+    // that has one a funded canary would shift the treasury's declared share.
+    let canaries = canary::launch_list(&args.chain_id);
+    if is_value_bearing(&args.chain_id) {
+        for listed in &canaries {
+            allocations.push(Allocation {
+                address: listed.address.clone(),
+                balance: canary_bounty(),
+            });
+        }
+    }
     let difficulty_bits = if bft.is_some() {
         0
     } else {
@@ -469,6 +498,7 @@ fn launch_config(
         treasury,
         protocol_upgrades: Vec::new(),
         suite_deprecations: Vec::new(),
+        canaries,
         security_council: None,
         shielded_activation_height: if args.shielded_never {
             Some(u64::MAX)
@@ -492,6 +522,37 @@ fn consensus_section(committee: Option<&[committee::Member]>) -> String {
         ),
         None => "\nConsensus: proof of work\n".to_owned(),
     }
+}
+
+/// The commitment sheet's canary section (spec/11 R16): suite, index,
+/// address and bounty of each, so a participant can re-derive them from the
+/// chain id and see what each holds.
+fn canary_section(config: &GenesisConfig) -> String {
+    use std::fmt::Write as _;
+    if config.canaries.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "
+Canaries (spec/11 R16): keys derived from the chain id; no secret key exists
+",
+    );
+    for listed in &config.canaries {
+        let held = config
+            .allocations
+            .iter()
+            .find(|a| a.address == listed.address)
+            .map_or_else(
+                || "unfunded".to_string(),
+                |a| format!("{} units", a.balance),
+            );
+        let _ = writeln!(
+            out,
+            "  suite {:#04x} index {}  {}  {held}",
+            listed.suite, listed.index, listed.address
+        );
+    }
+    out
 }
 
 /// How the commitment sheet states the pool's setting.
@@ -797,6 +858,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             .as_ref()
             .map_or_else(String::new, entropy::KeySource::sheet_lines)
         + &consensus_section(committee.as_deref())
+        + &canary_section(&config)
         + &council
             .as_ref()
             .map_or_else(String::new, |(c, m)| council::sheet_section(c, m));
@@ -1203,6 +1265,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
 
     let sheet = sheet
         + &consensus_section(committee.as_deref())
+        + &canary_section(&config)
         + &council
             .as_ref()
             .map_or_else(String::new, |(c, m)| council::sheet_section(c, m));
@@ -1300,21 +1363,40 @@ mod mining_tests {
     }
 
     #[test]
-    fn zero_supply_mints_only_the_reserve_and_the_bonds() {
-        // The genesis money must be exactly the reserve plus the four bonds.
+    fn zero_supply_mints_only_the_reserve_the_bonds_and_the_canaries() {
+        // The genesis money must be exactly the reserve, the four bonds and
+        // one bounty per canary (spec/11 R16).
         let config = launch_config(&mainnet_args(0), Vec::new(), None, Some(&members()));
         let addresses: Vec<String> = config
             .allocations
             .iter()
             .map(|a| a.address.clone())
             .collect();
-        assert_eq!(addresses, vec![hex::encode(MINING_RESERVE)]);
+        let mut want = vec![hex::encode(MINING_RESERVE)];
+        want.extend(config.canaries.iter().map(|c| c.address.clone()));
+        assert_eq!(addresses, want);
+        assert_eq!(config.canaries.len(), 5);
         let bonds = primitive_types::U256::from(4_000_000);
+        let bounties = canary_bounty() * primitive_types::U256::from(5);
         assert_eq!(
             config.total_supply().unwrap(),
-            primitive_types::U256::from(5_000_000) + bonds
+            primitive_types::U256::from(5_000_000) + bonds + bounties
         );
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn a_testnet_lists_the_canaries_unfunded() {
+        let mut args = mainnet_args(0);
+        args.chain_id = "maya-testnet".to_string();
+        let config = launch_config(&args, Vec::new(), None, Some(&members()));
+        assert_eq!(config.canaries, canary::launch_list("maya-testnet"));
+        assert!(
+            config
+                .allocations
+                .iter()
+                .all(|a| config.canaries.iter().all(|c| c.address != a.address))
+        );
     }
 
     #[test]

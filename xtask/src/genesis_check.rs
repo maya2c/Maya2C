@@ -52,8 +52,31 @@ struct Genesis {
     /// Scheduled protocol upgrades. None may be pending at launch.
     #[serde(default)]
     protocol_upgrades: Vec<serde_json::Value>,
+    /// Canary keys (spec/11 R16). The node re-derives each at load; this
+    /// policy checks that the launch list is there and what each holds.
+    #[serde(default)]
+    canaries: Vec<Canary>,
     bft: Bft,
 }
+
+#[derive(Deserialize)]
+struct Canary {
+    suite: u8,
+    index: u32,
+    address: String,
+}
+
+/// The launch list's suites, index 0 under each (spec/11 R16 CAN-2): the
+/// suites allowed to sign on mainnet, `SuiteInfo::mainnet_allowed` in
+/// crates/crypto-pq, repeated because xtask does not link it.
+pub(crate) const CANARY_SUITES: [u8; 5] = [0x10, 0x11, 0x20, 0x21, 0x30];
+
+/// Bounty each canary holds, in base units: 1,000 coins.
+///
+/// **Proposed, awaiting the owner's sign-off** (DECISIONS.md 2026-12-07,
+/// decision row "canary bounties"). `bins/genesis-ceremony` holds the same
+/// number (`CANARY_BOUNTY_COINS`); change both together.
+pub(crate) const CANARY_BOUNTY: u128 = 1_000 * COIN;
 
 #[derive(Deserialize)]
 struct Allocation {
@@ -258,6 +281,41 @@ fn reserve_rule(g: &Genesis) -> Option<String> {
     }
 }
 
+/// The canaries (spec/11 R16): exactly the launch list, index 0 under each
+/// mainnet suite, in order, and each funded once with exactly
+/// [`CANARY_BOUNTY`]. Whether each key and address is the derivation's is
+/// the node's load check (CAN-1), which this file cannot repeat.
+fn canary_rules(g: &Genesis) -> Vec<String> {
+    let mut out = Vec::new();
+    let listed: Vec<(u8, u32)> = g.canaries.iter().map(|c| (c.suite, c.index)).collect();
+    let launch: Vec<(u8, u32)> = CANARY_SUITES.iter().map(|&s| (s, 0)).collect();
+    if listed != launch {
+        out.push(format!(
+            "canaries list {listed:?} as (suite, index); a launch genesis lists exactly {launch:?} (spec/11 R16)"
+        ));
+    }
+    for c in &g.canaries {
+        let address = normalized_address(&c.address);
+        let funded: Vec<_> = g
+            .allocations
+            .iter()
+            .filter(|a| normalized_address(&a.address) == address)
+            .collect();
+        match funded.as_slice() {
+            [one] if amount_of(&one.balance) == Some(Amount::from_u128(CANARY_BOUNTY)) => {}
+            [] => out.push(format!(
+                "canary {:#04x}/{} at {} is unfunded: it must hold {CANARY_BOUNTY} base units",
+                c.suite, c.index, c.address
+            )),
+            _ => out.push(format!(
+                "canary {:#04x}/{} at {} must be funded once with exactly {CANARY_BOUNTY} base units",
+                c.suite, c.index, c.address
+            )),
+        }
+    }
+    out
+}
+
 /// `address` as the policy compares it: lowercase hex, optional `0x` dropped.
 fn normalized_address(address: &str) -> String {
     address
@@ -275,14 +333,24 @@ fn normalized_address(address: &str) -> String {
 fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
     let mut out = Vec::new();
     let reserve = mining_reserve_address();
+    let canaries: Vec<String> = g
+        .canaries
+        .iter()
+        .map(|c| normalized_address(&c.address))
+        .collect();
     for a in &g.allocations {
-        if normalized_address(&a.address) != reserve {
+        let to = normalized_address(&a.address);
+        if canaries.contains(&to) {
+            continue; // canary_rules prices it
+        }
+        if to != reserve {
             out.push(format!(
-                "allocation to {} of {} base units: only the keyless mining reserve may be funded at genesis (no premine, ADR-044)",
+                "allocation to {} of {} base units: only the keyless mining reserve and the canaries may be funded at genesis (no premine, ADR-044)",
                 a.address, a.balance
             ));
         }
     }
+    out.extend(canary_rules(g));
     if !g.protocol_upgrades.is_empty() {
         out.push(format!(
             "{} protocol upgrade(s) scheduled at genesis: none may be pending at launch",
@@ -503,15 +571,77 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         let reserve = allocation(&mining_reserve_address(), RESERVE);
+        let funded = canary_allocations();
+        let canaries = canaries();
         let mining = mining();
         format!(
-            "{{\"difficulty_bits\":{difficulty},\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
+            "{{\"difficulty_bits\":{difficulty},\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve},{funded}],\"canaries\":[{canaries}],\"bft\":{{\"validators\":[{validators}],\
              {mining}\
              \"fees\":{{\"min_base_fee\":\"1000000\"}},\
              \"staking\":{{\"stake_weighted\":{weighted},\"epoch_blocks\":3600,\
              \"min_self_bond\":\"{FLOOR}\",\
              \"min_delegation\":\"1000000000000000000000000\",\"bonds\":[{bonds}]}}}}}}"
         )
+    }
+
+    /// A stand-in address for the canary under `suite`: this policy reads
+    /// the list, and the node's load check is what re-derives it.
+    fn canary_address(suite: u8) -> String {
+        format!("{suite:02x}").repeat(32)
+    }
+
+    fn canaries() -> String {
+        CANARY_SUITES
+            .iter()
+            .map(|&s| {
+                format!(
+                    "{{\"suite\":{s},\"index\":0,\"public_key\":\"00\",\"address\":\"{}\"}}",
+                    canary_address(s)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn canary_allocations() -> String {
+        CANARY_SUITES
+            .iter()
+            .map(|&s| allocation(&canary_address(s), &CANARY_BOUNTY.to_string()))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    #[test]
+    fn the_canary_launch_list_must_be_there_and_funded_exactly() {
+        let good = genesis(20, true, &EVEN);
+        assert!(check(&good).unwrap().is_empty());
+
+        let none = good
+            .replace(&format!("\"canaries\":[{}],", canaries()), "")
+            .replace(&format!(",{}", canary_allocations()), "");
+        let found = check(&none).unwrap();
+        assert!(found.iter().any(|p| p.contains("R16")), "{found:?}");
+
+        let missing_one = good.replace(
+            &format!(
+                ",{}",
+                allocation(&canary_address(0x20), &CANARY_BOUNTY.to_string())
+            ),
+            "",
+        );
+        let found = check(&missing_one).unwrap();
+        assert!(found.iter().any(|p| p.contains("unfunded")), "{found:?}");
+
+        let wrong = good.replace(
+            &allocation(&canary_address(0x21), &CANARY_BOUNTY.to_string()),
+            &allocation(&canary_address(0x21), &(CANARY_BOUNTY + 1).to_string()),
+        );
+        let found = check(&wrong).unwrap();
+        assert!(found.iter().any(|p| p.contains("funded once")), "{found:?}");
+
+        let reordered = good.replace("\"suite\":16,", "\"suite\":99,");
+        let found = check(&reordered).unwrap();
+        assert!(found.iter().any(|p| p.contains("R16")), "{found:?}");
     }
 
     const EVEN: [(&str, u128); 7] = [
@@ -683,7 +813,7 @@ mod tests {
         }
         // Without the reserve at all, the schedule is unfunded.
         let missing =
-            genesis(20, true, &EVEN).replace(&format!("[{}]", allocation(&reserve, RESERVE)), "[]");
+            genesis(20, true, &EVEN).replace(&format!("{},", allocation(&reserve, RESERVE)), "");
         let found = check(&missing).unwrap();
         assert!(found.iter().any(|p| p.contains("holds 0")), "{found:?}");
         // A schedule it cannot price is a problem, not a pass.

@@ -48,6 +48,7 @@ fn chain(dir: &TempDir) -> Chain {
         treasury: None,
         protocol_upgrades: Vec::new(),
         suite_deprecations: Vec::new(),
+        canaries: Vec::new(),
         security_council: Some(CouncilGenesis {
             members: (0..3)
                 .map(|i| hex::encode(member(i).verifying_key().to_bytes()))
