@@ -14,11 +14,10 @@ use std::sync::Arc;
 use custom_l1_node::consensus::chain::{Chain, ChainConfig};
 use custom_l1_node::core::transaction::{ChainTag, Transaction};
 use custom_l1_node::crypto::hybrid::generate_signing_key;
-use custom_l1_node::crypto::suites::{SuiteSunset, SuiteSunsets, verification_policy};
 use custom_l1_node::genesis::{Allocation, GenesisConfig, SuiteDeprecationGenesis};
 use custom_l1_node::network::mempool::Mempool;
 use custom_l1_node::state::StateDB;
-use maya_crypto_pq::agility::MIN_EMERGENCY_WINDOW;
+use maya_crypto_pq::agility::{MIN_EMERGENCY_WINDOW, Network, SuitePolicy};
 use maya_crypto_pq::suite::{MasterSeed, MlDsa65, SignatureSuite, SuiteId};
 use tempfile::TempDir;
 
@@ -74,14 +73,19 @@ fn a_legacy_untagged_hybrid_frame_is_refused_once_0x30_is_sunset() {
     let mut tx = Transaction::new(Vec::new(), Vec::new(), 0);
     tx.sign(&key, &chain).unwrap();
 
-    let sunsets = SuiteSunsets::new(&[SuiteSunset {
-        suite: SuiteId::HybridMlDsa65SlhDsa128s,
-        announced_at: ANNOUNCED,
-        sunset_height: SUNSET,
-        emergency: true,
-    }])
-    .unwrap();
-    let policy = verification_policy(&sunsets).unwrap();
+    // The chain's own schedule can no longer retire 0x30 (it is the pinned
+    // default); this policy stands for a release that moves the default.
+    let policy = SuitePolicy::genesis(Network::Mainnet)
+        .with_default(SuiteId::MlDsa87)
+        .and_then(|p| {
+            p.with_deprecation(
+                SuiteId::HybridMlDsa65SlhDsa128s,
+                ANNOUNCED,
+                MIN_EMERGENCY_WINDOW,
+                true,
+            )
+        })
+        .unwrap();
     tx.verify_at(SUNSET - 1, &policy, &chain)
         .expect("accepted one block before the sunset");
     assert!(

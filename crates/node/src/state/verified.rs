@@ -192,19 +192,23 @@ mod tests {
         // An untagged v5/v6 frame is the hybrid 0x30 (M1). Verified and cached
         // one block before 0x30 sunsets, the same bytes must still be refused at
         // the sunset height: a cache hit may skip the signature, never the rule.
-        use maya_crypto_pq::agility::MIN_EMERGENCY_WINDOW;
+        use maya_crypto_pq::agility::{MIN_EMERGENCY_WINDOW, Network};
 
         let announced = 1;
         let sunset_height = announced + MIN_EMERGENCY_WINDOW;
-        let sunsets =
-            crate::crypto::suites::SuiteSunsets::new(&[crate::crypto::suites::SuiteSunset {
-                suite: SuiteId::HybridMlDsa65SlhDsa128s,
-                announced_at: announced,
-                sunset_height,
-                emergency: true,
-            }])
+        // The chain's own schedule can no longer retire 0x30 (it is the pinned
+        // default); this policy stands for a release that moves the default.
+        let policy = SuitePolicy::genesis(Network::Mainnet)
+            .with_default(SuiteId::MlDsa87)
+            .and_then(|p| {
+                p.with_deprecation(
+                    SuiteId::HybridMlDsa65SlhDsa128s,
+                    announced,
+                    MIN_EMERGENCY_WINDOW,
+                    true,
+                )
+            })
             .unwrap();
-        let policy = crate::crypto::suites::verification_policy(&sunsets).unwrap();
         let chain = ChainTag::from_genesis([42; 32]);
         let tx = signed(5);
         assert!(tx.suite_auth.is_none(), "the frame under test is untagged");
