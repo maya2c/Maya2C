@@ -28,12 +28,19 @@ or a domain string that is fixed at genesis and refused until activation.
 **One file, `spec/11-registry.md`, lists every value of every space, with a
 status (`live`, `dormant`, `pending`, `claimed`, `reserved`, `released`,
 `retired`, `never`, `unassigned`). A test parses the file and requires each decoder on
-master to accept exactly the `live` values and refuse every other one.**
+master to accept exactly the `live` values and refuse every other one, with
+the feature-bit carve-out in item 2.**
 
 1. The rows cover each space completely, each value once (REG-2). A gap or an
    overlap fails the test.
 2. A value that is not `live` is refused by its decoder: an unknown tag, layer,
-   bit, wire version or `up:` kind is an error, never a default (REG-1, REG-5).
+   wire version or `up:` kind is an error, never a default (REG-1, REG-5).
+   Feature bits are carved out (amended 2026-12-14, with ADR-082's 2026-11-12
+   amendment): a non-live bit is never executed and `FeatureSet::is_known`
+   reports only live bits, but an upgrade-schedule entry naming one is admitted
+   and stored (CON-14), and a binary that does not implement the bit halts at
+   the entry's activation height (CON-15). Refusing the entry would fork the
+   binary at the governance vote instead.
 3. A PR that makes a value live changes its row in the same commit. If code
    gains a value the table does not call `live`, the test fails, which is the
    point: two branches cannot both take 54 without one of them editing this
@@ -96,7 +103,9 @@ is asked for before any other PR builds on these numbers.
 
 - Every later PR that adds a tag, layer, bit, wire version or `up:` kind
   edits `spec/11-registry.md`. The test makes forgetting that a red build.
-- Each reserved row is a promise to refuse, not a feature. Nothing here is
+- Each reserved row is a promise to refuse, not a feature. For a feature bit
+  the promise is never to execute it, and to halt at the activation of an
+  entry that names it, not to refuse the entry. Nothing here is
   active, and nothing here changes a state root, a frame or the genesis id.
 - Released numbers (bits 11-17, wire version and txid kind 11) may be
   assigned again, but only by a row in this file. ADR-108 still names bit 16
