@@ -50,7 +50,6 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-pub mod council_floor;
 pub mod error;
 pub mod limits;
 pub mod params;
