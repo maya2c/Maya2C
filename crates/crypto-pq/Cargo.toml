@@ -36,7 +36,7 @@ maya-build-guard = { path = "../build-guard" }
 # Pinned exactly. This is a release candidate on a pre-1.0 line, and it sits in
 # the consensus path: a patch bump that changed an encoding would silently fork
 # the chain. The pin is what makes that a build failure instead.
-slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"] }
+slh-dsa = { version = "=0.2.0", features = ["zeroize"] }
 
 # ML-KEM-768 (FIPS 203), the transport's key encapsulation.
 #
@@ -44,7 +44,7 @@ slh-dsa = { version = "=0.2.0-rc.5", features = ["zeroize"] }
 # last release predates FIPS 203 and whose shared-secret derivation, encodings
 # and key format the standard changed. It is not ML-KEM and must not be labelled
 # as such. Pure Rust, for the same static-musl reason as the rest of this crate.
-ml-kem = { version = "=0.3.4", features = ["getrandom", "zeroize"] }
+ml-kem = { version = "=0.3.7", features = ["getrandom", "zeroize"] }
 # HQC-192 (draft FIPS 207), the transport's second key encapsulation.
 #
 # RustCrypto, the same organisation as `ml-kem` above, and pure Rust for the
@@ -57,7 +57,7 @@ ml-kem = { version = "=0.3.4", features = ["getrandom", "zeroize"] }
 # encoding would silently break every connection between mismatched nodes. The
 # pin makes that a build failure. The same reasoning as `slh-dsa` above, with
 # more force — FIPS 203 was final when `ml-kem` was pinned; FIPS 207 is not.
-hqc-kem = { version = "=0.1.0-rc.0", optional = true }
+hqc-kem = { version = "=0.1.0-rc.2", optional = true }
 # The RNG trait `hqc-kem` takes for key generation and encapsulation.
 #
 # A deliberate exception to the root manifest's rule that entropy comes straight
@@ -76,7 +76,7 @@ rand_core = { version = "0.10", default-features = false, optional = true }
 # Pinned exactly: pre-1.0 and in the consensus path, like `slh-dsa` above.
 # `default-features = false` drops `pkcs8`, which pulls a DER stack nothing here
 # reads.
-ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "zeroize"] }
 # Ed25519, devnet-only suite `0x01`. 3.0 because libp2p 0.57 already pulls it,
 # so this adds no second curve25519-dalek. `pkcs8` for the key format the brief
 # asks for; `verify_strict` is the only verification this crate exposes.
