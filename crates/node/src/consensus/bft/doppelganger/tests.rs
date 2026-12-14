@@ -397,6 +397,44 @@ fn duplicate_instance_equivocation_self_slash_rearming_in_the_same_epoch_keeps_o
     assert!(sighted(&w, &next.encode()));
 }
 
+/// The no-second-restore rule: a listen proving this is the only instance
+/// ends on new certified rounds and never on the window, and turning the
+/// listen off does not turn this one off.
+#[test]
+fn duplicate_instance_equivocation_self_slash_a_restored_copy_signs_only_after_rounds_prove_it_alone()
+ {
+    let proving = SHORT.proving_sole();
+    assert!(proving.proves_sole() && proving.enabled());
+    assert!(!SHORT.proves_sole() && !Listen::DEFAULT.proves_sole());
+    assert_eq!((proving.rounds, proving.floor_ms), (2, 300));
+    // Heard nothing: the window an ordinary listen ends on does not end it.
+    let idle = Watch::new(proving, start(Some(ME), 0), &[]);
+    assert!(Watch::new(SHORT, start(Some(ME), 0), &[]).done(1_500));
+    assert!(!idle.done(1_500));
+    assert!(
+        !idle.done(u64::MAX - 1),
+        "the window ended a proving listen"
+    );
+    // Old or one-author rounds still prove nothing.
+    let mut w = Watch::new(proving, start(Some(ME), 20), &[]);
+    feed(&mut w, &cert_frame(20, 0));
+    feed(&mut w, &propose(vertex(21, 1, 21)).encode());
+    assert!(!w.done(1_000_000));
+    // Two new certified rounds without this key: proven, after the floor.
+    feed(&mut w, &cert_frame(21, 0));
+    assert!(!w.done(1_000_000));
+    feed(&mut w, &cert_frame(22, 1));
+    assert!(!w.done(1_299));
+    assert!(w.done(1_300));
+    // A twin signing in those rounds is a sighting, as in any listen.
+    let w = Watch::new(proving, start(Some(ME), 20), &[]);
+    assert!(sighted(&w, &propose(vertex(21, ME, 21)).encode()));
+    // `--doppelganger-rounds 0` cannot switch a proving listen off.
+    let off = Listen::OFF.proving_sole();
+    assert!(off.enabled());
+    assert_eq!(off.rounds, Listen::DEFAULT.rounds);
+}
+
 #[test]
 fn jitter_stays_within_its_bound() {
     assert_eq!(Listen::OFF.jitter_from(u64::MAX), 0);

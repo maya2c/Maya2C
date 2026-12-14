@@ -142,6 +142,38 @@ impl Listen {
         self.rounds > 0 && self.window_ms > 0
     }
 
+    /// This listen under the no-second-restore rule: it ends only on
+    /// certified rounds, never on the window, and it cannot be turned off.
+    ///
+    /// The window is what lets a committee that restarts all at once sign
+    /// again, and it is also how an instance that heard nothing signs anyway.
+    /// A node starting after a long halt, or from an old backup, is the case
+    /// where that matters most: the original may still be running somewhere,
+    /// and a window that ran out proves nothing about it. New certified rounds
+    /// in which this key signed nothing do: they show a committee moving on
+    /// without any other instance of it. When nothing can be certified
+    /// without this seat (every seat restored at once), the operator states
+    /// per key that this is the only copy (`--sole-instance`).
+    #[must_use]
+    pub const fn proving_sole(self) -> Self {
+        Self {
+            rounds: if self.rounds == 0 {
+                Self::DEFAULT.rounds
+            } else {
+                self.rounds
+            },
+            window_ms: u64::MAX,
+            ..self
+        }
+    }
+
+    /// Whether this listen ends only on certified rounds
+    /// ([`Listen::proving_sole`]).
+    #[must_use]
+    pub const fn proves_sole(&self) -> bool {
+        self.window_ms == u64::MAX
+    }
+
     /// This listen's jitter from `random`, a uniformly random `u64`: a value
     /// in `0..=jitter_ms`. The modulo bias is below 2^-40 for any jitter a
     /// person would configure, and nothing outside this node depends on it.
@@ -304,7 +336,8 @@ impl Watch {
     /// Whether the listen is over: the floor passed, and either enough
     /// rounds were seen (and this listen's jitter has passed since the last
     /// of them) or the window is spent. Never while the key is outside the
-    /// committee.
+    /// committee. A listen under [`Listen::proving_sole`] has a window that
+    /// saturates at `u64::MAX` ms and so never runs out.
     #[must_use]
     pub fn done(&self, now_ms: u64) -> bool {
         let rounds_done = self
