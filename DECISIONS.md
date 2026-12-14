@@ -1205,3 +1205,9 @@ checked from a cached anchor, and a key the schedule says cannot be public
 yet is ignored unhashed, which bounds receiver work. BCN-8 names an
 equivocator only by a tag that verifies in both frames, so a copied frame
 with a changed block id excludes nobody.
+## 2026-12-06 — No security council at mainnet (Eric; ADR-050 amendment)
+
+- **Decision:** `maya-mainnet` launches with no `security_council`. The automatic circuit breakers stay; no person's key can pause or resume a module or stage a suite sunset. Replaces the 2026-10-18 "2-of-3 council at mainnet genesis".
+- **Enforced by:** `genesis-ceremony` refuses every council flag on a value-bearing chain id (it used to refuse to run *without* `--council`), and `cargo xtask genesis-check` refuses a genesis with a `security_council` section. `ceremony-rehearsal` and `proving` drop their council keys so they keep mainnet's shape.
+- **Not changed:** node consensus code. A genesis without a council already refuses every council action. Test chains may still carry one. A council after launch needs its own ADR and an activation height.
+- **Recorded in:** ADR-050 (amendment), `deploy/genesis/mainnet/README.md`, `docs/runbooks/genesis-ceremony.md`, `docs/runbooks/regenesis-checklist.md`, `infra/README.md`.
