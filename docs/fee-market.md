@@ -31,7 +31,7 @@ built, so including it is the producer's error, not a surprise.
 **Split.** On the live chain the whole base fee burns. The node sets `treasury_bps: 0`
 (`crates/node/src/genesis.rs`) and calls no treasury split, so the 20% treasury share
 in `crates/fee-market/src/execute.rs` is not wired. Owner decision 2026-11-02: that 20%
-stays burned until a treasury exists (spec FEE-1, v0.1.1). On the node the tip stays in
+stays burned until a treasury exists (spec FEE-1, spec 4 v0.2.0, #692). On the node the tip stays in
 the fee collector and becomes the staking reward pool at the epoch boundary
 (`take_fee_pool`). In the library's own `apply_block_fees`, which the node does not call,
 the tip goes to the block's claimant and a block with no claim burns it. Where the split is wired, the treasury share rounds **down** and
