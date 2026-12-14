@@ -280,8 +280,7 @@ fn every_kind_of_violation_in_a_tree_is_reported() {
     let fx = Fixture(std::env::temp_dir().join(format!("float-check-{}", std::process::id())));
     let node = "bins/maya2c-node";
     let manifest = "[package]\nname = \"maya2c-node\"\n[dependencies]\nburn-ndarray = \"0.1\"\n";
-    let main =
-        "use outside::*;\nfn main() { let _x: f64 = 0.5; maya_neural_fee::next_base_fee_by_rule(); }\n";
+    let main = "use outside::*;\nfn main() { let _x: f64 = 0.5; maya_neural_fee::next_base_fee_by_rule(); }\n";
     for (path, text) in [
         ("Cargo.toml", "[workspace]\n"),
         ("Cargo.lock", "version = 4\n"),
