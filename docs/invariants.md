@@ -215,6 +215,9 @@ phase that did it.
     so the breaker cannot be *bought*: `SHIELDED_DRAIN_FLOOR` exempts a pool too
     thin for its percentage to mean anything, because a rate with no floor is a
     lever anyone can pull to halt the module for the price of one fee.
+    (Open: at `COIN_DECIMALS = 24` the floor's 1,000,000 base units is
+    10^-18 of a coin and no longer does this; it must be rescaled before any
+    genesis activates the shielded pool, ADR-190.)
     `g:guard:` sits under the governance prefix (asserted at compile time) so it
     is already under the state root per 25.
     `crates/node/tests/exploit_replays.rs` pins it; see
