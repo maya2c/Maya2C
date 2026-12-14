@@ -1092,19 +1092,61 @@ fn reserve_floor_cases(cases: &mut Vec<Value>) {
     let lifetime = mining::lifetime_emission(initial, tail, 4, 10).expect("under the ceiling");
     let rows: Vec<(&str, Balance, u64, Balance, Balance)> = vec![
         // Epoch 0: only its miners' budget may have left.
-        ("floor-epoch-0-at-floor", zero, 5, funded, at(zero, 5, funded)),
-        ("floor-epoch-0-one-under", zero, 5, funded, less(at(zero, 5, funded), 1)),
+        (
+            "floor-epoch-0-at-floor",
+            zero,
+            5,
+            funded,
+            at(zero, 5, funded),
+        ),
+        (
+            "floor-epoch-0-one-under",
+            zero,
+            5,
+            funded,
+            less(at(zero, 5, funded), 1),
+        ),
         // The committee's part of epoch 0 paid before its boundary block.
-        ("floor-committee-paid-early", zero, 9, funded, less(funded, 1_000_000)),
+        (
+            "floor-committee-paid-early",
+            zero,
+            9,
+            funded,
+            less(funded, 1_000_000),
+        ),
         // The boundary block at height 10 may pay it.
-        ("floor-committee-paid-at-boundary", zero, 10, funded, less(funded, 1_000_000)),
+        (
+            "floor-committee-paid-at-boundary",
+            zero,
+            10,
+            funded,
+            less(funded, 1_000_000),
+        ),
         // Past two halvings, mid-epoch.
-        ("floor-after-halvings", zero, 93, funded, at(zero, 93, funded)),
-        ("floor-after-halvings-one-under", zero, 93, funded, less(at(zero, 93, funded), 1)),
+        (
+            "floor-after-halvings",
+            zero,
+            93,
+            funded,
+            at(zero, 93, funded),
+        ),
+        (
+            "floor-after-halvings-one-under",
+            zero,
+            93,
+            funded,
+            less(at(zero, 93, funded), 1),
+        ),
         // A tail chain funded with exactly its lifetime emission, at the last
         // height a u64 reaches: the floor is what the last epoch's committee
         // part still owes.
-        ("floor-tail-last-height", tail, u64::MAX, lifetime, at(tail, u64::MAX, lifetime)),
+        (
+            "floor-tail-last-height",
+            tail,
+            u64::MAX,
+            lifetime,
+            at(tail, u64::MAX, lifetime),
+        ),
         (
             "floor-tail-last-height-one-under",
             tail,
@@ -1113,9 +1155,21 @@ fn reserve_floor_cases(cases: &mut Vec<Value>) {
             less(at(tail, u64::MAX, lifetime), 1),
         ),
         // Coins sent into the reserve leave it above its floor.
-        ("floor-donation-above-funding", zero, 1, funded, Balance::from(FUNDED + 5)),
+        (
+            "floor-donation-above-funding",
+            zero,
+            1,
+            funded,
+            Balance::from(FUNDED + 5),
+        ),
         // Underfunded: the schedule may already have taken everything.
-        ("floor-underfunded-is-zero", zero, 500, Balance::from(3_000_000), zero),
+        (
+            "floor-underfunded-is-zero",
+            zero,
+            500,
+            Balance::from(3_000_000),
+            zero,
+        ),
     ];
     for (id, tail, height, funded, balance) in rows {
         let (outflow, floor) = floor_of(tail, height, funded);

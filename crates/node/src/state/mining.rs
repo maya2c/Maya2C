@@ -834,7 +834,10 @@ mod tests {
         // 19,687,500-coin figure pinned above) plus one tail epoch's miners.
         let first_tail_height = 140_256 * 3_600;
         assert_eq!(
-            mainnet.scheduled_outflow(first_tail_height).unwrap().to_string(),
+            mainnet
+                .scheduled_outflow(first_tail_height)
+                .unwrap()
+                .to_string(),
             "19687516769336071184120465345497"
         );
     }

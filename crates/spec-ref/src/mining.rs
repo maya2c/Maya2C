@@ -98,7 +98,10 @@ pub fn scheduled_outflow(
         total = total.checked_add(reward.checked_mul_count(u128::from(run))?)?;
         first += run;
     }
-    let (miners, _) = split(epoch_reward(initial, tail, halving_epochs, epoch), miner_bps);
+    let (miners, _) = split(
+        epoch_reward(initial, tail, halving_epochs, epoch),
+        miner_bps,
+    );
     total.checked_add(miners)
 }
 

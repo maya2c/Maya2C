@@ -213,9 +213,7 @@ mod tests {
             None,
         ] {
             let mut overlay = Overlay::default();
-            overlay
-                .records
-                .insert(RESERVE_FUNDING_KEY.to_vec(), value);
+            overlay.records.insert(RESERVE_FUNDING_KEY.to_vec(), value);
             assert!(reason(&db, &overlay, 1).contains("genesis funding"));
         }
     }

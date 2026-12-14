@@ -238,7 +238,7 @@ for (const k of keyDoc.keys) {
   keys.set(k.name, k.address);
 }
 // ------------------------------------------------------------------ mining
-// MINE-1..10 from spec/09-mining.md, in BigInt: no width to overflow, so the
+// MINE-1..10 and MINE-14 from spec/09-mining.md, in BigInt: no width to overflow, so the
 // 2^192 ceiling is checked on the exact sum and every product stays exact.
 const BPS = 10000n;
 const RETARGET_FACTOR = 4n;
@@ -276,6 +276,21 @@ function lifetime(initial: bigint, tail: bigint, h: bigint, blocks: bigint): big
     total += halved * (h < left ? h : left);
   }
   return total < CEILING ? total : null;
+}
+
+/** MINE-14: what the reserve may have paid by `height` -- every finished
+ *  epoch's full reward, walked era by era as `lifetime()` does, plus the
+ *  miners' part of the current epoch. */
+function scheduledOutflow(initial: bigint, tail: bigint, h: bigint, bps: bigint, blocks: bigint, height: bigint): bigint {
+  const e = height / blocks;
+  let total = 0n;
+  for (let start = 0n, k = 0n; start < e; start += h, k += 1n) {
+    const halved = k >= 256n ? 0n : initial >> k;
+    const left = e - start;
+    if (halved <= tail) { total += tail * left; break; }
+    total += halved * (h < left ? h : left);
+  }
+  return total + bpsOf(epochReward(initial, tail, h, e), bps);
 }
 
 /** MINE-5: the next share target, clamped to `limit` and never zero. */
@@ -337,6 +352,13 @@ function mining(): number {
     } else if (c.fn === "meets_target") {
       const met = bigOf("0x" + c.digest) <= bigOf("0x" + c.target);
       check(met === (c.expect.result === "ok"), `${c.id}: meets target`);
+    } else if (c.fn === "reserve_floor") {
+      const outflow = scheduledOutflow(bigOf(c.initial), bigOf(c.tail), bigOf(c.halving_epochs), bigOf(c.miner_bps), bigOf(c.epoch_blocks), bigOf(c.height));
+      const funded = bigOf(c.funded);
+      const floor = funded > outflow ? funded - outflow : 0n;
+      const holds = bigOf(c.balance) >= floor;
+      check(outflow === bigOf(c.expect.outflow) && floor === bigOf(c.expect.floor) && holds === (c.expect.result === "ok"),
+        `${c.id}: outflow ${outflow}, floor ${floor}`);
     } else check(false, `${c.id}: unknown fn ${c.fn}`);
   }
   return doc.cases.length;
