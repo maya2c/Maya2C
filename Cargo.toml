@@ -396,13 +396,14 @@ members = [
 # unpublished crates, so without it every internal path dependency reads as a
 # wildcard and every workspace crate reads as unlicensed.
 #
-# `rust-version = "1.88"` is the real floor, not edition 2024's 1.85: the code
-# uses `u64::is_multiple_of` (1.87) and `slice::as_chunks` (1.88). A stale
+# `rust-version = "1.89"` is the real floor, not edition 2024's 1.85: the code
+# uses `u64::is_multiple_of` (1.87), `slice::as_chunks` (1.88) and `File::try_lock`
+# (1.89, the validator's instance lock, ADR-182). A stale
 # toolchain then fails with one clear message instead of a wall of errors.
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 publish = false
 # Apache-2.0 (LICENSE): the licence the SDKs already declared, and one with an
 # explicit patent grant, which organisations adopting the crypto need.
