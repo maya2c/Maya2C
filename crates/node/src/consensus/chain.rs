@@ -191,9 +191,10 @@ impl ChainConfig {
     /// The same configuration for a node that runs protocol versions up to
     /// `version` only, capped at [`SUPPORTED_PROTOCOL_VERSION`]: it halts
     /// where a later version activates (ADR-082). One test process cannot run
-    /// two binaries, and modelling the old one by a schedule only it holds
-    /// gives it a state root of its own, which the conflicting-checkpoint
-    /// tripwire (ADR-184) rightly halts on long before the upgrade height.
+    /// two binaries, so this models the old one: every member shares one
+    /// schedule and one state root, as on a real network, and only the
+    /// supported version differs. No tripwire halts on a differing local
+    /// history (ADR-184): that case is a resync.
     #[must_use]
     pub fn running_up_to(self, version: u32) -> Self {
         Self {

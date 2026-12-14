@@ -126,8 +126,9 @@ pub struct BftStatus {
     /// building its own.
     pub follower: bool,
     /// Stopped taking part in finality: conflicting quorums seen (ADR-184,
-    /// until an operator clears the flag) or an upgrade this binary does not
-    /// implement (ADR-082). The node still serves reads. Defaults to false
+    /// until an operator clears the flag), an upgrade this binary does not
+    /// implement (ADR-082), or a failed keyless reboot after another instance
+    /// of this validator was seen (ADR-182). The node still serves reads. Defaults to false
     /// when read from a node that predates the field.
     #[serde(default)]
     pub halted: bool,

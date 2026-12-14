@@ -38,7 +38,9 @@ pub(super) struct Regossip {
 
 impl BftDriver {
     /// Whether this node has stopped taking part in finality: a flag on disk
-    /// (ADR-184) or an upgrade it does not implement (ADR-082).
+    /// (ADR-184), an upgrade it does not implement (ADR-082), or a failed
+    /// keyless reboot after another instance of this validator was seen
+    /// (ADR-182, `driver/listen.rs`).
     #[must_use]
     pub fn is_halted(&self) -> bool {
         self.halted
