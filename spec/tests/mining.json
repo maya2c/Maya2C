@@ -852,6 +852,210 @@
         "MINE-10"
       ],
       "target": "0f00000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "balance": "999300000",
+      "epoch_blocks": "10",
+      "expect": {
+        "floor": "999300000",
+        "outflow": "700000",
+        "result": "ok"
+      },
+      "fn": "reserve_floor",
+      "funded": "1000000000",
+      "halving_epochs": "4",
+      "height": "5",
+      "id": "floor-epoch-0-at-floor",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "0"
+    },
+    {
+      "balance": "999299999",
+      "epoch_blocks": "10",
+      "expect": {
+        "error": "ReserveBelowFloor",
+        "floor": "999300000",
+        "outflow": "700000",
+        "result": "error"
+      },
+      "fn": "reserve_floor",
+      "funded": "1000000000",
+      "halving_epochs": "4",
+      "height": "5",
+      "id": "floor-epoch-0-one-under",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "0"
+    },
+    {
+      "balance": "999000000",
+      "epoch_blocks": "10",
+      "expect": {
+        "error": "ReserveBelowFloor",
+        "floor": "999300000",
+        "outflow": "700000",
+        "result": "error"
+      },
+      "fn": "reserve_floor",
+      "funded": "1000000000",
+      "halving_epochs": "4",
+      "height": "9",
+      "id": "floor-committee-paid-early",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "0"
+    },
+    {
+      "balance": "999000000",
+      "epoch_blocks": "10",
+      "expect": {
+        "floor": "998300000",
+        "outflow": "1700000",
+        "result": "ok"
+      },
+      "fn": "reserve_floor",
+      "funded": "1000000000",
+      "halving_epochs": "4",
+      "height": "10",
+      "id": "floor-committee-paid-at-boundary",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "0"
+    },
+    {
+      "balance": "993575000",
+      "epoch_blocks": "10",
+      "expect": {
+        "floor": "993575000",
+        "outflow": "6425000",
+        "result": "ok"
+      },
+      "fn": "reserve_floor",
+      "funded": "1000000000",
+      "halving_epochs": "4",
+      "height": "93",
+      "id": "floor-after-halvings",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "0"
+    },
+    {
+      "balance": "993574999",
+      "epoch_blocks": "10",
+      "expect": {
+        "error": "ReserveBelowFloor",
+        "floor": "993575000",
+        "outflow": "6425000",
+        "result": "error"
+      },
+      "fn": "reserve_floor",
+      "funded": "1000000000",
+      "halving_epochs": "4",
+      "height": "93",
+      "id": "floor-after-halvings-one-under",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "0"
+    },
+    {
+      "balance": "30000",
+      "epoch_blocks": "10",
+      "expect": {
+        "floor": "30000",
+        "outflow": "184467440737095522070000",
+        "result": "ok"
+      },
+      "fn": "reserve_floor",
+      "funded": "184467440737095522100000",
+      "halving_epochs": "4",
+      "height": "18446744073709551615",
+      "id": "floor-tail-last-height",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "100000"
+    },
+    {
+      "balance": "29999",
+      "epoch_blocks": "10",
+      "expect": {
+        "error": "ReserveBelowFloor",
+        "floor": "30000",
+        "outflow": "184467440737095522070000",
+        "result": "error"
+      },
+      "fn": "reserve_floor",
+      "funded": "184467440737095522100000",
+      "halving_epochs": "4",
+      "height": "18446744073709551615",
+      "id": "floor-tail-last-height-one-under",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "100000"
+    },
+    {
+      "balance": "1000000005",
+      "epoch_blocks": "10",
+      "expect": {
+        "floor": "999300000",
+        "outflow": "700000",
+        "result": "ok"
+      },
+      "fn": "reserve_floor",
+      "funded": "1000000000",
+      "halving_epochs": "4",
+      "height": "1",
+      "id": "floor-donation-above-funding",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "0"
+    },
+    {
+      "balance": "0",
+      "epoch_blocks": "10",
+      "expect": {
+        "floor": "0",
+        "outflow": "7998698",
+        "result": "ok"
+      },
+      "fn": "reserve_floor",
+      "funded": "3000000",
+      "halving_epochs": "4",
+      "height": "500",
+      "id": "floor-underfunded-is-zero",
+      "initial": "1000000",
+      "miner_bps": "7000",
+      "rules": [
+        "MINE-14"
+      ],
+      "tail": "0"
     }
   ],
   "format": 1,
