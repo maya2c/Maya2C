@@ -34,8 +34,8 @@ Nothing in consensus changes. No node checks a derivation, because consensus see
 ## What it records that was implicit
 
 - **Some key makers discard the seed, so their keys cannot be rescued by a seed proof.** As of this ADR:
-  - `bins/genesis-ceremony` makes the root and treasury keys with `hybrid::generate_signing_key()`. It draws a chain key `K`, derives the 0x30 key under CRY-10 and writes only the expanded secret key. `K` is dropped.
-  - It makes the council (0x10) keys with `keys::generate_signing_key()`, a fresh ML-DSA-65 `ξ` from the OS. That `ξ` never passes through CRY-10's 0x10 context and is never written out. No CRY rule covers council keys: they are out of scope here.
+  - `bins/genesis-ceremony` makes the root and treasury keys with `KeySource::hybrid_key` (`entropy.rs`). Its seed is ADR-183's mix: a BLAKE3 derive-key over fresh OS bytes, the key's role and the optional dice. That seed is the chain key `K`; the 0x30 key is derived from it under CRY-10 and only the expanded secret key is written. `K` is dropped.
+  - It makes the council (0x10) keys with `KeySource::council_key`, which uses the same ADR-183 mix directly as the ML-DSA-65 `ξ`. That `ξ` never passes through CRY-10's 0x10 context and is never written out. No CRY rule covers council keys: they are out of scope here.
   - `l1-wallet generate` draws the chain key that CRY-12 names, but its keystore stores the expanded `HybridSigningKey`, not `K`.
 
   None of these keys can be recomputed from a seed its holder kept. CRY-10 to CRY-12 cover only accounts whose holder retains the chain key or the mnemonic, which today means the wallet's mnemonic path. Build-map item L8.3 owns the genesis side: the ceremony must derive every genesis key from a mnemonic or a retained `K` under CRY-10/CRY-12, or from a retained `ξ` in CRY-11's shape, and record which. Until it lands, the X3 hook is met for wallet accounts only.
