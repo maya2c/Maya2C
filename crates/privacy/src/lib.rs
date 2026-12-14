@@ -1,4 +1,4 @@
-//! Selective disclosure with post-quantum viewing keys (Master Prompt 27 §2).
+//! Selective disclosure with post-quantum viewing keys.
 //!
 //! A shielded transfer's details (amount, counterparty, memo) are sealed in
 //! an [`Envelope`] that only a viewing key opens:

@@ -1,4 +1,4 @@
-//! Plain-language transaction summaries (Master Prompt 29 §3).
+//! Plain-language transaction summaries.
 //!
 //! The sentence says only what the indexed record proves. Amounts are in base
 //! units. The wallet owns the display (MAYA, 24 decimals, ADR-068); this page

@@ -1,5 +1,5 @@
 //! `cargo xtask reality-audit <cargo-test-log> [--markdown]` — re-derives every
-//! `features.toml` status from a test log (Master Prompt 11 §1).
+//! `features.toml` status from a test log.
 //!
 //! An entry keeps `working`/`verified` only if every test it names ran in the
 //! given log and its binary reported `0 failed`. A test that did not run at all

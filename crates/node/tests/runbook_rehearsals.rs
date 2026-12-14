@@ -1,4 +1,4 @@
-//! Runbook rehearsals (Master Prompt 19 §3): each failure a runbook in
+//! Runbook rehearsals: each failure a runbook in
 //! `docs/runbooks/` handles is caused here on purpose, and the runbook's
 //! recovery is carried out and checked. Wall-clock timings are printed so the
 //! report can quote them.

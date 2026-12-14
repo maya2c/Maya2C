@@ -1,4 +1,4 @@
-//! Page-weight budgets (Master Prompt 29 §4).
+//! Page-weight budgets.
 //!
 //! What CI can hold the explorer to without a phone: the bytes a page ships
 //! and the requests it needs before first paint. The explorer renders on the

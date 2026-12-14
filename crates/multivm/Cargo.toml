@@ -5,7 +5,7 @@ version.workspace = true
 publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Multi-VM Phase A (Master Prompt 5 §3): revm and solana-sbpf hosted as engines over one Maya account state, with gas conversion"
+description = "Multi-VM Phase A: revm and solana-sbpf hosted as engines over one Maya account state, with gas conversion"
 
 # Two foreign engines, deliberately outside `maya-vm` and outside the node: a
 # contract engine is consensus-critical, and neither is wired into block

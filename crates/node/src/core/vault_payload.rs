@@ -1,4 +1,4 @@
-//! Vault actions (ADR-030; Master Prompts 22 and 28).
+//! Vault actions (ADR-030).
 //!
 //! ```text
 //! action = 0 delay:u64 limit:u256 n:u64 guardian[32]*n   configure

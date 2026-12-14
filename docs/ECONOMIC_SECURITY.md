@@ -1,7 +1,7 @@
 # Economic security
 
 What an attack costs, under stated assumptions. From `cargo run --release -p
-maya-econ --bin econ-sim` (deterministic, seed 42). Master Prompt 18 §2.
+maya-econ --bin econ-sim` (deterministic, seed 42).
 
 > **Not financial or legal advice, and not a price forecast.** Prices are
 > scenario inputs. Token supply, emission and validator costs are the draft

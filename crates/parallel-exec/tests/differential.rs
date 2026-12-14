@@ -1,5 +1,5 @@
-//! Parallel == sequential, byte for byte, on 100,000 random blocks
-//! (Master Prompt 12 DONE WHEN). Any mismatch prints its seed.
+//! Parallel == sequential, byte for byte, on 100,000 random blocks.
+//! Any mismatch prints its seed.
 
 #![allow(
     clippy::unwrap_used,

@@ -1,6 +1,6 @@
 //! The tamper line: one event wipes every registered key store.
 //!
-//! Master Prompt 8's firmware guard calls [`TamperLine::trip`] when an
+//! The firmware guard calls [`TamperLine::trip`] when an
 //! enclosure switch, a voltage glitch detector or a mesh break fires. Tripping
 //! zeroizes every store registered with the line, latches, and from then on
 //! the entropy pool refuses to produce output. It never un-trips: recovery

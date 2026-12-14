@@ -12,8 +12,8 @@ where they occur rather than buried: the brief's own first line says *"Do NOT
 build product features in this phase"*, so directories the brief names for
 things this repository does not contain (`portal`, `dev-hub`, python and go
 SDKs, Lean 4, helm, `maya2c-cli`) are created with a README defining what
-belongs there; and `features.toml`'s register records prompts 161–162 as
-**unallocated**, because `docs/trajectory.md` defines 160 and an invented
+belongs there; and `features.toml`'s register records items 161–162 as
+**unallocated**, because the build plan defines 160 and an invented
 deliverable is worse than a recorded gap.
 
 ---
@@ -108,7 +108,7 @@ reclaimed.
 
 ## 4. Reality ledger
 
-164 `[[feature]]` entries — prompts 1–162 plus Benchmark and Memory — and 90
+164 `[[feature]]` entries — items 1–162 plus Benchmark and Memory — and 90
 `[[subsystem]]` entries, the per-subsystem ledger with the tests that would
 fail if each broke. `cargo xtask coverage` prints both and gates both.
 
@@ -146,7 +146,7 @@ does not do.
 |---|---|
 | The rules file ≤ 300 lines | **300 exactly.** The invariants (197 lines), tool notes (171), workspace map and build detail (105) live in their own linked files |
 | `docs/adr/`, ADR-001 now | ADR-001 through ADR-006 |
-| `PROGRESS.md` | Master Prompts 1–10 with sub-steps |
+| `PROGRESS.md` | milestones 1–10 with sub-steps |
 | Standing Orders in the rules file | Nine, numbered |
 
 ## 7. CI

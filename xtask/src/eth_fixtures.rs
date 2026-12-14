@@ -1,5 +1,5 @@
 //! `cargo xtask eth-headers | eth-beacon | eth-exposure` — the committed Ethereum
-//! mainnet fixtures the interop and quantum-harbor tests read (MP25, MP28).
+//! mainnet fixtures the interop and quantum-harbor tests read.
 //!
 //! Without `--fetch` each command is offline: it parses the committed fixture,
 //! writes it back in Python's `json.dumps(indent=1)` form, and fails unless the

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# scripts/deploy-production.sh — the deploy orchestrator (Master Prompt 10 §6).
+# scripts/deploy-production.sh — the deploy orchestrator.
 #
 # =============================================================================
 # Safety model
@@ -13,7 +13,7 @@
 #
 # A real deploy needs BOTH `--apply` and an approval token for each phase that
 # spends money or touches a live server, passed as APPROVED="<phase>,<phase>"
-# (Standing Order 6 / Master Prompt 10: nothing runs until "APPROVED: <step>").
+# (Standing Order 6: nothing runs until "APPROVED: <step>").
 # Secrets are never read from the command line or the environment of this
 # script; configure_environment.sh stores them age-encrypted and this script
 # decrypts them only inside the phase that needs them.

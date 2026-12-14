@@ -1,4 +1,4 @@
-# 11 — Reality audit of Master Prompts 1–10
+# 11 — Reality audit of milestones 1–10
 
 **Machine:** cloud VM (a fresh container: no `target/`, no registry cache),
 4 × Intel Xeon @ 2.80 GHz, 15 GiB RAM, Ubuntu 24.04.4, kernel 6.18.44,
@@ -11,7 +11,7 @@ below are this machine's and are not comparable one-for-one.
 The container started with no build artifacts, which is stronger than
 `cargo clean` (no registry cache either: `cargo fetch` downloaded 1.3 GB).
 
-| Check (MP1 DONE WHEN) | Result |
+| Check (milestone 1 criteria) | Result |
 |---|---|
 | `cargo check --workspace --all-targets` | **passes, 0 warnings**, cold, 17 min 26 s (user 52 min 38 s) |
 | `cargo test --workspace --profile ci --no-fail-fast` | **234 test binaries: 2,626 passed, 0 failed, 6 ignored**, 55 min 50 s — raw log `reports/raw-test-baseline-2026-09-27.log` |
@@ -190,9 +190,9 @@ for them. Full table:
 140 claims examined, 9 would change status on this log's evidence.
 
 
-## 3. Master Prompts 1–10, DONE WHEN re-checked
+## 3. Milestones 1–10, acceptance criteria re-checked
 
-| MP | DONE WHEN | Re-checked here |
+| Milestone | Acceptance criteria | Re-checked here |
 |---|---|---|
 | 01 | check/clippy/target/features/rules file/progress log/ADR-001/report | met (§1); clippy count §5 |
 | 02 | REAL items pass NIST vectors; labels; ADRs; report | `acvp_tests.rs` 6 ✓, `kem_kat_tests.rs` 3 ✓, `drbg_cavp_tests.rs` 3 ✓ in the full run; ADR-007…014 present |
@@ -205,7 +205,7 @@ for them. Full table:
 | 09 | governance, wallet e2e, explorer, SDK e2e, report | governance met; wallet/explorer partial; SDK e2e **not met** — `reports/09-product.md` |
 | 10 | deploy dry-run on k3d with 12 nodes; report; LAUNCH.md | `reports/10-launch.md`, `LAUNCH.md` |
 
-## 4. Release check — both runs (Master Prompt 11 §3)
+## 4. Release check — both runs
 
 **Clean run** (`cargo xtask release-check`):
 

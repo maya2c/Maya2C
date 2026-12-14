@@ -1,4 +1,4 @@
-//! The production build guard (Master Prompt 11 §3, ADR-016).
+//! The production build guard (ADR-016).
 //!
 //! A feature-unification point with no code. Every crate in the workspace that
 //! has a switch which must never reach mainnet forwards it to one of this

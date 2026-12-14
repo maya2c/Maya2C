@@ -71,7 +71,7 @@ that is a defect — fix this page in the same change ([HYGIENE.md](HYGIENE.md))
 | `docs/runbooks/` | includes `attacknet-lab-guide.md` |
 | `docs/site/` | the documentation website (Astro; `node_modules/` and `dist/` are ignored) |
 | `docs/brand/`, `logo-assets/`, `design/` | brand rules, assets, design tokens |
-| `docs/diagrams/` | architecture, transaction, trust-boundary, ecosystem and roadmap diagrams: SVG + Mermaid ([index](diagrams/README.md)) |
+| `docs/diagrams/` | architecture, transaction, trust-boundary and ecosystem diagrams: SVG + Mermaid ([index](diagrams/README.md)) |
 | `reports/` | numbered topic reports `00`–`32`, plus `evidence/`, `sweeps/`, `attacknet/`, `incidents/` — evidence, append-only |
 | `attic/` | deliberately empty; its README records why |
 

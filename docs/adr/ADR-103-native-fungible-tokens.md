@@ -6,7 +6,7 @@
 
 ## Context
 
-The roadmap's parity matrix says "User-issued fungible tokens: none". That is
+An earlier parity matrix said "User-issued fungible tokens: none". That is
 wrong, and saying so is part of this deliverable (Standing Order 9). The tree
 has `TxKind::RegisterAsset` and `TxKind::TransferAsset`
 (`crates/node/src/core/payload.rs:457-460`), an `AssetRecord { creator,

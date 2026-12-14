@@ -1,9 +1,9 @@
-//! **SIM** — the chain's economic model as code (Master Prompts 6 §6 and 18).
+//! **SIM** — the chain's economic model as code.
 //!
 //! An agent-based simulator of mainnet-core economics: emission, staking
 //! yield, fee burn, treasury inflow, validator costs and delegation, driven
-//! through scenarios and macro shocks. Plus the analyses Master Prompt 18
-//! asks for: cost-of-attack tables ([`attack`]), stake concentration
+//! through scenarios and macro shocks. Plus the analyses
+//! economic security needs: cost-of-attack tables ([`attack`]), stake concentration
 //! ([`concentration`]), sandwich extraction against the continuous curve and
 //! the batch auction ([`mev`]), and a fee estimator measured against
 //! simulated traffic ([`estimator`]).
@@ -25,7 +25,7 @@
 //! `maya_fee_market::FeeConfig::TESTING` — the active configuration the
 //! chain's fee market ships. The AMM is `maya_dex`. The emission schedule is
 //! a draft parameter set ([`params::EconParams::DRAFT`]) because the chain has
-//! no final genesis emission yet (Master Prompt 20 freezes it).
+//! no final genesis emission yet (the genesis review freezes it).
 
 #![warn(missing_docs)]
 

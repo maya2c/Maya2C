@@ -118,7 +118,7 @@ pub struct GenesisConfig {
     /// the committee disagree about block zero rather than at round one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bft: Option<BftGenesis>,
-    /// The security council (Master Prompts 9, 16): who may pause one module
+    /// The security council: who may pause one module
     /// for a bounded time. Absent: no council, and no one can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_council: Option<CouncilGenesis>,

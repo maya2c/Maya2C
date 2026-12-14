@@ -11,7 +11,7 @@ ML-DSA-65 + SLH-DSA-SHA2-128s pair in `crates/node/src/crypto/hybrid.rs`, with
 no algorithm identifier on the wire (`crates/node/src/core/transaction.rs:112`).
 Changing the algorithm therefore means changing the encoding, and every
 historical transaction was written without a way to say which algorithm signed
-it. The crypto brief (Master Prompt 2) asks for crypto-agility: algorithms that
+it. The crypto brief asks for crypto-agility: algorithms that
 can change later without breaking old data, a governance-selectable default,
 a security-level audit, and a migration path off a deprecated suite.
 

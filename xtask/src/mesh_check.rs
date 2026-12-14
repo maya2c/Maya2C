@@ -1,5 +1,5 @@
 //! `cargo xtask mesh-check` — `mesh-cli check:data` against a local devnet
-//! (Master Prompt 17).
+//!.
 //!
 //! Starts a one-validator DAG-BFT devnet and `maya2c-mesh`, then runs
 //! mesh-cli with reconciliation on, and historical balance lookup on, while

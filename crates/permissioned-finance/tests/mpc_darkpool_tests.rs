@@ -1,4 +1,4 @@
-//! The MPC dark pool (Master Prompt 6 §4) against the commit-reveal auction:
+//! The MPC dark pool against the commit-reveal auction:
 //! the same price and volume from shares alone, conservation with the
 //! residual, and servers that each hold only noise about an order.
 

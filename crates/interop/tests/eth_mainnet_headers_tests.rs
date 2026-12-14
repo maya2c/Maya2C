@@ -1,4 +1,4 @@
-//! Sixty-four consecutive real mainnet headers (Master Prompt 25).
+//! Sixty-four consecutive real mainnet headers.
 //!
 //! `tests/fixtures/eth_mainnet_headers.json` was fetched by
 //! `cargo xtask eth-headers`. Each header's hash is recomputed from

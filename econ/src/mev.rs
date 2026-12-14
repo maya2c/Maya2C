@@ -1,5 +1,5 @@
 //! Sandwich extraction against the two execution models the chain has
-//! (Master Prompt 18 §4): the continuous constant-product curve, where order
+//!: the continuous constant-product curve, where order
 //! within a block is price, and the per-block batch auction, where every
 //! trade in the batch clears at one price. Both are `maya_dex`'s code.
 

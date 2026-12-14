@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Competitive benchmark harness (Master Prompt 21 §4).
+# Competitive benchmark harness.
 #
 # Runs the same workload against other chains' local devnets where their
 # binaries are installed and their licences allow, and records versions and

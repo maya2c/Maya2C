@@ -1,6 +1,6 @@
 //! `maya2c-rpc-load --targets HOST:PORT[,HOST:PORT…] [--threads T] [--secs S]`
 //!
-//! Mixed read load against one or more nodes' JSON-RPC (Master Prompt 14 §5):
+//! Mixed read load against one or more nodes' JSON-RPC:
 //! `get_tip_height`, `get_supply` and `get_balance` in a 2:1:1 ratio, over
 //! persistent HTTP/1.1 connections, each thread pinned round-robin to one
 //! target. Prints requests per second, errors, and p50/p99 latency.

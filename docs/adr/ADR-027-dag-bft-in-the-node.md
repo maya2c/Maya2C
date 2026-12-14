@@ -52,7 +52,7 @@ block is built empty: an anchor always yields a block, or two nodes that
 disagreed about one transaction would disagree about every later height.
 
 Cost: one overlay copy per candidate transaction (quadratic in a block's
-touched state). To be measured under Master Prompt 12 before it is called
+touched state). To be measured before it is called
 acceptable.
 
 ### 3. Signatures: ML-DSA-65, carried, not aggregated

@@ -1,6 +1,6 @@
 # Questions for counsel
 
-Master Prompt 18 §7. **These are questions, not answers.** Nothing in this
+**These are questions, not answers.** Nothing in this
 repository is legal advice (docs/LEGAL_NOTICE.md); each item below needs a
 qualified lawyer in the relevant jurisdiction.
 
@@ -13,7 +13,7 @@ qualified lawyer in the relevant jurisdiction.
 3. **United States:** under the *Howey* test, what facts about the genesis
    allocation, any sale, and the foundation's role would matter? Does the
    answer differ between the token at genesis and after decentralisation of
-   the admin keys (Master Prompt 9's burn ceremony)?
+   the admin keys (the admin-key burn ceremony)?
 4. Are there other target jurisdictions (UK, Singapore, Switzerland, Japan,
    UAE) whose regimes change the design or the launch sequence?
 
@@ -24,7 +24,7 @@ qualified lawyer in the relevant jurisdiction.
 6. Validators: does running a validator, or accepting delegation, create
    licensing obligations (e.g. as a custodian or staking-service provider) in
    the target jurisdictions?
-7. Can grants from the on-chain treasury (Master Prompt 18 §6) be made to
+7. Can grants from the on-chain treasury be made to
    individuals, and what tax reporting follows?
 
 ## Sanctions and front ends

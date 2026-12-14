@@ -1,4 +1,4 @@
-//! Bitcoin SPV header tracking (Master Prompt 6 §3).
+//! Bitcoin SPV header tracking.
 //!
 //! Enough of Bitcoin's consensus to decide, from headers alone, which chain
 //! has the most work and how deeply a transaction is buried in it:
@@ -19,7 +19,7 @@
 //! proof. `docs/crosschain.md` has the table.
 //!
 //! RESEARCH: nothing in the node calls it. It is the header half of a Bitcoin
-//! light client; the lock/mint path that would use it is Master Prompt 25.
+//! light client; the lock/mint path that would use it is `btc-bridge`.
 
 #![warn(missing_docs)]
 

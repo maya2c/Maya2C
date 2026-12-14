@@ -1,4 +1,4 @@
-//! Remote validator signer (Master Prompt 16 §1-2).
+//! Remote validator signer.
 //!
 //! Validator consensus keys live here, not on the validator host. The node
 //! asks over [`channel`]; the [`service`] checks every request against

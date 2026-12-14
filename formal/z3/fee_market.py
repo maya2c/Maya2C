@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Z3 proofs over bit-precise models of two fee-market functions.
 
-Master Prompt 8 §3 asks for "Z3 symbolic execution on small critical
-functions". These are SMT proofs over bounded-integer models (every variable constrained
+Goal: Z3 symbolic execution on small critical
+functions. These are SMT proofs over bounded-integer models (every variable constrained
 to the u64 range, the u128 intermediates checked for overflow) that follow
 `crates/fee-market/src/split.rs::split` and
 `crates/fee-market/src/base_fee.rs::next_base_fee` line by line, including the

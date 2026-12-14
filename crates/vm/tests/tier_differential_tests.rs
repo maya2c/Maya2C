@@ -1,5 +1,5 @@
-//! Differential gas tests across execution tiers (Master Prompt 5 §2:
-//! "Gas must be IDENTICAL in every tier").
+//! Differential gas tests across execution tiers: gas
+//! must be identical in every tier.
 //!
 //! Every module in the corpus runs through Cranelift (cold), Cranelift
 //! (cached), and Pulley, with several gas limits including ones that run out

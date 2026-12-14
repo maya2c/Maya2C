@@ -1,4 +1,4 @@
-//! State sync (Master Prompt 14 §2).
+//! State sync.
 //!
 //! A snapshot is the state at an epoch boundary, cut into chunks. Its
 //! [`Manifest`] root — a BLAKE3 Merkle root over the chunk hashes — is the

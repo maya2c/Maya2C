@@ -1,6 +1,6 @@
 # Genesis: rehearsal and launch sequence
 
-Master Prompt 20 §4-5. **Nothing here has been run for real.** The real
+**Nothing here has been run for real.** The real
 ceremony, the launch and every announcement each need an explicit
 "APPROVED: <step>". The tool refuses a value-bearing chain id today anyway,
 because the shielded-pool circuit is unaudited (`bins/genesis-ceremony`).

@@ -1,6 +1,5 @@
 # Institutional custody
 
-Master Prompt 17 §2.
 
 ## What a key is
 

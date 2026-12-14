@@ -1,6 +1,6 @@
 # 03 — State, storage and economics
 
-Master Prompt 3's DONE WHEN, item by item, with the command that produced each
+The state layer's acceptance criteria, item by item, with the command that produced each
 figure. Where a criterion is not met, it says so.
 
 **Machine (every figure below):** cloud VM, 4 × Intel Xeon @ 2.80 GHz (1
@@ -41,8 +41,7 @@ is unchanged, and every refused block leaves the state root untouched. Output
 is in §6 (run after the node rebuild).
 
 Supply conservation is also *proved* for a model of the transfer transition:
-`formal/lean/Maya2C/Supply.lean`, theorem `transfer_conserves` (Master
-Prompt 8, `reports/08-security.md`).
+`formal/lean/Maya2C/Supply.lean`, theorem `transfer_conserves` (`reports/08-security.md`).
 
 ## 2. Fee market — not active
 
@@ -52,7 +51,7 @@ state machine. It is not: `crates/fee-market` implements EIP-1559 base fee,
 Z3), but `FeeConfig::DISABLED` (activation `u64::MAX`) is what every network
 runs, and the node's transactions carry no fee fields. Activating it is a
 consensus change (new wire version, fee fields, mempool gate, reward engine)
-that needs a spec section and conformance vectors first (Master Prompt 15);
+that needs a spec section and conformance vectors first;
 ADR-016 lists it as launch-blocking. Multi-dimensional fees (compute, storage,
 bandwidth, proof verification) are not built.
 
@@ -149,4 +148,4 @@ staking epochs, every node agreed at the common height, and each transfer was
 visible on all five in 1.9–3.0 s.
 
 What stays open: the fee *parameters* are devnet values; justifying mainnet
-values from measured traffic is Master Prompt 18's.
+values from measured traffic is the economics report's.

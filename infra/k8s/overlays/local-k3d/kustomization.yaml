@@ -1,4 +1,4 @@
-# Local k3d dry-run overlay (Master Prompt 10 DONE WHEN: "12 simulated nodes").
+# Local k3d dry-run overlay (12 simulated nodes).
 #
 # Twelve seed replicas of the real node binary on a throwaway k3d cluster.
 # Everything cloud-shaped is removed rather than faked: no Ingress (no

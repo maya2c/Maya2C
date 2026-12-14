@@ -1,4 +1,4 @@
-//! Permissioned finance (Master Prompt 6 §4–5), as tested libraries.
+//! Permissioned finance, as tested libraries.
 //!
 //! - [`cbdc`] — a permissioned vault: an issuer mints and redeems, accounts
 //!   are admitted only with a STARK proof that an issuer-anchored credential

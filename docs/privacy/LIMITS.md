@@ -1,6 +1,6 @@
 # What privacy on Maya2C hides, and what it does not
 
-Master Prompt 27 §5. Plain language.
+Plain language.
 
 **Today: the shielded pool is dark.** Its circuit has not been audited
 (`CIRCUIT_IS_AUDITED = false`, ADR-016), so no network uses it. Everything

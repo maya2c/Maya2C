@@ -1,4 +1,4 @@
-//! `maya2c dev` — the instant local loop (Master Prompt 24 §2).
+//! `maya2c dev` — the instant local loop.
 //!
 //! One command: a one-validator DAG-BFT chain with pre-funded accounts, an
 //! optional local explorer, and a contract that redeploys every time its

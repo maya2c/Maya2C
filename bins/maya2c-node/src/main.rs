@@ -159,8 +159,8 @@ fn consensus_mode(config: &GenesisConfig) -> &'static str {
     }
 }
 
-/// Refuses a devnet-only consensus mode in a production build (Master Prompt
-/// 11 §3, ADR-016): a mainnet binary must never run a devnet mode on a network
+/// Refuses a devnet-only consensus mode in a production build
+/// (ADR-016): a mainnet binary must never run a devnet mode on a network
 /// that expects mainnet rules.
 fn check_consensus_mode(mode: &str) -> Result<(), String> {
     if cfg!(feature = "production") && mode != "dag-bft" {

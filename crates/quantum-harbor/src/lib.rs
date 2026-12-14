@@ -1,4 +1,4 @@
-//! Quantum exposure: is this key already public? (Master Prompt 28 §1)
+//! Quantum exposure: is this key already public?
 //!
 //! Shor's algorithm recovers an elliptic-curve private key from its public
 //! key. What matters is whether the public key is **on-chain now**:

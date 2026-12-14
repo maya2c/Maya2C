@@ -1,4 +1,4 @@
-//! Speed of each execution tier on the same calls (Master Prompt 5 §2).
+//! Speed of each execution tier on the same calls.
 //!
 //! Gas is identical in every tier (`tests/tier_differential_tests.rs`); this
 //! measures only wall time. Plain harness: median of repeated runs, printed

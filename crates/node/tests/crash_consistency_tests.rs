@@ -1,4 +1,4 @@
-//! `kill -9` during commit, 1,000 times nightly (Master Prompt 12 §3).
+//! `kill -9` during commit, 1,000 times nightly.
 //!
 //! The test binary re-executes itself as a child (`MAYA_CRASH_CHILD=<dir>`)
 //! that opens the chain on `dir` and commits blocks as fast as it can. Once

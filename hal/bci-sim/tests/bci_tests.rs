@@ -1,5 +1,5 @@
-//! SIM: EEG authentication end to end on synthetic recordings (Master
-//! Prompt 6 §7): the EDF parser, a genuine user, an impostor, a replayed
+//! SIM: EEG authentication end to end on synthetic recordings:
+//! the EDF parser, a genuine user, an impostor, a replayed
 //! recording, and proofs that expire after three seconds and do not replay.
 
 #![allow(clippy::unwrap_used)]

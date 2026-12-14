@@ -5,7 +5,7 @@ version.workspace = true
 publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "maya2c: the developer CLI - dev chain, time-travel debugger, replay, fork (Master Prompt 24)"
+description = "maya2c: the developer CLI - dev chain, time-travel debugger, replay, fork"
 
 [lib]
 path = "src/lib.rs"

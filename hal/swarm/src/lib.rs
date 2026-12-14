@@ -1,4 +1,4 @@
-//! Robot swarms on a ledger (Master Prompt 6 §8): the wire formats robots
+//! Robot swarms on a ledger: the wire formats robots
 //! speak, task micro-auctions, and collision avoidance checked off chain
 //! against plans committed on chain.
 //!

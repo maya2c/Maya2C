@@ -1,4 +1,4 @@
-//! The dark pool's aggregation under SPDZ-style MACs (Master Prompt 6 §4):
+//! The dark pool's aggregation under SPDZ-style MACs:
 //! honest servers clear at the open auction's price, a server that alters
 //! anything is caught, and the opening protocol refuses to run out of order.
 

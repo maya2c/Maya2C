@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end transfer workload against Foundry's anvil (Master Prompt 21 §4).
+"""End-to-end transfer workload against Foundry's anvil.
 
 Starts `anvil --block-time 1` with enough funded accounts, pre-signs N ETH
 transfers (secp256k1, EIP-1559) across them, submits all over JSON-RPC, and

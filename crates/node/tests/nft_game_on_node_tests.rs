@@ -1,4 +1,4 @@
-//! The NFT reference app through the node itself (Master Prompt 30, ADR-026):
+//! The NFT reference app through the node itself (ADR-026):
 //! deployed and called by signed transactions, executed by `StateDB`, with
 //! the `caller` host function reporting each transaction's real signer.
 //!

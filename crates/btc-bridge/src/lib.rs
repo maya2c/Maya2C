@@ -1,5 +1,4 @@
-//! Bitcoin lock/mint and burn/release, verified by a header light client
-//! (Master Prompt 6 §3; Master Prompt 25).
+//! Bitcoin lock/mint and burn/release, verified by a header light client.
 //!
 //! **Lock → mint.** A depositor pays BTC to the bridge's lock script in a
 //! transaction that also carries `OP_RETURN <32-byte Maya2C address>`. A

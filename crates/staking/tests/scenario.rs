@@ -1,5 +1,5 @@
 //! A thousand validators join, delegate, leave and get slashed under
-//! Byzantine faults (Master Prompt 4 §9), and after every step value is
+//! Byzantine faults, and after every step value is
 //! conserved and the committee obeys its rules.
 //!
 //! Deterministic: a fixed-seed LCG picks every action, so a failure replays.

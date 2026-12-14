@@ -1,5 +1,5 @@
 # MayaNetwork: one set of Maya2C nodes the operator installs, restores and
-# upgrades (Master Prompt 19 §1). infra/operator/README.md explains the fields.
+# upgrades. infra/operator/README.md explains the fields.
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:

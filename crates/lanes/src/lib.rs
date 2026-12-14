@@ -1,4 +1,4 @@
-//! Local fee markets and reserved capacity lanes (Master Prompt 26 §2-3).
+//! Local fee markets and reserved capacity lanes.
 //!
 //! **Local fees.** Each app (a group of state keys) has its own base fee,
 //! steered EIP-1559-style towards that app's share of the block target. A

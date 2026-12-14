@@ -1,5 +1,5 @@
 //! `cargo xtask eco-metrics` — the ecosystem metrics that can be computed
-//! today, and a named gap for each one that cannot (Master Prompt 30 §4).
+//! today, and a named gap for each one that cannot.
 //!
 //! Methods are in `docs/ecosystem/METRICS.md`. In short:
 //!

@@ -1,4 +1,4 @@
-//! Native smart accounts (Master Prompts 13 §2 and 22).
+//! Native smart accounts.
 //!
 //! Every account is programmable: no separate "externally owned account"
 //! type. An account's *validation* — which keys, with which weights, under

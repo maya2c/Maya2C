@@ -1,4 +1,4 @@
-//! `maya2c-signer` — the remote validator signer (Master Prompt 16 §1).
+//! `maya2c-signer` — the remote validator signer.
 //!
 //! ```text
 //! maya2c-signer init    --keystore K --passphrase-file P

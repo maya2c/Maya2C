@@ -8,7 +8,7 @@
 
 | Resource | Reserved | Rationale |
 |---|---|---|
-| **CPU** | 6 cores (25%) | Host OS, Claude, IDE, shell, git, emergency teardown |
+| **CPU** | 6 cores (25%) | Host OS, dev tools, IDE, shell, git, emergency teardown |
 | **RAM (Physical)** | 4 GB | Host working set + page file buffer |
 | **Commit Charge** | 8 GB | Page file headroom; prevents OOM kills |
 | **Disk D:** | 50 GB | OS updates, temp, artifact staging |

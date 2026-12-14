@@ -8,7 +8,7 @@
 `maya-crypto-pq` already ships ML-KEM-768 (`kem`) and HQC-192 (`hqc`), used by
 custody sealing and the P2P handshake. The brief asks for ML-KEM-768 and -1024,
 HQC-128 and -256, a dual-KEM combiner where breaking one KEM is not enough, and
-an X-Wing-style hybrid with X25519. Transport wiring is Master Prompt 7; this
+an X-Wing-style hybrid with X25519. Transport wiring is separate work; this
 ADR only fixes the primitives.
 
 ## Decision

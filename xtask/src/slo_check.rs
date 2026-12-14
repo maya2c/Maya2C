@@ -1,4 +1,4 @@
-//! `cargo xtask slo-check` — every SLO has its four companions (Master Prompt 19 §2).
+//! `cargo xtask slo-check` — every SLO has its four companions.
 //!
 //! For each row of the table in `docs/SLO.md`:
 //!

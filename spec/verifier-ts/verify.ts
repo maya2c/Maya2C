@@ -1,4 +1,4 @@
-// Independent verifier (Master Prompt 15 §3): replays spec/tests/ in a second
+// Independent verifier: replays spec/tests/ in a second
 // language with its own BLAKE3 and checks every state root, fee and decode.
 //
 //   node spec/verifier-ts/verify.ts          # Node >= 22.18 runs .ts directly

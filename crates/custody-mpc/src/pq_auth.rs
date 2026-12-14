@@ -7,7 +7,7 @@
 //! does not: both sides prove who they are with X.509 certificates, and rustls
 //! (like every mainstream TLS stack today) signs and verifies those with
 //! classical ECDSA, Ed25519 or RSA. An adversary who can forge one of those
-//! signatures can stand in the middle of a live ceremony. Master Prompt 2 §7
+//! signatures can stand in the middle of a live ceremony. The custody design
 //! asks for shares to travel over *mutually authenticated PQ* TLS, and the
 //! certificate half cannot give that.
 //!

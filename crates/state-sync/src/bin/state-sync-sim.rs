@@ -1,6 +1,6 @@
 //! `state-sync-sim [--accounts N] [--peers P] [--malicious M] [--uplink-mbps B]`
 //!
-//! Master Prompt 14's 100-million-account sync: run in release. Virtual time
+//! The 100-million-account sync: run in release. Virtual time
 //! is the network model's; CPU times are real.
 
 #![allow(clippy::cast_precision_loss)]

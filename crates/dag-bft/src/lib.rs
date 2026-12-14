@@ -1,4 +1,4 @@
-//! Consensus modes and the DAG-BFT engine (Master Prompt 4 §0 and §2).
+//! Consensus modes and the DAG-BFT engine.
 //!
 //! ADR-015 (`docs/adr/ADR-015-consensus-design.md`) records the design this
 //! crate implements:

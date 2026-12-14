@@ -1,4 +1,4 @@
-//! The node's transaction path, stage by stage (Master Prompt 12 §0 and §4).
+//! The node's transaction path, stage by stage.
 //!
 //! Signs `SENDERS × PER_SENDER` real hybrid transfers, then measures, on the
 //! real `StateDB` over `RocksDB`:

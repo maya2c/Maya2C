@@ -1,10 +1,10 @@
-//! The fee estimator a wallet calls (Master Prompt 18 §5), and its accuracy
+//! The fee estimator a wallet calls, and its accuracy
 //! measured against the chain's own base-fee rule on simulated traffic.
 //!
 //! The estimate for inclusion within `k` blocks is the most the base fee can
 //! reach in `k` steps if every block were full — `base · (1 + 1/d)^k` — which
-//! is a **guaranteed maximum** under the fee rule, not a guess (Master
-//! Prompt 22 §3's "fee quote guaranteed as a maximum"). Accuracy is how much
+//! is a **guaranteed maximum** under the fee rule, not a guess.
+//! Accuracy is how much
 //! higher that ceiling is than what the fee actually became.
 
 use maya_fee_market::next_base_fee;

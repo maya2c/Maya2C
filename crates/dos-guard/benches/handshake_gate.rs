@@ -1,5 +1,5 @@
 //! How many handshakes a node can reject versus accept per second
-//! (Master Prompt 16 §4). Reject = a cookie check that fails (one keyed
+//!. Reject = a cookie check that fails (one keyed
 //! BLAKE3). Accept = a cookie check that passes plus the responder's ML-KEM-768
 //! encapsulation. Single core. `cargo bench -p maya-dos-guard --bench handshake_gate`
 

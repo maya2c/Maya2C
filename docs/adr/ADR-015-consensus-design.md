@@ -7,8 +7,8 @@
 
 ## Context
 
-Master Prompt 4 §0 asks for the design to be resolved *before* code: earlier
-prompts mixed proof of work, "useful" proof of work, proof-of-stake staking and
+The design was to be resolved *before* code: earlier
+drafts mixed proof of work, "useful" proof of work, proof-of-stake staking and
 DAG-BFT, and a chain cannot be ordered by four mechanisms at once. It asks for
 a pluggable `ConsensusMode` (`argonblake-pow`, `pouw-lattice`, `dag-bft`) with
 the same state machine under every mode.
@@ -37,11 +37,11 @@ What the tree has (2026-09-27):
    that is not worth taking on before the certified version is audited.
    Implemented sans-IO in `crates/dag-bft`.
 2. **Staked validators run it.** Equal-weight committee in the engine; stake
-   weighting, entry and exit are the staking module's (Master Prompt 4 §9).
+   weighting, entry and exit are the staking module's.
 3. **Work never orders anything on mainnet.** Where work enters is stated
    exactly: *nowhere in mainnet v1*. PoUW as a Sybil filter for compute
    workers or as an issuance channel is deferred until a use is measured
-   (ADR-launch-scope, Master Prompt 11). A lattice puzzle whose output nobody
+   (ADR-launch-scope). A lattice puzzle whose output nobody
    uses is lattice PoW and is called that (`docs/lattice-pow.md`).
 4. **Three modes, one fork-choice for the two work modes.** `argonblake-pow`
    (devnet, and what the node runs today) and `pouw-lattice` (RESEARCH)
@@ -55,7 +55,7 @@ What the tree has (2026-09-27):
    already go: `genesis.json`, diffed by every operator against the ceremony
    commitment. (This contradicts the brief's wording and is reported under
    Standing Order 9 rather than worked around.) `ConsensusMode::validate`
-   refuses a work mode in a production build (Master Prompt 11 §3).
+   refuses a work mode in a production build.
 6. **One state machine.** Every mode emits an ordered transaction sequence;
    the state machine consumes the sequence and never learns which mode made
    it. In the simulator that is `maya_dag_bft::Ledger`; in the node it will be
@@ -77,7 +77,7 @@ What the tree has (2026-09-27):
   (`reports/04-consensus.md`). The 50,000 TPS goal is not measured, because the
   node does not run this engine yet.
 - **Not wired into `custom-l1-node`.** What that needs, in order: ML-DSA vote
-  signatures and their aggregation (Master Prompt 13); a transport binding for
+  signatures and their aggregation; a transport binding for
   `Message` over the existing libp2p stack; epoch changes (validator-set
   rotation at epoch boundaries); a block builder that turns a committed
   sub-DAG into `apply_block` input; and a migration from the PoW chain's state

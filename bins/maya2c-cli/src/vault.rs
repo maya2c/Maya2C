@@ -1,5 +1,5 @@
 //! `maya2c vault` — a vault's policy and requests, with what it does and does
-//! not protect (ADR-030; Master Prompt 28).
+//! not protect (ADR-030).
 
 use jsonrpsee::core::client::ClientT;
 use jsonrpsee::http_client::HttpClientBuilder;

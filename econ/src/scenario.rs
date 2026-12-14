@@ -1,5 +1,4 @@
-//! Named scenarios: Master Prompt 18 §1 and the macro shocks of Master
-//! Prompt 6 §6. Each is a set of paths over the simulated days.
+//! Named scenarios and macro shocks. Each is a set of paths over the simulated days.
 
 /// What happens to one input over time.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,23 +112,23 @@ pub fn all() -> Vec<Scenario> {
                 budget: 2_000_000 * crate::params::UNIT,
             }],
         ),
-        // Master Prompt 6 §6 macro shocks.
+        // Macro shocks.
         s(
-            "MP6: 30% currency devaluation (costs x1.43)",
+            "30% currency devaluation (costs x1.43)",
             vec![Shock::Costs {
                 day: 100,
                 factor: 1.0 / 0.7,
             }],
         ),
         s(
-            "MP6: 50% market crash",
+            "50% market crash",
             vec![Shock::Price {
                 day: 100,
                 factor: 0.5,
             }],
         ),
         s(
-            "MP6: liquidity shock (demand -90% 60 days, 20% unstake)",
+            "liquidity shock (demand -90% 60 days, 20% unstake)",
             vec![
                 Shock::Usage {
                     day: 100,

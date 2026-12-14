@@ -1,6 +1,6 @@
 # Ecosystem metrics: methods and current values
 
-Master Prompt 30 §4 asks for a public dashboard. `cargo xtask eco-metrics`
+This is the public adoption dashboard. `cargo xtask eco-metrics`
 computes every metric this repository can support and names a gap for each
 one it cannot. **It is not live on testnet data, because there is no testnet.**
 The output is counts only, with no email addresses, so it can be published

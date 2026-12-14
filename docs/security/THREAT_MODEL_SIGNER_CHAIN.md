@@ -237,7 +237,7 @@ to add, and the test that would prove the control. Ranks are in section 4.
   - Provenance proves where a file was built, not that the build was reviewed.
     A signed build of a malicious commit is still signed.
   - One maintainer can merge (`.github/CODEOWNERS:3`). The "two human reviewers"
-    standing order is a note, not enforced (`CLAUDE.md`, production standing orders).
+    standing order is a written rule only, not enforced.
 - **Recommended control.** Require the reproducible-build check on release tags.
   OS code signing for installers (Authenticode, Apple notarization) with the
   signing keys held off the build runner. A second human approval for any change

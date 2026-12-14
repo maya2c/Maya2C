@@ -42,7 +42,7 @@ pub const UNIT: u64 = 100_000_000;
 
 impl EconParams {
     /// Draft mainnet parameters. Every number here is a modelling assumption
-    /// for Master Prompt 20's genesis review, not a decision.
+    /// for the genesis review, not a decision.
     pub const DRAFT: Self = Self {
         fees: FeeConfig::TESTING,
         block_secs: 2,

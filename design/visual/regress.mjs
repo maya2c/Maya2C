@@ -1,4 +1,4 @@
-// Visual regression for the design-system specimen (Master Prompt 29 §1).
+// Visual regression for the design-system specimen.
 //
 // Screenshots every <section> of design/specimen.html in Chromium and compares
 // it pixel by pixel with design/visual/baseline/<id>.png. A pixel "differs"

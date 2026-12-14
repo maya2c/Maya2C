@@ -1,6 +1,6 @@
 # Cross-chain: what each route trusts
 
-Master Prompts 6 §3 and 25. Three routes exist in the tree; none is called
+Three routes exist in the tree; none is called
 by consensus.
 
 | Route | Crate | Moves | Trusts |

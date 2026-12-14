@@ -1,4 +1,4 @@
-//! A real Ethereum mainnet finality proof, verified offline (Master Prompt 25).
+//! A real Ethereum mainnet finality proof, verified offline.
 //!
 //! `tests/fixtures/eth_beacon_finality.json` was fetched by
 //! `cargo xtask eth-beacon`: a light-client bootstrap, a finality

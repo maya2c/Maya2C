@@ -1,5 +1,5 @@
 //! The node ↔ signer channel: mutually authenticated, post-quantum, over any
-//! byte stream (Master Prompt 16 §1).
+//! byte stream.
 //!
 //! The node's p2p handshake (`network/pq/handshake.rs`) runs ML-KEM inside a
 //! Noise session that already authenticated the peer with X25519 — fine for

@@ -1,4 +1,4 @@
-//! A joining node syncs from peers, some of them lying (Master Prompt 14 §2).
+//! A joining node syncs from peers, some of them lying.
 
 use maya_state_sync::sim::{Setup, simulate};
 use maya_state_sync::{Downloader, Event, Manifest, SyntheticState, chunk_hash};

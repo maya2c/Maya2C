@@ -1,5 +1,5 @@
 //! Per-block balance changes: every account whose balance a block moved, with
-//! the value before and after (Master Prompt 17, the Mesh Data API).
+//! the value before and after (the Mesh Data API).
 //!
 //! A Mesh reconciler checks that the operations it is shown add up to every
 //! balance it can query. Fees, burns, staking rewards and slashing all move

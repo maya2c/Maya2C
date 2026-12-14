@@ -1,5 +1,5 @@
-//! Availability sampling against withholding proposers
-//! (Master Prompt 13 DONE WHEN: "DA withholding test passes in sim/").
+//! Availability sampling against withholding proposers,
+//! run in the deterministic simulator.
 
 #![allow(
     clippy::unwrap_used,

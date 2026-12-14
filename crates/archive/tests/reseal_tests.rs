@@ -1,4 +1,4 @@
-//! Re-sealing archive roots (`docs/resealing.md` Procedure A; Master Prompt 28 §3).
+//! Re-sealing archive roots (`docs/resealing.md` Procedure A).
 
 #![allow(clippy::unwrap_used)]
 

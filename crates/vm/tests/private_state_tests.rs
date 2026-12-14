@@ -1,4 +1,4 @@
-//! Private state in a contract (Master Prompt 27 §1): a WASM contract keeps a
+//! Private state in a contract: a WASM contract keeps a
 //! hidden balance as a commitment in its storage; the owner debits and
 //! credits it with STARK proofs made off chain; the contract stores only
 //! commitments and emits only public amounts.

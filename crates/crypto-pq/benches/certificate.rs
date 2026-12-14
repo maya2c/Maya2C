@@ -1,5 +1,4 @@
-//! Quorum-certificate weight and verification throughput (Master Prompt 13
-//! §3-4).
+//! Quorum-certificate weight and verification throughput.
 //!
 //! Option (a) of the brief — a plain list of 2f+1 signatures with a compact
 //! signer bitmap — measured with real ML-DSA signatures: certificate bytes,

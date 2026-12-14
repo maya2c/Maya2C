@@ -1,4 +1,4 @@
-//! Resource-safe execution: the `maya_res` import module (Master Prompt 23).
+//! Resource-safe execution: the `maya_res` import module.
 //!
 //! [`Vm::execute_with_resources`] runs a contract with five extra imports
 //! that move value only through [`maya_contract_safety::Runtime`]:

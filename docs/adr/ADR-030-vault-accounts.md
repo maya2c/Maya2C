@@ -2,13 +2,13 @@
 
 **Status:** Accepted
 **Date:** 2026-09-27
-**Implements:** Master Prompt 22 §("opt-in vault accounts"), Master Prompt 28 §2–3 (PQ vaults)
+**Implements:** opt-in vault accounts, and the PQ vaults built on them
 
 ## Context
 
-Master Prompt 22 asks for opt-in vault accounts: "outgoing transfers above a
+The requirement is opt-in vault accounts: "outgoing transfers above a
 limit wait N hours and can be cancelled by guardians. Normal accounts stay
-instant and final." Master Prompt 28 builds its quantum-safe harbor on them:
+instant and final." The quantum-safe harbor builds on them:
 value held under ML-DSA / SLH-DSA keys *and* a policy that gives the owner
 time to react when a key is stolen. `crates/smart-account` has the delay and
 guardian logic as a library, but no transaction reaches it, so on the chain
@@ -82,7 +82,7 @@ requests per vault, so escrow is not an unbounded scan.
   thief who also holds a guardian key, or against transfers under `limit`,
   which are instant by design.
 - A bridged asset in a vault is only as safe as the weakest of the source
-  chain, the bridge route and Maya2C (Master Prompt 28 §2). No outside-asset
+  chain, the bridge route and Maya2C. No outside-asset
   route exists yet, so today's vaults hold the native coin.
 - Guardians are single approvers: any one of them can cancel. A threshold of
   guardians is a follow-up, on top of v8 multisig accounts.

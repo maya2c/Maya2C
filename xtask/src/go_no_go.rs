@@ -1,5 +1,5 @@
 //! `cargo xtask go-no-go` — the mainnet launch gates, from evidence
-//! (Master Prompt 20 §3).
+//!.
 //!
 //! Every gate is computed here from something on disk, never read from a
 //! hand-edited state column. A gate prints **PASS** only with the path of

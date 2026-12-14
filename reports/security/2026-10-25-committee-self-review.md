@@ -1,6 +1,6 @@
 # Committee self-review (PRE-AUDIT, self-run, 2026-10-25)
 
-Read-only code review by a Claude subagent of `crates/staking`, the epoch and
+Read-only code review of `crates/staking`, the epoch and
 checkpoint paths and `bins/maya2c-node/src/bft.rs`. **Nothing was executed:
 the replay tests below are proposals, and no finding has been reproduced yet.**
 This is not an audit and not independent. Each finding needs its replay test

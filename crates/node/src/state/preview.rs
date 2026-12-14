@@ -1,5 +1,4 @@
-//! Reusing a block's preview when the same node then applies it (Master
-//! Prompt 12).
+//! Reusing a block's preview when the same node then applies it.
 //!
 //! A node that builds a block stages it twice: once for the state root its
 //! header must carry (`preview_root`), and again moments later when it inserts

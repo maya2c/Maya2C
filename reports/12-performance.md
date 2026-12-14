@@ -12,7 +12,7 @@ Ranked by share of measured time on the path a block takes through a node.
 | # | Bottleneck | Evidence | Status |
 |---|---|---|---|
 | 1 | **`apply_block` verifies every signature again.** Mempool admission already verified it. | verify 0.990 of 1.062 ms/tx = **93 %** of apply, optimized (96 % in `ci`) | **fixed** 2026-09-27: `state::verified` verify-once cache, plus parallel pre-verification in the builder (`reports/13-pq-weight.md` §9) |
-| 2 | **Hybrid signature verification itself.** | 1,010 verifications/s on one core; 3,086/s on 4 (x3.06) | inherent to the post-quantum choice; Master Prompt 13 |
+| 2 | **Hybrid signature verification itself.** | 1,010 verifications/s on one core; 3,086/s on 4 (x3.06) | inherent to the post-quantum choice |
 | 3 | **Skewed account access defeats parallel execution.** | Zipf(1.0) accounts: best speedup 1.24x at any hot-key share; uniform accounts, heavy work: **3.56x** on 4 cores (§2) | measured; a workload property, not a scheduler bug |
 | 4 | **Scheduler overhead at transfer granularity.** | at ~4.4 µs/tx of work, optimistic on 1 thread runs at 0.87x of sequential; `waves` on 2 threads at 0.30x (it spawns per wave) | measured; sequential below a work threshold is the fix |
 | 5 | **Fixed per-commit write cost on small blocks.** | 118,784 B written for 6,144 B of account records: **19.3x** over 4 blocks | measured at tiny scale only; steady state not measured |

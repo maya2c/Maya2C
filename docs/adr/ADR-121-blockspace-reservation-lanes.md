@@ -6,7 +6,7 @@
 
 ## Context
 
-`crates/lanes` (Master Prompt 26) models reserved capacity: a pay-as-bid
+`crates/lanes` models reserved capacity: a pay-as-bid
 auction, highest price first, at most `per_holder` slots each
 (`lib.rs:144-164`), and a builder that fills lane transactions first and
 releases unused slots to the general pool in the same block

@@ -1,4 +1,4 @@
-//! [SIM] Adversarial scenarios from Master Prompt 16 §4, run with and without
+//! [SIM] Adversarial denial-of-service scenarios, run with and without
 //! the defences.
 //!
 //! A deterministic model, not a network: 100 ms ticks, a node with 4 cores of

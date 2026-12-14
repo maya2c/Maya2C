@@ -1,4 +1,4 @@
-//! Machine-to-machine resource barter over channels (Master Prompt 6 §2):
+//! Machine-to-machine resource barter over channels:
 //! bilateral SLA contracts, streaming per-unit payment, collateral slashing,
 //! and one netted L1 settlement for the whole market.
 //!

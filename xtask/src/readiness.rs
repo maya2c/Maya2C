@@ -1,4 +1,4 @@
-//! `cargo xtask readiness` — regenerates READINESS.md (Master Prompt 11 §5).
+//! `cargo xtask readiness` — regenerates READINESS.md.
 //!
 //! One row per mainnet-core component (ADR-016). Every cell is either a link
 //! to evidence **that exists on disk now** or the word GAP. Nothing is typed

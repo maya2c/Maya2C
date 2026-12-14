@@ -11,7 +11,7 @@ description = "Compile-time guard: a `production` build fails if any SIM, RESEAR
 # with a SIM/RESEARCH/insecure switch forwards it here, the node's `production`
 # feature forwards here too, and cargo unifies features per build, so one
 # `cargo build` that sees both hits the compile_error! below
-# (Master Prompt 11 §3, ADR-016).
+# (ADR-016).
 [dependencies]
 
 [features]

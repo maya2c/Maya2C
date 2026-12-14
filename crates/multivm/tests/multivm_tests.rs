@@ -1,4 +1,4 @@
-//! Multi-VM Phase A (Master Prompt 5 §3): both foreign engines run real code
+//! Multi-VM Phase A: both foreign engines run real code
 //! against the unified account mapping, and their costs convert to fuel by
 //! ratios that stay near what the engines actually cost.
 

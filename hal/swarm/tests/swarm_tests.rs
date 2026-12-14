@@ -1,4 +1,4 @@
-//! Robot swarms (Master Prompt 6 §8): the wire formats against their
+//! Robot swarms: the wire formats against their
 //! reference implementations, and 100 simulated agents bidding for tasks and
 //! flying committed plans whose conflicts are provable.
 

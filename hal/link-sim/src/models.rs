@@ -76,7 +76,7 @@ impl Link for SatelliteRf {
 }
 
 /// Subsea acoustic modem. SIM. Sound in seawater travels ~1,500 m/s, so a
-/// 15 km hop is 10 s one way — the Tier 3 delay of Master Prompt 4 §8.
+/// 15 km hop is 10 s one way — the Tier 3 delay.
 #[derive(Clone, Copy, Debug)]
 pub struct SubseaAcoustic {
     /// Hop length, metres.
@@ -190,7 +190,7 @@ pub struct RepeaterChain {
     pub purification_rounds: u32,
 }
 
-/// Fidelity below which a QKD path is not used (Master Prompt 7 §4).
+/// Fidelity below which a QKD path is not used.
 pub const FIDELITY_GATE: f64 = 0.95;
 
 fn swap(f1: f64, f2: f64) -> f64 {

@@ -1,5 +1,5 @@
 //! `maya2c custody-report` — a custodian's statement over a height range
-//! (Master Prompt 28 §3, "compliance-ready reporting for custodians").
+//! ("compliance-ready reporting for custodians").
 //!
 //! For each account: the balance before the first block, every block that
 //! moved it, the balance after the last, and the vault policy at the tip.

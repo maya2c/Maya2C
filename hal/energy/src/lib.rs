@@ -1,4 +1,4 @@
-//! Energy protocols and markets for `DePIN` (Master Prompt 6 §8).
+//! Energy protocols and markets for `DePIN`.
 //!
 //! - [`modbus`] — Modbus/TCP, the register protocol meters and inverters speak.
 //! - [`goose`] — IEC 61850-8-1 GOOSE, the substation's status multicast.

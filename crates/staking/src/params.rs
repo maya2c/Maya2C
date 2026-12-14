@@ -35,7 +35,7 @@ pub struct Params {
 
 impl Params {
     /// Devnet and test defaults. Not mainnet values: those come from the
-    /// economics work (Master Prompt 18) and genesis.
+    /// economics work and genesis.
     pub const DEVNET: Self = Self {
         min_self_bond: Amount::from_u64(1_000),
         min_delegation: Amount::from_u64(10),

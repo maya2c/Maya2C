@@ -368,7 +368,7 @@ fn a_registration_joins_the_committee_and_evidence_removes_an_equivocator() {
     mesh.agree();
 }
 
-/// Incident-response rehearsal (Master Prompt 16 §5), timed in engine time.
+/// Incident-response rehearsal, timed in engine time.
 ///
 /// A validator key is stolen and the thief signs a second proposal for a
 /// round the real validator already proposed in. The rehearsal follows

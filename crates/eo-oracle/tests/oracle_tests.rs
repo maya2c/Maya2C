@@ -1,4 +1,4 @@
-//! The earth-observation oracle (Master Prompt 6 §8) on real Sentinel-2 L2A
+//! The earth-observation oracle on real Sentinel-2 L2A
 //! pixels: one field in California's Central Valley, June 2025, from three
 //! satellites (2A, 2B, 2C), fetched by `eo-fetch` and committed as a fixture.
 

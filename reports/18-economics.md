@@ -40,9 +40,9 @@ Break-even token price for the full set on emission alone: 42.105 fiat. …
 | 80% price drop on day 180 | 50.3% | 30 (30) | +1.32% | 10 | 0.02948 | **no** |
 | large holder exits staking (30% of stake, day 120) | 50.3% | 102 (100) | +1.35% | 10 | 0.02948 | yes |
 | fee-market spam campaign (days 60-67) | 50.3% | 101 (100) | +1.04% | 77609 | 0.02948 | yes |
-| MP6: 30% currency devaluation (costs x1.43) | 50.3% | 100 (100) | +1.35% | 10 | 0.02948 | yes |
-| MP6: 50% market crash | 50.3% | 74 (74) | +1.32% | 10 | 0.02948 | yes |
-| MP6: liquidity shock (demand -90% 60 days, 20% unstake) | 50.3% | 102 (100) | +2.11% | 10 | 0.02948 | yes |
+| 30% currency devaluation (costs x1.43) | 50.3% | 100 (100) | +1.35% | 10 | 0.02948 | yes |
+| 50% market crash | 50.3% | 74 (74) | +1.32% | 10 | 0.02948 | yes |
+| liquidity shock (demand -90% 60 days, 20% unstake) | 50.3% | 102 (100) | +2.11% | 10 | 0.02948 | yes |
 ```
 
 **What the model says the draft parameters get wrong:**
@@ -80,7 +80,7 @@ Break-even token price for the full set on emission alone: 42.105 fiat. …
 | Spam response | base fee 10 → 77,609 in 7 days (sim) | denominator 8: ×1.125 per full block, so the fee doubles in 6 full blocks (90 s) |
 | Normal-load fee | 0.029 fiat per transfer at price 63 (sim) | low, as the brief asks |
 
-**What this justifies:** the hardware limits measured in Master Prompts 12–14
+**What this justifies:** the hardware limits measured in reports 12–14
 are not approached by the target, so the fee market is there to price
 congestion and spam, not to protect hardware, and the simulations show it
 does that.

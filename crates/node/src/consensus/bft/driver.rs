@@ -8,7 +8,7 @@
 //!
 //! 1. **Nothing this validator signs leaves before it is on disk.** Every own
 //!    proposal and vote is fsync'd to the [`SafetyStore`] before its frame is
-//!    returned for sending (Master Prompt 16 §2's rule, applied to votes).
+//!    returned for sending (the remote signer's rule, applied to votes).
 //! 2. **Blocks come from certificates, never from peers.** Each committed
 //!    sub-DAG is built into a block locally (`builder`) and inserted; an anchor
 //!    already turned into a block before a restart is skipped by comparing its

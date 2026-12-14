@@ -1,4 +1,4 @@
-//! The wallet flows as state graphs (Master Prompt 29 §2).
+//! The wallet flows as state graphs.
 //!
 //! Each flow starts at `start` and ends at `done` or `cancelled`. [`check`]
 //! enforces the "no dead ends" rule mechanically:
@@ -32,7 +32,7 @@ macro_rules! flow {
 /// Every wallet flow.
 pub const FLOWS: &[Flow] = &[
     // Onboarding without a seed phrase: a device passkey plus recovery
-    // guardians (the Master Prompt 22 account model).
+    // guardians (the smart-account model, ADR-030).
     flow!("onboarding":
         "start" -> "create_passkey", "create_passkey" -> "choose_guardians",
         "choose_guardians" -> "confirm", "confirm" -> "done",
@@ -86,7 +86,7 @@ pub const FLOWS: &[Flow] = &[
         "start" -> "error", "error" -> "start", "error" -> "cancelled",
         "start" -> "cancelled", "check_domain" -> "cancelled",
         "show_permissions" -> "cancelled"),
-    // The Master Prompt 22 clear-signing review: a flagged request can only
+    // The clear-signing review: a flagged request can only
     // be signed after the warning is acknowledged.
     flow!("clear_sign_review":
         "start" -> "decode", "decode" -> "summary", "decode" -> "error",

@@ -1,5 +1,5 @@
 //! Re-sealing archive roots when a seal algorithm ages (`docs/resealing.md`,
-//! Procedure A; Master Prompt 28 §3).
+//! Procedure A).
 //!
 //! **Never replace evidence, add to it.** A re-seal signs, under a successor
 //! suite, the root *and the complete previous evidence* — the original

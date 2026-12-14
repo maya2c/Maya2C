@@ -36,8 +36,8 @@ apps/wallet-gui/core tests/vault_tests.rs   :: ok. 17 passed  (encrypted keystor
 
 The air-gapped flow the brief asks for exists: `airgap.rs` frames a signed
 transaction as a sequence of QR frames with a protocol (missed frames,
-interleaving, repeats). New in this work, the account-model side of Master
-Prompt 22 (guardians, spending limits, session keys, vault delays) exists as
+interleaving, repeats). New in this work, the account-model side of smart
+accounts (guardians, spending limits, session keys, vault delays) exists as
 `crates/smart-account` (10 tests with real ML-DSA-65).
 
 Not built or not run: passkey unlock; OS keychain integration tests; the

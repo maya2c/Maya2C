@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runbook rehearsals that need a real process and a real kernel (Master
-# Prompt 19 §3): disk-full, memory-pressure, peer-starvation. Linux only
+# Runbook rehearsals that need a real process and a real kernel:
+# disk-full, memory-pressure, peer-starvation. Linux only
 # (tmpfs, docker --memory). Uses a proof-of-work devnet with one miner, the
 # same shape as the operator rehearsal.
 #

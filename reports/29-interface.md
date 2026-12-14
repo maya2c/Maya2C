@@ -1,6 +1,6 @@
 # Report 29 — Interface: design system, wallet flows, explorer
 
-Master Prompt 29. "World-class" was to be defined by measurements. This
+"World-class" was to be defined by measurements. This
 report says which measurements exist and which do not. **Of the four DONE WHEN
 conditions, one is met, one is met with a stated limit, and two are not met.**
 
@@ -111,7 +111,7 @@ conditions, one is met, one is met with a stated limit, and two are not met.**
   - The brief's example ("Alice swapped 10 MAYA for 25 USDC on Pool X") needs
     decoded contract calls, token metadata and a name service, and none of
     those is indexed.
-- **Contract safety report (MP23) and quantum-exposure status (MP28) on
+- **Contract safety report and quantum-exposure status on
   explorer pages.** Neither is shown. The explorer indexes no contracts. For
   accounts, the exposure question does not apply the way it does on Bitcoin:
   a Maya2C account signs with a post-quantum or hybrid suite. What an account
@@ -175,7 +175,7 @@ fiction. The protocol to run:
     caught**;
   - SEQ (1–7) after each task, and SUS at the end.
 - **Beat bar.** The only UI bar in `docs/strategy/BEAT_BARS.md` is blind
-  signing, and it is "not researched". MP21 set no task-success or SUS bar, so
+  signing, and it is "not researched". No task-success or SUS bar, so
   there is nothing yet to beat. The first study sets the baseline.
 
 ## What would make this "world-class" by the brief's definition

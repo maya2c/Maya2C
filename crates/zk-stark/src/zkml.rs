@@ -1,4 +1,4 @@
-//! A transparent zkML verifier, and its measured cost (Master Prompt 5 §4).
+//! A transparent zkML verifier, and its measured cost.
 //!
 //! zkML was retired with halo2/KZG (ADR-008): pairing-based, trusted setup,
 //! not post-quantum. This is the smallest honest replacement on the tree's own

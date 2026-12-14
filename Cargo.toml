@@ -265,26 +265,26 @@ members = [
     # branch: IOT_ACTIVATION_HEIGHT is u64::MAX — see docs/iot-anchor.md. The
     # example firmware, `hal/iot-firmware/`, is its own workspace.
     "hal/iot-anchor",
-    # Energy protocols for DePIN gateways (Master Prompt 6 §8): Modbus/TCP and
+    # Energy protocols for DePIN gateways: Modbus/TCP and
     # IEC 61850 GOOSE parsers, IEEE 1547 trip rules, Δf pricing and green
     # certificates over a SIM grid. Gateway-side; the node links none of it.
     "hal/energy",
-    # Biometric proof-of-personhood (Master Prompt 6 §7): a fuzzy commitment
+    # Biometric proof-of-personhood: a fuzzy commitment
     # seeds an ML-DSA-65 key on the device; only its public key is published.
     # Device-side; the node links none of it.
     "crates/personhood",
-    # SIM: EEG/BCI authentication research simulator (Master Prompt 6 §7).
+    # SIM: EEG/BCI authentication research simulator.
     # EDF parser, spectral template over maya-personhood, SSVEP liveness.
     # Synthetic recordings only; declared in every header it writes.
     "hal/bci-sim",
-    # Robot swarms (Master Prompt 6 §8): MAVLink 2 and ROS 2 CDR checked
+    # Robot swarms: MAVLink 2 and ROS 2 CDR checked
     # against their reference implementations, sealed task auctions,
     # committed flight plans with provable conflicts. RESEARCH.
     "hal/swarm",
     # Fixture fetcher for the earth-observation oracle: Sentinel-2 L2A
-    # windows by HTTP range from public COGs (Master Prompt 6 §8).
+    # windows by HTTP range from public COGs.
     "bins/eo-fetch",
-    # Earth-observation oracle for parametric insurance (Master Prompt 6 §8):
+    # Earth-observation oracle for parametric insurance:
     # integer NDVI over committed pixels, median of independent reporters,
     # dispute window. RESEARCH; tested on real Sentinel-2 windows.
     "crates/eo-oracle",
@@ -306,13 +306,13 @@ members = [
     # pool. Replaces Groth16 (arkworks) and halo2/KZG — no trusted setup and
     # no pairing anywhere in the workspace.
     "crates/zk-stark",
-    # History compaction (Master Prompt 3 §6): a Merkle Mountain Range over
+    # History compaction: a Merkle Mountain Range over
     # every block, so a pruned node keeps 32 bytes and still checks an old
     # transaction an archive serves. BLAKE3 only, so the proof decoder that
     # reads a stranger's bytes fuzzes alone. An accumulator, not a validity
     # proof -- see its lib.rs.
     "crates/history-compactor",
-    # Consensus modes and the DAG-BFT engine (Master Prompt 4, ADR-015):
+    # Consensus modes and the DAG-BFT engine (ADR-015):
     # Narwhal certification and the Bullshark commit rule as a sans-IO state
     # machine, plus the most-work fork choice the two work modes share. The
     # node runs it behind ML-DSA signatures and a gossip transport (ADR-027).
@@ -320,36 +320,36 @@ members = [
     # Validator registration, delegation, active-set selection, slashing and
     # epoch rewards (ADR-028). Dependency-free so Kani can compile it.
     "crates/staking",
-    # Multi-VM Phase A: revm and solana-sbpf over one account state (MP5 §3).
+    # Multi-VM Phase A: revm and solana-sbpf over one account state.
     # RESEARCH: not called by block execution.
     "crates/multivm",
     "crates/permissioned-finance",
-    # Mesh (Rosetta) Data API over a node's JSON-RPC (MP17). Not linked by the node.
+    # Mesh (Rosetta) Data API over a node's JSON-RPC. Not linked by the node.
     "crates/mesh-api",
-    # `maya2c`, the developer CLI (MP24): debugger, dev chain, replay, fork.
+    # `maya2c`, the developer CLI: debugger, dev chain, replay, fork.
     "bins/maya2c-cli",
-    # Bitcoin SPV (Master Prompt 6 §3): header rules bit-exact with Core,
+    # Bitcoin SPV: header rules bit-exact with Core,
     # retargeting, chainwork fork choice, reorgs, merkle proofs. SHA-256 only,
     # because it parses bytes a relayer chose.
     "crates/btc-spv",
-    # Lock/mint and burn/release over btc-spv's header chain (Master Prompt 6
-    # §3, 25): native Bitcoin transaction parsing, depth and Merkle checks,
+    # Lock/mint and burn/release over btc-spv's header chain:
+    # native Bitcoin transaction parsing, depth and Merkle checks,
     # releases closed only by a proven payout. RESEARCH; nothing calls it.
     "crates/btc-bridge",
-    # SIM: the economic model as code (Master Prompts 6 §6, 18). Calls the
+    # SIM: the economic model as code. Calls the
     # chain's own fee-market and dex rules so the model cannot drift from them.
     "econ",
-    # Transport HAL (Master Prompt 7 §4): one Link trait, REAL link profiles
+    # Transport HAL: one Link trait, REAL link profiles
     # and SIM/RESEARCH models, QKD mixing rules. Not linked by the node.
     "hal/link-sim",
-    # Timing service (Master Prompt 7 §5): Marzullo fusion, relativistic
+    # Timing service: Marzullo fusion, relativistic
     # offsets, and the integer bounded-drift check consensus may use.
     "crates/timing",
-    # The production build guard (Master Prompt 11 §3, ADR-016): a feature
+    # The production build guard (ADR-016): a feature
     # unification point whose compile_error! fires when `production` meets any
     # sim/research/frontier/test-util/insecure switch in the same build.
     "crates/build-guard",
-    # Workload generator (Master Prompt 12 §0): seeded transaction mixes with
+    # Workload generator: seeded transaction mixes with
     # configurable contention and Zipfian access. Dependency-free.
     "crates/loadgen",
     "crates/spec-ref",
@@ -367,17 +367,17 @@ members = [
     "crates/reference-apps",
     "bins/maya2c-signer",
     "bins/maya2c-mcp",
-    # Parallel execution byte-identical to sequential (Master Prompt 12 §1,
-    # ADR-017): optimistic + in-order validation, and declared-access waves.
+    # Parallel execution byte-identical to sequential
+    # (ADR-017): optimistic + in-order validation, and declared-access waves.
     "crates/parallel-exec",
-    # Native smart accounts (Master Prompts 13 §2, 22): keys off the wire,
+    # Native smart accounts: keys off the wire,
     # rotation with a stable address, bounded validation, policies, session
     # keys, guardians, vaults, sponsored fees. RESEARCH until the node runs it.
     "crates/smart-account",
-    # Data availability (Master Prompt 13 §6): 2D Reed-Solomon, hash-based
+    # Data availability: 2D Reed-Solomon, hash-based
     # commitments, sampling. No KZG. RESEARCH.
     "crates/da",
-    # State sync (Master Prompt 14 §2): per-chunk verification against a
+    # State sync: per-chunk verification against a
     # committed root, parallel download, bans for bad chunks. RESEARCH.
     "crates/state-sync",
     # Workspace automation: `cargo xtask disk` and `cargo xtask coverage`. A

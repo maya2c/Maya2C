@@ -1,6 +1,6 @@
 # Report 30: Adoption, reference apps and public proof
 
-Master Prompt 30. **The headline finding came from building the reference
+**The headline finding came from building the reference
 apps: a Maya VM contract could not learn who called it.** No contract that
 owns anything could be secured. ADR-026 proposed the fix; it is now accepted
 and live (see *Update 2026-09-27* at the end — sections 1–2 are kept as the
@@ -39,14 +39,14 @@ fixed `clear-sign`'s rendering of the native coin.
 
 | App | What its test proves | Showcases |
 |---|---|---|
-| Payments | A till session key pays only the merchant, at most 500 per payment, until its expiry height. The account's daily limit binds on top. Each refusal is the right error | MP22 smart accounts, clear-sign receipts |
-| DEX front end | Quotes come from the curve (a 1% trade gets 1,992,013, not the spot 2,000,000). A 10% trade shows 933 bps impact and needs a second confirmation. `MАYA` (Cyrillic А) is refused as a look-alike. A page whose simulation adds an unlimited approval is caught (ClaimMismatch plus UnlimitedApproval) | MP29 guard, MP22 review, native AMM |
-| DAO | A grant passes, waits out its timelock, executes, and pays. A second grant with 90% support is refused by the treasury's epoch limit. A grant without quorum is rejected | Governance, MP18 treasury |
-| Quantum-safe vault | A 900,000 withdrawal is held, a guardian cancels it, and the vault is whole. The auditor's ML-KEM key opens the memo, and another key does not. A P2PK Bitcoin source is flagged as exposed | MP22 vault/guardians, MP27 viewing keys, MP28 exposure |
+| Payments | A till session key pays only the merchant, at most 500 per payment, until its expiry height. The account's daily limit binds on top. Each refusal is the right error | Smart accounts, clear-sign receipts |
+| DEX front end | Quotes come from the curve (a 1% trade gets 1,992,013, not the spot 2,000,000). A 10% trade shows 933 bps impact and needs a second confirmation. `MАYA` (Cyrillic А) is refused as a look-alike. A page whose simulation adds an unlimited approval is caught (ClaimMismatch plus UnlimitedApproval) | Interface guard, clear-signing review, native AMM |
+| DAO | A grant passes, waits out its timelock, executes, and pays. A second grant with 90% support is refused by the treasury's epoch limit. A grant without quorum is rejected | Governance, treasury |
+| Quantum-safe vault | A 900,000 withdrawal is held, a guardian cancels it, and the vault is whole. The auditor's ML-KEM key opens the memo, and another key does not. A P2PK Bitcoin source is flagged as exposed | Vault/guardians, viewing keys, exposure check |
 | NFT game | The ERC-721 shape works in the VM: mint, a once-only id, one level per block, and transfer, at about 1k gas. **Mallory moves Alice's token by claiming to be Alice** | the VM; the ADR-026 finding |
 
-No stablecoin exists, so payments move the native coin. MP23's contract-safety
-runtime and MP25's interop are not shown: the first is not wired into the VM,
+No stablecoin exists, so payments move the native coin. The contract-safety
+runtime and the interop are not shown: the first is not wired into the VM,
 and the second has no live light client to call.
 
 ## 2. The caller-identity gap: ADR-026 (Proposed)
@@ -104,12 +104,12 @@ and the second has no live light client to call.
 
 ## 6. Public proof: `docs/public/`
 
-- **Benchmark report.** All MP12–14/21 figures with their commands and the
+- **Benchmark report.** All reports 12–14 and 21 figures with their commands and the
   hardware record. It states what it does not show: no network TPS and no
   competitor comparison. **Not reproduced outside the project**, so not
   promotable.
 - **Beat-bar status.** Nine bars: none met, and none regressed (there is no
-  earlier release to compare with). Two changed since MP21 (blind signing,
+  earlier release to compare with). Two changed since report 21 (blind signing,
   and developer time to a tested contract).
 - **Announcement draft.** It makes no superlative claim: the one completed
   search (pq-from-genesis) forbids "first post-quantum L1".
@@ -144,7 +144,7 @@ test only_the_signing_owner_moves_a_token ... ok
 test mint_transfer_and_level_up_follow_the_erc721_shape ... ok
 ```
 
-Still open for this prompt's DONE WHEN: a public testnet to run the
+Still open for this milestone: a public testnet to run the
 reference apps on (a local DAG-BFT devnet exists, `scripts/bft_devnet.py`),
 measured port times with outside developers, a live metrics dashboard on
 testnet data, and the owner's approvals of the grants, hackathon and

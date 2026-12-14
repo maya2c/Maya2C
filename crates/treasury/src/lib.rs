@@ -1,4 +1,4 @@
-//! Treasury and vesting rules (Master Prompt 18 §6).
+//! Treasury and vesting rules.
 //!
 //! Pure state machines over integers and block heights. No clock, no floats,
 //! no maps iterated for order. Not wired into the node: the treasury exists

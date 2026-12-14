@@ -1,7 +1,7 @@
 # Service level objectives — mainnet core
 
-Master Prompt 11 §6. **Every number below is a TARGET** until Master Prompt
-19 measures it on a staging network and replaces it with a measured value or
+**Every number below is a TARGET** until a staging run
+measures it on a staging network and replaces it with a measured value or
 a named gap. A target is a design goal, not a claim.
 
 Each SLO has four companions that `cargo xtask slo-check` requires: a
@@ -30,8 +30,7 @@ them.
 ## Error budgets
 
 A 99.9% objective over 30 days is a budget of 43 minutes. When a budget is
-spent, releases that are not fixes stop until the next window (Master Prompt
-19 §2).
+spent, releases that are not fixes stop until the next window.
 
 ## What is measured today
 

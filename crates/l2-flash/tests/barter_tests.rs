@@ -1,4 +1,4 @@
-//! Machine-to-machine barter (Master Prompt 6 §2): 10,000 simulated devices
+//! Machine-to-machine barter: 10,000 simulated devices
 //! trading compute, bandwidth, storage and power under SLAs, with faults
 //! slashed, settled as one netted batch that conserves value.
 

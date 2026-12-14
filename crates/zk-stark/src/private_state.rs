@@ -1,5 +1,5 @@
 //! Private contract state: a hidden value, updated by a public amount
-//! (Master Prompt 27 §1).
+//!.
 //!
 //! A contract keeps a field as a commitment `C = P(lo, hi, 0.. ‖ r)[..8]`;
 //! the value and blinding never leave the owner's device. To debit it, the

@@ -1,4 +1,4 @@
-//! Transport HAL policy tests (Master Prompt 7 §4, Master Prompt 4 §8).
+//! Transport HAL policy tests.
 
 #![allow(
     clippy::unwrap_used,

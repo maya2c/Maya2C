@@ -1,7 +1,7 @@
 # Crypto watch
 
 What Maya2C's cryptography depends on, what could change underneath it, and
-what the chain does about each change. Master Prompt 15 §6.
+what the chain does about each change.
 
 > **Status of this page:** written 2026-09-26 from knowledge current to mid-2026.
 > No standards body was consulted live while writing it. Every "status" cell is
@@ -47,7 +47,7 @@ exchange:
 |---|---|---|
 | FIPS 206 (FN-DSA / Falcon) | final publication | Evaluate as an additional suite (smaller signatures). Signing uses floating point → wallets only, never consensus; verification is integer-only. Until final it is labelled **draft** and stays out of the registry. |
 | HQC standard | final publication | Move the `hqc` feature from RESEARCH to a registry-eligible KEM; re-run KATs against the final text. |
-| NIST additional signature on-ramp | round results | Re-evaluate compact signature schemes for vote certificates (Master Prompt 13 §3). |
+| NIST additional signature on-ramp | round results | Re-evaluate compact signature schemes for vote certificates. |
 | Cryptanalysis of module lattices (ML-DSA, ML-KEM) | any published reduction in security category | The hybrid still holds while SLH-DSA stands; start the deprecation lifecycle (§3) for the affected parameter set. |
 | Cryptanalysis of SLH-DSA / SHA-2 | any practical attack on the hash assumptions | Same, for the hash-based half. |
 | BLAKE3 | any published collision or preimage progress | Start the hash migration (§4). |

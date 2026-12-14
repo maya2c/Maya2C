@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# pre_ignition_audit.sh — the readiness manifest (Master Prompt 10 §7).
+# pre_ignition_audit.sh — the readiness manifest.
 #
 # Runs every check this machine can run and writes
 # reports/readiness-manifest.md with the raw evidence of each and a list of

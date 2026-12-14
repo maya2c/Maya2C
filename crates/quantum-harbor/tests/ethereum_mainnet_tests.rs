@@ -1,4 +1,4 @@
-//! The exposure tool on real Ethereum mainnet data (Master Prompt 28).
+//! The exposure tool on real Ethereum mainnet data.
 //!
 //! `tests/fixtures/eth_mainnet_sample.json` was fetched by
 //! `cargo xtask eth-exposure` from a public endpoint: every sender and

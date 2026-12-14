@@ -1,4 +1,4 @@
-//! Stake concentration (Master Prompt 18 §3): Nakamoto coefficient and Gini,
+//! Stake concentration: Nakamoto coefficient and Gini,
 //! integer-only so the same functions can be exposed over RPC and computed
 //! identically by every node at an epoch boundary.
 
@@ -46,7 +46,7 @@ pub fn gini_ppm(stakes: &[u64]) -> u64 {
 /// Stakes after capping each at `cap_ppm` of the total, with the excess
 /// redistributed pro rata to delegations below the cap — the effect a stake
 /// cap would have if delegators moved rather than left. Simulated before any
-/// cap is proposed (Master Prompt 18 §3).
+/// cap is proposed.
 pub fn apply_cap(stakes: &[u64], cap_ppm: u64) -> Vec<u64> {
     let total: u128 = stakes.iter().map(|s| u128::from(*s)).sum();
     let cap = u64::try_from(total * u128::from(cap_ppm) / 1_000_000).unwrap_or(u64::MAX);

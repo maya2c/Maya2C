@@ -1,4 +1,4 @@
-//! Recording a contract call for the time-travel debugger (Master Prompt 24).
+//! Recording a contract call for the time-travel debugger.
 //!
 //! [`Traced`] wraps any [`HostState`] and records every interaction a call
 //! has with the chain — storage reads and writes, events, balance and height

@@ -1,6 +1,6 @@
 # Runbooks
 
-The top 20 failure modes (Master Prompt 19 §2). Each says how it was rehearsed, or that it was not.
+The top 20 failure modes. Each says how it was rehearsed, or that it was not.
 
 | Runbook | Rehearsed |
 |---|---|

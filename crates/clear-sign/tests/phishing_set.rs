@@ -1,4 +1,4 @@
-//! Master Prompt 22 §4: the wallet must warn on every phishing and drainer
+//! The wallet must warn on every phishing and drainer
 //! pattern in the test set, and the rate of false alarms on ordinary
 //! transactions is measured.
 //!

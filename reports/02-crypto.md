@@ -1,6 +1,6 @@
 # 02 — Cryptography
 
-What Master Prompt 2 asked for, what this tree now does, and the output of the
+What the cryptography layer required, what this tree now does, and the output of the
 commands that establish it. Every number here was produced on this machine by a
 command named beside it. Where something could not be measured, that is said
 rather than estimated.

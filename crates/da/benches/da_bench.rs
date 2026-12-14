@@ -1,5 +1,5 @@
 //! 2D extension cost, and erasure-coded broadcast versus plain gossip for a
-//! leader's upload (Master Prompt 13 §5-6).
+//! leader's upload.
 //!
 //! The broadcast comparison is a **model** (stated in the output): leader
 //! upload bytes and the time to push them over a stated uplink, for 100 and

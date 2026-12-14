@@ -1,4 +1,4 @@
-//! Coordinated restart after a chain halt (Master Prompt 19 §3), rehearsed on
+//! Coordinated restart after a chain halt, rehearsed on
 //! 12 real nodes and timed.
 //!
 //! 1. The network halts with nodes at different heights.

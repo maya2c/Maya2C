@@ -1,4 +1,4 @@
-//! Workload generator (Master Prompt 12 §0).
+//! Workload generator.
 //!
 //! A [`Workload`] is a reproducible stream of [`Tx`] — plain transfers, token
 //! transfers, contract calls that touch shared hot keys, and contract deploys

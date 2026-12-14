@@ -73,7 +73,7 @@ pub struct Run {
 }
 
 /// Stability criteria a parameter set must meet in every scenario before it
-/// may become a governance proposal (Master Prompt 6 §6).
+/// may become a governance proposal.
 #[derive(Clone, Copy, Debug)]
 pub struct Stability {
     /// Staking ratio never below this, ppm (one third: below it, stake that

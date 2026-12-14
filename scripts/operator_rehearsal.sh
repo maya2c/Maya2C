@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Rehearses the MayaNetwork operator on a throwaway k3d cluster (Master Prompt
-# 19 §1): install, snapshot restore, rolling upgrade — each timed and checked.
+# Rehearses the MayaNetwork operator on a throwaway k3d cluster:
+# install, snapshot restore, rolling upgrade — each timed and checked.
 #
 # Needs docker, k3d, kubectl, python3 with kopf + kubernetes, and a Linux
 # maya2c-node binary (BIN, default target/ci/maya2c-node).

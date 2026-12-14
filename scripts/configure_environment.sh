@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# configure_environment.sh — collect deployment credentials (Master Prompt 10 §6).
+# configure_environment.sh — collect deployment credentials.
 #
 # YOU run this, at a terminal. Nobody should ever paste a secret into a chat,
 # an issue, or a commit — including into a conversation with an AI assistant.

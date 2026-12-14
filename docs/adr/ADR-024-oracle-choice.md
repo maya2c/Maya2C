@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 17 §5: a native oracle module for mainnet core (a staked
+A native oracle module for mainnet core (a staked
 signer set, median aggregation, staleness checks), or a documented plan for
 external oracle networks. Choose in an ADR.
 

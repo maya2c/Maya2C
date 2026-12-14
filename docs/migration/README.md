@@ -1,6 +1,6 @@
 # Migration kits
 
-For teams porting from Ethereum, Solana and Move chains (Master Prompt 30 §2).
+For teams porting from Ethereum, Solana and Move chains.
 Each kit maps concepts, lists what does not port, and points to the
 reference code that shows the Maya2C equivalent.
 

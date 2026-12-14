@@ -1,4 +1,4 @@
-//! A PQ vault end to end on a devnet (ADR-030; Master Prompt 28): a real node,
+//! A PQ vault end to end on a devnet (ADR-030): a real node,
 //! hybrid ML-DSA + SLH-DSA keys, every step a signed transaction through the
 //! mempool and DAG-BFT block production.
 

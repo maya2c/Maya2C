@@ -1,4 +1,4 @@
-//! [SIM] Master Prompt 26 §6: one app suddenly takes 60 % of demand. Other
+//! [SIM] One app suddenly takes 60 % of demand. Other
 //! apps' fees and latency must stay within SLO.
 //!
 //! Model: 10 apps, 8 transactions per app per block at baseline; from block

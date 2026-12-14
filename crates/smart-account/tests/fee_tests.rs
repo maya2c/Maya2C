@@ -1,4 +1,4 @@
-//! Fee conversion rounding and fee-charge atomicity (Master Prompt 22 §3).
+//! Fee conversion rounding and fee-charge atomicity.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 // `(r, a, k, b)` is `setup`'s tuple (registry, Alice's account and key, Bob's

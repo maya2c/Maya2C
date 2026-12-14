@@ -6,7 +6,7 @@
 
 ## Context
 
-Master Prompt 2 §1 asks that *every transaction envelope carries a suite ID*,
+The requirement is that *every transaction envelope carries a suite ID*,
 and §7 that m-of-n ML-DSA multisig be *REAL now, enforced by on-chain policy*.
 Both were built — wire v7 (`core/suite_tx.rs`) and wire v8
 (`core/multisig_tx.rs`) — and both were dark: `SUITE_ENVELOPE_ACTIVATION_HEIGHT

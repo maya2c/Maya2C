@@ -16,7 +16,7 @@ Feature: [ADR-103](../adr/ADR-103-native-fungible-tokens.md).
 
 ## What Maya2C has (checked in repo, 2026-11-12)
 
-The gap table row "User-issued fungible tokens: none" in the roadmap plan is **wrong**. The tree already has:
+The gap table row "User-issued fungible tokens: none" in an earlier parity table was **wrong**. The tree already has:
 
 - `TxKind::RegisterAsset(AssetRegistration)` and `TxKind::TransferAsset(AssetTransfer)`: `crates/node/src/core/payload.rs:457-460`, payload at `crates/node/src/core/dex_payload.rs:46-75`.
 - `AssetRecord { creator, total_supply: U256, symbol: [u8; 8] }` under `d:asset:` in the Trading layer: `crates/node/src/state/asset.rs:52-66`, `crates/node/src/state/dex.rs:51`.

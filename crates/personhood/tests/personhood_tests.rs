@@ -1,4 +1,4 @@
-//! Proof-of-personhood (Master Prompt 6 §7) on synthetic iris codes: noise
+//! Proof-of-personhood on synthetic iris codes: noise
 //! the code corrects, people it does not confuse, proofs that expire and do
 //! not replay, and verifications at scale with nothing biometric published.
 

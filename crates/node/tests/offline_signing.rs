@@ -1,4 +1,4 @@
-//! The air-gapped signing loop (Master Prompt 17 §2), on real node types:
+//! The air-gapped signing loop, on real node types:
 //! build → export unsigned → sign offline → export signed → broadcast.
 //!
 //! The only thing that crosses the air gap is bytes: the online machine never

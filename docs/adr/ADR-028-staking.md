@@ -2,15 +2,14 @@
 
 **Status:** Accepted
 **Date:** 2026-09-27
-**Implements:** ADR-016 launch blocker 2; Master Prompt 4 §9
+**Implements:** ADR-016 launch blocker 2
 
 ## Context
 
-ADR-027 put DAG-BFT in the node with a fixed genesis committee. Master Prompt 4
-§9 asks for registration with a minimum post-quantum bond, active-set
+ADR-027 put DAG-BFT in the node with a fixed genesis committee. Staking needs registration with a minimum post-quantum bond, active-set
 selection, delegation, epoch rewards, and slashing with on-chain evidence for
 double-signing and downtime, tested with 1,000 validators under Byzantine
-faults. Master Prompt 18 asks for concentration metrics each epoch.
+faults, and concentration metrics each epoch.
 
 ## Decision
 
@@ -23,7 +22,7 @@ or refuses and changes nothing. No dependencies, so Kani can compile it
 (`src/proofs.rs`). Conservation — `debits + reward pools == held + credits +
 burns` — is checked after every one of the scenario test's steps.
 
-| rule | value (devnet defaults; mainnet from Master Prompt 18) |
+| rule | value (devnet defaults; mainnet values set at genesis) |
 |---|---|
 | minimum self bond | 1,000 |
 | committee | top `max_validators` (100) eligible by total stake, ties by id |

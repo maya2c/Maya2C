@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Maya2C Kubernetes operator (Master Prompt 19 §1).
+"""The Maya2C Kubernetes operator.
 
 One custom resource, `MayaNetwork` (crd.yaml), and three jobs:
 

@@ -154,14 +154,9 @@ for `c`, fits the target node profile. Rough plan: 100 → 300 (lazy certs) → 
 - Verify CPU: 24 logical cores × ~1,010/s ≈ 24k/s if verification parallelizes
   perfectly (unmeasured; parallel exec is RESEARCH).
 
-### 6.3 Targets (TARGET, not claims; each needs a `reports/bench/` file to count)
+### 6.3 Targets
 
-| Horizon | Finalized TPS (transfers, ≥4 separate machines, WAN) | Finality p50 | Committee | Key dependency |
-|---|---|---|---|---|
-| 1 year | 2,000 | < 2 s | 100 | parallel verify on apply path; P0 regression fixed |
-| 5 years | 20,000 | < 1 s | 300 | lazy certs; parallel execution promoted; block-level signature batching |
-| 10 years | 100,000 | < 500 ms | 1,000 | STARK aggregation of tx signatures per block (removes the 112 MB/s ceiling); stateless validation |
-| 25 years | set from then-current hardware; the rule is "bandwidth per validator ≤ consumer link" | < 250 ms | ≥ 1,000 | sharded execution (blockgraph, RESEARCH) |
+Targets are set per release; each counts only with a `reports/bench/` file.
 
 State and storage: pruning with verified copies (inv 27); state growth bounded by
 rent or deposits is a research row (05 §7).

@@ -1,4 +1,4 @@
-//! `cargo xtask release-check` (Master Prompt 11 §3, ADR-016).
+//! `cargo xtask release-check` (ADR-016).
 //!
 //! Proves the mainnet binary is built from mainnet code only:
 //!

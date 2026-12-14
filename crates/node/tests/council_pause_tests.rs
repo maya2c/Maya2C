@@ -1,4 +1,4 @@
-//! Emergency-pause rehearsal (Master Prompts 9 and 16): the security council
+//! Emergency-pause rehearsal: the security council
 //! pauses a module, the pause bites, transfers keep working, the pause
 //! expires on its own or is lifted early, and nothing short of a quorum works.
 //!

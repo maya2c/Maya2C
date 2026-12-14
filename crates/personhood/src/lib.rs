@@ -1,4 +1,4 @@
-//! Biometric proof-of-personhood by fuzzy commitment (Master Prompt 6 §7).
+//! Biometric proof-of-personhood by fuzzy commitment.
 //!
 //! **Everything biometric stays on the device.** Enrollment binds a random
 //! secret to a biometric template (a 2,048-bit iris code) with a repetition

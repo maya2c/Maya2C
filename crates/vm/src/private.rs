@@ -1,4 +1,4 @@
-//! Private contract state: the `maya_priv` import module (Master Prompt 27).
+//! Private contract state: the `maya_priv` import module.
 //!
 //! A contract keeps a private field as a 32-byte commitment in its ordinary
 //! storage. The owner updates it off chain and proves the update
@@ -18,7 +18,7 @@
 //! **Not consensus.** Like `maya_res` (`crate::resources`), `maya_priv` is not
 //! in `HOST_FUNCTIONS`: `Vm::validate` refuses a module importing it, and only
 //! [`Vm::execute_with_private`] resolves it. On chain it needs an activation
-//! height and an audit of the circuit (Master Prompt 27 §4).
+//! height and an audit of the circuit.
 
 use wasmtime::{Caller, Linker};
 

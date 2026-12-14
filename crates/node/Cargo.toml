@@ -182,7 +182,7 @@ libp2p = { workspace = true, features = [
 # socket, and the node links neither aya nor the AF_XDP `unsafe` in
 # `hal/ebpf-net/src/linux/`.
 xdp = ["maya-ebpf-net/xdp"]
-# The mainnet build (Master Prompt 11 §3, ADR-016). Forwards to the build
+# The mainnet build (ADR-016). Forwards to the build
 # guard, which refuses to compile alongside any SIM, RESEARCH, frontier,
 # test-util or insecure switch anywhere in the same build.
 production = ["maya-build-guard/production"]

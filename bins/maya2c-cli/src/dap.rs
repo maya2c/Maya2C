@@ -1,5 +1,5 @@
-//! `maya2c dap` — the time-travel debugger behind the Debug Adapter Protocol
-//! (Master Prompt 24: "a debugger integrated in VS Code").
+//! `maya2c dap` — the time-travel debugger behind the Debug Adapter Protocol,
+//! so the debugger runs inside an editor such as VS Code.
 //!
 //! An editor starts `maya2c dap` and speaks DAP over stdin/stdout. `launch`
 //! records the call once ([`crate::record_spec`]); from then on every request

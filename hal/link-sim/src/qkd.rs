@@ -1,4 +1,4 @@
-//! QKD key supply and how it may touch a handshake (Master Prompt 7 §4).
+//! QKD key supply and how it may touch a handshake.
 //!
 //! Two rules, both enforced by types rather than by comment:
 //!

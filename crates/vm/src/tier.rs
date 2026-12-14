@@ -1,4 +1,4 @@
-//! Execution tiers (Master Prompt 5 §2): the same deterministic configuration
+//! Execution tiers: the same deterministic configuration
 //! compiled to native code by Cranelift, or to Pulley bytecode run by
 //! wasmtime's portable interpreter.
 //!

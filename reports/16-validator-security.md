@@ -97,8 +97,8 @@ was added.
 
 ## 3. Emergency pause
 
-There is **no security-council pause** in `crates/governance`, and Master
-Prompt 9 did not build one in this tree. The mechanism that exists is the
+There is **no security-council pause** in `crates/governance`, and nothing
+built one in this tree. The mechanism that exists is the
 invariant guard (invariant 28). It checks conservation at every commit,
 halts the offending module for 100 blocks, and keeps transfers working:
 

@@ -1,4 +1,4 @@
-//! `maya2c-mcp` — a Model Context Protocol server for `Maya2C` (Master Prompt 24 §5, ADR-084).
+//! `maya2c-mcp` — a Model Context Protocol server for `Maya2C` (ADR-084).
 //!
 //! Speaks MCP's JSON-RPC 2.0 over stdio, one message per line: `initialize`,
 //! `tools/list`, `tools/call`. The server holds no keys and has no tool that

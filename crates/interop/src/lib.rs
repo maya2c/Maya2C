@@ -1,4 +1,4 @@
-//! Interoperability without trusted bridges (Master Prompt 25).
+//! Interoperability without trusted bridges.
 //!
 //! - [`eth`] — Ethereum execution-header hashing (RLP + Keccak-256), so a
 //!   header's claimed hash and parent link can be checked, not believed.

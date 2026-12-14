@@ -1,4 +1,4 @@
-//! Mesh (formerly Rosetta) Data API for a `Maya2C` node (Master Prompt 17).
+//! Mesh (formerly Rosetta) Data API for a `Maya2C` node.
 //!
 //! Exchanges and custodians integrate against Mesh rather than a chain's own
 //! RPC. This serves the Data API — network, block, account — over a node's

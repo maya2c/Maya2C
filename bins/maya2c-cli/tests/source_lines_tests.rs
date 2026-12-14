@@ -1,6 +1,5 @@
 //! The debugger maps each host call back to the contract's source line, from
-//! the DWARF `rustc -g` puts in the wasm (Master Prompt 24's "source-line
-//! mapping"). The contract is compiled here, so the line table is real.
+//! the DWARF `rustc -g` puts in the wasm. The contract is compiled here, so the line table is real.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

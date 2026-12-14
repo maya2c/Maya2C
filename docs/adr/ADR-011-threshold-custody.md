@@ -7,7 +7,7 @@
 
 ## Context
 
-The brief (Master Prompt 2 §7) asks for three things:
+The brief asks for three things:
 
 1. **REAL now:** m-of-n ML-DSA multisig enforced by on-chain policy.
 2. **RESEARCH, behind a feature:** true threshold lattice signing, a

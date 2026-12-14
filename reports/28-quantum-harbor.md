@@ -154,7 +154,7 @@ tests. Settled requests are deleted, so state stays bounded. The circuit
 breaker can halt vault configuration, requests and execution, but never a
 cancel. Details and remaining limits: ADR-030.
 
-**Not built:** bridging outside assets into a vault (no Master Prompt 25
+**Not built:** bridging outside assets into a vault (no
 route exists for BTC or ETH).
 
 ## Long-horizon custody: re-sealing and custodian statements (added 2026-09-28)

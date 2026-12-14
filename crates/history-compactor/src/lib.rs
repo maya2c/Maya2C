@@ -1,6 +1,6 @@
 //! History compaction for pruned nodes.
 //!
-//! Master Prompt 3 §6 asks for all history folded into one proof, with a
+//! The goal is all history folded into one proof, with a
 //! single old transaction checkable against that proof plus an archive fetch.
 //! This crate builds the part of that which can be built honestly today and
 //! says plainly which part it is not.

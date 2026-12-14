@@ -36,11 +36,9 @@ In practice:
 Credit is a `Co-authored-by` trailer on the commit that lands your idea, and
 the [Contributors & badges](https://maya2c.dev/guides/contributors/) page.
 
-**How this repository is built.** One maintainer, working with AI coding
-assistants: much of the code is drafted by Claude under his direction and
-review, and the `claude` entry in the contributors graph is that work. The
-`dependabot` entry is GitHub's automated dependency-update bot, not an AI
-coding assistant. The same rules bind every author: a test that fails without
+**How this repository is built.** One maintainer reviews and merges every
+change. Automated entries in the contributors graph, such as `dependabot`
+(GitHub's dependency-update bot), are tools, not further maintainers. The same rules bind every author: a test that fails without
 the change, CI, and the maintainer's review before merge.
 
 ## Your first contribution

@@ -1,4 +1,4 @@
-//! Folding time and memory for 1,000,000 blocks (Master Prompt 3 §6).
+//! Folding time and memory for 1,000,000 blocks.
 //!
 //! A plain harness rather than criterion: the quantity is one long run's
 //! wall time and its resident set, not a per-iteration estimate. Run with

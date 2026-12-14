@@ -1,4 +1,4 @@
-//! A satellite-data oracle for parametric insurance (Master Prompt 6 §8):
+//! A satellite-data oracle for parametric insurance:
 //! NDVI from Sentinel-2 pixels, several independent reporters, a median, a
 //! dispute window, and a policy that pays when the field's vegetation falls
 //! below its trigger.

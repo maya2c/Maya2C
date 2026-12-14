@@ -29,9 +29,9 @@ read, so confirm them on the form.
      needs the owner's approval.
    - Policy page: https://maya2c.dev/guides/code-signing-policy/
    - Team: Eric Wijesinghe (owner, committer, approver).
-3. Tell Claude the outcome.
+3. Record the outcome in the release issue.
 
-## After approval (Claude)
+## After approval (maintainer)
 - In `release-binaries.yml`, replace `scripts/authenticode-placeholder.sh` with the SignPath GitHub
   action, in the `sign` job only, since it already holds the only OIDC token.
 - Add the credit SignPath requires to the policy page and the release notes: "Free code signing

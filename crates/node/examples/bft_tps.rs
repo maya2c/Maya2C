@@ -1,5 +1,5 @@
-//! Measured DAG-BFT throughput through the node's own code (Master Prompts 4
-//! and 12): transactions that are signature-verified, executed, committed to
+//! Measured DAG-BFT throughput through the node's own code:
+//! transactions that are signature-verified, executed, committed to
 //! `RocksDB` and final, per second of wall time.
 //!
 //! Four validators in one process, each with its own chain and state, frames

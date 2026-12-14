@@ -5,7 +5,7 @@
 //!
 //! The paper assumes a trusted dealer ("the design of a suitable DKG is
 //! outside of the scope of this work"), and a dealer holds the whole key while
-//! it runs. Master Prompt 2 §7 asks that the full key never exist in one
+//! it runs. The custody design requires that the full key never exist in one
 //! place. So each party contributes a *piece* of the secret and nobody ever
 //! adds the pieces up:
 //!

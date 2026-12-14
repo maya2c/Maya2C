@@ -1,7 +1,7 @@
 //! `eo-fetch` — reads a small window of a Sentinel-2 L2A scene's red (B04)
 //! and near-infrared (B08) bands straight from the public cloud-optimised
 //! `GeoTIFFs` Element84's Earth Search indexes, and writes it as a fixture for
-//! `maya-eo-oracle` (Master Prompt 6 §8).
+//! `maya-eo-oracle`.
 //!
 //! Only the bytes needed are fetched: the TIFF header and tile index, then
 //! the one or two 1024×1024 tiles the window touches, by HTTP range request.

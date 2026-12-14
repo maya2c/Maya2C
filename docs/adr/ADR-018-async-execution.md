@@ -7,7 +7,7 @@
 
 ## Context
 
-Master Prompt 12 §2 asks whether consensus should order blocks without
+The question is whether consensus should order blocks without
 waiting for execution, committing block N's state root in block N + D, and
 to evaluate the trade-off honestly.
 
@@ -46,7 +46,7 @@ are ordered on top.
 
 ## Consequences
 
-Light clients keep same-block proofs for v1. The pipeline stages Master
-Prompt 12 §2 lists (ingest → verify → mempool → order → execute → commit →
+Light clients keep same-block proofs for v1. The pipeline stages
+(ingest → verify → mempool → order → execute → commit →
 persist → index) exist as bounded channels only where they already exist in
 the node (block import, gossip); a full staged pipeline is future work.

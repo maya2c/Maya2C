@@ -1,4 +1,4 @@
-//! Transport HAL (Master Prompt 7 §4): one [`Link`] trait, many links.
+//! Transport HAL: one [`Link`] trait, many links.
 //!
 //! Every link reports the same five numbers — MTU, latency, loss, bandwidth,
 //! cost — and its reality class. The REAL transports (TCP/QUIC in the node,

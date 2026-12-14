@@ -1,4 +1,4 @@
-//! Hash-migration rehearsal (Master Prompt 15 §6; procedure in
+//! Hash-migration rehearsal (procedure in
 //! `docs/CRYPTO_WATCH.md` § "Hash agility").
 //!
 //! The node commits state with BLAKE3 and implements no second hash. This test

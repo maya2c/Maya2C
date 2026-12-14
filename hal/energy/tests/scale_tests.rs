@@ -1,4 +1,4 @@
-//! Master Prompt 6 §8's scale tests for the energy module: 50,000 battery
+//! Scale tests for the energy module: 50,000 battery
 //! events in one epoch, 1,000,000 micro-power transfers netted in parallel,
 //! and a 500 MW surge allocated to compute load (SIM).
 

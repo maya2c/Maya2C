@@ -1,4 +1,4 @@
-//! `cargo xtask bench-gate` — the performance regression gate (Master Prompt 12 §5).
+//! `cargo xtask bench-gate` — the performance regression gate.
 //!
 //! Parses the tracked benchmarks' output into metrics, compares each with the
 //! last value recorded for the same runner in `benchmarks/history.csv`, and

@@ -1,4 +1,4 @@
-//! Reference applications (Master Prompt 30 §1).
+//! Reference applications.
 //!
 //! Five apps, each a template a team can copy, built only from libraries the
 //! chain already has:

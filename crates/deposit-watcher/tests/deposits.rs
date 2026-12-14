@@ -1,5 +1,5 @@
 //! 100,000 deposits with the service killed (SIGKILL) at random points
-//! (Master Prompt 17 §1): zero double credits, zero missed credits.
+//!: zero double credits, zero missed credits.
 //!
 //! The test binary re-executes itself as a child (`MAYA_DEPOSIT_CHILD=<dir>`)
 //! that runs the watcher against a deterministic synthetic chain. The parent

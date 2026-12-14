@@ -1,4 +1,4 @@
-//! Executable reference for `spec/` (Master Prompt 15 §1).
+//! Executable reference for `spec/`.
 //!
 //! Small, slow and readable on purpose: every function here is the rule in the
 //! spec section its doc comment names, written the most obvious way. It shares

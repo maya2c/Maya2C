@@ -1,6 +1,5 @@
 //! Randomised transaction sequences never change total supply
-//! (Master Prompt 3 §2: "random transaction sequences never change total
-//! supply except through defined mint/burn rules").
+//! except through the defined mint/burn rules.
 //!
 //! A seeded generator rather than proptest: every signature here is a real
 //! hybrid ML-DSA-65 + SLH-DSA signature (~0.1 s each), so the case count is

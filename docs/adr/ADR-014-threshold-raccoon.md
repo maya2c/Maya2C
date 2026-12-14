@@ -6,7 +6,7 @@
 
 ## Context
 
-Master Prompt 2 §7 asks for true threshold lattice signing (DKG plus partial
+The requirement is true threshold lattice signing (DKG plus partial
 signature aggregation, the full key never in one place) as RESEARCH behind a
 feature flag, *enabled only after a peer-reviewed scheme is chosen in an ADR*,
 and a 3-of-5 test with simulated node failures. ADR-011 left the feature as an

@@ -77,7 +77,7 @@ weakened rule fails the test.
   and went through.
 - **Five are not blocked.** Wormhole and BNB minted against forged proofs
   whose backing lives on another chain; nothing local can check it without
-  a light client (Master Prompt 25). Badger's victims had granted the
+  a light client. Badger's victims had granted the
   allowance, and clear signing (`reports/22-accounts.md`) flags that before
   signing, but the VM allows it. Wintermute's key was the owner's key.
 

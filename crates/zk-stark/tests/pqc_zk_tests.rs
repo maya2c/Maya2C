@@ -30,7 +30,7 @@ const FORBIDDEN: &[&str] = &[
 
 /// Pairing curves the EVM's own precompiles need (ecAdd/ecMul/ecPairing over
 /// BN254, EIP-2537 over BLS12-381), pulled in by `revm-precompile` for
-/// `crates/multivm` (Master Prompt 5, RESEARCH). They are Ethereum's rules for
+/// `crates/multivm` (RESEARCH). They are Ethereum's rules for
 /// EVM contracts, which ADR-023 labels classical-security; no Maya proof
 /// system uses them. Allowed only on that path — the next test checks it.
 const EVM_COMPAT_ONLY: &[&str] = &["ark-bn254", "ark-bls12-381"];

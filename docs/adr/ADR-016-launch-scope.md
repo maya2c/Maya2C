@@ -2,13 +2,13 @@
 
 **Status:** Accepted
 **Date:** 2026-09-27
-**Revisited by:** Master Prompt 21 (§ "Adoption-critical additions" below)
+**Revisited by:** § "Adoption-critical additions" below
 
 > **Update 2026-09-28:** Launch blocker 1 is done, so a `production` build now starts, in `dag-bft` mode only (`bins/maya2c-node/src/main.rs`). See [ADR-027](ADR-027-dag-bft-in-the-node.md). The text below is the decision as recorded; it is not current status.
 
 ## Context
 
-Master Prompt 11 asks for the mainnet v1 core to be frozen, everything else
+The requirement is for the mainnet v1 core to be frozen, everything else
 deferred with an activation path, a `production` build that cannot carry a
 SIM or RESEARCH switch, and dag-bft as the only production consensus mode.
 The reality audit (`reports/11-reality-audit.md`) is the evidence.
@@ -42,7 +42,7 @@ devnet mode.
 
 Three rows block a launch and are the first engineering work after this
 freeze: wire dag-bft into the node, build staking/slashing, activate the fee
-market. Each needs a spec section and conformance vectors (Master Prompt 15)
+market. Each needs a spec section and conformance vectors
 before it changes consensus.
 
 ### Deferred — stays in the tree, keeps its tests, activates later
@@ -59,12 +59,12 @@ before it changes consensus.
 | PoUW, lattice PoW | no measured useful output (ADR-015) | a published use of the work | consensus + economics |
 | argonblake-pow | devnet mode | — (never mainnet) | — |
 | Frontier HAL | SIM | — | — |
-| Shielded pool | circuit unaudited (`CIRCUIT_IS_AUDITED = false`) | external cryptography audit | cryptography (Master Prompt 20 scope a) |
+| Shielded pool | circuit unaudited (`CIRCUIT_IS_AUDITED = false`) | external cryptography audit | cryptography |
 | Threshold lattice custody | Raccoon port, dealerless keygen is our own construction (ADR-014) | peer review of the keygen | cryptography |
 | HQC KEM | draft standard; decapsulation leaks (ADR-009) | a constant-time implementation | cryptography |
 
 Each activates through governance at a written-down height, never by binary
-version (Master Prompt 15 §4).
+version.
 
 ### The production build
 
@@ -86,15 +86,15 @@ version (Master Prompt 15 §4).
   every research/sim *feature*, and lists the RESEARCH crates linked dark so
   the linkage is visible.
 
-### Adoption-critical additions (Master Prompt 21 §5)
+### Adoption-critical additions
 
-Master Prompt 21 asks whether the adoption-critical parts of Prompts 22–24
+The question here is whether the adoption-critical parts (accounts, safe contracts, developer platform)
 belong in launch core. Decision: **smart-account validation with policy
-modules (22 §1) and the contract resource/capability checks (23 §1) are
+modules and the contract resource/capability checks are
 considered core**, because retrofitting account and asset semantics after
-launch is exactly the legacy problem those prompts exist to avoid; both are
+launch is exactly the legacy problem those requirements exist to avoid; both are
 libraries today (`smart-account`, `contract-safety`) and join the three
-blocking rows above. The developer platform (24) is tooling, not consensus,
+blocking rows above. The developer platform is tooling, not consensus,
 and ships on its own schedule.
 
 ## Consequences

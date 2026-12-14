@@ -1,6 +1,6 @@
 # Incident response
 
-Master Prompt 16 §6. How a security incident is handled from report to
+How a security incident is handled from report to
 public disclosure. Names of on-call people are deliberately not in the
 repository; the rota lives with whoever operates the network.
 
@@ -27,8 +27,8 @@ repository; the rota lives with whoever operates the network.
 1. Reproduce privately; write the failing regression test first.
 2. Fix on a private branch; two reviewers approve (Production Standing
    Orders). If the fix changes consensus, choose an activation height far
-   enough ahead for every validator to upgrade (Master Prompt 15 §4).
-3. Build the release reproducibly; sign it (Master Prompt 10 §2).
+   enough ahead for every validator to upgrade.
+3. Build the release reproducibly; sign it.
 4. Send the patched release to validators through the private list, with the
    activation height and a one-paragraph description that does not reveal
    the exploit.
@@ -37,7 +37,7 @@ repository; the rota lives with whoever operates the network.
 
 ## Emergency pause
 
-Where the security council's emergency pause exists (Master Prompt 9), it is
+Where the security council's emergency pause exists, it is
 the S1 tool of last resort: it pauses the affected module, never transfers,
 and expires on its own. Rehearsal timing is recorded in
 `reports/16-validator-security.md`.

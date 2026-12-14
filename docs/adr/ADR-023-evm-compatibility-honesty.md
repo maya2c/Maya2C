@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 17 §3 asks for an `eth_*` JSON-RPC layer over revm, but only if
+The question is an `eth_*` JSON-RPC layer over revm, but only if
 multi-VM is in launch scope. It also asks for an ADR on the security
 consequence either way. ADR-016 leaves multi-VM out of v1 ("not built; gas
 semantics unresolved").

@@ -1,4 +1,4 @@
-//! Message catalog: ten locales, one right-to-left (Master Prompt 29 §4).
+//! Message catalog: ten locales, one right-to-left.
 //!
 //! The array length makes a missing string a compile error, not a blank
 //! screen. The translations are **unreviewed drafts**: nobody who speaks

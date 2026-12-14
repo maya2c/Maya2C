@@ -1,4 +1,4 @@
-//! `maya2c fork` and `maya2c replay` (Master Prompt 24 §2–3).
+//! `maya2c fork` and `maya2c replay`.
 //!
 //! Both start the same way: a local, verified copy of another network's state,
 //! taken with the node's own pruned bootstrap (`state_pruner::snapshot`) —

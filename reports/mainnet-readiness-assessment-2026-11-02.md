@@ -2,7 +2,7 @@
 
 Assessed against `origin/master` at `7bbf45f6`, with the ten open PRs (#308, #313,
 #315–#322). Sources: `features.toml` (164 features, 156 subsystems),
-`docs/site/src/data/mainnet-gates.ts`, `.claude/plans/master-ledger-2026-11-01.md`,
+`docs/site/src/data/mainnet-gates.ts`,
 `reports/11-gap-register.md`, `docs/launch-checklist.md`, `docs/mainnet-sprint.md`,
 `docs/runbooks/`. Nothing was built or run for this report. Every status below names a
 file. "NOT VERIFIED" means nobody has checked it, not that it is broken.
@@ -196,7 +196,7 @@ economics decision. It belongs to Eric and is not changed here.
 ## 14. Operations (Phase 14)
 
 Monitoring: Prometheus + status page. Alerting: **missing channel** (B29). Incident
-response: 30 runbooks in `docs/runbooks/`. Emergency team: Eric + Claude (no third party
+response: 30 runbooks in `docs/runbooks/`. Emergency team: Eric (no third party
 by decision), council keys (B30). Upgrade / fork: ADR-063 version byte,
 `coordinated-restart.md`, `stuck-upgrade.md`. Support: site FAQ plus a GitHub issues
 template. The template is NOT VERIFIED.
@@ -239,7 +239,7 @@ Owner: **E** Eric, **77** this lane, **2b** the peer session, **CI**.
 | 29 | `APPROVED: mainnet` | P0 | — | 22, 5, 6 | E | — |
 | 30 | B14 Authenticode / AV submissions (costs money) | P3 | S | — | E | S |
 
-## 16. Roadmap
+## 16. Launch stages
 
 **Stage 1, before alpha: PASSED.** Devnets, conformance vectors, gap register at 0 P0.
 **Stage 2, before beta: PASSED.** Attacknet gates 8 and 10, stagenet, adversarial schedules.
@@ -249,12 +249,6 @@ Owner: **E** Eric, **77** this lane, **2b** the peer session, **CI**.
 **Stage 5, before genesis:** items 3, 4, 5, 6, 8, 9, 16–21, 25, 26, then 22.
 **Stage 6, before mainnet:** items 23, 24, 27, 28, then 29. Gates 4–7 show "met" with
 evidence on the site.
-
-**Stage 7, after mainnet (decided, not new):** SRN R1–R7 (ADR-077); Omega moats (ADR-078);
-external audit, free routes first; bridges (ADR-065); identity; mobile and browser
-wallets; governance, treasury and security dashboards; shielded pool after an audit
-(ADR-037); ADR-062a/b; dual-KEM `on`; `cargo vet` blocking; uptime history from block 1;
-Authenticode if not done; macOS/iOS; ledger D1–D14.
 
 ## What this report did not check
 

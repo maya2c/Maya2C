@@ -1,4 +1,4 @@
-//! Safe-by-default contract execution rules (Master Prompt 23 §1-2).
+//! Safe-by-default contract execution rules.
 //!
 //! The runtime, not the contract author, enforces:
 //!

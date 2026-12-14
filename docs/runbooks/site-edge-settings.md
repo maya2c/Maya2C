@@ -1,7 +1,7 @@
 # Runbook: maya2c.dev edge settings (Cloudflare) — Eric applies
 
 Status: **pending, Eric applies.** Nothing here is applied by the repository or by CI.
-Claude has no Cloudflare credential and must not hold one (threat model P2).
+No development host has a Cloudflare credential, and none may hold one (threat model P2).
 
 Why this exists: the 2026-10-06 injection came through the edge. The repository
 controls the bytes the origin (GitHub Pages) serves. The edge can rewrite them

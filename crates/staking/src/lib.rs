@@ -1,5 +1,5 @@
 //! Staking for DAG-BFT: who may order the chain, what they risk, what they
-//! earn (Master Prompt 4 §9, ADR-028).
+//! earn (ADR-028).
 //!
 //! A pure state machine. Every operation takes the current [`Staking`] and
 //! returns the balance movements the node must apply to accounts

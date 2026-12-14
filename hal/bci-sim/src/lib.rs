@@ -1,5 +1,5 @@
 //! **SIM.** EEG / brain-computer-interface authentication, as the research
-//! simulator Master Prompt 6 §7 asks for: an EEG feature parser, a
+//! simulator: an EEG feature parser, a
 //! commitment, proofs that expire after three seconds, and replay and spoof
 //! rejection.
 //!

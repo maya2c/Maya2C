@@ -2,7 +2,7 @@
 
 What Maya2C does when a cryptographically relevant quantum computer (CRQC)
 is announced, or when a break of one of its own post-quantum schemes is
-published. Master Prompt 28 §4. The lifecycle it compresses is in
+published. The lifecycle it compresses is in
 `docs/CRYPTO_WATCH.md` §3.
 
 ## Which event is which

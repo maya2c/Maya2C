@@ -1,4 +1,4 @@
-//! Multi-VM Phase A (Master Prompt 5 §3): foreign engines over one account
+//! Multi-VM Phase A: foreign engines over one account
 //! state, with one unit of cost.
 //!
 //! - [`evm`] hosts revm: EVM bytecode deployed and called by Maya accounts.

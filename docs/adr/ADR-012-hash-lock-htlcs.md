@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 2 §8 asks for:
+The requirement:
 
 1. **REAL:** hash-locks on SHA3-256 / BLAKE3 preimages, with the reason they
    are already quantum-safe documented.

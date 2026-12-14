@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 15 asks for a written spec, conformance vectors generated from a
+The requirement is a written spec, conformance vectors generated from a
 reference and run against the node and a second-language verifier, and an
 upgrade mechanism under which a node that has not upgraded stops cleanly
 rather than forking.

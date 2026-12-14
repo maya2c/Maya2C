@@ -1,5 +1,5 @@
 //! Association-set inclusion: "my funds came from an approved set", without
-//! saying which deposit (Master Prompt 27 §2; the Privacy Pools shape).
+//! saying which deposit (the Privacy Pools shape).
 //!
 //! A depositor holds a secret `s`. Their deposit is the leaf
 //! `L = compress(s, DEPOSIT)`; an association-set provider publishes the root

@@ -8,7 +8,7 @@
 //!   slots it already voted in, and a second signature for one slot is an
 //!   equivocation: slashable, and the one thing certification exists to
 //!   prevent. This is the same rule as the remote signer's slashing
-//!   protection (Master Prompt 16), for the same reason.
+//!   protection, for the same reason.
 //! - `certs.log` — certificates seen, flushed but not fsync'd. Losing its tail
 //!   costs a re-fetch from peers, never safety.
 //! - `attest.log` — the heights and blocks this validator attested (ADR-038),

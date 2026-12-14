@@ -95,7 +95,7 @@ test a_forged_proof_fails_at_the_step_it_forges ... ok
 
 The update, the committee and the execution header are real mainnet data
 fetched into `crates/interop/tests/fixtures` (`scripts/eth_beacon_fixture.py`).
-This was recorded in the master-prompt ledger when it landed and is only now
+This was recorded in the internal ledger when it landed and is only now
 written up here. What remains for the brief's "ZK" light client: the same
 checks inside a proof, so a chain can verify them cheaply. The BLS aggregate
 check is classical cryptography either way.

@@ -1,4 +1,4 @@
-//! Security-council actions (Master Prompts 9 and 16): pause one module for a
+//! Security-council actions: pause one module for a
 //! bounded number of blocks, or resume it early.
 //!
 //! ```text

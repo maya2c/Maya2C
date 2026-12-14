@@ -1,6 +1,6 @@
 # Cross-chain messages — draft v0.1
 
-Master Prompt 25 §1, §4. No connection is live. This page holds the trust
+No connection is live. This page holds the trust
 table the brief asks to publish, and the message shape.
 
 ## Trust assumptions per connection

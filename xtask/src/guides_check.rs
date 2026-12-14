@@ -1,6 +1,6 @@
 //! `cargo xtask guides-check` — every command a guide tells a developer to
-//! run must name something that exists (Master Prompt 17: "every guide's
-//! commands run in CI").
+//! run must name something that exists, so every guide's
+//! commands stay runnable in CI.
 //!
 //! Running every command is not possible here: some start nodes for minutes,
 //! some need Docker, a GPU or another OS. What a stale guide actually does to

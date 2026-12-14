@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 13 §3: a quorum certificate of 2f+1 ML-DSA signatures is
+A quorum certificate of 2f+1 ML-DSA signatures is
 large. Choose between (a) a plain list with a signer bitmap, (b) a STARK proving
 2f+1 valid signatures, and (c) hash-based multisignatures (RESEARCH). The
 choice must rest on measured size and proving time, and proving must fit the
@@ -49,7 +49,7 @@ From the measured sizes and rates (arithmetic, not a network measurement):
    commit. At that pace, n = 100 costs 177 Mbit/s and 1.2 cores for
    certificates alone, inside a 1 Gbit/s, 4-core validator with headroom for
    transactions. n = 200 would take 70 % of the NIC and more than the cores.
-   This is the "current design limit" Master Prompt 14 §6 asks for, derived
+   This is the "current design limit", derived
    from measured costs. It has not been observed in a geographic simulation.
 3. **Option (b) is the planned path past 100**, and its acceptance test is
    fixed now. The proof for one certificate must be generated within one round

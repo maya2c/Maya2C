@@ -1,4 +1,4 @@
-//! A validator split across processes (Master Prompt 26 §1), measured.
+//! A validator split across processes, measured.
 //!
 //! The DAG-BFT builder's heaviest stage is verifying each transaction's
 //! signature (`reports/04-consensus.md` §6). This prototype moves that stage

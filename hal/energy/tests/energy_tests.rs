@@ -1,4 +1,4 @@
-//! Master Prompt 6 §8: energy protocol parsers against the specifications'
+//! Energy protocol parsers against the specifications'
 //! examples and hostile bytes, IEEE 1547 trip timing, Δf pricing and
 //! certificate issuance.
 

@@ -1,4 +1,4 @@
-//! Fees that do not get in the way (Master Prompt 22 §3).
+//! Fees that do not get in the way.
 //!
 //! Three ways to pay, one guarantee: the quoted maximum is never exceeded.
 //!

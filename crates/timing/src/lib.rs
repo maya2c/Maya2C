@@ -1,4 +1,4 @@
-//! Timing service (Master Prompt 7 §5).
+//! Timing service.
 //!
 //! # What precision is physically on offer
 //!

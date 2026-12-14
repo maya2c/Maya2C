@@ -5,8 +5,8 @@
 //! draft-connolly-cfrg-xwing-kem), and two dual-KEM combiners that pair an
 //! ML-KEM with an HQC so that breaking one family is not enough.
 //!
-//! This is the primitive layer; wiring any of it into the transport is Master
-//! Prompt 7. The pre-existing [`crate::kem`] (ML-KEM-768) and [`crate::hqc`]
+//! This is the primitive layer; wiring any of it into the transport is
+//! separate work. The pre-existing [`crate::kem`] (ML-KEM-768) and [`crate::hqc`]
 //! (HQC-192) modules keep serving the current handshake unchanged.
 //!
 //! Every suite takes and returns byte slices with exact per-suite lengths,

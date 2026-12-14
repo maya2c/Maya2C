@@ -1,5 +1,5 @@
 //! Security UX detectors for the send, swap and connect screens
-//! (Master Prompt 29 §2).
+//!.
 //!
 //! Each detector returns a verdict the screen turns into a warning; none of
 //! them blocks on its own, because a false block is itself a dead end. They

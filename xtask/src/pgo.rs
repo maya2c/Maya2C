@@ -1,5 +1,5 @@
 //! `cargo xtask pgo` — profile-guided optimisation of the execution path,
-//! measured (Master Prompt 12).
+//! measured.
 //!
 //! The workload is `crates/node/examples/bft_tps.rs`: signature-verified,
 //! executed, committed, final transactions per second through four in-process

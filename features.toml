@@ -645,7 +645,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/personhood/tests/personhood_tests.rs"]
-note = "Master Prompt 6 §7. 100,000 verifications in 54.5 s (release) with 3 false rejects at 5% bit noise, each met by a rescan; impostor templates never match. Synthetic templates: no iris extractor, no liveness (no TEE attestation, invariant 11), no uniqueness check across enrollments."
+note = "100,000 verifications in 54.5 s (release) with 3 false rejects at 5% bit noise, each met by a rescan; impostor templates never match. Synthetic templates: no iris extractor, no liveness (no TEE attestation, invariant 11), no uniqueness check across enrollments."
 
 [[subsystem]]
 id = "btc-lock-mint-bridge"
@@ -656,7 +656,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/btc-bridge/tests/bridge_tests.rs"]
-note = "Master Prompts 6 §3 and 25. Native transaction parsing checked on real block 900,000 (txids and the 1,562-leaf Merkle root). Mint once at depth 6; the six-block reorg test credits nothing reversed. Releases need the lock key's custody. Not wired into the node."
+note = "Native transaction parsing checked on real block 900,000 (txids and the 1,562-leaf Merkle root). Mint once at depth 6; the six-block reorg test credits nothing reversed. Releases need the lock key's custody. Not wired into the node."
 
 [[subsystem]]
 id = "eeg-bci-authentication-sim"
@@ -667,7 +667,7 @@ tier = "frontier"
 class = "SIM"
 status = "working"
 tests = ["hal/bci-sim/tests/bci_tests.rs"]
-note = "Master Prompt 6 §7. Synthetic EEG only, declared in every EDF header written. Template bits differ ~4.6% between sessions of one simulated subject and ~49% between subjects. Replayed recordings fail the stimulus check, which runs on the device (no TEE). Never run on human EEG."
+note = "Synthetic EEG only, declared in every EDF header written. Template bits differ ~4.6% between sessions of one simulated subject and ~49% between subjects. Replayed recordings fail the stimulus check, which runs on the device (no TEE). Never run on human EEG."
 
 [[subsystem]]
 id = "robot-swarm-coordination"
@@ -678,7 +678,7 @@ tier = "frontier"
 class = "RESEARCH"
 status = "working"
 tests = ["hal/swarm/tests/swarm_tests.rs"]
-note = "Master Prompt 6 §8. MAVLink HEARTBEAT and GLOBAL_POSITION_INT and ROS 2 Pose and PoseStamped match pymavlink and rosbags byte for byte. 100 simulated agents: 60 tasks auctioned by sealed bid, 1,770 plan pairs checked with no conflict, and an injected crossing proven against its commitments. No robot has flown with it."
+note = "MAVLink HEARTBEAT and GLOBAL_POSITION_INT and ROS 2 Pose and PoseStamped match pymavlink and rosbags byte for byte. 100 simulated agents: 60 tasks auctioned by sealed bid, 1,770 plan pairs checked with no conflict, and an injected crossing proven against its commitments. No robot has flown with it."
 
 [[subsystem]]
 id = "satellite-ndvi-oracle"
@@ -689,7 +689,7 @@ tier = "frontier"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/eo-oracle/tests/oracle_tests.rs"]
-note = "Master Prompt 6 §8. Tested on real Sentinel-2 L2A pixels (one Central Valley field, June 2025, satellites 2A, 2B and 2C) fetched by eo-fetch from public COGs by HTTP range; integer NDVI 8,925, 8,692 and 8,346 bps matches a float cross-check, and the UTM projection matches PROJ to the millimetre. Reports count only once their committed pixels are opened and reproduce. Pixel provenance is not cryptographic: Sentinel-2 is unsigned."
+note = "Tested on real Sentinel-2 L2A pixels (one Central Valley field, June 2025, satellites 2A, 2B and 2C) fetched by eo-fetch from public COGs by HTTP range; integer NDVI 8,925, 8,692 and 8,346 bps matches a float cross-check, and the UTM projection matches PROJ to the millimetre. Reports count only once their committed pixels are opened and reproduce. Pixel provenance is not cryptographic: Sentinel-2 is unsigned."
 
 [[subsystem]]
 id = "energy-protocols-markets"
@@ -700,7 +700,7 @@ tier = "frontier"
 class = "RESEARCH"
 status = "working"
 tests = ["hal/energy/tests/energy_tests.rs", "hal/energy/tests/scale_tests.rs"]
-note = "Master Prompt 6 §8. Parsers tested on the Modbus specification's worked examples and on every truncated prefix; the GOOSE frame is hand-encoded from IEC 61850-8-1, not captured from a relay. The grid is SIM. Linked by nothing in the node."
+note = "Parsers tested on the Modbus specification's worked examples and on every truncated prefix; the GOOSE frame is hand-encoded from IEC 61850-8-1, not captured from a relay. The grid is SIM. Linked by nothing in the node."
 
 [[subsystem]]
 id = "iot-anchor-puf-tpm-sealed-device-identity-was-tp"
@@ -885,7 +885,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/permissioned-finance/tests/mpc_darkpool_tests.rs", "crates/permissioned-finance/tests/mpc_spdz_tests.rs"]
-note = "Master Prompt 6 §4. Additive shares mod 2^64 over a 256-tick grid: servers see aggregate curves only, and the price matches the open auction's at 2-1,000 orders. `mpc_spdz` adds SPDZ-style MACs over F_(2^61-1): a server that alters its shares is caught (probability 1 - 1/p), opening is commit-then-reveal enforced by the API. Trusted dealer (no OT/HE offline phase); traders still trusted for well-formed orders (no per-order proof). The aggregate reveals a lone trader's order."
+note = "Additive shares mod 2^64 over a 256-tick grid: servers see aggregate curves only, and the price matches the open auction's at 2-1,000 orders. `mpc_spdz` adds SPDZ-style MACs over F_(2^61-1): a server that alters its shares is caught (probability 1 - 1/p), opening is commit-then-reveal enforced by the API. Trusted dealer (no OT/HE offline phase); traders still trusted for well-formed orders (no per-order proof). The aggregate reveals a lone trader's order."
 
 [[subsystem]]
 id = "tauri-2-0-desktop-wallet"
@@ -1277,7 +1277,7 @@ tests = []
 gate = "cargo xtask coverage && cargo xtask disk"
 note = "`cargo xtask disk` and `cargo xtask coverage`."
 
-# --- Master Prompt 2: cryptography (ADR-007 .. ADR-010) -------------------
+# --- Cryptography (ADR-007 .. ADR-010) -------------------
 
 [[subsystem]]
 id = "signature-suite-registry"
@@ -1310,7 +1310,7 @@ tier = "core"
 class = "RESEARCH"
 status = "verified"
 tests = ["crate:maya-crypto-pq", "crates/crypto-pq/tests/acvp_tests.rs", "crates/crypto-pq/tests/kem_kat_tests.rs"]
-note = "ADR-009. ML-KEM against NIST ACVP; HQC against the reference KATs (draft standard); X-Wing against the draft's vectors. HQC decapsulation measured NOT constant-time (dudect |t| = 47.5 at n = 176k, clean run; the first figure, 26.9, was partly a harness allocation artefact) — ADR-009 addenda. Transport wiring is Master Prompt 7."
+note = "ADR-009. ML-KEM against NIST ACVP; HQC against the reference KATs (draft standard); X-Wing against the draft's vectors. HQC decapsulation measured NOT constant-time (dudect |t| = 47.5 at n = 176k, clean run; the first figure, 26.9, was partly a harness allocation artefact) — ADR-009 addenda. Transport wiring is separate work."
 
 [[subsystem]]
 id = "entropy-hal"
@@ -1354,7 +1354,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/archive/tests/seal_tests.rs", "crates/archive/tests/reseal_tests.rs"]
-note = "SLH-DSA-SHAKE-256f seals; one-way SHAKE256 seed chain, each epoch's key certifying the next before it is erased. 100 epochs tested, plus a compromise at epoch 50 that cannot backdate. Re-sealing (Procedure A, Master Prompt 28): nested layers under any registry suite, verified layer by layer against a trust set; scheduled by the agility policy's deprecations. RESEARCH until the node's archive task seals what it writes: nothing calls it yet."
+note = "SLH-DSA-SHAKE-256f seals; one-way SHAKE256 seed chain, each epoch's key certifying the next before it is erased. 100 epochs tested, plus a compromise at epoch 50 that cannot backdate. Re-sealing (Procedure A): nested layers under any registry suite, verified layer by layer against a trust set; scheduled by the agility policy's deprecations. RESEARCH until the node's archive task seals what it writes: nothing calls it yet."
 
 [[subsystem]]
 id = "history-compactor"
@@ -1365,7 +1365,7 @@ tier = "core"
 class = "RESEARCH"
 status = "verified"
 tests = ["crate:maya-history-compactor", "crates/history-compactor/tests/compaction_tests.rs"]
-note = "Master Prompt 3 §6, accumulator half only. 1M blocks fold in 0.31 s; pruned node holds 7 peaks (224 B); max proof 818 B (reports/03-state.md). Not a validity proof: recursive STARK folding is not started."
+note = "accumulator half only. 1M blocks fold in 0.31 s; pruned node holds 7 peaks (224 B); max proof 818 B (reports/03-state.md). Not a validity proof: recursive STARK folding is not started."
 
 [[subsystem]]
 id = "dag-bft"
@@ -1387,7 +1387,7 @@ tier = "core"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/vm/tests/tier_differential_tests.rs"]
-note = "Master Prompt 5 §2. Differential corpus + token_swap: gas, output, events, storage and error class identical in Cranelift cold/cached and Pulley. Pulley 19x slower on this host (reports/05-vm.md)."
+note = "Differential corpus + token_swap: gas, output, events, storage and error class identical in Cranelift cold/cached and Pulley. Pulley 19x slower on this host (reports/05-vm.md)."
 
 [[subsystem]]
 id = "btc-spv"
@@ -1398,7 +1398,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crate:maya-btc-spv", "crates/btc-spv/tests/spv_tests.rs"]
-note = "Master Prompt 6 §3. Real mainnet headers 0-2 verified; 6-block reorg displaces a 6-deep deposit. Not called by the node; lock/mint is Master Prompt 25."
+note = "Real mainnet headers 0-2 verified; 6-block reorg displaces a 6-deep deposit. Not called by the node; lock/mint is btc-bridge."
 
 [[subsystem]]
 id = "econ-sim"
@@ -1409,7 +1409,7 @@ tier = "extended"
 class = "SIM"
 status = "working"
 tests = ["crate:maya-econ", "econ/tests/scenario_tests.rs"]
-note = "Master Prompts 6 §6 and 18. Uses fee-market and dex directly. reports/18-economics.md has the run."
+note = "Uses fee-market and dex directly. reports/18-economics.md has the run."
 
 [[subsystem]]
 id = "link-sim"
@@ -1420,7 +1420,7 @@ tier = "frontier"
 class = "SIM"
 status = "working"
 tests = ["crate:maya-link-sim", "hal/link-sim/tests/transport_tests.rs"]
-note = "Master Prompt 7 §4. Routing/failover policy models; every model reports its class. QKD mixing rules and entanglement_keys_require_classical_channel. Not linked by the node."
+note = "Routing/failover policy models; every model reports its class. QKD mixing rules and entanglement_keys_require_classical_channel. Not linked by the node."
 
 [[subsystem]]
 id = "timing-service"
@@ -1431,7 +1431,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crate:maya-timing"]
-note = "Master Prompt 7 §5. Marzullo fusion; SR/GR offsets reproduce GPS +38.5 µs/day; within_drift is the integer consensus check. No node caller yet."
+note = "Marzullo fusion; SR/GR offsets reproduce GPS +38.5 µs/day; within_drift is the integer consensus check. No node caller yet."
 
 [[subsystem]]
 id = "loadgen"
@@ -1442,7 +1442,7 @@ tier = "extended"
 class = "REAL"
 status = "working"
 tests = ["crate:maya-loadgen"]
-note = "Master Prompt 12 §0. Seeded, reproducible; contention and Zipf verified by unit tests."
+note = "Seeded, reproducible; contention and Zipf verified by unit tests."
 
 [[subsystem]]
 id = "parallel-exec"
@@ -1464,7 +1464,7 @@ tier = "core"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/smart-account/tests/account_tests.rs"]
-note = "Master Prompts 13 §2 and 22 §1-5. Real ML-DSA-65 signatures in every test. Launch-blocking per ADR-016; not yet a node transaction type. Recovery corrected 2026-11-10 (ADR-086 §4 F1-F6, see ADR-056 Corrections): queued guardian changes, bounded sets, per-key requests with WithdrawApproval, finish drops every key and cancels pending transfers; a proptest pins below-threshold guardians and value conservation. F7 (policy day length) decided: BLOCKS_PER_DAY = 86,400 (Eric 2026-11-14 MCQ, ADR-082 amendment 2026-11-15), pinned by policy_day_is_one_day_at_one_block_per_second."
+note = "Real ML-DSA-65 signatures in every test. Launch-blocking per ADR-016; not yet a node transaction type. Recovery corrected 2026-11-10 (ADR-086 §4 F1-F6, see ADR-056 Corrections): queued guardian changes, bounded sets, per-key requests with WithdrawApproval, finish drops every key and cancels pending transfers; a proptest pins below-threshold guardians and value conservation. F7 (policy day length) decided: BLOCKS_PER_DAY = 86,400 (Eric 2026-11-14 MCQ, ADR-082 amendment 2026-11-15), pinned by policy_day_is_one_day_at_one_block_per_second."
 
 [[subsystem]]
 id = "data-availability"
@@ -1475,7 +1475,7 @@ tier = "core"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/da/tests/da_tests.rs"]
-note = "Master Prompt 13 §6. Hash-based commitments only. Withholding test uses maya-sim's RNG; measured detection matches (1-p)^s."
+note = "Hash-based commitments only. Withholding test uses maya-sim's RNG; measured detection matches (1-p)^s."
 
 [[subsystem]]
 id = "state-sync"
@@ -1486,7 +1486,7 @@ tier = "core"
 class = "RESEARCH"
 status = "verified"
 tests = ["crates/state-sync/tests/sync_tests.rs"]
-note = "Master Prompt 14 §2. Liars banned, every record imported once; 100M-account run in reports/14-scale.md. Red-team tests (wrong-index chunk, sibling added/dropped/moved, interior-node second preimage, unsolicited/duplicate/post-ban replies) were mutation-checked: dropping the index check or the chunk domain tag fails them."
+note = "Liars banned, every record imported once; 100M-account run in reports/14-scale.md. Red-team tests (wrong-index chunk, sibling added/dropped/moved, interior-node second preimage, unsolicited/duplicate/post-ban replies) were mutation-checked: dropping the index check or the chunk domain tag fails them."
 
 
 [[subsystem]]
@@ -1498,7 +1498,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crates/node/tests/conformance.rs"]
-note = "Master Prompt 15 §1-3. 46 vectors from a reference sharing no node code; the node and an independent TypeScript verifier (own BLAKE3) both pass; `cargo xtask spec-coverage` lists 7 uncovered consensus rules."
+note = "46 vectors from a reference sharing no node code; the node and an independent TypeScript verifier (own BLAKE3) both pass; `cargo xtask spec-coverage` lists 7 uncovered consensus rules."
 
 [[subsystem]]
 id = "protocol-upgrade-halt"
@@ -1509,7 +1509,7 @@ tier = "core"
 class = "REAL"
 status = "working"
 tests = ["crates/node/tests/upgrade_rehearsal.rs", "crates/node/tests/upgrade_schedule_tests.rs"]
-note = "Master Prompt 15 §4, ADR-082. The schedule is committed state (`up:`): genesis seeds it, governance ScheduleUpgrade and the security council's sunset write it, with a compiled lead (invariant 34). A block at an unsupported version's height is refused with 'upgrade required before height H'. Dark features join any version. Headers carry no version field; the header byte is a flag-day tag (ADR-082). The two-binary late-node rehearsal is not run in one process: the halt is checked against the compiled SUPPORTED_PROTOCOL_VERSION."
+note = "ADR-082. The schedule is committed state (`up:`): genesis seeds it, governance ScheduleUpgrade and the security council's sunset write it, with a compiled lead (invariant 34). A block at an unsupported version's height is refused with 'upgrade required before height H'. Dark features join any version. Headers carry no version field; the header byte is a flag-day tag (ADR-082). The two-binary late-node rehearsal is not run in one process: the halt is checked against the compiled SUPPORTED_PROTOCOL_VERSION."
 
 [[subsystem]]
 id = "hash-migration-rehearsal"
@@ -1520,7 +1520,7 @@ tier = "core"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/node/tests/hash_migration_rehearsal.rs"]
-note = "Master Prompt 15 §6. Re-commitment at an epoch boundary with a dual-hash bridge record; the node implements no second hash."
+note = "Re-commitment at an epoch boundary with a dual-hash bridge record; the node implements no second hash."
 
 [[subsystem]]
 id = "performance-regression-gate"
@@ -1531,7 +1531,7 @@ tier = "core"
 class = "REAL"
 status = "planned"
 tests = []
-note = "Master Prompt 12 §5. Gate and history format built and self-tested. It enforces only on a fixed-spec runner named by BENCH_RUNNER, and none is registered, so it is not live; until then nightly.yml runs it on a GitHub-hosted runner with --report-only (prints regressions, never fails, records no history)."
+note = "Gate and history format built and self-tested. It enforces only on a fixed-spec runner named by BENCH_RUNNER, and none is registered, so it is not live; until then nightly.yml runs it on a GitHub-hosted runner with --report-only (prints regressions, never fails, records no history)."
 
 [[subsystem]]
 id = "remote-validator-signer"
@@ -1542,7 +1542,7 @@ tier = "core"
 class = "REAL"
 status = "working"
 tests = ["crates/signer/tests/signer_tests.rs", "crates/signer/tests/epoch_tests.rs", "crates/node/tests/remote_signer_tests.rs"]
-note = "Master Prompt 16 §1-2. Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (epoch, round, author) slot, and the slot is inside the signed bytes (CT-05, spec CON-21), so a relabelled request cannot buy a second signature for one real slot; the epoch is signed and keys the records because rounds restart every epoch (2026-11-30), with the current and previous epoch kept, older ones refused, and one more than 2 ahead refused until the operator runs `maya2c-signer open-epoch`; signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
+note = "Keystore backend only (ADR-022). Called by the node with --remote-signer (ADR-033): protection per (epoch, round, author) slot, and the slot is inside the signed bytes (CT-05, spec CON-21), so a relabelled request cannot buy a second signature for one real slot; the epoch is signed and keys the records because rounds restart every epoch (2026-11-30), with the current and previous epoch kept, older ones refused, and one more than 2 ahead refused until the operator runs `maya2c-signer open-epoch`; signs the node's exact bytes; `cargo xtask localnet --remote-signer` passes with one validator signing only through it. Channel and protection rule not externally reviewed. Held at working (P2 red team, 2026-11-14): `maya2c-signer export`/`import` carry vertex and vote history only; the block-attestation database (ADR-038) has no interchange entries, so moving a key to a new signer machine drops its once-per-height record. The fix touches crates/signer, which the node links, so it waits for the post-genesis branch."
 
 [[subsystem]]
 id = "sealed-validator-keys"
@@ -1564,7 +1564,7 @@ tier = "core"
 class = "RESEARCH"
 status = "verified"
 tests = ["crates/dos-guard/tests/attack_sim.rs", "crates/dos-guard/tests/units.rs", "crates/dos-guard/tests/edges.rs"]
-note = "Master Prompt 16 §4. [SIM] scenarios pass; not wired into the node's libp2p stack, so verified means the crate does what it says, not that the node is defended (class stays RESEARCH). P2 red team 2026-11-14 (tests re-run 2026-11-17) found and fixed two levers in the defences themselves: a full inbound table recorded every refused subnet (unbounded memory under IPv6 rotation), and a same-nonce replacement could grow a transaction 100x for a 10% fee bump. The diversity table has no release path for closed connections yet."
+note = "[SIM] scenarios pass; not wired into the node's libp2p stack, so verified means the crate does what it says, not that the node is defended (class stays RESEARCH). P2 red team 2026-11-14 (tests re-run 2026-11-17) found and fixed two levers in the defences themselves: a full inbound table recorded every refused subnet (unbounded memory under IPv6 rotation), and a same-nonce replacement could grow a transaction 100x for a 10% fee bump. The diversity table has no release path for closed connections yet."
 
 [[subsystem]]
 id = "exchange-deposit-watcher"
@@ -1575,7 +1575,7 @@ tier = "extended"
 class = "REAL"
 status = "verified"
 tests = ["crates/deposit-watcher/tests/deposits.rs", "crates/deposit-watcher/tests/amounts.rs"]
-note = "Master Prompt 17 §1. 100,090 deposits across 40 SIGKILLs: ledger equals ground truth. Reads a BlockSource trait; a node-RPC source is not written."
+note = "100,090 deposits across 40 SIGKILLs: ledger equals ground truth. Reads a BlockSource trait; a node-RPC source is not written."
 
 [[subsystem]]
 id = "offline-signing-loop"
@@ -1586,7 +1586,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crates/node/tests/offline_signing.rs"]
-note = "Master Prompt 17 §2. Unsigned frame out, signed frame back, admitted by a real mempool and applied; a tampered frame is refused."
+note = "Unsigned frame out, signed frame back, admitted by a real mempool and applied; a tampered frame is refused."
 
 [[subsystem]]
 id = "treasury-vesting-rules"
@@ -1597,7 +1597,7 @@ tier = "core"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/treasury/tests/treasury_tests.rs"]
-note = "Master Prompt 18 §6. Dependency-free state machines; not wired into the node's governance path."
+note = "Dependency-free state machines; not wired into the node's governance path."
 
 [[subsystem]]
 id = "clear-signing-review"
@@ -1608,7 +1608,7 @@ tier = "extended"
 class = "REAL"
 status = "verified"
 tests = ["crates/clear-sign/tests/phishing_set.rs", "crates/clear-sign/tests/red_team_tests.rs", "apps/wallet-gui/core/tests/confirm_tests.rs"]
-note = "Master Prompt 22 §4. 220 synthesized drainer cases in 11 families all flagged, plus 20 Bech32m look-alikes (same first 6 payload + last 6 characters, built from the Bech32 generator) and 5 ground to a contact's displayed first and last group (review fix H1: the check compares exactly those groups) all flagged; false alarms measured on 10,000 unrelated recipients (phishing_set.rs the_bech32m_look_alike_false_alarm_rate_is_measured). Drain check within 256 bits (the_drain_check_holds_at_the_90_percent_boundary_within_256_bits). Called by the desktop wallet's confirm screen since ADR-086 P0 (confirm_tests.rs the_confirm_screen_shows_review_warnings_most_severe_first); the wallet simulates no contract calls, so claim and simulation are both the wallet's own reading of the transaction. red_team_tests.rs: claim and simulation compared as multisets (a repeated transfer was a set match before), drain summed per token over every transfer (ten 10% transfers drained unflagged before), saturating at 2^256."
+note = "220 synthesized drainer cases in 11 families all flagged, plus 20 Bech32m look-alikes (same first 6 payload + last 6 characters, built from the Bech32 generator) and 5 ground to a contact's displayed first and last group (review fix H1: the check compares exactly those groups) all flagged; false alarms measured on 10,000 unrelated recipients (phishing_set.rs the_bech32m_look_alike_false_alarm_rate_is_measured). Drain check within 256 bits (the_drain_check_holds_at_the_90_percent_boundary_within_256_bits). Called by the desktop wallet's confirm screen since ADR-086 P0 (confirm_tests.rs the_confirm_screen_shows_review_warnings_most_severe_first); the wallet simulates no contract calls, so claim and simulation are both the wallet's own reading of the transaction. red_team_tests.rs: claim and simulation compared as multisets (a repeated transfer was a set match before), drain summed per token over every transfer (ten 10% transfers drained unflagged before), saturating at 2^256."
 
 [[subsystem]]
 id = "contract-safety-runtime"
@@ -1619,7 +1619,7 @@ tier = "core"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/contract-safety/tests/exploit_table.rs", "crates/vm/tests/resource_tests.rs"]
-note = "Master Prompt 23. 20 historical exploit patterns: 4 VM, 4 invariant, 7 rate-limited (delayed), 5 not blocked. Enforced by the VM host through the opt-in maya_res imports (Vm::execute_with_resources); not on the consensus env surface."
+note = "20 historical exploit patterns: 4 VM, 4 invariant, 7 rate-limited (delayed), 5 not blocked. Enforced by the VM host through the opt-in maya_res imports (Vm::execute_with_resources); not on the consensus env surface."
 
 [[subsystem]]
 id = "mcp-server"
@@ -1630,7 +1630,7 @@ tier = "extended"
 class = "REAL"
 status = "working"
 tests = ["bins/maya2c-mcp/tests/mcp_tasks.rs", "bins/maya2c-mcp/tests/debug_tools_tests.rs", "crate:maya2c-mcp"]
-note = "Master Prompt 24 §5, ADR-084. Read-only: 8 fixed node methods (READ_METHODS in bins/maya2c-mcp/src/node.rs) behind one allowlist, client-side rate limit at the node's default. draft_transfer returns an unsigned transaction and a summary; no tool signs or submits (test pins it). Generic rpc_call removed. get_tx needs a block height (the node has no lookup by id). Key-safety review pending. v3 P6 (gap S6): read-only debugging tools replay_block (maya2c_cli::fork::replay), trace_transaction (maya2c_cli::record_spec), explain_refusal (parsed from crates/node/src/error.rs at build time) and compare_account (get_balance_at_height twice, through the allowlist), tested against an in-process dev chain served by the node RPC. Trace starts from empty contract storage. Node replies are size- and deadline-capped (#593) for every tool; contract- and chain-written text comes back as untrusted_* fields, control characters removed and length capped. maya2c-cli is linked with default-features = false: no keystore, clap or CLI RPC client (ADR-084 consequences)."
+note = "ADR-084. Read-only: 8 fixed node methods (READ_METHODS in bins/maya2c-mcp/src/node.rs) behind one allowlist, client-side rate limit at the node's default. draft_transfer returns an unsigned transaction and a summary; no tool signs or submits (test pins it). Generic rpc_call removed. get_tx needs a block height (the node has no lookup by id). Key-safety review pending. v3 P6 (gap S6): read-only debugging tools replay_block (maya2c_cli::fork::replay), trace_transaction (maya2c_cli::record_spec), explain_refusal (parsed from crates/node/src/error.rs at build time) and compare_account (get_balance_at_height twice, through the allowlist), tested against an in-process dev chain served by the node RPC. Trace starts from empty contract storage. Node replies are size- and deadline-capped (#593) for every tool; contract- and chain-written text comes back as untrusted_* fields, control characters removed and length capped. maya2c-cli is linked with default-features = false: no keystore, clap or CLI RPC client (ADR-084 consequences)."
 
 [[subsystem]]
 id = "interop-proof-routes"
@@ -1641,7 +1641,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/interop/tests/interop_tests.rs"]
-note = "Master Prompt 25. Real Ethereum mainnet genesis header hashes correctly; finality (sync-committee BLS) is not verified; no ZK; intents use a stand-in verifier."
+note = "Real Ethereum mainnet genesis header hashes correctly; finality (sync-committee BLS) is not verified; no ZK; intents use a stand-in verifier."
 
 [[subsystem]]
 id = "local-fee-markets-lanes"
@@ -1652,7 +1652,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/lanes/tests/viral_app.rs", "crates/lanes/tests/lanes_tests.rs"]
-note = "Master Prompt 26. [SIM] viral app at 60% of demand: other apps' fees 1.0x with local fees + per-app cap (global target above cap + demand), 370x under a global market. Not wired into the node."
+note = "[SIM] viral app at 60% of demand: other apps' fees 1.0x with local fees + per-app cap (global target above cap + demand), 370x under a global market. Not wired into the node."
 
 [[subsystem]]
 id = "pq-viewing-keys"
@@ -1663,7 +1663,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/privacy/tests/privacy_tests.rs"]
-note = "Master Prompt 27 §2. ML-KEM-768 sealed envelopes; account key opens all, disclosure key opens one. Non-membership proof measured at 731,521 bytes; the shielded pool itself stays dark (unaudited)."
+note = "ML-KEM-768 sealed envelopes; account key opens all, disclosure key opens one. Non-membership proof measured at 731,521 bytes; the shielded pool itself stays dark (unaudited)."
 
 [[subsystem]]
 id = "quantum-exposure-tool"
@@ -1674,7 +1674,7 @@ tier = "extended"
 class = "REAL"
 status = "verified"
 tests = ["crates/quantum-harbor/tests/exposure_tests.rs"]
-note = "Master Prompt 28 §1. Verified on Bitcoin's real genesis coinbase (id equals the genesis merkle root); Ethereum rule tested on synthetic accounts (RPC unreachable)."
+note = "Verified on Bitcoin's real genesis coinbase (id equals the genesis merkle root); Ethereum rule tested on synthetic accounts (RPC unreachable)."
 
 [[subsystem]]
 id = "design-system"
@@ -1685,7 +1685,7 @@ tier = "extended"
 class = "REAL"
 status = "verified"
 tests = ["crates/design-system/tests/design_tests.rs", "apps/explorer/tests/budget_tests.rs"]
-note = "Master Prompt 29. Both themes pass AA on all 13 required pairs; 10 flows with no dead ends; screenshot diffs pinned to one Playwright image. Used by the explorer; the wallet UI still has its own stylesheet. Translations unreviewed; no usability study, no device measurements."
+note = "Both themes pass AA on all 13 required pairs; 10 flows with no dead ends; screenshot diffs pinned to one Playwright image. Used by the explorer; the wallet UI still has its own stylesheet. Translations unreviewed; no usability study, no device measurements."
 
 [[subsystem]]
 id = "reference-apps"
@@ -1696,7 +1696,7 @@ tier = "extended"
 class = "REAL"
 status = "working"
 tests = ["crates/reference-apps/tests/apps.rs", "crates/reference-apps/tests/nft_game.rs"]
-note = "Master Prompt 30 §1. Four apps compose existing crates and pass their user stories in process; none runs on a testnet (none is public; smart accounts are not a node transaction type). The NFT contract runs in the VM and demonstrates that ownership cannot be checked without a caller host function (ADR-026)."
+note = "Four apps compose existing crates and pass their user stories in process; none runs on a testnet (none is public; smart accounts are not a node transaction type). The NFT contract runs in the VM and demonstrates that ownership cannot be checked without a caller host function (ADR-026)."
 
 [[subsystem]]
 id = "staking-and-slashing"
@@ -1779,7 +1779,7 @@ tier = "extended"
 class = "REAL"
 status = "working"
 tests = ["crate:maya-mesh-api", "crates/mesh-api/tests/data_api_tests.rs", "crates/node/tests/consensus_tests.rs"]
-note = "Master Prompt 17. `cargo xtask mesh-check` runs mesh-cli check:data against a devnet. No Construction API: Mesh defines no post-quantum signature type. Not `verified`: until 2026-11-14 the service decoded balances as u64 JSON numbers while the node has sent 256-bit decimal strings since ADR-046, so every balance read failed against a real node, and it declared 0 decimals instead of 24 (ADR-068); both fixed, and data_api_tests.rs now runs the router over HTTP JSON-RPC in the node's exact wire shapes. No mesh-check run against a devnet is recorded since the fix."
+note = "`cargo xtask mesh-check` runs mesh-cli check:data against a devnet. No Construction API: Mesh defines no post-quantum signature type. Not `verified`: until 2026-11-14 the service decoded balances as u64 JSON numbers while the node has sent 256-bit decimal strings since ADR-046, so every balance read failed against a real node, and it declared 0 decimals instead of 24 (ADR-068); both fixed, and data_api_tests.rs now runs the router over HTTP JSON-RPC in the node's exact wire shapes. No mesh-check run against a devnet is recorded since the fix."
 
 [[subsystem]]
 id = "maya2c-dev-cli"
@@ -1790,7 +1790,7 @@ tier = "extended"
 class = "REAL"
 status = "verified"
 tests = ["crate:maya2c-cli", "bins/maya2c-cli/tests/dev_tests.rs", "bins/maya2c-cli/tests/debugger_tests.rs", "bins/maya2c-cli/tests/debugger_red_team_tests.rs", "bins/maya2c-cli/tests/dap_tests.rs", "bins/maya2c-cli/tests/source_lines_tests.rs", "bins/maya2c-cli/tests/fork_replay_tests.rs", "crates/vm/tests/trace_site_tests.rs"]
-note = "Master Prompt 24. Debugger steps host calls, not source lines; fork/replay copy eagerly and do not verify DAG-BFT certificates per header. debugger_red_team_tests.rs: the last step equals the real post-state, next/back/goto agree, no command moves the cursor out of the recording, out-of-gas and non-wasm modules are reported failures."
+note = "Debugger steps host calls, not source lines; fork/replay copy eagerly and do not verify DAG-BFT certificates per header. debugger_red_team_tests.rs: the last step equals the real post-state, next/back/goto agree, no command moves the cursor out of the recording, out-of-gas and non-wasm modules are reported failures."
 
 [[subsystem]]
 id = "vault-accounts"
@@ -1801,7 +1801,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crates/node/tests/vault_tests.rs", "bins/maya2c-cli/tests/vault_devnet_tests.rs"]
-note = "ADR-030, invariant 32. #273: VAULT_FEE_HEADROOM is removed; the required fee alone is exempt from the window limit, and a fee above it counts (vault_tests.rs a_fee_above_the_required_fee_counts_against_a_zero_limit). Consensus-visible: a note for the genesis build.Master Prompts 22 and 28. `maya2c custody-report`: reconciled per-account statements over a height range, anchored to block ids, SHA-256 digested; tested against the devnet. No outside-asset bridge route exists, so vaults hold the native coin."
+note = "ADR-030, invariant 32. #273: VAULT_FEE_HEADROOM is removed; the required fee alone is exempt from the window limit, and a fee above it counts (vault_tests.rs a_fee_above_the_required_fee_counts_against_a_zero_limit). Consensus-visible: a note for the genesis build. `maya2c custody-report`: reconciled per-account statements over a height range, anchored to block ids, SHA-256 digested; tested against the devnet. No outside-asset bridge route exists, so vaults hold the native coin."
 
 [[subsystem]]
 id = "private-contract-state"
@@ -1812,7 +1812,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crates/vm/tests/private_state_tests.rs", "crate:maya-zk-stark"]
-note = "Master Prompt 27 §1. Not on chain: maya_priv is off the consensus import surface; needs an audit and an activation height."
+note = "Not on chain: maya_priv is off the consensus import surface; needs an audit and an activation height."
 
 [[subsystem]]
 id = "association-set-inclusion"
@@ -1823,7 +1823,7 @@ tier = "extended"
 class = "RESEARCH"
 status = "working"
 tests = ["crate:maya-zk-stark"]
-note = "Master Prompt 27 §2 (the inclusion half; exclusion is sanctions.rs)."
+note = "The inclusion half of selective disclosure ( exclusion is sanctions.rs)."
 
 
 [[subsystem]]

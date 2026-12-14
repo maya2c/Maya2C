@@ -1,4 +1,4 @@
-//! Smart accounts with real ML-DSA-65 keys (Master Prompts 13 §2, 22).
+//! Smart accounts with real ML-DSA-65 keys.
 
 #![allow(
     clippy::unwrap_used,

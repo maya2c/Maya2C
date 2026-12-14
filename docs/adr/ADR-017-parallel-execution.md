@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 12 §1 asks to choose between Block-STM (multi-version memory,
+The choice is between Block-STM (multi-version memory,
 speculative execution, validation, re-execution), declared access lists (a
 conflict graph from declared read/write sets), or a hybrid — with the hard
 requirement that the parallel result is byte-identical to sequential

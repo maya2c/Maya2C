@@ -1,4 +1,4 @@
-//! Intent settlement across two real devnets (Master Prompt 25): a user who
+//! Intent settlement across two real devnets: a user who
 //! wants chain B's coin for chain A's, and a solver who provides it, settled
 //! by a SHA-256 hash-locked swap. Two `maya2c-node` processes with different
 //! chain ids, each watcher talking to them over JSON-RPC (`RpcChain`), no

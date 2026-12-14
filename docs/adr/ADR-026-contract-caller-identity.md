@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 30 asked for five reference applications. Writing the NFT game
+Five reference applications were planned. Writing the NFT game
 (`contracts/nft-game`) found the following. **A Maya VM contract cannot learn
 who invoked it.**
 
@@ -37,7 +37,7 @@ with no per-user state, so the gap never showed.
    signature over its input. This needs a verify host function (a PQ verify
    in WASM costs millions of fuel), and it duplicates the transaction's own
    signature.
-3. **Capabilities** (`contract-safety`, MP23), where the runtime hands the
+3. **Capabilities** (`contract-safety`), where the runtime hands the
    contract a token proving authority. This is the strongest model, but
    nothing in the VM implements it yet.
 
@@ -60,7 +60,7 @@ Option 1, with the following conditions:
 - No reference contract with ownership can ship.
 - The migration kits (`docs/migration/`) must tell porting teams that this is
   the first thing that will not port.
-- The MP30 NFT template stays blocked.
+- The NFT reference template stays blocked.
 
 ## Decision (2026-09-27)
 

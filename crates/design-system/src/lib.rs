@@ -1,5 +1,5 @@
 //! One design system for the wallet, explorer, portal and dev hub
-//! (Master Prompt 29).
+//!.
 //!
 //! "World-class" is defined by measurements here, so every part of this crate
 //! is something a test can hold to account:

@@ -1,4 +1,4 @@
-//! `cargo xtask spec-coverage` — which spec rules have vectors (Master Prompt 15 §2).
+//! `cargo xtask spec-coverage` — which spec rules have vectors.
 //!
 //! Reads every `- **ID** …` rule line in `spec/*.md` and every case in
 //! `spec/tests/*.json`. A case counts as a positive vector for each rule it

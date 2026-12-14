@@ -1,4 +1,4 @@
-//! Slashing protection (Master Prompt 16 §2).
+//! Slashing protection.
 //!
 //! The signer, not the node, decides whether a consensus message may be
 //! signed. Every way a validator ends up slashable in practice is

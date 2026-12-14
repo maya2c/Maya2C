@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 18 §4: state which MEV protections are in core, what is left
+State which MEV protections are in core, what is left
 to the market, and what validators are forbidden to do, with slashing
 evidence where detectable. Simulate sandwich and front-running against the
 core design.

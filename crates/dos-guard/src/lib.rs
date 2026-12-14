@@ -1,5 +1,5 @@
 //! Denial-of-service defences that run **before** expensive work
-//! (Master Prompt 16 §4).
+//!.
 //!
 //! A post-quantum handshake costs an ML-KEM encapsulation and ships a 1,184-byte
 //! key; a transaction costs ~1 ms of hybrid verification. An attacker who can

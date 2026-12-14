@@ -1,5 +1,5 @@
 //! `cargo xtask sdk-e2e [--lang ts|python|go|all]` — the SDKs against a live
-//! node (Master Prompt 9).
+//! node.
 //!
 //! Starts a one-validator DAG-BFT devnet (and `maya2c-gateway` for the
 //! TypeScript SDK) and runs each SDK's live-node test against it. Every SDK

@@ -402,7 +402,7 @@ jobs:
         run: tail -n 60 target/localnet/v*/node.log
 
   # ---------------------------------------------------------------------
-  # Performance regression gate (Master Prompt 12 §5). Two modes:
+  # Performance regression gate. Two modes:
   #
   # - BENCH_RUNNER set (a fixed-spec self-hosted runner, none registered
   #   yet): the gate enforces, failing on a >5 % regression against that

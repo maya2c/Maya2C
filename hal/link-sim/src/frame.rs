@@ -1,4 +1,4 @@
-//! Compact radio frames (Master Prompt 7 §4).
+//! Compact radio frames.
 //!
 //! A post-quantum signature is 3,309 bytes (ML-DSA-65) to 4,627 bytes
 //! (ML-DSA-87). A `LoRa` frame is 222 bytes at most and the brief's compact

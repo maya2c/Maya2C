@@ -1,5 +1,5 @@
-//! Protocol versions, feature sets, and the halt-before-fork rule (Master
-//! Prompt 15 §4, ADR-082).
+//! Protocol versions, feature sets, and the halt-before-fork rule
+//! (ADR-082).
 //!
 //! The chain's upgrade schedule is a list of `(version, activation_height,
 //! features)` entries. Versions are the rules epoch and only ever increase;

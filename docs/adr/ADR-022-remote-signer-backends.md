@@ -7,7 +7,7 @@
 
 ## Context
 
-Master Prompt 16 §1: validator consensus keys must not live on the
+Validator consensus keys must not live on the
 validator host. A separate signer process holds them. Backends asked for: an
 encrypted keystore (dev), HSMs via PKCS#11, and cloud KMS. Which HSM and KMS
 vendors support ML-DSA (FIPS 204), and at what certification level, must be

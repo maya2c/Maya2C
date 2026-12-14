@@ -294,7 +294,7 @@ Confirmed by direct existence check, not assumed:
 | `.cargo/config.toml` | `CARGO_BUILD_JOBS=1` is documented in the rules file as mandatory on this machine and enforced by nothing; no linker selection |
 | `rust-toolchain.toml` | the toolchain is pinned only by a **user-global** rustup default. A fresh clone gets whatever nightly the machine has. `miri` and `llvm-tools` are available for `nightly-2026-07-15` but are not installed |
 | `xtask/` | no `cargo xtask disk`; nothing warns before the volume fills (it has filled, twice) |
-| `features.toml` | SHIPPED / RESEARCH / PLANNED status lives in prose in the rules file **and** `docs/architecture-vision.md` **and** `docs/trajectory.md`, with no machine-checkable source |
+| `features.toml` | SHIPPED / RESEARCH / PLANNED status lives in prose in the rules file **and** `docs/architecture-vision.md` **and** the build plan, with no machine-checkable source |
 | `.github/workflows/ci.yml` | there is **no** fmt / clippy / nextest / deny workflow. The five that exist are `ebpf-net`, `iot-anchor`, `offsec-sandbox`, `publish_sdk`, `security-audit` |
 | `PROGRESS.md`, `docs/adr/`, `sim/`, `reports/` | absent |
 

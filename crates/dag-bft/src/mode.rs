@@ -43,7 +43,7 @@ impl ConsensusMode {
     }
 
     /// Checks the mode against the build profile. A production build accepts
-    /// only [`ConsensusMode::DagBft`] (Master Prompt 11 §3).
+    /// only [`ConsensusMode::DagBft`].
     ///
     /// # Errors
     ///

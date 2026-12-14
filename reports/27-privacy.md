@@ -83,7 +83,7 @@ Privacy Pools shape. The prior-art comparison is left for
 `docs/prior-art/` before any public claim (Standing Order 10). Measured:
 prove 16–103 ms, verify 7–9 ms, 345,625 bytes.
 
-**Soundness review (MP27 §4), before landing:**
+**Soundness review, before landing:**
 
 - **HIGH, fixed.** The association nullifier reused the pool's `Nullifier`
   domain tag, so for a pool note built with `rho = 0` the two nullifiers of

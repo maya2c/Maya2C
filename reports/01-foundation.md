@@ -349,7 +349,7 @@ test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
 **90 entries, not the 164 the brief asked for.** No 162-item source exists in
-this repository — `docs/trajectory.md` describes 160 prompts as twelve domain
+this repository — the build plan describes 160 items as twelve domain
 *ranges*, not as named deliverables. The ledger holds what can be pointed at:
 the 83 tagged rows of `docs/architecture-vision.md` plus 7 subsystems it has no
 row for. Reasoning in [ADR-004](../docs/adr/ADR-004-reality-ledger.md).

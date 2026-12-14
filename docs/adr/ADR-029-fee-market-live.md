@@ -2,12 +2,12 @@
 
 **Status:** Accepted
 **Date:** 2026-09-27
-**Implements:** ADR-016 launch blocker 3; Master Prompt 3 ("fee market is active")
+**Implements:** ADR-016 launch blocker 3 ("fee market is active")
 
 ## Context
 
 `crates/fee-market` has held an adaptive base fee, a split and a supply bound
-since Master Prompt 3, activated nowhere (`FeeConfig::DISABLED`). Turning it on
+since the state layer was built, activated nowhere (`FeeConfig::DISABLED`). Turning it on
 needed three things the crate could not supply: a way for a transaction to
 state what it pays, somewhere for the burn to go, and someone to receive tips.
 The crate's own design used a `TxFee { max_fee, max_tip }` per transaction —
@@ -52,10 +52,10 @@ transaction before relaying it.
 
 ## Consequences
 
-- MP03's "fee market is active" and ADR-016 blocker 3 hold on any genesis that
+- "Fee market is active" and ADR-016 blocker 3 hold on any genesis that
   configures `bft.fees`.
 - Validators are paid from tips. Emission remains nil — the brief's
-  economics (Master Prompt 18) decide whether to add one.
+  economics decide whether to add one.
 - The fee is exact, not a cap, so a wallet overpays by its safety margin; the
   overpayment is a tip, not lost.
 - Not adopted: the neural base-fee rule (`neural_activation_height` stays

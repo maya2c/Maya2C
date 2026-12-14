@@ -73,7 +73,7 @@
 
 | Component | Allocation |
 |---|---|
-| **Host OS + Claude + IDE** | 4–6 cores |
+| **Host OS + dev tools + IDE** | 4–6 cores |
 | **4 Validators** | 4–6 cores (1–1.5 each) |
 | **Load generator** | 2–3 cores |
 | **Monitoring/collection** | 1–2 cores |

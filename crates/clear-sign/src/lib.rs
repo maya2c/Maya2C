@@ -1,4 +1,4 @@
-//! Clear signing: what you see is what you sign (Master Prompt 22 §4).
+//! Clear signing: what you see is what you sign.
 //!
 //! Three pieces, all pure functions over plain data:
 //!

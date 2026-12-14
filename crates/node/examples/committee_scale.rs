@@ -1,5 +1,5 @@
-//! Measured cost of one DAG-BFT round per validator, by committee size
-//! (Master Prompt 14 §5: "the validator-count limit is measured").
+//! Measured cost of one DAG-BFT round per validator, by committee size,
+//! so the validator-count limit is measured rather than assumed.
 //!
 //! n real engines with ML-DSA-65 authenticators, every frame encoded with the
 //! node's wire codec and delivered to every other validator (gossip floods; a

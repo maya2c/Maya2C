@@ -1,4 +1,4 @@
-//! Data availability (Master Prompt 13 §6).
+//! Data availability.
 //!
 //! A block's data is laid out as a `k × k` square of equal chunks and
 //! extended with Reed–Solomon to `2k × 2k`: every row is extended from `k` to

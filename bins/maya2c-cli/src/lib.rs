@@ -1,4 +1,4 @@
-//! The `maya2c` developer CLI (Master Prompt 24): the pieces that are worth
+//! The `maya2c` developer CLI: the pieces that are worth
 //! testing without a terminal.
 
 #[cfg(feature = "cli")]

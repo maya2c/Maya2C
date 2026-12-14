@@ -1,6 +1,6 @@
 # Threat model
 
-STRIDE per component (Master Prompt 8 §8). Each row names the threat, the
+STRIDE per component. Each row names the threat, the
 mitigation **that exists in this tree** with a `path` to it, and — where there
 is none — says so. A mitigation listed here without a path would be a claim
 nobody can check, so there are none.
@@ -23,7 +23,7 @@ disclosure, **D**enial of service, **E**levation of privilege.
 | T | Arithmetic wrap creates value | Checked arithmetic; Kani on `ledger-math`; invariant guard checks conservation each block (invariant 28) | — |
 | R | A block producer denies producing a block | PoW header + tx root bind the block to its content | Under DAG-BFT (ADR-015, not wired) votes must be signed; not yet |
 | I | — | Transparent chain; shielded pool for amounts (ADR-008, `CIRCUIT_IS_AUDITED = false`) | Shielded pool is not activated until an external audit |
-| D | Signature-verification flood | Mempool refuses unfunded senders before any signature check (ADR-013) | No per-peer CPU accounting yet (Master Prompt 16 §4) |
+| D | Signature-verification flood | Mempool refuses unfunded senders before any signature check (ADR-013) | No per-peer CPU accounting yet |
 | E | Consensus rule changed by config | `config.toml` cannot name a consensus value (`crates/node/src/config.rs`) | — |
 
 ## Peer-to-peer (`crates/node/src/network`)
@@ -32,8 +32,8 @@ disclosure, **D**enial of service, **E**levation of privilege.
 |---|---|---|---|
 | S | Impersonated peer | libp2p Noise; optional dual-KEM (ML-KEM + HQC) transport (`network::pq::dual`, docs/pq-transport.md) | Dual-KEM off by default (`dual_kem = "off"`) |
 | T | Modified gossip | Messages are signed blocks/txs validated on receipt | — |
-| D | Handshake flood (KEM work is expensive) | Peer guard / Byzantine scoring (`docs/peer-health.md`) | No stateless retry cookie before KEM work (Master Prompt 16 §4) |
-| D | Eclipse | Bootnodes + Kademlia | No sentry topology, no eclipse test yet (Master Prompt 16 §3-4) |
+| D | Handshake flood (KEM work is expensive) | Peer guard / Byzantine scoring (`docs/peer-health.md`) | No stateless retry cookie before KEM work |
+| D | Eclipse | Bootnodes + Kademlia | No sentry topology, no eclipse test yet |
 | I | Validator IP exposure | — | Sentry architecture not built |
 
 ## RPC and API gateway (`crates/node/src/rpc`, `crates/api-gateway`)
@@ -41,8 +41,8 @@ disclosure, **D**enial of service, **E**levation of privilege.
 | | Threat | Mitigation | Gap |
 |---|---|---|---|
 | S | Unauthenticated miner methods called remotely | Node RPC binds 127.0.0.1 by default; gateway default-deny allowlist excludes miner methods | — |
-| D | Request flood | Per-IP token bucket (`rpc::limit`), gateway rate limits | No per-method cost accounting (Master Prompt 14 §5) |
-| E | Debug methods in production | — | `production` feature gate not built (Master Prompt 11 §3) |
+| D | Request flood | Per-IP token bucket (`rpc::limit`), gateway rate limits | No per-method cost accounting |
+| E | Debug methods in production | — | `production` feature gate not built |
 
 ## WASM VM (`crates/vm`)
 
@@ -59,14 +59,14 @@ disclosure, **D**enial of service, **E**levation of privilege.
 | S | Custody peer impersonation | TLS X25519MLKEM768 + channel-bound ML-DSA-87 peer auth (`custody-mpc::pq_auth`) | — |
 | I | Key leak via memory / logs | `ZeroizeOnDrop`, `secrecy`, compile-time `!Display` checks (`tests/secret_hygiene_tests.rs`) | — |
 | I | Timing side channel | dudect harness (`scripts/dudect.sh`) | **HQC decapsulation leaks (|t| 47.5)**; HQC stays draft and never sole (ADR-009) |
-| T | Blind signing | Ledger app displays the transaction pages before signing (`apps/ledger-maya2c`) | Clear-signing intent standard is Master Prompt 22 |
+| T | Blind signing | Ledger app displays the transaction pages before signing (`apps/ledger-maya2c`) | Clear-signing intent standard not written |
 
 ## Supply chain
 
 | | Threat | Mitigation | Gap |
 |---|---|---|---|
-| T | Malicious dependency | `cargo deny` (advisories, licences, sources), `cargo audit` in CI | `cargo vet` not adopted; reproducible builds not verified on two machines (Master Prompt 16 §5) |
-| T | Compromised release binary | — | Signing, SBOM, provenance: Master Prompt 10 §2 (`.github/workflows/production_build.yml`) |
+| T | Malicious dependency | `cargo deny` (advisories, licences, sources), `cargo audit` in CI | `cargo vet` not adopted; reproducible builds not verified on two machines |
+| T | Compromised release binary | — | Signing, SBOM, provenance (`.github/workflows/production_build.yml`) |
 
 ## What this model does not cover
 

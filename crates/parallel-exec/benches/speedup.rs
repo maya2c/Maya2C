@@ -1,4 +1,4 @@
-//! Speedup curves (Master Prompt 12 §1): 1-32 threads at 0/10/50/90%
+//! Speedup curves: 1-32 threads at 0/10/50/90%
 //! contention, for both schedulers, against sequential execution.
 //!
 //! Each transaction carries `WORK` iterations of an integer mix as a stand-in

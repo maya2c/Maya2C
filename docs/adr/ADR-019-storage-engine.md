@@ -5,7 +5,7 @@
 
 ## Context
 
-Master Prompt 12 §3 asks for RocksDB to be measured as configured, tuned,
+RocksDB is to be measured as configured, tuned,
 the flat key-value state separated from the authenticated structure, and a
 benchmark-driven decision between tuned RocksDB and a custom append-only /
 io_uring store (Monad-style) — "build a prototype only if RocksDB is proven
@@ -36,7 +36,7 @@ to be the top bottleneck after tuning".
    which a node recovers from by re-syncing the lost blocks from peers — they
    were already finalized by the network. Validators that sign votes must
    fsync their *slashing-protection* records before releasing a signature
-   (Master Prompt 16), which is a different file with a different rule.
+, which is a different file with a different rule.
 3. Separate flat state from the authenticated tree when DAG-BFT execution
    lands: the parallel executor (ADR-017) reads flat keys; roots are computed
    per block over the touched keys.

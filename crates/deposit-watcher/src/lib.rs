@@ -1,4 +1,4 @@
-//! Exchange deposit reference service (Master Prompt 17 §1).
+//! Exchange deposit reference service.
 //!
 //! Watches finalized blocks and credits every deposit to a watched address
 //! **exactly once**, across crashes at any instruction.

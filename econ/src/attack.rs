@@ -1,4 +1,4 @@
-//! Cost of attack (Master Prompt 18 §2).
+//! Cost of attack.
 //!
 //! For each attack on a BFT chain: the share of stake it needs, the stake
 //! that is at a given staking ratio and supply, and its fiat value at a given

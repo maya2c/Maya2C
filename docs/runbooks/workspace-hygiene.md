@@ -17,7 +17,7 @@ of a test run (2026-10-25: 1.5 GB free, three staking tests failed on it).
 
 ## Worktrees
 
-One worktree per session (CLAUDE.md). Remove one when its branch is on origin:
+One worktree per working session. Remove one when its branch is on origin:
 
 ```sh
 git worktree list

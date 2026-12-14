@@ -1,6 +1,6 @@
 # External audit packets
 
-Master Prompt 20 §1. At least two independent firms, four scopes. Each packet
+At least two independent firms, four scopes. Each packet
 lists what the auditor receives. No audit has been commissioned; engaging a
 firm costs money and needs "APPROVED: audit-<scope>".
 

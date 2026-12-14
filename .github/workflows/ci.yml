@@ -106,7 +106,7 @@ jobs:
         run: cargo xtask proof-ratchet --check
 
       # Every command a guide in docs/ gives names a package, test, binary,
-      # xtask or maya2c command, or script that exists (Master Prompt 17).
+      # xtask or maya2c command, or script that exists.
       - name: Guide commands
         run: cargo xtask guides-check
 
@@ -199,7 +199,7 @@ jobs:
         run: >-
           cargo test --locked -p maya-vm --test depth_limit_tests -- --nocapture
 
-  # Screenshot diffs of the design-system specimen (Master Prompt 29). Pinned
+  # Screenshot diffs of the design-system specimen. Pinned
   # to one Playwright image because font rasterisation differs between hosts:
   # the baselines are only comparable with the Chromium and fonts that drew
   # them. The token and specimen goldens themselves are checked by the

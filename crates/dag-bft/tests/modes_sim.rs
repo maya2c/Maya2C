@@ -1,5 +1,4 @@
-//! All three consensus modes under the deterministic simulator
-//! (Master Prompt 4 DONE WHEN: "All three consensus modes run in sim/").
+//! All three consensus modes under the deterministic simulator.
 //!
 //! Every run is a function of its seed; `maya_sim::replay` prints it on
 //! failure.

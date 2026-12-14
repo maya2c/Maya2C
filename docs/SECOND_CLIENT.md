@@ -2,7 +2,7 @@
 
 One codebase is one point of failure: a bug in it halts or forks every node
 at once. This page says what exists toward a second, independent
-implementation, and what one would need. Master Prompt 15 §3.
+implementation, and what one would need.
 
 ## What exists
 

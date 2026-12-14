@@ -451,7 +451,7 @@ fn a_proof_follows_the_reorg() {
 }
 
 // ---------------------------------------------------------------------------
-// a lying RPC server (Master Prompt 14 §3)
+// a lying RPC server
 // ---------------------------------------------------------------------------
 
 /// What a wallet talks to. The honest one answers from the real state; the

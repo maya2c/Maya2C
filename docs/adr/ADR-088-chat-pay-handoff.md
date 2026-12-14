@@ -160,7 +160,7 @@ printable ASCII and at most 512 bytes (the wallet's bound), and each value is
 checked as the request itself would be.
 
 The wallet treats the link as prefill. It shows the clear-sign confirmation
-(MP22: `apps/wallet-gui/core/src/confirm.rs`) with the recipient and the
+(`apps/wallet-gui/core/src/confirm.rs`) with the recipient and the
 amount, and the user approves. The link cannot make the wallet sign.
 
 The chat accepts a `paid` return link only as a prefill. The user confirms

@@ -1,4 +1,4 @@
-//! How concentrated stake is (Master Prompt 18 §5), in integers.
+//! How concentrated stake is, in integers.
 //!
 //! Computed every epoch by the node and served over RPC. No floats: these
 //! numbers are not consensus, but they are published, and a published number

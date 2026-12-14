@@ -39,7 +39,7 @@ SP 800-90B health tests, an SP 800-90A DRBG, and tamper-driven zeroization.
    core execution crates, so this is within the execution directive on
    `unsafe`.
 7. **Tamper.** `TamperLine::trip()` zeroizes every registered key store and
-   the DRBG state, and latches; Master Prompt 8's firmware guard calls it.
+   the DRBG state, and latches; the firmware guard calls it.
 
 ## Alternatives considered
 

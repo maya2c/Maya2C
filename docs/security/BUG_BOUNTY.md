@@ -1,6 +1,6 @@
 # Bug bounty — draft, not published
 
-Master Prompt 16 §6. **Status: ready for review, not live.** Publishing
+**Status: ready for review, not live.** Publishing
 requires `APPROVED: bug-bounty` (Standing Order 6), and funding it is a
 treasury decision.
 

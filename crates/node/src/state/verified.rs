@@ -1,4 +1,4 @@
-//! Signatures verified once (Master Prompt 12, bottleneck #1).
+//! Signatures verified once (bottleneck #1).
 //!
 //! Hybrid verification was 93 % of block application (`reports/12-performance.md`),
 //! and on a DAG-BFT node every transaction was verified at least three times:

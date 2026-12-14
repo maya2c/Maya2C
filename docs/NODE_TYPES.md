@@ -1,6 +1,6 @@
 # Node types and what they need
 
-Master Prompt 14 §1. Every figure is either **measured** on the machine in
+Every figure is either **measured** on the machine in
 `reports/12-baseline.md` (4 vCPU Xeon @ 2.8 GHz, 16 GiB, virtio disk) or
 **derived** by arithmetic from a measured figure, and says which. Nothing
 here is an estimate without a source.

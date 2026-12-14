@@ -1,4 +1,4 @@
-//! What one state root costs as the account set grows (Master Prompt 12).
+//! What one state root costs as the account set grows.
 //!
 //! `StateDB::state_root` re-reads every account from `RocksDB` and hashes the
 //! whole accounts tree on every call, and a block computes a root at least

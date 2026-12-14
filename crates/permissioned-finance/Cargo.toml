@@ -5,7 +5,7 @@ version.workspace = true
 publish.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Master Prompt 6 §4-5: a permissioned CBDC vault with ZK-KYC, a sealed-bid dark pool, and per-jurisdiction tax calculators"
+description = "a permissioned CBDC vault with ZK-KYC, a sealed-bid dark pool, and per-jurisdiction tax calculators"
 
 # RESEARCH: libraries with tests, none wired into block execution. The vault
 # gates onboarding on a STARK credential proof from crates/zk-stark.

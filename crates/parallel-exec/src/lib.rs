@@ -1,5 +1,5 @@
 //! Parallel execution that commits exactly what sequential execution would
-//! (Master Prompt 12 §1, ADR-017).
+//! (ADR-017).
 //!
 //! # The hard requirement
 //!

@@ -1,4 +1,4 @@
-//! Upgrade rehearsal (Master Prompt 15 §4, ADR-082).
+//! Upgrade rehearsal (ADR-082).
 //!
 //! The schedule a block executes under is read from committed state: genesis
 //! seeds its entries, and governance or the security council write more. Two

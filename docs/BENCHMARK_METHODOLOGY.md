@@ -1,7 +1,7 @@
 # Benchmark methodology
 
 How every performance figure in `reports/` is produced, so it can be
-checked. Master Prompt 19 §6.
+checked.
 
 1. **Hardware record with every number.** CPU model and count, memory,
    disk, kernel, toolchain (`reports/12-baseline.md` is the template).

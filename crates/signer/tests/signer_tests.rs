@@ -1,4 +1,4 @@
-//! Master Prompt 16 §1-2: the remote signer's guarantees, tested.
+//! The remote signer's guarantees, tested.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

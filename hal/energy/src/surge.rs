@@ -1,5 +1,5 @@
 //! **SIM.** Absorbing a renewable surge by scaling useful-work compute up,
-//! as Master Prompt 6 §8 describes: when generation exceeds demand, miners
+//! as designed: when generation exceeds demand, miners
 //! running proof-of-useful-work take the surplus as load.
 //!
 //! This models only the decision — which miners take how much — and how

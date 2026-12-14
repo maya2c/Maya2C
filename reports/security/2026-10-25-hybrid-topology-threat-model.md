@@ -1,6 +1,6 @@
 # ADR-057 hybrid topology threat model (PRE-AUDIT, self-run, 2026-10-25)
 
-Read-only review by a Claude subagent of ADR-057, `infra/hybrid-testnet/*` and
+Read-only review of ADR-057, `infra/hybrid-testnet/*` and
 ADR-058. Live D:\ copies, `cloudflared.yml`, the Oracle unit/authorized_keys/
 security list and the sealed-key KDF were **not** examined. Not an audit.
 Items marked (V) were re-checked by me; the rest are the reviewer's reading.

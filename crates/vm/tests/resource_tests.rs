@@ -1,5 +1,5 @@
 //! Resource semantics and capability checks, enforced by the VM host
-//! (Master Prompt 23 §1): real WASM contracts calling the `maya_res` imports,
+//!: real WASM contracts calling the `maya_res` imports,
 //! with `maya_contract_safety::Runtime` deciding every move.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
