@@ -203,7 +203,8 @@ cargo xtask <command>
   go-no-go              Compute every mainnet launch gate from evidence:
                         PASS (with its evidence), FAIL, or NEEDS HUMAN.
   genesis-check FILE    Mainnet genesis policy: >=7 validators, no operator above
-                        20% of stake, stake-weighted, real difficulty, and a
+                        20% of stake, stake-weighted, real difficulty, no
+                        security council, and a
                         launch (--launch UNIX_SECS, default now) inside the
                         unbonding window of the genesis timestamp.
   eco-metrics           Ecosystem metrics computable from this repository
@@ -238,7 +239,7 @@ cargo xtask <command>
                         baseline vs PGO build, medians of --runs runs.
   ceremony-rehearsal [--work DIR] [--no-mining] [--mining-timeout-mins N]
                         The mainnet genesis ceremony with throwaway keys:
-                        7 validator + 3 council keys, genesis-ceremony,
+                        7 validator keys (no council), genesis-ceremony,
                         genesis-check, then 7 validators from that genesis
                         (chain id, supply, address text, a paid share).
   mining-localnet [--gpu] [--seconds N]
