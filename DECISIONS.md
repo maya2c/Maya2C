@@ -1202,3 +1202,9 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Never sunset:** `verification_policy` judges under the compiled default again, so no schedule (genesis, vote, council, ordinary or emergency) retires `0x30`. The 2026-11-24 placeholder and the duplicate genesis check are removed.
 - **Not done:** no validity-rule lead for tag 10, because no change can pass. Moving the floor to a later two-family suite (`0x31` stays reserved) is a release.
 - ADR-082 amendment 2026-12-07; spec CON-27 and CRY-9 rewritten, CRY-8's last sentence updated.
+## 2026-12-06 — No security council at mainnet (Eric; ADR-050 amendment)
+
+- **Decision:** `maya-mainnet` launches with no `security_council`. The automatic circuit breakers stay; no person's key can pause or resume a module or stage a suite sunset. Replaces the 2026-10-18 "2-of-3 council at mainnet genesis".
+- **Enforced by:** `genesis-ceremony` refuses every council flag on a value-bearing chain id (it used to refuse to run *without* `--council`), and `cargo xtask genesis-check` refuses a genesis with a `security_council` section. `ceremony-rehearsal` and `proving` drop their council keys so they keep mainnet's shape.
+- **Not changed:** node consensus code. A genesis without a council already refuses every council action. Test chains may still carry one. A council after launch needs its own ADR and an activation height.
+- **Recorded in:** ADR-050 (amendment), `deploy/genesis/mainnet/README.md`, `docs/runbooks/genesis-ceremony.md`, `docs/runbooks/regenesis-checklist.md`, `infra/README.md`.
