@@ -30,6 +30,10 @@ jobs:
       - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29 # v2, pinned 2026-09-29
         with:
           tool: trunk
+      # .cargo/config.toml links Linux host code (build scripts, trunk's
+      # proc macros) with clang driving mold; the Playwright image has neither.
+      - name: Install the host linker
+        run: apt-get update -qq && apt-get install -y -qq mold clang
       - name: Build the wallet UI
         working-directory: apps/wallet-gui
         run: trunk build --config ui/Trunk.toml
