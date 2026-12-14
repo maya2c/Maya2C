@@ -205,7 +205,11 @@ rule, a message format, a state root or what any other node accepts.
   restored while the rest of the committee runs signs after eight certified rounds,
   as before. A committee restored all at once (every seat on one lost host) waits
   until an operator restarts each seat with `--sole-instance <its key id>`: one
-  explicit statement per key, on purpose. A validator away longer than the
+  explicit statement per key, on purpose. Decision 5 covers only a long halt (tip
+  older than the unbonding window). A copy restored while its chain is still inside
+  the unbonding window runs the ordinary listen and signs after at most about 20 s
+  unheard; only rule 1 of the runbook (restore once, onto one host, after the
+  original is known to be off) protects that case. A validator away longer than the
   unbonding window whose `bft/` was lost needs both flags. What decision 5 does not
   do: tell a restored copy from the original by local evidence (a VM snapshot is
   bit-identical), or catch an original that is running but partitioned from the

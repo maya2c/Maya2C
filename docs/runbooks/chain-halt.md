@@ -64,17 +64,23 @@ its chain stopped longer ago than the unbonding window.
 signed. A copy of a validator (a restored backup, a VM snapshot, a standby
 host) that signs them while the original also runs, or that signs them again
 from an empty safety log, equivocates and is slashed; with every seat on one
-host, every seat at once. So the node signs only after new certified rounds
-show no other instance of its key, and never on a timer alone.
+host, every seat at once. So after a long halt (tip older than the unbonding
+window) the node signs only after new certified rounds show no other instance
+of its key, and never on a timer alone. A copy restored while its chain is
+still inside the unbonding window runs the ordinary listen and signs after at
+most about 20 s unheard; only rule 1 protects that case.
 
 **The no-second-restore rule.**
 1. Restore a backup once, onto one host, and only after the original host is
    known to be off (powered down, disk removed, or its key directory gone).
    Never keep a restored copy and the original able to start at the same time.
 2. Restore `bft/` together with the key and the state, never without it.
-3. A restored validator does not sign until it proves it is the only
-   instance: either the rest of the committee certifies new rounds without
-   it (it then signs by itself), or you state it per key, as below.
+3. After a long halt (tip older than the unbonding window), a restored
+   validator does not sign until it proves it is the only instance: either
+   the rest of the committee certifies new rounds without it (it then signs
+   by itself), or you state it per key, as below. A copy restored while its
+   chain is still inside the unbonding window runs the ordinary listen and
+   signs after at most about 20 s unheard; only rule 1 protects that case.
 
 **Fix.**
 - **One seat restored, the rest of the committee running.** Do nothing: once
