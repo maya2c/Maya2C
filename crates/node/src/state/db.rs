@@ -509,6 +509,25 @@ impl StateDB {
         Ok(out)
     }
 
+    /// How many committed keys lie under `prefix`, counting no further than
+    /// `limit`. Reads keys only: no value is copied out, so the cost does not
+    /// grow with the size of the values stored there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NodeError::Storage`] on an iteration failure.
+    pub(crate) fn count_keys_under(&self, prefix: &[u8], limit: usize) -> Result<usize> {
+        let mut iter = self.db.raw_iterator();
+        iter.seek(prefix);
+        let mut count = 0;
+        while count < limit && iter.key().is_some_and(|key| key.starts_with(prefix)) {
+            count += 1;
+            iter.next();
+        }
+        iter.status().map_err(storage_err)?;
+        Ok(count)
+    }
+
     /// At most `limit` key/value pairs under `prefix` whose key, past the
     /// prefix, sorts strictly after `after`, in key order. Seeks straight to
     /// the page, so a page costs `limit` reads however many keys precede it.

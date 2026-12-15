@@ -186,10 +186,21 @@ impl StateDB {
             return Err(NodeError::SealedEnvelopeExists(hex::encode(id)));
         }
 
-        // Bounded by the cap itself: the height never holds more to read.
+        // Keys only, never the values: a height may hold 128 envelopes of up
+        // to `MAX_SEALED_CIPHERTEXT` each, and a refused envelope pays no fee
+        // and is retried every block, so reading them would be ~16 MiB of
+        // unpaid work per attempt (PR #522 review). A height still ahead of
+        // this block has nothing deleted under it, and every staged key here
+        // was checked absent from storage, so the two counts simply add.
+        let prefix = envelope_height_prefix(envelope.reveal_height);
         let queued = self
-            .merged_records(overlay, &envelope_height_prefix(envelope.reveal_height))?
-            .len();
+            .count_keys_under(&prefix, MAX_SEALED_PER_REVEAL_HEIGHT)?
+            .saturating_add(
+                overlay
+                    .records_under(&prefix)
+                    .filter(|(_, v)| v.is_some())
+                    .count(),
+            );
         if queued >= MAX_SEALED_PER_REVEAL_HEIGHT {
             return Err(NodeError::SealedBlockLimit {
                 reason: format!(
@@ -327,11 +338,23 @@ impl StateDB {
         // Restored on every path, an early error included: the overlay must
         // never be left in sealed mode with the plaintext gas dropped, even
         // though every caller today discards it on `Err` (PR #549 review).
+        //
+        // The book and staking budgets are split the same way and for the same
+        // reason: four plaintext swaps on full books, or sixteen plaintext
+        // staking transactions, would otherwise make every revealed swap, order
+        // or staking action due here fail and be consumed (PR #522 review).
+        // `touched_pairs` stays shared, so a book plaintext already touched
+        // costs the reveal pass nothing. Each budget is therefore at most twice
+        // its cap per block.
         let plaintext_gas = std::mem::take(&mut overlay.vm_gas);
+        let plaintext_books = std::mem::take(&mut overlay.book_orders);
+        let plaintext_staking = std::mem::take(&mut overlay.staking_actions);
         overlay.revealing = true;
         let settled = self.settle_due(overlay, due, &committee, context);
         overlay.revealing = false;
         overlay.vm_gas = overlay.vm_gas.saturating_add(plaintext_gas);
+        overlay.book_orders = overlay.book_orders.saturating_add(plaintext_books);
+        overlay.staking_actions = overlay.staking_actions.saturating_add(plaintext_staking);
         settled
     }
 

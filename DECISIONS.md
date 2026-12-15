@@ -910,7 +910,8 @@ A sweep of the apply path after PR #500's governance index measured every end-of
 - **DEX:** the books one block touches may hold 16,384 resting orders between them (`MAX_BOOK_ORDERS_PER_BLOCK`); the first book is always admitted. 16 full books cost 549 ms before.
 - **Staking:** the one-value record is capped at 1 MiB (was 8 MiB) and a block carries at most 16 staking transactions, slashing evidence exempt. A full 8 MiB record cost 289 ms every block and 152 ms per staking transaction.
 - `merged_records` and two sibling loops read the overlay by range instead of filtering every staged record; an equivalence test pins the output.
-- **Not fixed, for Eric:** the state root is O(all state) per block, and accounts cost fees alone to create (ADR-062a or a state-creation price); dust delegations at the default `min_delegation` (10 base units) can fill the staking record; the VM's `gas_limit` is uncapped (`state/context.rs` already says so) and `storage_set` carries no host charge.
+- **Not fixed, for Eric:** the state root is O(all state) per block, and accounts cost fees alone to create (ADR-062a or a state-creation price); dust delegations at the default `min_delegation` (10 base units) can fill the staking record. (The contract gas cap and the storage-write charge this bullet once listed were closed by ADR-142, GAS-1/GAS-2.)
+- **Reveal pass budgets (PR #522 review):** the sealed reveal pass gets its own book budget and staking count, as it already gets its own contract gas, so plaintext transactions at a cap cannot make sealed actions fail and be consumed. Per-block work is at most twice each cap.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,

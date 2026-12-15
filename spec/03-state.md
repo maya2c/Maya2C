@@ -48,8 +48,14 @@ proposal moves them (invariant 12). Values decided 2026-12-05 (DECISIONS.md).
   which is what the vectors exercise. Their own rules are specified by code.
   Two of them refuse a transaction to bound the pass (ADR-062 amendment
   2026-11-13): a sealed envelope whose reveal height already holds
-  `MAX_SEALED_PER_REVEAL_HEIGHT` = 128 envelopes, and a DEX order that would
-  bring the resting orders of the books a block touches above
-  `MAX_BOOK_ORDERS_PER_BLOCK` = 16,384 (the block's first book is always
-  admitted). Pinned by `crates/node/src/state/scan_bounds_tests.rs`.
+  `MAX_SEALED_PER_REVEAL_HEIGHT` = 128 envelopes (counted by key, so the
+  check costs the same whatever the envelopes hold), and a swap or an order
+  placement that would bring the resting orders of the books a block touches
+  above `MAX_BOOK_ORDERS_PER_BLOCK` = 16,384 (the first book a block touches
+  is always admitted). The sealed reveal pass has a book budget of its own,
+  as it has its own contract gas: plaintext transactions and revealed actions
+  each count from zero, so neither can exhaust the other's, and a book
+  plaintext already touched costs the reveal pass nothing. A block therefore
+  rebuilds at most 2 × 16,384 resting orders. Pinned by
+  `crates/node/src/state/scan_bounds_tests.rs`.
 - The sparse accounts tree (stateless mode, dark) has no vectors.

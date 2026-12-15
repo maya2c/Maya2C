@@ -111,8 +111,8 @@ minimal transaction, about 39.7 coins per full block.
 | `capture_undo` / `write_overlay` | overlay only | block | bounded |
 | `select_applicable` trial `overlay.clone()` per non-transfer tx | overlay size | quadratic in the block, documented in `reports/12-performance.md`; 3.3–4.4 ms per clone with an 8 MiB staking record staged | MEDIUM, smaller with the 1 MiB cap |
 | Shielded pool commitment | frontier tree + anchor window | fixed size | bounded |
-| VM `call_contract` → `contract_storage` | whole storage of the called contract, per call | none; attacker-grown | **HIGH, not fixed, not timed** |
-| VM `gas_limit` | sender-chosen, uncapped (`state/context.rs` says so) | none; 16.6 M fuel/ms (`docs/zkml.md`) means `u64::MAX` is decades of compute | **CRITICAL, not fixed**: not a stored-state scan, outside this change |
+| VM `call_contract` → `contract_storage` | whole storage of the called contract, per call | none; attacker-grown | **HIGH at the time**; closed since by ADR-142 (storage writes charged, per-call storage load removed) |
+| VM `gas_limit` | sender-chosen, uncapped (`state/context.rs` says so) | none; 16.6 M fuel/ms (`docs/zkml.md`) means `u64::MAX` is decades of compute | **CRITICAL at the time**; closed since by ADR-142 GAS-1/GAS-2 (`gas_limit` capped at `min(vm.max_tx_gas, vm.max_block_gas)`) |
 | Vault withdrawals, threat indicators, stored headers, archive receipts | per owner / RPC / startup | not on the apply path | n/a |
 | Chain fork choice `load_records` / `adopt_heaviest` | headers | startup only | n/a |
 | Post-genesis: names commit prune (#493), scheduled payments (#502) | due index | 1,024 and 256 per block | bounded; comments on the PRs |

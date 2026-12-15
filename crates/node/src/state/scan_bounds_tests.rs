@@ -25,15 +25,23 @@ use primitive_types::U256;
 use tempfile::TempDir;
 
 use crate::consensus::bft::builder::seal;
-use crate::core::SealedEnvelope;
 use crate::core::block::BlockHeader;
+use crate::core::dex_payload::SwapRequest;
+use crate::core::sealed_payload::{
+    MAX_SEALED_CIPHERTEXT, RevealShare, derive_envelope_id, envelope_aad,
+};
 use crate::core::staking_payload::StakingAction;
+use crate::core::{SealedEnvelope, TxKind};
 use crate::error::NodeError;
 use crate::sealed::{CommitteeRecord, EnvelopeRecord, MAX_SEALED_PER_REVEAL_HEIGHT, envelope_key};
+use crate::state::Direction;
 use crate::state::account::Account;
+use crate::state::asset::encode_balance;
 use crate::state::context::BlockContext;
 use crate::state::db::{Overlay, StateDB};
-use crate::state::dex::{OrderRecord, PoolRecord, order_count_key, order_key, pool_key};
+use crate::state::dex::{
+    OrderRecord, PoolRecord, balance_key, order_count_key, order_key, pool_key,
+};
 use crate::state::dex_exec::MAX_BOOK_ORDERS_PER_BLOCK;
 use crate::state::staking::{STATE_KEY, StakingRecord};
 use crate::state::staking_exec::{MAX_STAKING_RECORD_BYTES, MAX_STAKING_TX_PER_BLOCK};
@@ -102,6 +110,10 @@ fn state_root_cost_against_stored_state() {
 // ----------------------------------------------------------------- sealed
 
 fn sealed_db(at_height: u64, envelopes: u64) -> (StateDB, TempDir) {
+    sealed_db_sized(at_height, envelopes, 256)
+}
+
+fn sealed_db_sized(at_height: u64, envelopes: u64, ciphertext: usize) -> (StateDB, TempDir) {
     let (db, dir) = open();
     db.seed_sealed_committee(&CommitteeRecord {
         encryption_key: [0; 32],
@@ -112,7 +124,7 @@ fn sealed_db(at_height: u64, envelopes: u64) -> (StateDB, TempDir) {
     for i in 0..envelopes {
         let record = EnvelopeRecord {
             sender: id_of(i),
-            ciphertext: vec![0; 256],
+            ciphertext: vec![0; ciphertext],
         };
         db.raw_put(&envelope_key(at_height, &id_of(i)), &record.encode())
             .unwrap();
@@ -166,6 +178,37 @@ fn a_reveal_height_holds_at_most_its_cap() {
     );
     db.stage_envelope(&mut overlay, &[1; 32], 2, &at(reveal + 1), context)
         .expect("another height is unaffected");
+}
+
+/// The refusal at a full reveal height reads keys, never the envelopes, so its
+/// cost does not grow with ciphertext size. A refused envelope pays no fee and
+/// is retried every block, so this is unpaid work.
+#[test]
+#[ignore = "timing; run with --ignored --nocapture"]
+fn sealed_refusal_cost_at_a_full_height() {
+    let reveal = 1_000;
+    let cap = MAX_SEALED_PER_REVEAL_HEIGHT as u64;
+    for size in [256, MAX_SEALED_CIPHERTEXT] {
+        let (db, _dir) = sealed_db_sized(reveal, cap, size);
+        let envelope = SealedEnvelope {
+            reveal_height: reveal,
+            ciphertext: vec![0; 64],
+        };
+        let t = median(|| {
+            let mut overlay = Overlay::default();
+            timed(|| {
+                db.stage_envelope(
+                    &mut overlay,
+                    &[1; 32],
+                    0,
+                    &envelope,
+                    BlockContext::at_height(900),
+                )
+                .expect_err("the height is full");
+            })
+        });
+        println!("sealed-refuse queued={cap} ciphertext={size:>6} B: median={t:?}");
+    }
 }
 
 // -------------------------------------------------------------------- dex
@@ -492,4 +535,144 @@ fn the_ranged_merge_matches_the_full_scan() {
             );
         }
     }
+}
+
+// ------------------------------------------------------- the reveal pass
+
+/// A sealed committee that can actually open envelopes, three of five.
+fn real_committee(db: &StateDB) -> Vec<maya_mev::MemberSecret> {
+    let (committee, secrets) = maya_mev::Committee::generate(3, 5).unwrap();
+    db.seed_sealed_committee(&CommitteeRecord::from_committee(&committee))
+        .unwrap();
+    secrets
+}
+
+/// Commits an envelope holding `kind` from `sender`, due at `reveal`, and
+/// stages enough decryption shares for it into `overlay`.
+fn due_envelope(
+    db: &StateDB,
+    overlay: &mut Overlay,
+    secrets: &[maya_mev::MemberSecret],
+    sender: &[u8; 32],
+    kind: &TxKind,
+    reveal: u64,
+) {
+    let committee = db
+        .sealed_committee(&Overlay::default())
+        .unwrap()
+        .unwrap()
+        .to_committee();
+    let id = derive_envelope_id(sender, 7);
+    let mut plaintext = Vec::new();
+    kind.encode_into(&mut plaintext);
+    let payload = maya_mev::seal(&committee, &plaintext, &envelope_aad(&id, reveal)).unwrap();
+    let record = EnvelopeRecord {
+        sender: *sender,
+        ciphertext: payload.encode(),
+    };
+    db.raw_put(&envelope_key(reveal, &id), &record.encode())
+        .unwrap();
+    for secret in secrets.iter().take(3) {
+        let share = secret.decryption_share(&payload).unwrap();
+        let share = RevealShare {
+            envelope: id,
+            member: share.index,
+            share: share.share.to_bytes(),
+            proof: share.proof.encode(),
+        };
+        db.stage_reveal_share(overlay, &share, BlockContext::at_height(reveal))
+            .unwrap();
+    }
+}
+
+/// Plaintext transactions that use the whole book budget do not make a
+/// revealed swap on another non-empty pair fail: the reveal pass has a budget
+/// of its own. Fails on a shared budget, where four full books touched by
+/// plaintext refused the revealed swap and consumed its envelope.
+#[test]
+fn plaintext_at_the_book_budget_does_not_fail_a_revealed_swap() {
+    let (db, _dir) = open();
+    let secrets = real_committee(&db);
+    let reveal = 50;
+    let full = crate::state::dex_exec::MAX_ORDERS_PER_BOOK;
+    for p in 0..4 {
+        db.raw_put(&order_count_key(&pair_of(p)), &full.to_le_bytes())
+            .unwrap();
+    }
+    let target = pair_of(4);
+    seed_book(&db, &target, 1);
+    db.raw_put(&order_count_key(&target), &1_u64.to_le_bytes())
+        .unwrap();
+    let trader = id_of(3_000_000);
+    db.raw_put(
+        &balance_key(&[1; 32], &trader),
+        &encode_balance(U256::from(1_000_u64)),
+    )
+    .unwrap();
+
+    let mut overlay = Overlay::default();
+    let swap = TxKind::Swap(SwapRequest {
+        pair: target,
+        direction: Direction::BaseToQuote.tag(),
+        amount_in: U256::from(100_u64),
+        min_out: U256::zero(),
+        deadline: reveal + 10,
+    });
+    due_envelope(&db, &mut overlay, &secrets, &trader, &swap, reveal);
+    // What four plaintext swaps on four full books leave behind.
+    for p in 0..4 {
+        db.touch_pair(&mut overlay, &pair_of(p)).unwrap();
+    }
+    assert_eq!(overlay.book_orders, MAX_BOOK_ORDERS_PER_BLOCK);
+
+    db.settle_sealed(&mut overlay, BlockContext::at_height(reveal))
+        .unwrap();
+
+    assert_eq!(overlay.revealed, 1);
+    assert!(
+        overlay.touched_pairs.contains(&target),
+        "the revealed swap must have reached its book"
+    );
+    assert!(overlay.swaps.get(&target).is_some_and(|s| s.len() == 1));
+    assert_eq!(overlay.book_orders, MAX_BOOK_ORDERS_PER_BLOCK + 1);
+}
+
+/// Sixteen plaintext staking transactions do not make a revealed staking
+/// action fail. Fails on a shared count, which refused the seventeenth
+/// whether it was plaintext or sealed.
+#[test]
+fn plaintext_at_the_staking_count_does_not_fail_a_revealed_delegation() {
+    let (db, _dir) = staked_db(0);
+    let secrets = real_committee(&db);
+    let reveal = 50;
+    let mut overlay = Overlay::default();
+    let sealer = id_of(4_000_000);
+    db.put_account(
+        &sealer,
+        &Account {
+            balance: U256::from(1_000_u64),
+            nonce: 0,
+        },
+    )
+    .unwrap();
+    let delegation = TxKind::Staking(Box::new(StakingAction::Delegate {
+        validator: [9; 32],
+        amount: U256::from(10_u64),
+    }));
+    due_envelope(&db, &mut overlay, &secrets, &sealer, &delegation, reveal);
+    for sender in 0..MAX_STAKING_TX_PER_BLOCK as u64 {
+        delegate(&db, &mut overlay, sender).expect("within the count");
+    }
+
+    db.settle_sealed(&mut overlay, BlockContext::at_height(reveal))
+        .unwrap();
+
+    assert_eq!(overlay.revealed, 1);
+    let stored = overlay.records[STATE_KEY].clone().unwrap();
+    let record = StakingRecord::decode(&stored).unwrap();
+    assert!(
+        record.staking.delegations.contains_key(&(sealer, [9; 32])),
+        "the revealed delegation must have applied"
+    );
+    assert_eq!(overlay.staking_actions, MAX_STAKING_TX_PER_BLOCK + 1);
 }
