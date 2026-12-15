@@ -60,9 +60,9 @@ Owner directive, 2026-11-29: **nightly only, never download stable**
 - The cargo-deny pin in `scripts/install_cargo_deny.sh` is not bumped by
   Dependabot. `scripts/check_cargo_deny_pin.sh` (security-audit, scheduled)
   fails once a newer release has been out 30 days.
-- `rust-version = "1.88"` in `Cargo.toml` is a declaration. Nothing compiles
-  with 1.88. Clippy's `incompatible_msrv` lint, on by default in the `clippy`
-  job, reads it and flags standard-library APIs stabilised after 1.88. It
+- `rust-version = "1.89"` in `Cargo.toml` is a declaration. Nothing compiles
+  with 1.89. Clippy's `incompatible_msrv` lint, on by default in the `clippy`
+  job, reads it and flags standard-library APIs stabilised after 1.89. It
   does not catch newer language syntax or a dependency's own MSRV.
 - To move the pin: edit `rust-toolchain.toml` and
   `hal/ebpf-net/programs/rust-toolchain.toml`, then every `toolchain:` and
