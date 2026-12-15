@@ -17,19 +17,22 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use custom_l1_node::consensus::bft::attest::Checkpoint;
+use custom_l1_node::consensus::bft::attest::{Attestation, Checkpoint};
 use custom_l1_node::consensus::bft::auth::MlDsaAuthenticator;
 use custom_l1_node::consensus::bft::certsync::{self, CertSource, PAGE, PageLimits};
 use custom_l1_node::consensus::bft::store::for_each_certificate;
 use custom_l1_node::consensus::bft::store::{CertPage, read_certificate_page};
+use custom_l1_node::consensus::bft::tripwire;
 use custom_l1_node::consensus::bft::wire::{
     BROADCAST, Envelope, decode_certificate, encode_certificate,
 };
 use custom_l1_node::consensus::bft::{BftDriver, BftSetup, Step};
 use custom_l1_node::consensus::chain::{Chain, ChainConfig};
+use custom_l1_node::consensus::halt::{self, HaltReason};
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, signing_key_from_seed};
 use custom_l1_node::crypto::validator_keys::{self as keys, SigningKey, VerifyingKey};
 use custom_l1_node::genesis::{Allocation, BftGenesis, GenesisBond, GenesisConfig, StakingGenesis};
+use custom_l1_node::network::FrameCheck;
 use custom_l1_node::state::db::StateDB;
 use maya_dag_bft::{Authenticator, Certificate, Message, Params, SignContext, SignKind};
 use tempfile::TempDir;
@@ -439,6 +442,11 @@ fn forged_or_insufficient_evidence_is_refused_and_nothing_is_logged() {
             "{forgery:?}: {refused}"
         );
         assert_eq!(logged(&mesh, 2, 1), before, "{forgery:?} reached the log");
+        assert_eq!(
+            halt::read(&mesh.members[2].bft_dir).unwrap(),
+            None,
+            "{forgery:?} halted the node (ADR-184)"
+        );
     }
 }
 
@@ -956,8 +964,12 @@ impl CertSource for Substituting {
     }
 }
 
+/// ADR-184: a valid copy of a
+/// logged slot with another vertex is two quorums for one slot. It used to be
+/// counted and the sync carried on; now the node halts, keeps the evidence,
+/// and stays halted across a restart until an operator clears the flag.
 #[test]
-fn a_valid_equivocating_copy_of_a_logged_slot_is_counted_and_does_not_abort_the_sync() {
+fn conflicting_quorum_tripwire_a_valid_conflicting_copy_halts_the_sync_and_the_restart() {
     let mut mesh = Mesh::new();
     mesh.run_until(|m| m.height(0) >= 3);
     // Member 2 keeps its epoch-0 log from before its outage.
@@ -972,7 +984,7 @@ fn a_valid_equivocating_copy_of_a_logged_slot_is_counted_and_does_not_abort_the_
         .position(|c| (c.vertex.round, c.vertex.author) == slot)
         .expect("the peer holds the slot");
     let alt = resigned(&mine, &mesh);
-    assert_ne!(encode_certificate(&alt), encode_certificate(&mine));
+    assert_ne!(alt.digest(), mine.digest(), "another vertex for the slot");
     let before = slot_copies(&mesh.members[2].bft_dir, 0, slot);
     assert_eq!(before.len(), 1, "one copy of the slot to start with");
 
@@ -981,16 +993,516 @@ fn a_valid_equivocating_copy_of_a_logged_slot_is_counted_and_does_not_abort_the_
         index,
         record: encode_certificate(&alt),
     };
-    let setup = &mesh.setups[2];
-    let m = &mut mesh.members[2];
-    let synced = certsync::sync(&mut m.chain, &source, setup, &m.bft_dir, 0, PAGE)
-        .expect("an equivocating copy must not abort the sync");
-    assert_eq!(synced.equivocations, 1, "counted as evidence");
+    let setup = mesh.setups[2].clone();
+    let dir = mesh.members[2].bft_dir.clone();
+    let height = mesh.height(2);
+    let Err(refused) = certsync::sync(&mut mesh.members[2].chain, &source, &setup, &dir, 0, PAGE)
+    else {
+        panic!("a second quorum for a logged slot must end the sync");
+    };
+    assert!(refused.to_string().contains("halted"), "{refused}");
+    let record = halt::read(&dir).unwrap().expect("the flag is on disk");
+    assert_eq!(record.reason, HaltReason::ConflictingQuorum);
+    let evidence = tripwire::load(&dir, &record).expect("the evidence is beside the flag");
     assert_eq!(
-        slot_copies(&mesh.members[2].bft_dir, 0, slot),
-        before,
-        "the first copy stays in the log"
+        evidence,
+        tripwire::Evidence::Certificates(Box::new((mine, alt))),
+        "the logged copy first, the conflicting one second"
     );
+    assert_eq!(slot_copies(&dir, 0, slot), before, "the first copy stays");
+    assert_eq!(mesh.height(2), height, "nothing was replayed");
+
+    // A restart: the node opens halted, says so, gossips the evidence again,
+    // and signs, builds and fetches nothing.
+    mesh.reopen_chain(2);
+    let m = &mut mesh.members[2];
+    let (mut driver, opening) = BftDriver::open(&setup, &dir, &mut m.chain, 0).unwrap();
+    assert!(driver.is_halted() && driver.status().halted);
+    assert_eq!(
+        opening.frames,
+        vec![evidence.encode()],
+        "only the evidence goes out"
+    );
+    assert!(opening.notices.iter().any(|n| n.contains("HALTED")));
+    for now in [1_000, 60_000] {
+        let step = driver.on_tick(&mut m.chain, now).unwrap();
+        assert!(step.frames.is_empty() && step.blocks.is_empty());
+    }
+    assert_eq!(m.chain.height(), height, "a halted node builds nothing");
+    assert!(
+        certsync::sync(&mut m.chain, &source, &setup, &dir, 0, PAGE)
+            .err()
+            .is_some_and(|e| e.to_string().contains("halted")),
+        "a halted node fetches nothing"
+    );
+
+    // Only the operator's clear lets it run again.
+    drop(driver);
+    assert!(halt::clear(&dir).unwrap().is_some());
+    let (driver, _) = BftDriver::open(&setup, &dir, &mut m.chain, 0).unwrap();
+    assert!(!driver.is_halted());
+}
+
+/// The last certificate member `i` logged in its current epoch: a slot its
+/// engine still holds.
+fn held_certificate(mesh: &Mesh, i: usize) -> Certificate {
+    let epoch = mesh.epoch(i).expect("member runs");
+    logged_certs(&mesh.members[i].bft_dir, epoch)
+        .pop()
+        .expect("a logged certificate")
+}
+
+fn cert_frame(c: Certificate, from: u16) -> Vec<u8> {
+    Envelope {
+        epoch: c.vertex.epoch,
+        from,
+        to: BROADCAST,
+        message: Message::Cert(c),
+    }
+    .encode()
+}
+
+/// ADR-184, live path: a gossiped certificate for a slot the engine holds,
+/// with another vertex and a valid quorum, halts the node at once; it sends
+/// the pair instead of its own frames, and a peer that verifies the pair
+/// halts too, whether or not it ever saw the second certificate.
+#[test]
+fn conflicting_quorum_tripwire_a_live_second_certificate_halts_and_the_evidence_spreads() {
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    let held = held_certificate(&mesh, 2);
+    let alt = resigned(&held, &mesh);
+    let now = mesh.now;
+    let m = &mut mesh.members[2];
+    let driver = m.driver.as_mut().unwrap();
+    let step = driver
+        .on_frame(&mut m.chain, now, &cert_frame(alt.clone(), 0))
+        .unwrap();
+    assert!(driver.is_halted(), "two quorums for one slot halt the node");
+    let evidence = tripwire::Evidence::Certificates(Box::new((held, alt)));
+    let frame = evidence.encode();
+    assert_eq!(
+        step.frames,
+        vec![frame.clone()],
+        "only the evidence goes out"
+    );
+    assert!(halt::read(&m.bft_dir).unwrap().is_some(), "durably");
+
+    let m3 = &mut mesh.members[3];
+    let peer = m3.driver.as_mut().unwrap();
+    assert_eq!(peer.check_frame(&frame), FrameCheck::Authentic, "relayed");
+    let relayed = peer.on_frame(&mut m3.chain, now, &frame).unwrap();
+    assert!(peer.is_halted(), "the peer halts on the proof");
+    assert_eq!(relayed.frames, vec![frame], "and passes it on");
+    assert!(halt::read(&m3.bft_dir).unwrap().is_some());
+}
+
+/// ADR-184: a forged second certificate or a forged pair halts nobody, so a
+/// peer cannot turn the tripwire into a way to stop honest nodes.
+#[test]
+fn conflicting_quorum_tripwire_forged_evidence_halts_nobody() {
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    let held = held_certificate(&mesh, 2);
+    let mut forged = resigned(&held, &mesh);
+    for s in &mut forged.signatures {
+        s[0] ^= 0xA5;
+    }
+    // One vertex under other signatures is a re-signed copy, not a conflict.
+    let mut same_vertex = held.clone();
+    same_vertex.signatures.reverse();
+    let now = mesh.now;
+    let m = &mut mesh.members[2];
+    let driver = m.driver.as_mut().unwrap();
+    for frame in [cert_frame(forged.clone(), 0), cert_frame(same_vertex, 0)] {
+        driver.on_frame(&mut m.chain, now, &frame).unwrap();
+        assert!(!driver.is_halted());
+    }
+    let pair = tripwire::Evidence::Certificates(Box::new((held.clone(), forged))).encode();
+    let one_vertex = tripwire::Evidence::Certificates(Box::new((held.clone(), held))).encode();
+    for frame in [pair, one_vertex] {
+        assert_eq!(driver.check_frame(&frame), FrameCheck::Forged);
+        driver.on_frame(&mut m.chain, now, &frame).unwrap();
+        assert!(!driver.is_halted());
+    }
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
+    // And the mesh carries on.
+    let height = mesh.height(0);
+    mesh.run_until(|m| m.height(0) > height + 2);
+    assert!(mesh.height(0) > height + 2);
+}
+
+/// ADR-184, compact evidence: whoever holds the captured keys can author
+/// vertices so large that the certificate pair exceeds the gossip bound. The
+/// vote pair (the slot, both digests, both quorums) verifies on its own and
+/// halts a peer that never saw either vertex; a forged one halts nobody.
+#[test]
+fn conflicting_quorum_tripwire_compact_evidence_halts_a_peer_and_forged_compact_evidence_does_not()
+{
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    let held = held_certificate(&mesh, 2);
+    let alt = resigned(&held, &mesh);
+    let pair = tripwire::Evidence::Certificates(Box::new((held, alt)));
+    let Some(tripwire::Evidence::Votes(votes)) = pair.compact() else {
+        panic!("a certificate pair compacts to votes");
+    };
+
+    let mut bad_signature = votes.clone();
+    bad_signature.sides[1].signatures[0][0] ^= 0xA5;
+    let mut other_slot = votes.clone();
+    other_slot.round += 2;
+    let mut short = votes.clone();
+    short.sides[1].votes.truncate(1);
+    short.sides[1].signatures.truncate(1);
+    let mut repeated = votes.clone();
+    repeated.sides[1].votes[1] = repeated.sides[1].votes[0];
+    repeated.sides[1].signatures[1] = repeated.sides[1].signatures[0].clone();
+    let mut one_digest = votes.clone();
+    one_digest.sides[1] = one_digest.sides[0].clone();
+
+    let now = mesh.now;
+    let m = &mut mesh.members[3];
+    let peer = m.driver.as_mut().unwrap();
+    for forged in [bad_signature, other_slot, short, repeated, one_digest] {
+        let frame = tripwire::Evidence::Votes(forged).encode();
+        assert_eq!(peer.check_frame(&frame), FrameCheck::Forged);
+        peer.on_frame(&mut m.chain, now, &frame).unwrap();
+        assert!(!peer.is_halted(), "forged compact evidence halted a node");
+    }
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
+
+    let evidence = tripwire::Evidence::Votes(votes);
+    let frame = evidence.encode();
+    assert!(frame.len() < pair.encode().len(), "compact is smaller");
+    assert_eq!(peer.check_frame(&frame), FrameCheck::Authentic, "relayed");
+    let step = peer.on_frame(&mut m.chain, now, &frame).unwrap();
+    assert!(peer.is_halted(), "two quorums for one slot halt the peer");
+    assert_eq!(step.frames, vec![frame], "and it passes the proof on");
+    assert_eq!(halted_with(&m.bft_dir), evidence);
+}
+
+/// ADR-184: a halted node gossips its evidence again on its ticks, once every
+/// `EVIDENCE_REGOSSIP_MS`. The one publish at the halt, or at boot, can find
+/// no peer to hear it, and the binary drops such a publish without a word.
+#[test]
+fn conflicting_quorum_tripwire_a_halted_node_gossips_its_evidence_again_on_a_fixed_interval() {
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    let held = held_certificate(&mesh, 2);
+    let alt = resigned(&held, &mesh);
+    let now = mesh.now;
+    let m = &mut mesh.members[2];
+    let driver = m.driver.as_mut().unwrap();
+    let step = driver
+        .on_frame(&mut m.chain, now, &cert_frame(alt, 0))
+        .unwrap();
+    assert!(driver.is_halted());
+    assert_eq!(step.frames.len(), 1, "the halt step sends the evidence");
+    let frame = step.frames[0].clone();
+
+    let interval = tripwire::EVIDENCE_REGOSSIP_MS;
+    let first = now + 250;
+    let mut tick_at = |at: u64| driver.on_tick(&mut m.chain, at).unwrap().frames;
+    assert!(tick_at(first).is_empty(), "not again at once");
+    assert!(tick_at(first + interval - 1).is_empty(), "not early");
+    assert_eq!(tick_at(first + interval), vec![frame.clone()]);
+    assert!(
+        tick_at(first + interval + 250).is_empty(),
+        "once per interval"
+    );
+    assert_eq!(tick_at(first + 2 * interval), vec![frame]);
+}
+
+/// A quorum checkpoint (three of four) of `block` at `height`, every
+/// attestation validly signed.
+fn signed_checkpoint(mesh: &Mesh, epoch: u64, height: u64, block: [u8; 32]) -> Checkpoint {
+    let tag = ChainTag::from_genesis(mesh.members[0].chain.genesis());
+    let signatures = (0..3u16)
+        .map(|v| {
+            let a = Attestation::sign(
+                &validator_key(usize::from(v)),
+                v,
+                &tag,
+                epoch,
+                height,
+                block,
+            )
+            .unwrap();
+            (v, a.signature)
+        })
+        .collect();
+    Checkpoint {
+        epoch,
+        height,
+        block,
+        signatures,
+    }
+}
+
+/// The frame kind 2 carried in an earlier draft of ADR-184: one quorum
+/// checkpoint, gossiped as evidence against any node whose block differs.
+fn lone_checkpoint_frame(c: &Checkpoint) -> Vec<u8> {
+    let mut frame = vec![tripwire::TRIPWIRE_FRAME, 1, 2];
+    frame.extend_from_slice(&c.epoch.to_le_bytes());
+    frame.extend_from_slice(&c.height.to_le_bytes());
+    frame.extend_from_slice(&c.block);
+    frame.extend_from_slice(&u16::try_from(c.signatures.len()).unwrap().to_le_bytes());
+    for (index, signature) in &c.signatures {
+        frame.extend_from_slice(&u32::from(*index).to_le_bytes());
+        frame.extend_from_slice(&u16::try_from(signature.len()).unwrap().to_le_bytes());
+        frame.extend_from_slice(signature);
+    }
+    frame
+}
+
+/// ADR-184 as amended (ER-32): one valid quorum checkpoint naming another
+/// block than this node's own at that height is not evidence. It proves this
+/// node's history differs from a quorum's, which a determinism bug or a
+/// damaged data directory also produces, and the answer to that is a resync,
+/// not a halt that outlives a restart. Its old frame is refused and not
+/// relayed, and nothing reaches the disk.
+#[test]
+fn conflicting_quorum_tripwire_a_lone_checkpoint_of_another_block_halts_nobody() {
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    let epoch = mesh.epoch(2).unwrap();
+    let own = mesh.members[2].chain.tip();
+    let height = mesh.height(2);
+    let other = signed_checkpoint(&mesh, epoch, height, [0xEE; 32]);
+    let agrees = signed_checkpoint(&mesh, epoch, height, own);
+    let now = mesh.now;
+    let m = &mut mesh.members[2];
+    let driver = m.driver.as_mut().unwrap();
+    for checkpoint in [other, agrees] {
+        let frame = lone_checkpoint_frame(&checkpoint);
+        assert_eq!(
+            driver.check_frame(&frame),
+            FrameCheck::Forged,
+            "not relayed"
+        );
+        let step = driver.on_frame(&mut m.chain, now, &frame).unwrap();
+        assert!(!driver.is_halted() && !driver.status().halted);
+        assert!(step.frames.is_empty());
+    }
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
+    let height = mesh.height(0);
+    mesh.run_until(|m| m.height(0) > height + 2);
+    assert!(mesh.height(0) > height + 2, "and the mesh carries on");
+}
+
+/// The member's halt record and evidence, which must be on disk.
+fn halted_with(dir: &Path) -> tripwire::Evidence {
+    let record = halt::read(dir).unwrap().expect("the flag is on disk");
+    assert_eq!(record.reason, HaltReason::ConflictingQuorum);
+    tripwire::load(dir, &record).expect("the evidence is beside the flag")
+}
+
+/// Ticks and frames reach member `i` and it sends nothing: it is halted.
+fn stays_silent(mesh: &mut Mesh, i: usize) {
+    let height = mesh.height(i);
+    for _ in 0..10 {
+        mesh.now += 250;
+        mesh.tick();
+        assert!(
+            mesh.queue.iter().all(|(from, _)| *from != i),
+            "a halted member ticked out a frame"
+        );
+        let frames: Vec<Vec<u8>> = mesh.queue.iter().map(|(_, f)| f.clone()).collect();
+        let now = mesh.now;
+        let m = &mut mesh.members[i];
+        let driver = m.driver.as_mut().unwrap();
+        for frame in &frames {
+            let step = driver.on_frame(&mut m.chain, now, frame).unwrap();
+            assert!(step.frames.is_empty() && step.blocks.is_empty());
+        }
+        mesh.pump(3_000);
+    }
+    assert_eq!(mesh.height(i), height, "a halted member built");
+}
+
+/// ADR-184, live rescue: a follower's engine keeps running while the node
+/// binary's rescue replays certificates beside it. A conflicting copy found
+/// by that replay halts the node on disk; the running engine must adopt the
+/// flag at once (`adopt_halt`, which the binary's rescue branch calls after a
+/// failed replay), not at the next restart, and from then on send nothing
+/// but the evidence.
+#[test]
+fn conflicting_quorum_tripwire_a_live_rescue_that_finds_a_conflict_halts_the_running_follower() {
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    {
+        let m = &mut mesh.members[2];
+        m.driver.as_mut().unwrap().follow_attested(&m.chain);
+    }
+    let mine = logged_certs(&mesh.members[2].bft_dir, 0)[0].clone();
+    let slot = (mine.vertex.round, mine.vertex.author);
+    let peer = mesh.peer_log(0);
+    let index = logged_certs(&peer.dir, 0)
+        .iter()
+        .position(|c| (c.vertex.round, c.vertex.author) == slot)
+        .expect("the peer holds the slot");
+    let alt = resigned(&mine, &mesh);
+    let source = Substituting {
+        honest: peer,
+        index,
+        record: encode_certificate(&alt),
+    };
+
+    // The rescue's replay, as the node binary runs it, beside the live engine.
+    let setup = mesh.setups[2].clone();
+    let m = &mut mesh.members[2];
+    let (head, (keys, weights)) = certsync::head_epoch(&m.chain, &setup).unwrap();
+    assert_eq!(head, 0);
+    let tag = ChainTag::from_genesis(m.chain.genesis());
+    let refused = certsync::fetch_epoch(
+        &source,
+        head,
+        &keys,
+        weights.as_deref(),
+        &m.bft_dir,
+        PAGE,
+        tag,
+    )
+    .expect_err("a second quorum for a logged slot ends the fetch");
+    assert!(refused.to_string().contains("halted"), "{refused}");
+    let evidence = halted_with(&m.bft_dir);
+    assert_eq!(
+        evidence,
+        tripwire::Evidence::Certificates(Box::new((mine, alt)))
+    );
+
+    let driver = m.driver.as_mut().unwrap();
+    assert!(driver.is_follower() && !driver.is_halted());
+    let step = driver
+        .adopt_halt()
+        .expect("the running engine adopts the flag");
+    assert!(driver.is_halted() && driver.status().halted);
+    assert_eq!(
+        step.frames,
+        vec![evidence.encode()],
+        "only the evidence goes out"
+    );
+    assert!(step.notices.iter().any(|n| n.contains("HALTED")));
+    assert!(driver.adopt_halt().is_none(), "adopted once");
+    stays_silent(&mut mesh, 2);
+}
+
+/// Attestation frames of `block` at `height` from every validator but
+/// `except`, each validly signed: what a captured quorum would gossip.
+fn forged_attestations(
+    mesh: &Mesh,
+    epoch: u64,
+    height: u64,
+    block: [u8; 32],
+    except: u16,
+) -> Vec<Vec<u8>> {
+    let tag = ChainTag::from_genesis(mesh.members[0].chain.genesis());
+    (0..4u16)
+        .filter(|v| *v != except)
+        .map(|v| {
+            Attestation::sign(
+                &validator_key(usize::from(v)),
+                v,
+                &tag,
+                epoch,
+                height,
+                block,
+            )
+            .unwrap()
+            .encode()
+        })
+        .collect()
+}
+
+/// ADR-184 as amended (ER-32), on a builder: a quorum's checkpoint of
+/// another block at a height this node has not built yet forms in its own
+/// collector; the node then builds its own block there. One quorum against
+/// one local history is a resync case, so the node does not halt, writes no
+/// flag, gossips no evidence, and keeps building.
+#[test]
+fn conflicting_quorum_tripwire_a_checkpoint_of_another_block_does_not_halt_the_builder() {
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    let epoch = mesh.epoch(2).unwrap();
+    let next = mesh.height(2) + 1;
+    assert!(
+        next < EPOCH_BLOCKS,
+        "the attestations stay inside one epoch"
+    );
+    let frames = forged_attestations(&mesh, epoch, next, [0xEE; 32], 2);
+    let now = mesh.now;
+    {
+        let m = &mut mesh.members[2];
+        let driver = m.driver.as_mut().unwrap();
+        for frame in frames {
+            let step = driver.on_frame(&mut m.chain, now, &frame).unwrap();
+            assert!(step.frames.is_empty());
+        }
+        assert_eq!(
+            driver.checkpoint().map(|c| (c.height, c.block)),
+            Some((next, [0xEE; 32])),
+            "the collector formed the other block's checkpoint"
+        );
+    }
+    mesh.run_until(|m| m.height(2) >= next + 2);
+    assert!(mesh.height(2) >= next + 2, "member 2 built past the height");
+    let m = &mesh.members[2];
+    let driver = m.driver.as_ref().unwrap();
+    assert!(!driver.is_halted() && !driver.status().halted);
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
+}
+
+/// ADR-184 as amended (ER-32), on a follower: its blocks come from the follow
+/// loop or a catch-up, outside the driver. A quorum checkpoint of another
+/// block at the height it then imports does not halt it either.
+#[test]
+fn conflicting_quorum_tripwire_a_checkpoint_of_another_block_does_not_halt_the_follower() {
+    let mut mesh = Mesh::new();
+    mesh.run_until(|m| m.height(0) >= 3);
+    {
+        let m = &mut mesh.members[3];
+        m.driver.as_mut().unwrap().follow_attested(&m.chain);
+    }
+    let epoch = mesh.epoch(3).unwrap();
+    let next = mesh.height(3) + 1;
+    assert!(next < EPOCH_BLOCKS, "the test stays inside one epoch");
+    let frames = forged_attestations(&mesh, epoch, next, [0xEE; 32], 3);
+    let now = mesh.now;
+    {
+        let m = &mut mesh.members[3];
+        let driver = m.driver.as_mut().unwrap();
+        for frame in frames {
+            driver.on_frame(&mut m.chain, now, &frame).unwrap();
+        }
+        assert_eq!(
+            driver.checkpoint().map(|c| (c.height, c.block)),
+            Some((next, [0xEE; 32]))
+        );
+    }
+    mesh.run_until(|m| m.height(0) > next);
+
+    // The follow loop imports the network's block at that height.
+    let id = mesh.members[0].chain.active_chain().unwrap()[usize::try_from(next).unwrap()];
+    let block = mesh.members[0]
+        .chain
+        .state()
+        .load_block(&id)
+        .unwrap()
+        .expect("the builder holds the body");
+    let now = mesh.now + 250;
+    let m = &mut mesh.members[3];
+    custom_l1_node::consensus::bft::catchup::import(&mut m.chain, vec![block]).unwrap();
+    let driver = m.driver.as_mut().unwrap();
+    let step = driver.on_tick(&mut m.chain, now).unwrap();
+    assert!(!driver.is_halted() && !driver.status().halted);
+    assert!(
+        step.frames
+            .iter()
+            .all(|f| f.first() != Some(&tripwire::TRIPWIRE_FRAME)),
+        "no evidence goes out"
+    );
+    assert_eq!(halt::read(&m.bft_dir).unwrap(), None, "no flag");
 }
 
 /// Returns the same non-empty page forever, claiming it is not the last.
