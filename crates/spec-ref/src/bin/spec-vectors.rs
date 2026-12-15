@@ -18,6 +18,9 @@ use maya_spec_ref::wire::{self, Frame};
 use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
 use serde_json::{Value, json};
 
+#[path = "spec-vectors/beacon_vectors.rs"]
+mod beacon_vectors;
+
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     bytes
@@ -1250,6 +1253,7 @@ fn main() {
         ("headers.json", header_vectors(&k)),
         ("consensus.json", consensus_vectors()),
         ("mining.json", mining_vectors()),
+        ("beacon.json", beacon_vectors::beacon_vectors()),
     ];
     let mut stale = Vec::new();
     for (name, doc) in outputs {
