@@ -13,6 +13,7 @@
 //!
 //! Run as `cargo xtask <command>` (the alias is in `.cargo/config.toml`).
 
+mod agent_pins;
 mod attacknet;
 mod bench_finality;
 mod bench_gate;
@@ -117,6 +118,7 @@ fn main() -> ExitCode {
         "site-integrity" => site_integrity::run(rest),
         "md-links" => md_links::run(rest),
         "toolchain-check" => toolchain_check::run(rest),
+        "agent-pins" => agent_pins::run(rest),
         "bench-gate" => return bench_gate::run(rest),
         "bench-report" => return bench_report::run(rest),
         "gap-register" => return gap_register::run(rest),
@@ -154,9 +156,10 @@ cargo xtask <command>
 
   disk [--check]        Report build-artifact size. `--check` exits non-zero
                         above the ceiling in xtask/src/disk.rs.
-  bench-gate --runner NAME [--record] LOG...
+  bench-gate --runner NAME [--record | --report-only] LOG...
                         Fail on a >5% regression of a tracked benchmark
                         against benchmarks/history.csv (same runner only).
+                        `--report-only` prints it without failing (hosted runners).
   bench-report          Criterion JSON to docs/benchmarks/algo_comparison.{{csv,md}}.
   gap-register          Print reports/11-gap-register.md (redirect to the file).
   reality-audit LOG [--markdown]
@@ -200,7 +203,8 @@ cargo xtask <command>
   go-no-go              Compute every mainnet launch gate from evidence:
                         PASS (with its evidence), FAIL, or NEEDS HUMAN.
   genesis-check FILE    Mainnet genesis policy: >=7 validators, no operator above
-                        20% of stake, stake-weighted, real difficulty, and a
+                        20% of stake, stake-weighted, real difficulty, no
+                        security council, and a
                         launch (--launch UNIX_SECS, default now) inside the
                         unbonding window of the genesis timestamp.
   eco-metrics           Ecosystem metrics computable from this repository
@@ -217,6 +221,9 @@ cargo xtask <command>
                         devcontainer file, script, build.rs, package manager
                         call or nested toolchain file installs or selects a
                         Rust toolchain other than rust-toolchain.toml's nightly.
+  agent-pins            Fail if an agent or tool config (.mcp.json, .claude/,
+                        scripts, workflows) fetches a package by @latest or
+                        without an exact version (npx, uvx, pipx run, dlx).
   claims-check          Fail if a public surface calls a feature \"first\",
                         \"only\" or \"unprecedented\" without citing a completed
                         docs/prior-art/ search that permits the claim.
@@ -232,7 +239,7 @@ cargo xtask <command>
                         baseline vs PGO build, medians of --runs runs.
   ceremony-rehearsal [--work DIR] [--no-mining] [--mining-timeout-mins N]
                         The mainnet genesis ceremony with throwaway keys:
-                        7 validator + 3 council keys, genesis-ceremony,
+                        7 validator keys (no council), genesis-ceremony,
                         genesis-check, then 7 validators from that genesis
                         (chain id, supply, address text, a paid share).
   mining-localnet [--gpu] [--seconds N]

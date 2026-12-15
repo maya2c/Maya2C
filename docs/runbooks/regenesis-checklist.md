@@ -10,9 +10,10 @@ against a live server on its own.
 | Item | Why it needs a fresh chain | Evidence it works |
 |---|---|---|
 | `bft.mining` (ADR-044), funded keyless reserve | mining has never run on the live testnet | `cargo xtask mining-localnet` |
-| Security council 2-of-3 (ADR-050) | the old genesis has none | `genesis-ceremony council ...` |
-| wasmtime 48.0.10 | consensus-VM bump, a hard fork; gas unchanged from 48.0.8 | `crates/vm/tests/gas_golden_tests.rs`, vm tests |
+| No security council on mainnet (ADR-050 amendment 2026-12-06) | a mainnet genesis must carry no `security_council`; a test chain may still carry one | `cargo xtask genesis-check` (`a_security_council_section_is_refused`); the ceremony refuses council flags on `maya-mainnet` |
+| wasmtime 48.0.11 (from 48.0.10, 2026-12-05, RUSTSEC-2026-0633..0648) | consensus-VM bump, a hard fork; gas must match the golden vectors recorded on 48.0.8 | `crates/vm/tests/gas_golden_tests.rs`, `compiler_pin_tests.rs`, vm tests |
 | `memory_init_cow(false)` (ADR-034 amendment 2026-11-23) | gas changes for every contract with a data segment (was host-dependent: Linux and Windows disagreed). Testnet validators upgrade together or the network is re-genesised; a mixed testnet splits on calls whose gas limit falls in the old gap | `a_data_segment_costs_the_same_gas_on_every_host_and_tier`, `gas_golden_tests.rs` |
+| Consensus signatures cover their slot, `domain ‖ epoch ‖ round ‖ author ‖ digest` (CT-05, ADR-033 amendments 2026-11-24 and 2026-11-30, spec CON-21) | every vertex, vote and attestation signature changes bytes; old and new binaries reject each other's votes. Validators and their remote signers upgrade together, or the testnet re-genesises. A remote signer's protection file and interchange format change too (records carry their epoch, format `5-maya2c-3`): an old file is refused at startup, so each signer starts a new protection file with the new genesis | `slot_label_tests.rs`, `epoch_tests.rs`, `remote_signer_tests.rs`, `a_signature_fills_only_the_slot_it_was_made_for` |
 | Suite byte on validator and council keys (NEW-2, ADR-153, spec CRY-7) | `RegisterValidator`, the `k:key:` record, council record v2 and council approvals change layout; the genesis state root of any chain with validators or a council changes | `a_registration_names_its_key_suite_and_only_a_validator_suite_decodes`, `every_member_key_carries_a_council_suite` |
 | Staking record v3, stake added in an epoch earns from the next | state format change | PR for `fix/reward-sniping` |
 | ML-DSA-87 validator keys (ADR-051 option 3) | key type is fixed in genesis | built (feat/validator-mldsa87, spec CRY-4); every key must be regenerated with the new binary |
@@ -29,7 +30,8 @@ against a live server on its own.
 
 1. `cargo xtask genesis-check <genesis.json>` passes on the candidate file. It enforces
    (`xtask/src/genesis_check.rs`, the full list is in `deploy/genesis/mainnet/README.md`):
-   no premine (only the keyless reserve is funded); `protocol_upgrades` empty; timestamp
+   no premine (only the keyless reserve is funded); `protocol_upgrades` empty; no
+   `security_council` section; timestamp
    within 365 days old and 90 days ahead; tail above zero; reserve exactly the lifetime
    emission; at least 7 validators; `anchor_timeout_ms` at least 500; staking floors set
    (1,000 coins self-bond, 1 coin delegation); every bond equal to `min_self_bond`; no
@@ -49,19 +51,27 @@ against a live server on its own.
 
 ## 2. Keys (Eric present; Claude never holds a key)
 
+Every key below is generated on an **offline machine** booted for the purpose
+(`docs/runbooks/genesis-ceremony.md`, "Every key is made on an offline
+machine"; ADR-183), never on a development or agent host, and never on a
+machine that is online while the key exists.
+
 1. One validator key per validator: `maya2c-node --generate-validator-key PATH
-   --validator-passphrase-file F` on the machine that will run it. Sealed from
-   creation; the passphrase file lives off the repo drive. On Linux or macOS
-   it must be mode 0600 (`umask 077` or `chmod 600`) on a filesystem that keeps
-   Unix permissions, not FAT, exFAT or NTFS removable media: the node and the
+   --validator-passphrase-file F` on the offline machine. Sealed from creation;
+   the passphrase file lives off the repo drive. On Linux or macOS it must be
+   mode 0600 (`umask 077` or `chmod 600`) on a filesystem that keeps Unix
+   permissions, not FAT, exFAT or NTFS removable media: the node and the
    ceremony tool refuse a passphrase file group or others can read. On Windows
    its access list must grant only the account that runs the node, SYSTEM and
    Administrators, on NTFS (`icacls <file> /inheritance:r /grant:r
    "<account>:F"`); FAT and exFAT hold no access list and are refused
-   (`validator-start-guards.md`, "Passphrase file access (Windows)").
-2. Three council keys on three devices: `genesis-ceremony council key --label L
-   --passphrase-file F`. Copy only `*.council.public` into the council folder;
-   the tool refuses a folder holding a `.sealed` file.
+   (`validator-start-guards.md`, "Passphrase file access (Windows)"). The
+   sealed file is then carried to the host that will run the validator.
+2. No council keys for mainnet (ADR-050 amendment 2026-12-06): mainnet launches
+   with no council. A test chain that wants one makes its keys with
+   `genesis-ceremony council key --label L --passphrase-file F --dice-entropy -`
+   on the offline machine and copies only `*.council.public` into the council
+   folder (`docs/runbooks/genesis-ceremony.md`).
 3. Back up each sealed key and its passphrase in two places before genesis.
 
 ## 3. Assemble (Eric runs; output is public except `*.secret`)
@@ -69,13 +79,12 @@ against a live server on its own.
 ```
 genesis-ceremony --chain-id <ID> --supply 0 \
   --validators validators.txt --mining mining.json --mining-reserve <UNITS> \
-  --council council-public --council-threshold 2 --council-max-pause-blocks <N> \
   --min-self-bond <UNITS> --min-delegation <UNITS> \
   --timestamp <UNIX> --out-dir out
 ```
 
 No `--difficulty-bits`: with a DAG-BFT committee the ceremony writes difficulty 0 whatever it is
-given. `--council-max-pause-blocks` is 6 hours of blocks (ADR-050): 21600 at one block a second.
+given. No council flags: on `maya-mainnet` the ceremony refuses them (ADR-050 amendment 2026-12-06).
 `--timestamp` must be within 365 days before and 90 days after the moment `genesis-check` runs,
 or the check refuses it. Rehearse all of this first with `cargo xtask ceremony-rehearsal`
 (throwaway keys, seven local validators; `reports/sessions/2026-11-08-ceremony-dry-run.md`).

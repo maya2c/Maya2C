@@ -44,7 +44,10 @@ pub use maya_amount::Amount;
 
 pub use concentration::{Concentration, concentration};
 pub use epoch::{EpochOutcome, MIN_COMMITTEE, Participation};
-pub use params::Params;
+pub use params::{
+    MAINNET_BLOCKS_PER_DAY, MAINNET_EPOCH_BLOCKS, MAINNET_JAIL_BLOCKS, MAINNET_UNBONDING_BLOCKS,
+    Params, epochs_covering,
+};
 pub use types::{
     Address, Effect, Stake, StakeError, Staking, Status, Unbonding, ValidatorId, ValidatorRecord,
 };

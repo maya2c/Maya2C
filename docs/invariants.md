@@ -65,7 +65,17 @@ phase that did it.
     compiled into `crates/governance/src/limits.rs`, appear in no `ParameterKey`, and
     are reachable by no transaction. Every governable value carries a hard range
     checked *twice* — when proposed and again when executed, because a release
-    between the two could have tightened it.
+    between the two could have tightened it. Since ADR-180 the quorum has an
+    absolute half as well: no vote counts with turnout below `MIN_QUORUM_WEIGHT`
+    (100,000 coins), and a vote may set the default signature suite only to a
+    suite with two signature families (`governance_turnout_floor_*`,
+    `governance_default_suite_*` in `crates/node/tests/governance_tests.rs`).
+    The floor is a fixed minimum, not a guard against capture: one holder of
+    that much still passes alone. The suite rule narrows a downgrade, it does not
+    close it: the compiled default is one family, the admitted move lowers
+    recorded strength and cannot be voted back, and a sunset of `0x30` is not
+    covered. Keeping governance off at genesis is a separate, still-open
+    activation-height gate.
 13. **No governance key's value is a program.** Native code is never fetched from
     chain state and run. A rule change either moves a number or flips between
     two implementations the binary already ships, as `crypto/dag/registry.rs`
@@ -195,7 +205,7 @@ phase that did it.
     block-level `InvariantViolation`, refused like a wrong state root, with no
     breaker written because there is no committed state to protect; an anomaly
     is a *judgement*, so the block commits and only the module halts, for
-    `BREAKER_BLOCKS` = 100. `Module::of(TxKind::Transfer)` is `None` and the
+    `BREAKER_BLOCKS` = 3,600 (one hour at one block per second, ADR-190). `Module::of(TxKind::Transfer)` is `None` and the
     match has no wildcard arm, so peer-to-peer payments are ungated by
     construction and adding a `TxKind` is a compile error until somebody
     assigns it. The guard reads only committed state and the block — no clock,
@@ -257,17 +267,19 @@ phase that did it.
     already written.** Governance's `ScheduleUpgrade` needs
     `MIN_UPGRADE_LEAD_BLOCKS` (30 days at one block per second) between the last
     height its proposal can execute at and its activation. The security council's
-    `SunsetSuites` needs `COUNCIL_SUNSET_LEAD_BLOCKS` (1,172,800 blocks, about
-    13.6 days) and may schedule nothing else. Neither can move funds or mint: a
+    `SunsetSuites` needs `COUNCIL_SUNSET_LEAD_BLOCKS` (3,592,000 blocks, about
+    41.6 days at one block per second) and may schedule nothing else. Neither can move funds or mint: a
     schedule entry switches on a dark feature or retires a suite. Both leads are
     compiled, so no proposal shortens them: `MIN_UPGRADE_LEAD_BLOCKS` in
     `crates/governance/src/limits.rs` (invariant 12), and
     `COUNCIL_SUNSET_LEAD_BLOCKS` in `crates/node/src/state/upgrades.rs`, derived
     as `vault::MAX_DELAY_BLOCKS + agility::MIN_MIGRATION_WINDOW`
-    (1,000,000 + 172,800) so a vault withdrawal a sunset announcement starts can
-    finish before the sunset height (ADR-082).
+    (1,000,000 + 2,592,000) so a vault withdrawal a sunset announcement starts can
+    finish before the sunset height (ADR-082). The figure was 1,172,800 until the
+    migration window was resized for one-second blocks (DECISIONS 2026-12-05).
     Pinned by `crates/node/tests/upgrade_schedule_tests.rs`
-    (`a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
+    (`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window`,
+    `a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
     `a_new_entry_must_lie_after_every_entry_already_written`) and
     `crates/node/tests/council_pause_tests.rs`
     (`a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version`)
