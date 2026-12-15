@@ -345,7 +345,8 @@ impl StateDB {
         // or staking action due here fail and be consumed (PR #522 review).
         // `touched_pairs` stays shared, so a book plaintext already touched
         // costs the reveal pass nothing. Each budget is therefore at most twice
-        // its cap per block.
+        // its cap per block (the book budget only while
+        // `dex.max_orders_per_book` is at most `MAX_BOOK_ORDERS_PER_BLOCK`).
         let plaintext_gas = std::mem::take(&mut overlay.vm_gas);
         let plaintext_books = std::mem::take(&mut overlay.book_orders);
         let plaintext_staking = std::mem::take(&mut overlay.staking_actions);

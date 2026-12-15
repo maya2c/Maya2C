@@ -368,8 +368,8 @@ fn staking_slot_count_at_its_cap() {
 // ------------------------------------------------------------- behaviour
 
 /// The books a block touches hold at most `MAX_BOOK_ORDERS_PER_BLOCK`
-/// resting orders between them; the first book and empty books are always
-/// admitted. Fails without the budget, which touched every pair.
+/// resting orders between them; the first non-empty book and empty books are
+/// always admitted. Fails without the budget, which touched every pair.
 #[test]
 fn the_books_a_block_touches_stay_within_the_budget() {
     let (db, _dir) = open();
@@ -635,6 +635,54 @@ fn plaintext_at_the_book_budget_does_not_fail_a_revealed_swap() {
     );
     assert!(overlay.swaps.get(&target).is_some_and(|s| s.len() == 1));
     assert_eq!(overlay.book_orders, MAX_BOOK_ORDERS_PER_BLOCK + 1);
+}
+
+/// One plaintext swap does not stop the reveal pass admitting its first book,
+/// however large. Fails when "first book" was read from `touched_pairs`, which
+/// both lanes share: the revealed swap on a book above the budget was refused
+/// and its envelope consumed (PR #522 review).
+#[test]
+fn a_plaintext_touch_does_not_cost_the_reveal_pass_its_first_book() {
+    let (db, _dir) = open();
+    let secrets = real_committee(&db);
+    let reveal = 50;
+    db.raw_put(&order_count_key(&pair_of(0)), &1_u64.to_le_bytes())
+        .unwrap();
+    let target = pair_of(4);
+    seed_book(&db, &target, 1);
+    db.raw_put(
+        &order_count_key(&target),
+        &(MAX_BOOK_ORDERS_PER_BLOCK + 1).to_le_bytes(),
+    )
+    .unwrap();
+    let trader = id_of(3_000_000);
+    db.raw_put(
+        &balance_key(&[1; 32], &trader),
+        &encode_balance(U256::from(1_000_u64)),
+    )
+    .unwrap();
+
+    let mut overlay = Overlay::default();
+    let swap = TxKind::Swap(SwapRequest {
+        pair: target,
+        direction: Direction::BaseToQuote.tag(),
+        amount_in: U256::from(100_u64),
+        min_out: U256::zero(),
+        deadline: reveal + 10,
+    });
+    due_envelope(&db, &mut overlay, &secrets, &trader, &swap, reveal);
+    db.touch_pair(&mut overlay, &pair_of(0)).unwrap();
+
+    db.settle_sealed(&mut overlay, BlockContext::at_height(reveal))
+        .unwrap();
+
+    assert_eq!(overlay.revealed, 1);
+    assert!(
+        overlay.touched_pairs.contains(&target),
+        "the revealed swap must have reached its book"
+    );
+    assert!(overlay.swaps.get(&target).is_some_and(|s| s.len() == 1));
+    assert_eq!(overlay.book_orders, MAX_BOOK_ORDERS_PER_BLOCK + 2);
 }
 
 /// Sixteen plaintext staking transactions do not make a revealed staking

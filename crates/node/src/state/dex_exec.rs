@@ -117,8 +117,10 @@ pub const MAX_FILLS_PER_BLOCK: usize = 1_024;
 /// block can touch was the real bound: 16 full books measured 545 ms on the
 /// test profile, and a block at the fee target carries about 190 transactions,
 /// each able to touch another pair (2026-11-13). A transaction that would
-/// touch a book past this budget is refused, never the block; the first book
-/// a block touches is always admitted, so a full book stays reachable.
+/// touch a book past this budget is refused, never the block; the first
+/// non-empty book in each lane (plaintext, sealed reveal) is always admitted,
+/// so a full book stays reachable. A lane therefore stays within this budget
+/// only while `dex.max_orders_per_book` is at most it.
 pub const MAX_BOOK_ORDERS_PER_BLOCK: u64 = 4 * MAX_ORDERS_PER_BOOK;
 
 /// Stored width of a dex counter: a little-endian `u64`, unchanged by ADR-046
@@ -393,7 +395,10 @@ impl StateDB {
         }
         let resting = self.load_counter(overlay, &order_count_key(pair))?;
         let total = overlay.book_orders.saturating_add(resting);
-        if !overlay.touched_pairs.is_empty() && total > MAX_BOOK_ORDERS_PER_BLOCK {
+        // Keyed on this lane's count, not on `touched_pairs`, which the sealed
+        // reveal pass shares with plaintext: otherwise one plaintext swap would
+        // stop the reveal pass admitting its first book (PR #522 review).
+        if overlay.book_orders != 0 && total > MAX_BOOK_ORDERS_PER_BLOCK {
             return Err(NodeError::Trade {
                 operation: "book budget",
                 reason: format!(
