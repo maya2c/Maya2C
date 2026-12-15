@@ -6,7 +6,13 @@
 //!                       --identity-keystore I --allow-node <hex ML-DSA-65 pk> --listen 127.0.0.1:9701
 //! maya2c-signer export  --keystore K --passphrase-file P --protection DB > interchange.json
 //! maya2c-signer import  --keystore K --passphrase-file P --protection DB --file interchange.json
+//! maya2c-signer open-epoch --protection DB --epoch E
 //! ```
+//!
+//! `open-epoch` is the catch-up after an absence of more than
+//! `MAX_EPOCHS_AHEAD` staking epochs, which the signer refuses to cross on a
+//! node's word (`maya_signer::protection`). Run it with the signer stopped,
+//! naming the chain's current epoch. It only moves forward.
 //!
 //! The passphrase is read from a file (mode 0600, typically a tmpfs mount
 //! provisioned by the operator) and wiped after use. It is never taken from
@@ -127,7 +133,7 @@ fn args() -> Result<(String, BTreeMap<String, String>), String> {
     let mut it = std::env::args().skip(1);
     let cmd = it
         .next()
-        .ok_or("usage: maya2c-signer <init|serve|export|import> [--flag value]…")?;
+        .ok_or("usage: maya2c-signer <init|serve|export|import|open-epoch> [--flag value]…")?;
     let mut flags = BTreeMap::new();
     while let Some(k) = it.next() {
         let v = it.next().ok_or(format!("{k} needs a value"))?;
@@ -307,6 +313,26 @@ fn main() -> Result<(), String> {
             let pk = maya_signer::backend::SignerBackend::public_key(&backend).to_vec();
             let n = db.import(&file, &pk).map_err(|e| e.to_string())?;
             println!("imported {n} records");
+            Ok(())
+        }
+        "open-epoch" => {
+            let epoch: u64 = flag(&f, "epoch")?
+                .parse()
+                .map_err(|e| format!("--epoch: {e}"))?;
+            let mut db = SlashingDb::open(&PathBuf::from(flag(&f, "protection")?))
+                .map_err(|e| e.to_string())?;
+            if db.open_epoch(epoch).map_err(|e| e.to_string())? {
+                println!(
+                    "epoch {epoch} opened; older epochs than {} are retired",
+                    epoch.saturating_sub(maya_signer::protection::KEEP_PAST_EPOCHS)
+                );
+            } else {
+                println!(
+                    "nothing changed: the current epoch is already {}",
+                    db.current_epoch()
+                        .map_or_else(String::new, |e| e.to_string())
+                );
+            }
             Ok(())
         }
         other => Err(format!("unknown command {other}")),
