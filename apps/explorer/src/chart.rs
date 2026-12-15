@@ -19,6 +19,13 @@ const HEIGHT: f64 = 200.0;
 /// Margin inside the viewBox, so a peak bar does not touch the edge.
 const PAD: f64 = 8.0;
 
+/// A sample index or count as a coordinate factor. Exact up to `u32::MAX`
+/// samples, far past anything a page draws; beyond that it saturates rather
+/// than rounding silently, as `usize as f64` would.
+fn coord(n: usize) -> f64 {
+    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
 /// One labelled value in a series.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
@@ -36,13 +43,13 @@ pub fn bar_chart(samples: &[Sample], title: &str) -> String {
     }
     let values = clean(samples);
     let peak = peak(&values);
-    let slot = (WIDTH - 2.0 * PAD) / samples.len() as f64;
+    let slot = (WIDTH - 2.0 * PAD) / coord(samples.len());
     let bar_width = (slot * 0.8).max(1.0);
 
     let mut out = open(title);
     for (i, (sample, value)) in samples.iter().zip(&values).enumerate() {
         let height = scaled(*value, peak);
-        let x = PAD + slot * i as f64 + (slot - bar_width) / 2.0;
+        let x = PAD + slot * coord(i) + (slot - bar_width) / 2.0;
         let y = HEIGHT - PAD - height;
         let _ = write!(
             out,
@@ -72,7 +79,7 @@ pub fn line_chart(samples: &[Sample], title: &str) -> String {
             let x = if count == 1 {
                 WIDTH / 2.0
             } else {
-                PAD + (WIDTH - 2.0 * PAD) * i as f64 / (count - 1) as f64
+                PAD + (WIDTH - 2.0 * PAD) * coord(i) / coord(count - 1)
             };
             (x, HEIGHT - PAD - scaled(*value, peak))
         })

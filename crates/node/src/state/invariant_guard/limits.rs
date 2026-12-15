@@ -9,12 +9,19 @@
 
 /// Blocks a tripped module stays in emergency read-only mode.
 ///
-/// A hundred blocks is roughly twenty-five minutes at this chain's target
-/// spacing — long enough that a human sees the alert and short enough that a
-/// false positive is an outage measured in minutes rather than a governance
-/// emergency. Nothing re-arms it automatically: it expires, and if the
-/// condition still holds the next block trips it again.
-pub const BREAKER_BLOCKS: u64 = 100;
+/// One hour: 60 × 60 s ÷ 1 s per block = 3,600 blocks at the measured
+/// one-second spacing (`docs/block-time.md`). The old value, 100, was sized
+/// as "twenty-five minutes" for 15-second blocks and lasted 100 seconds here:
+/// the module was open again before anyone could read the alert.
+///
+/// An hour is long enough that an operator sees the alert and a council
+/// quorum can sign a pause (`CouncilKind::Pause`) before the window lapses,
+/// and short enough that a false positive is an outage of one module for an
+/// hour rather than a governance emergency. Transfers are never gated
+/// (invariant 28), so a false positive does not stop payments. Nothing re-arms
+/// it automatically: it expires, and if the condition still holds the next
+/// block trips it again.
+pub const BREAKER_BLOCKS: u64 = 3_600;
 
 /// How far a pool's value per share may fall in one block, in basis points.
 ///
@@ -78,3 +85,18 @@ pub const SHIELDED_DRAIN_FLOOR: u64 = 1_000_000;
 
 /// Basis-point denominator.
 pub const BPS_DENOMINATOR: u64 = 10_000;
+
+#[cfg(test)]
+mod tests {
+    use super::BREAKER_BLOCKS;
+
+    /// Register item one-second-windows-undersized: the breaker holds for an
+    /// hour of wall time at one block per second, not 100 seconds.
+    #[test]
+    fn one_second_windows_undersized_breaker_holds_one_hour() {
+        const SECS_PER_BLOCK: u64 = 1;
+        const ONE_HOUR_SECS: u64 = 60 * 60;
+        assert_eq!(BREAKER_BLOCKS, 3_600);
+        assert_eq!(BREAKER_BLOCKS * SECS_PER_BLOCK, ONE_HOUR_SECS);
+    }
+}

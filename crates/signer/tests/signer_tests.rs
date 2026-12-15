@@ -29,6 +29,7 @@ fn service(dir: &TempDir) -> Service<KeystoreBackend> {
 fn req(kind: Kind, round: u64, author: u16, tag: &[u8]) -> Request {
     Request {
         kind,
+        epoch: 0,
         round,
         author,
         digest: *blake3::hash(tag).as_bytes(),
@@ -77,8 +78,10 @@ fn signatures_cover_exactly_the_bytes_validators_verify() {
     let Response::Signed(sig) = s.handle(&r) else {
         panic!("refused")
     };
-    // ADR-033: VOTE_DOMAIN ‖ digest, the node's own message, nothing more.
-    let expected = [maya_dag_bft::VOTE_DOMAIN, r.digest.as_slice()].concat();
+    // ADR-033 as amended for CT-05 and the epoch (2026-11-30):
+    // VOTE_DOMAIN ‖ epoch ‖ round ‖ author ‖ digest, the node's own message,
+    // nothing more.
+    let expected = maya_dag_bft::slot_message(maya_dag_bft::VOTE_DOMAIN, 0, 1, 0, &r.digest);
     assert_eq!(signed_message(&r), expected);
     let public: &[u8; validator::PUBLIC_KEY_LEN] = s.public_key().try_into().unwrap();
     let sig: &[u8; validator::SIGNATURE_LEN] = sig.as_slice().try_into().unwrap();
@@ -178,7 +181,7 @@ fn a_crash_between_persist_and_signature_cannot_lead_to_a_double_sign() {
     {
         // The approval is durable, then the process dies before signing.
         let mut db = SlashingDb::open(&path).unwrap();
-        db.approve(Kind::Vote, 20, 3, req(Kind::Vote, 20, 3, b"A").digest)
+        db.approve(Kind::Vote, 0, 20, 3, req(Kind::Vote, 20, 3, b"A").digest)
             .unwrap();
     }
     let mut s = Service::new(
@@ -201,7 +204,7 @@ fn a_torn_record_fails_closed() {
     let path = dir.path().join("protection.jsonl");
     {
         let mut db = SlashingDb::open(&path).unwrap();
-        db.approve(Kind::Vote, 1, 0, [1; 32]).unwrap();
+        db.approve(Kind::Vote, 0, 1, 0, [1; 32]).unwrap();
     }
     std::fs::OpenOptions::new()
         .append(true)
@@ -378,24 +381,28 @@ fn history_is_bounded_and_survives_compaction() {
         for round in 1..=top {
             db.approve(
                 Kind::Vertex,
+                0,
                 round,
                 0,
                 *blake3::hash(&round.to_le_bytes()).as_bytes(),
             )
             .unwrap();
         }
-        let floor = db.floor();
+        let floor = db.floor(Kind::Vote, 0);
         assert_eq!(floor, top - RETAIN_ROUNDS);
         // Below the floor: refused, even though its slot record is gone.
-        assert!(db.approve(Kind::Vote, floor - 1, 1, [7; 32]).is_err());
+        assert!(db.approve(Kind::Vote, 0, floor - 1, 1, [7; 32]).is_err());
         // Too far ahead, or an author id no committee has.
         assert!(
-            db.approve(Kind::Vote, top + MAX_AHEAD + 1, 1, [7; 32])
+            db.approve(Kind::Vote, 0, top + MAX_AHEAD + 1, 1, [7; 32])
                 .is_err()
         );
-        assert!(db.approve(Kind::Vote, top, MAX_AUTHORS, [7; 32]).is_err());
+        assert!(
+            db.approve(Kind::Vote, 0, top, MAX_AUTHORS, [7; 32])
+                .is_err()
+        );
         // Inside the window: fine.
-        db.approve(Kind::Vote, top - 5, 1, [7; 32]).unwrap();
+        db.approve(Kind::Vote, 0, top - 5, 1, [7; 32]).unwrap();
     }
     let lines = std::fs::read_to_string(&path).unwrap().lines().count();
     let bound = usize::try_from(2 * (RETAIN_ROUNDS + 2)).unwrap() + 1_024;
@@ -406,10 +413,10 @@ fn history_is_bounded_and_survives_compaction() {
     // After reopening: the history kept still refuses a conflict, the floor
     // still refuses the past, and the proposal watermark survived.
     let mut db = SlashingDb::open(&path).unwrap();
-    assert!(db.approve(Kind::Vote, top - 5, 1, [8; 32]).is_err());
-    assert!(db.approve(Kind::Vertex, top - 10, 0, [9; 32]).is_err());
-    assert!(db.approve(Kind::Vertex, 5, 0, [9; 32]).is_err());
-    db.approve(Kind::Vertex, top + 1, 0, [9; 32]).unwrap();
+    assert!(db.approve(Kind::Vote, 0, top - 5, 1, [8; 32]).is_err());
+    assert!(db.approve(Kind::Vertex, 0, top - 10, 0, [9; 32]).is_err());
+    assert!(db.approve(Kind::Vertex, 0, 5, 0, [9; 32]).is_err());
+    db.approve(Kind::Vertex, 0, top + 1, 0, [9; 32]).unwrap();
 }
 
 #[test]
@@ -452,6 +459,30 @@ fn an_attestation_is_signed_once_per_height_under_its_own_domain() {
 }
 
 #[test]
+fn an_attestation_at_a_signed_height_is_refused_under_another_committee_index() {
+    // A validator's committee index changes between epochs, and the epoch is
+    // only inside the digest. Keyed by (height, index), a compromised node
+    // could get two blocks attested at one height, one per epoch; keyed by
+    // height, it cannot.
+    let dir = TempDir::new().unwrap();
+    let mut s = service(&dir)
+        .with_attestations(SlashingDb::open(&dir.path().join("attestations.jsonl")).unwrap());
+    assert!(signed(&s.handle(&req(
+        Kind::Attestation,
+        120,
+        3,
+        b"epoch e, block 1"
+    ))));
+    assert!(
+        !signed(&s.handle(&req(Kind::Attestation, 120, 4, b"epoch e+1, block 2"))),
+        "a second digest at height 120 under another index is refused"
+    );
+    // Votes keep their per-author slots: one validator votes for every author.
+    assert!(signed(&s.handle(&req(Kind::Vote, 7, 3, b"vertex of 3"))));
+    assert!(signed(&s.handle(&req(Kind::Vote, 7, 4, b"vertex of 4"))));
+}
+
+#[test]
 fn a_signer_without_an_attestation_database_refuses_attestations() {
     let dir = TempDir::new().unwrap();
     let mut s = service(&dir);
@@ -460,4 +491,81 @@ fn a_signer_without_an_attestation_database_refuses_attestations() {
         signed(&s.handle(&req(Kind::Vote, 1, 0, b"vertex"))),
         "votes still sign"
     );
+}
+
+// Red team (P2 verification): moving history between machines.
+
+#[test]
+fn importing_a_conflicting_history_closes_the_slot_to_both_digests() {
+    // Two machines each signed a different vertex for one slot (the double
+    // sign already happened elsewhere). After the union neither may be
+    // signed again, not even the one this machine signed itself: which of the
+    // two the network saw is unknowable here.
+    let (dir_a, dir_b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut a, mut b) = (service(&dir_a), service(&dir_b));
+    assert!(signed(&a.handle(&req(Kind::Vote, 30, 2, b"A"))));
+    assert!(signed(&b.handle(&req(Kind::Vote, 30, 2, b"B"))));
+    let pk = a.public_key().to_vec();
+    assert_eq!(a.db_mut().import(&b.db().export(&pk), &pk).unwrap(), 1);
+    assert!(!signed(&a.handle(&req(Kind::Vote, 30, 2, b"B"))));
+    assert!(!signed(&a.handle(&req(Kind::Vote, 30, 2, b"A"))));
+    // The poisoned slot is the only one closed.
+    assert!(signed(&a.handle(&req(Kind::Vote, 30, 3, b"A"))));
+}
+
+#[test]
+fn an_imported_proposal_history_carries_its_watermark() {
+    let (dir_a, dir_b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut a, mut b) = (service(&dir_a), service(&dir_b));
+    assert!(signed(&a.handle(&req(Kind::Vertex, 40, 0, b"old machine"))));
+    let pk = a.public_key().to_vec();
+    b.db_mut().import(&a.db().export(&pk), &pk).unwrap();
+    // A different slot, below the round the key already proposed in.
+    assert!(!signed(&b.handle(&req(
+        Kind::Vertex,
+        39,
+        1,
+        b"new machine"
+    ))));
+    assert!(signed(&b.handle(&req(Kind::Vertex, 41, 0, b"new machine"))));
+    // And it survives a restart of the importing signer.
+    drop(b);
+    let mut b = service(&dir_b);
+    assert!(!signed(&b.handle(&req(
+        Kind::Vertex,
+        40,
+        0,
+        b"new machine"
+    ))));
+}
+
+#[test]
+fn a_bad_interchange_file_imports_nothing() {
+    use maya_signer::protection::FORMAT;
+    let dir = TempDir::new().unwrap();
+    let mut s = service(&dir);
+    assert!(signed(&s.handle(&req(Kind::Vertex, 7, 0, b"v"))));
+    let pk = s.public_key().to_vec();
+    let good = s.db().export(&pk);
+
+    let mut wrong_version = good.clone();
+    wrong_version.metadata.interchange_format_version = "5".into();
+    let mut bad_root = good.clone();
+    bad_root.data[0].signed_vertices[0].signing_root = "zz".repeat(32);
+    let mut bad_round = good.clone();
+    bad_round.data[0].signed_vertices[0].round = "-1".into();
+
+    let dir2 = TempDir::new().unwrap();
+    let mut fresh = service(&dir2);
+    for (what, file) in [
+        ("version", &wrong_version),
+        ("root", &bad_root),
+        ("round", &bad_round),
+    ] {
+        assert!(fresh.db_mut().import(file, &pk).is_err(), "{what}");
+    }
+    assert_eq!(good.metadata.interchange_format_version, FORMAT);
+    // Another key's history is not this key's: nothing is taken from it.
+    assert_eq!(fresh.db_mut().import(&good, b"another key").unwrap(), 0);
+    assert!(signed(&fresh.handle(&req(Kind::Vertex, 7, 0, b"other"))));
 }

@@ -110,7 +110,7 @@ impl Bot {
                     None => latest.push((r.from, r.text)),
                 },
                 Err(ChatError::NoSession) => {
-                    eprintln!("bot: skipped a message for an unknown session")
+                    eprintln!("bot: skipped a message for an unknown session");
                 }
                 Err(e) => eprintln!("bot: could not open a message: {e}"),
             }

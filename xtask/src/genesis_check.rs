@@ -12,6 +12,12 @@
 //! ADR-044), so a chain with mining passes at difficulty 0 and one without
 //! mining needs a block difficulty. The fee floor must be at least
 //! [`MIN_BASE_FEE`] (pre-audit S-007).
+//!
+//! No council (ADR-050 amendment 2026-12-06): a mainnet genesis carries no
+//! `security_council`. The council's keys use one signature family, and its
+//! powers in code reach past a bounded pause (it can stage suite sunsets, which
+//! are permanent schedule entries), so mainnet launches with the automatic circuit
+//! breakers only. A council can come later only behind an activation height.
 
 use maya_amount::Amount;
 use serde::Deserialize;
@@ -52,6 +58,11 @@ struct Genesis {
     /// Scheduled protocol upgrades. None may be pending at launch.
     #[serde(default)]
     protocol_upgrades: Vec<serde_json::Value>,
+    /// The genesis security council. Mainnet launches with none (ADR-050
+    /// amendment 2026-12-06); kept unparsed because only its presence matters.
+    /// `null` reads as absent, as the node reads it.
+    #[serde(default)]
+    security_council: Option<serde_json::Value>,
     bft: Bft,
 }
 
@@ -270,7 +281,7 @@ fn normalized_address(address: &str) -> String {
 /// empty means the genesis passes. The clock is a parameter so the window is
 /// testable and the policy never reads the wall clock itself.
 /// The launch rules that concern money, time and upgrades: no premine, no
-/// pending upgrade, a sane timestamp, and a tail. Split out of [`problems`] so
+/// pending upgrade, no council, a sane timestamp, and a tail. Split out of [`problems_at`] so
 /// each function stays readable.
 fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
     let mut out = Vec::new();
@@ -288,6 +299,12 @@ fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
             "{} protocol upgrade(s) scheduled at genesis: none may be pending at launch",
             g.protocol_upgrades.len()
         ));
+    }
+    if g.security_council.is_some() {
+        out.push(
+            "a security_council section: mainnet launches with no council, so no key held by a person can pause a module or stage a suite sunset (ADR-050 amendment 2026-12-06)"
+                .to_string(),
+        );
     }
     if g.timestamp.saturating_add(MAX_GENESIS_AGE_SECS) < now {
         out.push(format!(
@@ -311,9 +328,34 @@ fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
     out
 }
 
-fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
+/// `Params::DEVNET.unbonding_epochs` (crates/staking) and the node's
+/// `TARGET_BLOCK_TIME`, repeated because xtask does not link the node.
+const UNBONDING_EPOCHS: u64 = 7;
+const TARGET_BLOCK_SECS: u64 = 15;
+
+/// A genesis-only node measures its unbonding window at the target block time
+/// (`rejoin::block_interval_secs` with no history). A launch later than that
+/// window after the genesis timestamp makes every production node's tip look
+/// time-old, so it refuses to start unless its operator names the genesis
+/// (`--trusted-block 0:<genesis id>`, ADR-043 amendment 2026-11-24).
+fn launch_window_rule(g: &Genesis, launch: u64) -> Option<String> {
+    let window = UNBONDING_EPOCHS
+        .saturating_mul(g.bft.staking.epoch_blocks?)
+        .saturating_mul(TARGET_BLOCK_SECS);
+    (g.timestamp.saturating_add(window) < launch).then(|| {
+        format!(
+            "timestamp {} is more than the {window} s unbonding window before the launch ({launch}): every production node would refuse to start on genesis alone until its operator passes --trusted-block 0:<genesis id>. Re-sign the genesis with a timestamp nearer launch",
+            g.timestamp
+        )
+    })
+}
+
+/// Every problem with the genesis `text`, checked at `now` and for a planned
+/// `launch` (the launch-window rule).
+fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String> {
     let g: Genesis = serde_json::from_str(text).map_err(|e| format!("not a genesis file: {e}"))?;
     let mut out = launch_rules(&g, now);
+    out.extend(launch_window_rule(&g, launch));
     if g.bft.validators.len() < MIN_VALIDATORS {
         out.push(format!(
             "{} validators, need at least {MIN_VALIDATORS}",
@@ -403,15 +445,22 @@ fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let path = args
-        .first()
-        .ok_or("usage: cargo xtask genesis-check <genesis.json>")?;
+    const USAGE: &str = "usage: cargo xtask genesis-check <genesis.json> [--launch UNIX_SECS]";
+    let path = args.first().ok_or(USAGE)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| format!("system clock is before 1970: {e}"))?
         .as_secs();
-    let found = problems(&text, now)?;
+    // The planned launch, for a check run at the ceremony; the clock otherwise.
+    let launch = match &args[1..] {
+        [] => now,
+        [flag, secs] if flag == "--launch" => secs
+            .parse()
+            .map_err(|_| format!("--launch {secs}: not unix seconds"))?,
+        _ => return Err(USAGE.to_string()),
+    };
+    let found = problems_at(&text, now, launch)?;
     if found.is_empty() {
         println!("genesis-check: PASS ({path})");
         return Ok(());
@@ -434,6 +483,11 @@ mod tests {
     /// The node's `lifetime_emission` of the mainnet schedule at 3,600-block
     /// epochs (`deploy/genesis/mainnet/README.md`).
     const RESERVE: &str = "122753829695359067419575633036805965021648";
+
+    /// Checked at `now`, launching at `now`.
+    fn problems(text: &str, now: u64) -> Result<Vec<String>, String> {
+        problems_at(text, now, now)
+    }
 
     fn check(text: &str) -> Result<Vec<String>, String> {
         problems(text, NOW)
@@ -722,6 +776,26 @@ mod tests {
     }
 
     #[test]
+    fn a_security_council_section_is_refused() {
+        let council = "\"security_council\":{\"members\":[\"aa\",\"bb\",\"cc\"],\"threshold\":2,\"max_pause_blocks\":21600},\"bft\"";
+        let g = genesis(20, true, &EVEN).replace("\"bft\"", council);
+        let found = check(&g).unwrap();
+        assert!(
+            found.iter().any(|p| p.contains("security_council")),
+            "{found:?}"
+        );
+        // A 1-of-1 council is refused the same way: presence is the breach.
+        let one = genesis(20, true, &EVEN).replace(
+            "\"bft\"",
+            "\"security_council\":{\"members\":[\"aa\"],\"threshold\":1,\"max_pause_blocks\":1},\"bft\"",
+        );
+        assert!(!check(&one).unwrap().is_empty());
+        // `null` is no council, as the node reads it.
+        let null = genesis(20, true, &EVEN).replace("\"bft\"", "\"security_council\":null,\"bft\"");
+        assert!(check(&null).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_timestamp_is_judged_against_the_clock_passed_in() {
         let at = |ts: u64| {
             genesis(20, true, &EVEN).replace(
@@ -730,7 +804,9 @@ mod tests {
             )
         };
         assert!(problems(&at(NOW), NOW).unwrap().is_empty());
-        assert!(problems(&at(NOW - 364 * DAY), NOW).unwrap().is_empty());
+        // Launching at its own timestamp, a genesis checked 364 days later passes.
+        let old = NOW - 364 * DAY;
+        assert!(problems_at(&at(old), NOW, old).unwrap().is_empty());
         assert!(problems(&at(NOW + 89 * DAY), NOW).unwrap().is_empty());
         let stale = problems(&at(NOW - 366 * DAY), NOW).unwrap();
         assert!(
@@ -741,6 +817,20 @@ mod tests {
         assert!(
             future.iter().any(|p| p.contains("after the check")),
             "{future:?}"
+        );
+    }
+
+    #[test]
+    fn a_launch_past_the_unbonding_window_of_the_genesis_timestamp_is_refused() {
+        // 7 epochs of 3,600 blocks at 15 s: 378,000 s. A production node holding
+        // only this genesis would refuse to start one second past it.
+        let window = 7 * 3_600 * 15;
+        let g = genesis(20, true, &EVEN);
+        assert!(problems_at(&g, NOW, NOW + window).unwrap().is_empty());
+        let late = problems_at(&g, NOW, NOW + window + 1).unwrap();
+        assert!(
+            late.iter().any(|p| p.contains("--trusted-block 0:")),
+            "{late:?}"
         );
     }
 

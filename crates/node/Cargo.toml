@@ -7,8 +7,8 @@ version.workspace = true
 # workspace crate reads as unlicensed.
 publish.workspace = true
 edition.workspace = true
-# Edition 2024 needs 1.85, but the code also uses `u64::is_multiple_of` (1.87)
-# and `slice::as_chunks` (1.88). Declaring the real floor makes a stale
+# Edition 2024 needs 1.85, but the code also uses `u64::is_multiple_of` (1.87),
+# `slice::as_chunks` (1.88) and `File::try_lock` (1.89). Declaring the real floor makes a stale
 # toolchain fail with a clear message instead of a wall of errors.
 rust-version.workspace = true
 
@@ -329,13 +329,6 @@ harness = false
 
 [[bench]]
 name = "algo_comparison"
-harness = false
-
-# The neural base-fee gain's cost per block and per burst, beside signed
-# admission and block validation — see the file's header for why it reports
-# rather than asserts.
-[[bench]]
-name = "gas_predictor"
 harness = false
 
 # The block relay: its fixed header against flatbuffers, the per-datagram cost

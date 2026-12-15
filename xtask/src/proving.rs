@@ -119,24 +119,8 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
     }
     std::fs::write(work.join("validators.txt"), lines).map_err(|e| e.to_string())?;
 
-    // Three council keys, public halves only in the folder the tool reads.
-    let council = work.join("council");
-    let keys = work.join("council-keys");
-    std::fs::create_dir_all(&council).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&keys).map_err(|e| e.to_string())?;
-    let pass = work.join("council-pass");
-    std::fs::write(&pass, PASSWORD).map_err(|e| e.to_string())?;
-    for label in ["c1", "c2", "c3"] {
-        devnet::output(
-            Command::new(devnet::bin("genesis-ceremony"))
-                .args(["council", "key", "--label", label, "--passphrase-file"])
-                .arg(&pass)
-                .current_dir(&keys),
-        )?;
-        let public = format!("{label}.council.public");
-        std::fs::copy(keys.join(&public), council.join(&public)).map_err(|e| e.to_string())?;
-    }
-
+    // No council: mainnet launches without one (ADR-050 amendment 2026-12-06),
+    // and `genesis-check` refuses a genesis that names one.
     let out = work.join("ceremony");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -150,14 +134,7 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
             .arg(work.join("validators.txt"))
             .arg("--mining")
             .arg(root.join("deploy/genesis/mainnet/mining.json"))
-            .args(["--mining-reserve", RESERVE, "--council"])
-            .arg(&council)
-            .args([
-                "--council-threshold",
-                "2",
-                "--council-max-pause-blocks",
-                "7200",
-            ])
+            .args(["--mining-reserve", RESERVE])
             .args(["--min-self-bond", &MIN_SELF_BOND.to_string()])
             .args(["--min-delegation", &MIN_DELEGATION.to_string()])
             .args(["--timestamp", &now.to_string(), "--out-dir"])
@@ -258,7 +235,7 @@ fn run(root: &Path, work: &Path, hours: u64, gpu: bool) -> Result<()> {
         "maya2c-gpu-miner",
     ])?;
     let genesis = setup(work, root)?;
-    let date = chrono_date();
+    let date = crate::stamp::date(crate::stamp::utc_now());
     let dir = root.join("reports").join("proving");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut report = Report {
@@ -351,25 +328,6 @@ fn run(root: &Path, work: &Path, hours: u64, gpu: bool) -> Result<()> {
     Ok(())
 }
 
-/// Today's date, UTC, as `YYYY-MM-DD`, from the system clock (a report name,
-/// not a consensus input).
-fn chrono_date() -> String {
-    let days = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() / 86_400);
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-    let z = i64::try_from(days).unwrap_or(0) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,12 +341,5 @@ mod tests {
         assert_eq!(RESERVE_ADDRESS.len(), 64);
         assert!(RESERVE_ADDRESS.starts_with(&tag));
         assert!(RESERVE_ADDRESS[tag.len()..].chars().all(|c| c == '0'));
-    }
-
-    #[test]
-    fn the_report_date_is_a_civil_date() {
-        let d = chrono_date();
-        assert_eq!(d.len(), 10);
-        assert!(d.starts_with("20"));
     }
 }

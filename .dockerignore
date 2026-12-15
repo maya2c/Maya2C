@@ -1,0 +1,7 @@
+# The build context of infra/docker/Dockerfile and Dockerfile.pool is the
+# repository root, and both COPY whole source directories. Build output and
+# version-control data are never inputs to an image: a developer's target/
+# reached 336 GiB, and a nested workspace keeps a target/ of its own.
+.git
+**/target
+**/node_modules

@@ -69,6 +69,30 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+// RUSTSEC-2026-0620: curve25519-dalek's AVX-512 backend computes some scalar
+// multiplications wrongly, and 4.1.3 on nightly picks it at run time on an
+// AVX-512 IFMA CPU. `.cargo/config.toml` passes this cfg, which pins dalek to
+// its serial backend; an environment RUSTFLAGS replaces that file's flags, so
+// a build that dropped it stops here instead of producing a binary whose
+// curve arithmetic depends on the CPU. A second backend value defeats the pin
+// too — dalek's build script only honours the cfg when it is the only value —
+// so the known ones are refused here, and any other one by the shared build
+// script (`crates/build-guard/dalek_backend_build.rs`). rustdoc is exempt
+// here: it never receives rustflags and generates no code.
+#[cfg(all(
+    not(any(doc, doctest)),
+    any(
+        not(curve25519_dalek_backend = "serial"),
+        curve25519_dalek_backend = "simd",
+        curve25519_dalek_backend = "avx512",
+        curve25519_dalek_backend = "unstable_avx512",
+        curve25519_dalek_backend = "fiat",
+    )
+))]
+compile_error!(
+    "RUSTSEC-2026-0620: build with `--cfg curve25519_dalek_backend=\"serial\"` and no other curve25519_dalek_backend value. .cargo/config.toml sets it; an environment RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS replaces that file's flags and must carry it (docs/build.md)"
+);
+
 pub mod cipher;
 pub mod committee;
 pub mod error;

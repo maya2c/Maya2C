@@ -9,9 +9,12 @@
 //!      --data-dir /data \
 //!      --rpc-addr 0.0.0.0:8545 \
 //!      --p2p-port 30333 \
-//!      --bootnode /dns4/seed-node/tcp/30333 \
+//!      --bootnode /dns4/seed-node/tcp/30333/p2p/12D3KooWJqH5AUQ1zPkMke18rcc8VHN2TWQ5XudGX3tP8zPLuyjB \
 //!      --mine --threads 2
 //! ```
+//!
+//! A public or DNS `--bootnode` must name its `/p2p/<peer id>`, or the node
+//! refuses to start unless `--allow-unpinned-bootnodes` is passed (ADR-151).
 //!
 //! ## Node identity
 //!
@@ -51,6 +54,7 @@ use libp2p::Multiaddr;
 // gone.
 mod bft;
 mod bootnode_fallback;
+mod bootnode_policy;
 mod import;
 mod power_guard;
 mod pruning;
@@ -59,6 +63,7 @@ mod safety_guard;
 mod update_notice;
 mod validator_key;
 use custom_l1_node::consensus::bft::catchup::Anchor;
+use custom_l1_node::consensus::bft::doppelganger::{InstanceLock, Listen};
 use import::{backfill_loop, block_import_loop};
 use pruning::{open_or_bootstrap, pruning_loop, pruning_services};
 
@@ -82,8 +87,8 @@ const ROTATION_HEIGHT_SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
 
 /// How far ahead of the tip the next epoch's cache is generated.
 ///
-/// A hundred blocks is twenty-five minutes at a 15-second target, against a
-/// generation that takes about a second. Deliberately far more headroom than
+/// A hundred blocks is about a hundred seconds at one block a second
+/// (docs/block-time.md), against a generation that takes about a second. Deliberately far more headroom than
 /// the job needs: the cost of being early is one extra 64 MiB allocation that
 /// was going to be made anyway, and the cost of being late is every node on the
 /// network stalling on the same block.
@@ -213,11 +218,17 @@ struct Args {
     /// Start a validator with no BFT safety log on a recent chain (audit L-2).
     /// The operator's statement that this key never signed in this epoch.
     never_signed: bool,
+    /// How long a validator listens for another instance of its key before
+    /// it signs (ADR-182).
+    doppelganger: Listen,
     /// DAG-BFT: catch up through this peer's attested checkpoint and follow
     /// attested blocks (ADR-038), for a node that was down too long to rejoin.
     catch_up_from: Vec<String>,
     /// Keep private and loopback peer addresses (a local devnet only).
     allow_private_peers: bool,
+    /// Accept bootnodes that pin no peer id at public or DNS addresses
+    /// (`bootnode_policy`). Devnets only.
+    allow_unpinned_bootnodes: bool,
     /// Start a validator on a power plan that may sleep the PC (Windows).
     allow_sleep: bool,
     /// DAG-BFT: never propose a validator registration bonding less than
@@ -289,8 +300,10 @@ impl Default for Args {
             trusted_block: None,
             allow_unconfirmed_start: false,
             never_signed: false,
+            doppelganger: Listen::DEFAULT,
             catch_up_from: Vec::new(),
             allow_private_peers: false,
+            allow_unpinned_bootnodes: false,
             allow_sleep: false,
             min_register_bond: 0,
             validator_key: None,
@@ -321,12 +334,14 @@ fn print_usage() {
          /ip4/127.0.0.1/tcp/31101/ws behind a tunnel; repeatable\n  \
          --bootnode <ADDR>    peer multiaddr to dial (TCP, or\n                           \
          /dns4/<host>/tcp/443/wss/p2p/<id>); repeatable\n  \
+         --allow-unpinned-bootnodes  accept --bootnode addresses with no\n                           \
+         /p2p/<id> outside a local network (devnets)\n  \
          --sync-from <URL>    peer JSON-RPC endpoint to backfill history from\n  \
          --dual-kem <MODE>    HQC alongside ML-KEM: off (default), preferred,\n  \
          \x20                    or required. See docs/pq-transport.md\n  \
          --mlkem1024 <MODE>   ML-KEM-1024 (NIST level 5): preferred (default),\n  \
          \x20                    off (ML-KEM-768 only), or required (1024 only)\n  \
-         --prune              prune bodies older than one DAG epoch (30,000 blocks)\n  \
+         --prune              prune bodies older than 30,000 blocks (about 8.3 h)\n  \
          --prune-depth <N>    prune bodies older than N blocks (implies --prune)\n  \
          --snapshot-depth <N> serve snapshots once N blocks deep, without pruning\n  \
          --prune-without-archive  prune without writing any archive first\n  \
@@ -350,10 +365,16 @@ fn print_usage() {
          offline longer than about 13 days on 3,600-block epochs restores with --bootstrap-from (ADR-060)\n  \
          --allow-unconfirmed-start  start with an old tip and no source head beyond the window. Only for a\n                           \
          halted network (longer than the window) or a genesis signed long before launch. It is\n                           \
-         refused otherwise, because an eclipsed node looks the same. Prefer --trusted-block\n  \
+         refused otherwise, because an eclipsed node looks the same. Prefer --trusted-block.\n                           \
+         Not in production builds (CON-08): a mainnet node always starts from --trusted-block\n  \
          --i-know-this-validator-never-signed  start a committee validator whose <data-dir>/bft is missing\n                           \
          on a recent chain. Only for a key that signed nothing this epoch: otherwise it can sign\n                           \
          a round twice, which is equivocation and is slashed\n  \
+         --doppelganger-rounds <N>  a validator listens for N new certified rounds (default 8),\n                           \
+         and at least 5 s plus up to 5 s at random, before it signs; it refuses to sign if it\n                           \
+         sees its own key signing elsewhere, then or later (ADR-182). 0 turns the listen off\n  \
+         --doppelganger-window-ms <MS>  longest that listen lasts before the random part (default\n                           \
+         15000), for a committee that restarts all at once and has no rounds to show\n  \
          --allow-sleep        Windows: start a validator even if the AC power plan can sleep the PC\n  \
          --validator-key <PATH>  DAG-BFT validator key; without it the node observes\n  \
          --generate-validator-key <PATH>  write a new validator key, print its public key;\n                           \
@@ -440,10 +461,16 @@ fn parse_args_from(arguments: impl Iterator<Item = String>) -> Result<Args, Box<
             "--snapshot-interval" => args.snapshot_interval = Some(value()?.parse()?),
             "--bootstrap-from" => args.bootstrap_from = Some(value()?),
             "--trusted-block" => args.trusted_block = Some(parse_trusted_block(&value()?)?),
-            "--allow-unconfirmed-start" => args.allow_unconfirmed_start = true,
+            "--allow-unconfirmed-start" => {
+                rejoin::unconfirmed_start_permitted(cfg!(feature = "production"))?;
+                args.allow_unconfirmed_start = true;
+            }
             "--i-know-this-validator-never-signed" => args.never_signed = true,
+            "--doppelganger-rounds" => args.doppelganger.rounds = value()?.parse()?,
+            "--doppelganger-window-ms" => args.doppelganger.window_ms = value()?.parse()?,
             "--catch-up-from" => args.catch_up_from.push(value()?),
             "--allow-private-peers" => args.allow_private_peers = true,
+            "--allow-unpinned-bootnodes" => args.allow_unpinned_bootnodes = true,
             "--allow-sleep" => args.allow_sleep = true,
             "--min-register-bond" => args.min_register_bond = value()?.parse()?,
             "--validator-key" => args.validator_key = Some(PathBuf::from(value()?)),
@@ -835,6 +862,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     for entry in &node_config.network.bootnodes {
         args.bootnodes.push(entry.parse()?);
     }
+    for bootnode in &args.bootnodes {
+        bootnode_policy::check_pinned(bootnode, args.allow_unpinned_bootnodes)?;
+    }
     // A validator on a plan that sleeps the PC refuses to start (Windows).
     power_guard::guard(
         args.validator_key.is_some() || args.remote_signer.is_some(),
@@ -851,6 +881,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if mode == "dag-bft" && args.mine {
         return Err("--mine is a proof-of-work flag; this genesis runs dag-bft".into());
     }
+    // Before anything opens `bft/` or the state: a second process on this data
+    // directory stops here, not after both have signed (ADR-182). Held until
+    // `main` returns; the OS releases it however the process ends.
+    let _instance_lock = match &config.bft {
+        Some(_) => {
+            let lock = InstanceLock::acquire(&args.data_dir.join(bft::BFT_DIR))?;
+            println!("instance:    locked {}", lock.path().display());
+            Some(lock)
+        }
+        None => None,
+    };
 
     check_shielded_guard(
         &config.chain_id,
@@ -931,6 +972,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if args.allow_private_peers {
         p2p.allow_private_peer_addresses();
     }
+    // DAG-BFT imports no gossiped block (`block_import_loop` runs only under
+    // proof of work), so relaying them was free amplification for any peer.
+    if config.bft.is_some() {
+        p2p.ignore_block_gossip();
+    }
+    // Pinned bootnodes are exempt from the per-source caps: a flood from
+    // their address must not refuse the links this node was told to keep.
+    // They still hold at most two connections, like any peer.
+    for peer in args
+        .bootnodes
+        .iter()
+        .filter_map(bootnode_policy::pinned_peer)
+    {
+        p2p.reserve_peer(peer);
+    }
     // Logged unconditionally, including the default. An operator debugging a
     // connection failure between two nodes needs to know which side offered
     // what, and "the line is absent" is a worse answer than "off".
@@ -941,12 +997,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
         p2p.listen_on(ws.clone())?;
         println!("p2p ws:      {ws}");
     }
+    if let Some(warning) =
+        bootnode_policy::tunnel_warning(&args.ws_listen, args.allow_private_peers)
+    {
+        eprintln!("{warning}");
+    }
     // Taken before `spawn` consumes the node. The epoch clock is also how the
     // block import loop tells the transport how far the chain has come, which
     // is what drives session rotation off chain height rather than the clock.
     let pq_stats = p2p.session_stats();
     let pq_epoch = p2p.epoch_clock();
     let network = p2p.spawn();
+    // Both pools feed consensus, so each counts the other's nonces as pooled:
+    // a wallet's nonce n through gossip and n + 1 over RPC is no gap.
+    if !rpc_pool.link_sibling(network.mempool()) {
+        eprintln!("mempool: the RPC and gossip pools were already linked elsewhere");
+    }
     // Consensus tasks, watched below: one ending stops the node (S-022).
     let mut critical = tokio::task::JoinSet::new();
     tokio::spawn(rotation_height_loop(Arc::clone(&chain), pq_epoch.clone()));
@@ -1073,6 +1139,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
             args.allow_unconfirmed_start,
         )
         .await?;
+        // ADR-182: a validator starts as an observer and takes its key back only
+        // after a listen that saw no other instance of that key signing.
+        let listen_key = setup.signer.clone().filter(|_| args.doppelganger.enabled());
+        let start_setup = match listen_key {
+            Some(_) => custom_l1_node::consensus::bft::BftSetup {
+                signer: None,
+                ..setup.clone()
+            },
+            None => setup.clone(),
+        };
         // Certificate replay (ADR-052) verifies against the committee alone and
         // would ignore the trusted block, so a node held to one skips it.
         // Otherwise a node that comes back from a replay is a full engine, so it
@@ -1080,7 +1156,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let replayed = if args.catch_up_from.is_empty() || anchor != Anchor::Unanchored {
             None
         } else {
-            match bft::sync_certificates(&args.catch_up_from, &chain, &setup, &args.data_dir).await
+            match bft::sync_certificates(&args.catch_up_from, &chain, &start_setup, &args.data_dir)
+                .await
             {
                 Ok((url, driver, opening)) => {
                     println!(
@@ -1099,7 +1176,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let synced = replayed.as_ref().map(|(url, _, _)| url.clone());
         let (mut driver, opening) = match replayed {
             Some((_, driver, opening)) => (driver, opening),
-            None => bft::open(&setup, &args.data_dir, &chain)?,
+            None => bft::open(&start_setup, &args.data_dir, &chain)?,
         };
         let mut rescue_requests = None;
         if let Some(first) = args.catch_up_from.first() {
@@ -1136,9 +1213,28 @@ async fn main() -> Result<(), Box<dyn Error>> {
         // reachable source, or none serving the chain through it, nothing was
         // caught up, and the node does not start (B49).
         rejoin::require_reached(&lock_chain(&chain), anchor)?;
+        // After catch-up, so the listen starts from the tip this node will
+        // sign above, and its window is spent on the live network.
+        match listen_key {
+            Some(key) => {
+                driver.begin_listen(key, args.doppelganger, &lock_chain(&chain), bft::now_ms())?;
+                println!(
+                    "doppelganger: listening for {} rounds or {} ms before signing (ADR-182)",
+                    args.doppelganger.rounds, args.doppelganger.window_ms
+                );
+            }
+            None if setup.signer.is_some() => eprintln!(
+                "warning: doppelganger listen off: this validator signs at once, and a second \
+                 instance of its key on another host would not be noticed (ADR-182)"
+            ),
+            None => {}
+        }
         let size = setup.committee.len();
         match driver.validator_id() {
             Some(id) => println!("dag-bft:     validator {id} of {size}"),
+            None if driver.is_listening() => {
+                println!("dag-bft:     validator of {size}, observing until the listen ends");
+            }
             None => println!("dag-bft:     observer of {size} validators"),
         }
         critical.spawn(bft::bft_loop(
@@ -1237,9 +1333,9 @@ async fn terminated() {
 /// How often a node short of peers dials its bootnodes again.
 const REDIAL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Dials the configured bootnodes again while this node has fewer peers than
-/// it has bootnodes. A dial made before the other node was listening fails
-/// once and is never retried by libp2p; discovery only reaches peers through
+/// Dials the configured bootnodes again while any of them is missing
+/// (`bootnode_policy::bootnodes_satisfied`). A dial made before the other
+/// node was listening fails once and is never retried by libp2p; discovery only reaches peers through
 /// peers already connected. The attacknet found seven validators started
 /// together left in fragments, no quorum anywhere, for good. A bootnode
 /// whose address names its peer id is skipped once connected. With no peer
@@ -1274,7 +1370,7 @@ async fn redial_bootnodes(
             println!("bootnodes:   none reachable; dialing the built-in fallback list");
         }
         fallback_active = use_fallback;
-        if !use_fallback && connected.len() >= bootnodes.len() {
+        if !use_fallback && bootnode_policy::bootnodes_satisfied(&bootnodes, &connected) {
             continue;
         }
         let extra: &[Multiaddr] = if use_fallback { &fallback } else { &[] };

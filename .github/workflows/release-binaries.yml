@@ -15,7 +15,9 @@
 #                       wallet, chat and hub update bundles, then a `sign`
 #                       job signs every file
 #                       keylessly with cosign (Sigstore, GitHub OIDC: no key
-#                       in the repository) and attests build provenance, then
+#                       in the repository) and attests build provenance (it
+#                       runs no repository code; `sbom` and `verify` build
+#                       the SBOM and run the self-check without OIDC), then
 #                       a `release` job creates a GitHub Release with the
 #                       archives and a SHA256SUMS file. Pushing that tag
 #                       publishes, so it needs `APPROVED: release`
@@ -46,12 +48,14 @@ jobs:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, exe: "" }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, exe: "" }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, exe: ".exe" }
-          - { os: macos-14, target: aarch64-apple-darwin, exe: "" }
+          - { os: macos-15, target: aarch64-apple-darwin, exe: "" }
           # Intel Macs, cross-built on the Apple-silicon runner; the smoke
           # test below runs it under Rosetta.
-          - { os: macos-14, target: x86_64-apple-darwin, exe: "" }
+          - { os: macos-15, target: x86_64-apple-darwin, exe: "" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # RocksDB is C++ and bindgen needs libclang. .cargo/config.toml links
       # x86_64 Linux through clang + mold; the other targets use their default.
@@ -130,9 +134,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-14, ubuntu-24.04]
+        os: [windows-latest, macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # Tauri 2 on Linux: WebKitGTK 4.1; keyring's secret-service backend
       # needs D-Bus. RocksDB (linked through the node crate) needs clang.
@@ -175,13 +181,19 @@ jobs:
             fi
             pub=$(tr -d '\r\n' < apps/updater-pubkey.txt)
             cfg="$RUNNER_TEMP/updater.json"
-            printf '{"version":"0.1.%s","bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://maya2c.dev/updates/wallet.json"]}}}\n' \
+            printf '{"version":"0.1.%s","bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","requireSignedVersion":true,"endpoints":["https://maya2c.dev/updates/wallet.json"]}}}\n' \
               "$GITHUB_RUN_NUMBER" "$pub" > "$cfg"
             echo "args=--config $cfg --no-sign" >> "$GITHUB_OUTPUT"
             echo "update bundles built unsigned, signed by updater-sign: version 0.1.$GITHUB_RUN_NUMBER"
           else
             echo "not a release tag or no pubkey: no update bundles"
           fi
+
+      # Fails if Cargo.lock would change: `cargo tauri build` does not get --locked.
+      - name: Lockfile is current
+        shell: bash
+        working-directory: apps/wallet-gui/src-tauri
+        run: cargo metadata --locked --format-version 1 >/dev/null
 
       - name: Build installers
         working-directory: apps/wallet-gui/src-tauri
@@ -217,9 +229,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-14, ubuntu-24.04]
+        os: [windows-latest, macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # WebKitGTK 4.1 for Tauri; D-Bus for keyring's secret-service backend,
       # where the chat identity seed lives; clang and mold for the repo's
@@ -261,13 +275,19 @@ jobs:
             fi
             pub=$(tr -d '\r\n' < apps/updater-pubkey.txt)
             cfg="$RUNNER_TEMP/updater.json"
-            printf '{"version":"0.1.%s","bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://maya2c.dev/updates/chat.json"]}}}\n' \
+            printf '{"version":"0.1.%s","bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","requireSignedVersion":true,"endpoints":["https://maya2c.dev/updates/chat.json"]}}}\n' \
               "$GITHUB_RUN_NUMBER" "$pub" > "$cfg"
             echo "args=--config $cfg --no-sign" >> "$GITHUB_OUTPUT"
             echo "update bundles built unsigned, signed by updater-sign: version 0.1.$GITHUB_RUN_NUMBER"
           else
             echo "not a release tag or no pubkey: no update bundles"
           fi
+
+      # Fails if Cargo.lock would change: `cargo tauri build` does not get --locked.
+      - name: Lockfile is current
+        shell: bash
+        working-directory: apps/chat-gui/src-tauri
+        run: cargo metadata --locked --format-version 1 >/dev/null
 
       - name: Build installers
         working-directory: apps/chat-gui/src-tauri
@@ -312,9 +332,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-14, ubuntu-24.04]
+        os: [windows-latest, macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # WebKitGTK for Tauri; clang for RocksDB, which the miner links
       # through the node crate.
@@ -354,7 +376,7 @@ jobs:
             fi
             pub=$(tr -d '\r\n' < apps/updater-pubkey.txt)
             cfg="$RUNNER_TEMP/hub-updater.json"
-            printf '{"version":"0.1.%s","bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://maya2c.dev/updates/hub.json"]}}}\n' \
+            printf '{"version":"0.1.%s","bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","requireSignedVersion":true,"endpoints":["https://maya2c.dev/updates/hub.json"]}}}\n' \
               "$GITHUB_RUN_NUMBER" "$pub" > "$cfg"
             echo "HUB_UPDATER_CONFIG=$cfg" >> "$GITHUB_ENV"
             echo "update bundles built unsigned, signed by updater-sign: version 0.1.$GITHUB_RUN_NUMBER"
@@ -408,6 +430,39 @@ jobs:
             apps/hub/src-tauri/target/release/bundle/deb/*.deb
             apps/hub/src-tauri/target/release/bundle/rpm/*.rpm
             apps/hub/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  # A software bill of materials for the source tree the binaries were
+  # built from, so a user can check which dependency versions shipped
+  # without trusting this page. CycloneDX from Cargo.lock via
+  # `cargo cyclonedx`: the action allow-list admits taiki-e, not anchore.
+  # Its own unprivileged job: cyclonedx resolves the workspace, which is
+  # repository and dependency code, and must not run where OIDC is held.
+  sbom:
+    if: startsWith(github.ref, 'refs/tags/node-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-09-29
+        with:
+          toolchain: nightly-2026-07-15
+      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29 # v2, pinned 2026-09-29
+        with:
+          tool: cargo-cyclonedx@0.5.9
+      - name: SBOM
+        run: |
+          cargo cyclonedx --format json --spec-version 1.5
+          mkdir -p sbom-out
+          find . -name '*.cdx.json' -not -path './sbom-out/*' -not -path './target/*' -print0 \
+            | tar --null -czf sbom-out/maya2c-sbom-cyclonedx.tar.gz --files-from -
+          tar -tzf sbom-out/maya2c-sbom-cyclonedx.tar.gz | wc -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: maya2c-sbom
+          path: sbom-out/maya2c-sbom-cyclonedx.tar.gz
           if-no-files-found: error
 
   # The only job that holds TAURI_SIGNING_PRIVATE_KEY, and it runs no
@@ -465,6 +520,15 @@ jobs:
             exit 1
           fi
           echo "signed $count update bundles for version $version"
+          # An app with no signed update never offers one: its installed copies
+          # would silently stop updating. Hub's .sig reaches dist/ through this
+          # artifact (updater-sigs), so this is the check that it exists.
+          for app in "Maya Wallet" "Maya Chat" "Maya2C Hub"; do
+            if [ -z "$(find updater-in -type f -name "$app*.sig" -print -quit)" ]; then
+              echo "::error::no signed update bundle for $app"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: updater-sigs
@@ -475,9 +539,11 @@ jobs:
   # before a signature is made. Signing runs in its own job, so only this job
   # holds id-token: write. The build jobs above hold no write permission at
   # all, and the release job below holds contents: write but no OIDC token.
+  # Like updater-sign, it runs no repository code: no checkout, no cargo.
+  # The SBOM is built in `sbom` and the self-check runs in `verify`.
   sign:
     if: startsWith(github.ref, 'refs/tags/node-v')
-    needs: [build, wallet, chat, hub, updater-sign]
+    needs: [build, wallet, chat, hub, updater-sign, sbom]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: release
@@ -486,10 +552,6 @@ jobs:
       id-token: write      # Sigstore keyless signing (GitHub OIDC), and provenance
       attestations: write  # stores the provenance where `gh attestation verify` finds it
     steps:
-      # First, a checkout cleans the workspace, so it must come before the artifacts.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
@@ -517,23 +579,7 @@ jobs:
           done
           find . -mindepth 1 -type d -empty -delete
           ls -la
-      # A software bill of materials for the source tree the binaries were
-      # built from, so a user can check which dependency versions shipped
-      # without trusting this page. CycloneDX from Cargo.lock via
-      # `cargo cyclonedx`: the action allow-list admits taiki-e, not anchore.
-      # Before Checksums, so the SBOM is summed too.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-09-29
-        with:
-          toolchain: nightly-2026-07-15
-      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29 # v2, pinned 2026-09-29
-        with:
-          tool: cargo-cyclonedx@0.5.9
-      - name: SBOM
-        run: |
-          cargo cyclonedx --format json --spec-version 1.5
-          find . -name '*.cdx.json' -not -path './dist/*' -not -path './target/*' -print0 \
-            | tar --null -czf dist/maya2c-sbom-cyclonedx.tar.gz --files-from -
-          tar -tzf dist/maya2c-sbom-cyclonedx.tar.gz | wc -l
+      # The SBOM arrived with the artifacts (job `sbom`), so it is summed too.
       - name: Checksums
         run: |
           cd dist
@@ -557,7 +603,7 @@ jobs:
       # attestation per file, so `gh attestation verify <file>` finds it. Runs
       # before cosign, so the .sigstore.json bundles are not attested.
       # Verify with `cargo xtask verify-release <dir>` or
-      # `gh attestation verify <file> --repo EricWijesinghe/Maya2C`.
+      # `gh attestation verify <file> --repo maya2c/Maya2C`.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -575,22 +621,45 @@ jobs:
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
             echo "signed $f"
           done
-      # The same check a user runs, before anything is published. It fails the
-      # job on a bad checksum, a missing bundle, or a signature or attestation
-      # not made by this workflow on a node-v* tag.
-      - name: Verify release (self-check)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: cargo run --locked -p xtask -- verify-release dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-dist
           path: dist/
           if-no-files-found: error
 
-  release:
+  # The same check a user runs, before anything is published. It fails on a
+  # bad checksum, a missing bundle, or a signature or attestation not made by
+  # this workflow on a node-v* tag. It compiles xtask, so it runs here, with a
+  # read-only token and no OIDC, not in `sign`.
+  verify:
     if: startsWith(github.ref, 'refs/tags/node-v')
     needs: [sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read   # `gh attestation verify` reads the attestations API; read only
+    steps:
+      # First, a checkout cleans the workspace, so it must come before the artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-dist
+          path: dist
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-09-29
+        with:
+          toolchain: nightly-2026-07-15
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - name: Verify release (self-check)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo run --locked -p xtask -- verify-release dist
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/node-v')
+    needs: [verify]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
