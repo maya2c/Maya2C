@@ -1,0 +1,281 @@
+# The benchmarks that used to run on the development PC, on standard
+# GitHub-hosted runners instead, so a long bench no longer holds that machine.
+#
+# SHARED HOSTED RUNNERS ARE NOT A DEDICATED BENCH MACHINE. Each job is a VM on
+# hardware other tenants share, and the CPU model can change between runs.
+# What this workflow gives: the benches build and run, and every figure is
+# kept with the commit, runner hardware (nproc, lscpu model, RAM), OS, kernel
+# and exact command that produced it (scripts/bench_run.sh writes that record
+# into every log and into the job summary). What it does not give: a
+# regression signal, a dedicated-machine figure, or a network figure. The
+# tracked-metric gate is nightly.yml's bench-gate job (report-only here too).
+#
+# Nothing here blocks a merge. Weekly, and by hand with a suite to pick.
+name: benchmarks
+
+on:
+  schedule:
+    # Sunday 05:30 UTC, clear of nightly.yml (03:00) and kani-heavy (04:20).
+    - cron: "30 5 * * 0"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Which benchmarks to run"
+        type: choice
+        default: all
+        options:
+          - all
+          - criterion
+          - localnet
+          - state-root
+          - dudect
+
+permissions:
+  contents: read
+
+# One run per ref at a time. A second dispatch queues rather than cancelling
+# a bench halfway: a cancelled bench keeps no figure.
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  OUT: bench-out
+
+defaults:
+  run:
+    # pipefail on every step: a failing bench piped through tee must fail.
+    shell: bash
+
+jobs:
+  # ---------------------------------------------------------------------
+  # Every `[[bench]]` target with a plain `cargo bench` entry point, one
+  # runner each so a slow one does not hold the rest. Release profile
+  # (fat LTO), as reports/bench/ and docs/BENCHMARK_METHODOLOGY.md use.
+  # apply_pipeline and speedup are not listed: nightly.yml's bench-gate runs
+  # them every night. dudect has its own job (it cannot run under cargo bench).
+  # ---------------------------------------------------------------------
+  criterion:
+    name: bench ${{ matrix.package }} ${{ matrix.bench }}
+    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'criterion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      # Leaves room under the org's concurrent-job limit for ci.yml.
+      max-parallel: 10
+      matrix:
+        include:
+          - { package: custom-l1-node, bench: crypto }
+          - { package: custom-l1-node, bench: argon_blake }
+          - { package: custom-l1-node, bench: dag }
+          - { package: custom-l1-node, bench: hybrid_signing }
+          - { package: custom-l1-node, bench: mlkem_handshake }
+          - { package: custom-l1-node, bench: dex_matching }
+          - { package: custom-l1-node, bench: oracle }
+          - { package: custom-l1-node, bench: hybrid_footprint }
+          - { package: custom-l1-node, bench: algo_comparison }
+          - { package: custom-l1-node, bench: gas_predictor }
+          # User space and loopback UDP only: the AF_XDP half needs
+          # `--features xdp`, root and a netns, which a hosted runner does not
+          # give. The bench prints which halves it measured.
+          - { package: custom-l1-node, bench: ebpf_bench }
+          - { package: maya-crypto-pq, bench: certificate }
+          - { package: maya-dag-bft, bench: ordering_bench }
+          - { package: maya-da, bench: da_bench }
+          - { package: maya-light-client, bench: finality }
+          - { package: maya-vm, bench: module_cache }
+          - { package: maya-vm, bench: tier_bench }
+          - { package: maya-htlc-lattice, bench: verify }
+          - { package: maya-dos-guard, bench: handshake_gate }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev llvm-dev libssl-dev pkg-config mold
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      # Compiled dependencies only; the timed loops run after the build.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: bench-${{ matrix.package }}
+      - name: cargo bench -p ${{ matrix.package }} --bench ${{ matrix.bench }}
+        env:
+          PACKAGE: ${{ matrix.package }}
+          BENCH: ${{ matrix.bench }}
+        run: bash scripts/bench_run.sh "$OUT" "$BENCH" -- cargo bench -p "$PACKAGE" --bench "$BENCH"
+      # Several benches export CSV or Markdown into the tree (crypto writes
+      # the tables reports/02-crypto.md quotes). Kept, not committed: a
+      # hosted-runner figure goes into a report only by a person's choice.
+      - name: Collect criterion output and files the bench wrote
+        if: always()
+        run: |
+          mkdir -p "$OUT/tree"
+          [ -d target/criterion ] && cp -r target/criterion "$OUT/criterion" || true
+          git ls-files -m -o --exclude-standard -- . ":!$OUT" | while read -r f; do
+            mkdir -p "$OUT/tree/$(dirname "$f")" && cp "$f" "$OUT/tree/$f"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: bench-${{ matrix.package }}-${{ matrix.bench }}
+          path: bench-out/
+          if-no-files-found: warn
+          retention-days: 90
+
+  # ---------------------------------------------------------------------
+  # Finalized TPS and submit-to-finality latency on the four-validator
+  # localnet (ADR-059): four maya2c-node processes on one hosted VM over
+  # loopback (the record gives its nproc and RAM). A one-machine figure on
+  # a different and smaller machine than the 24-core PC of the reports/bench/
+  # series, so it is not comparable with that series.
+  # ---------------------------------------------------------------------
+  localnet:
+    name: localnet bench-tps and bench-finality
+    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'localnet'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev llvm-dev libssl-dev pkg-config mold
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: bench-localnet
+      # bench-tps refuses debug binaries. `perf` is release without fat LTO,
+      # the profile the reports/bench/ TPS series was measured with.
+      - name: Build release-shaped binaries
+        run: cargo build --profile perf -p maya2c-node -p l1-wallet
+      - name: bench-tps
+        env:
+          MAYA2C_BIN_DIR: ${{ github.workspace }}/target/perf
+        run: bash scripts/bench_run.sh "$OUT" bench-tps -- cargo xtask bench-tps --senders 1000 --txs 4
+      - name: bench-finality
+        if: always()
+        env:
+          MAYA2C_BIN_DIR: ${{ github.workspace }}/target/perf
+        run: bash scripts/bench_run.sh "$OUT" bench-finality -- cargo xtask bench-finality
+      # The tools write their own reports under reports/bench/; kept here.
+      - name: Collect reports and node logs
+        if: always()
+        run: |
+          mkdir -p "$OUT/reports"
+          git ls-files -o --exclude-standard -- reports/bench | xargs -r cp -t "$OUT/reports"
+          # Node logs only. target/bench-*-keys holds the throwaway senders'
+          # keystores, which stay on the runner.
+          for d in target/bench-tps target/bench-finality; do
+            [ -d "$d" ] && find "$d" -name '*.log' -exec cp --parents -t "$OUT" {} +
+          done
+          true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: bench-localnet
+          path: bench-out/
+          if-no-files-found: warn
+          retention-days: 90
+
+  # ---------------------------------------------------------------------
+  # StateDB::state_root() against account count (ADR-062), up to 300,000
+  # accounts on RocksDB, on whatever disk the runner VM has (the record
+  # names the device and its size; its type and IOPS are not exposed).
+  # ---------------------------------------------------------------------
+  state-root:
+    name: state_root scaling
+    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'state-root'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev llvm-dev libssl-dev pkg-config mold
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: bench-state-root
+      - name: state_root_scaling
+        run: bash scripts/bench_run.sh "$OUT" state_root_scaling -- cargo run --profile perf -p custom-l1-node --example state_root_scaling
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: bench-state-root
+          path: bench-out/
+          if-no-files-found: warn
+          retention-days: 90
+
+  # ---------------------------------------------------------------------
+  # dudect timing-leak benches (crates/crypto-pq/benches/dudect.rs), through
+  # scripts/dudect.sh. The script asks for an idle machine: a hosted VM runs
+  # nothing else of ours, but its host is shared, which raises the noise
+  # floor. A |t| below the threshold here is weaker evidence than one from a
+  # quiet dedicated machine; a large |t| is still a finding.
+  # ---------------------------------------------------------------------
+  dudect:
+    name: dudect timing-leak benches
+    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'dudect'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev llvm-dev libssl-dev pkg-config mold
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      # scripts/dudect.sh calls `python` to find the bench binary.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: bench-dudect
+      - name: dudect
+        run: bash scripts/bench_run.sh "$OUT" dudect -- bash scripts/dudect.sh
+      - name: Collect reports/dudect.txt
+        if: always()
+        run: '[ -f reports/dudect.txt ] && cp reports/dudect.txt "$OUT/" || true'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: bench-dudect
+          path: bench-out/
+          if-no-files-found: warn
+          retention-days: 90

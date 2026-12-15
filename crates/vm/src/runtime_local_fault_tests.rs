@@ -171,3 +171,51 @@ fn a_compile_failure_is_local_only_when_the_system_refused() {
         Err(VmError::InvalidModule(_))
     ));
 }
+
+#[test]
+fn a_native_stack_overflow_reports_its_limit_and_every_payable_page() {
+    // GAS-2's backstop, should the native check ever fire before the depth
+    // bound (R-6): the reported gas is `gas_limit + MEMORY_PAGE_FUEL x
+    // max_pages`, a function of the gas alone, not the fuel left at the
+    // overflow (which depends on the binary). No module the VM compiles can
+    // reach it, so the recursion here is compiled through the rewrite with
+    // no limit and run as an already-compiled module.
+    let vm = Vm::new().unwrap();
+    let wasm = wat::parse_str(
+        r#"(module (memory (export "memory") 1)
+          (func $f (export "invoke") (param i32) (result i64)
+            (call $f (local.get 0))))"#,
+    )
+    .unwrap();
+    let unbounded = crate::depth::instrument_unbounded(&wasm).unwrap();
+    let compiled = Compiled {
+        module: Module::new(&vm.engine, unbounded).unwrap(),
+        code_len: wasm.len(),
+        cold_fuel: gas::cold_call_fuel(&wasm).unwrap(),
+    };
+    let gas_limit = 10_000_000;
+    let run = vm.run_prepared(
+        Source::Compiled(&compiled, false),
+        [0; 32],
+        &[],
+        gas_limit,
+        crate::host::MemoryState::at_height(1),
+        |_| Ok(()),
+        |_| {},
+    );
+    let (text, reported) = match run {
+        Err((_, VmError::Trap(text), reported)) => (text, reported),
+        Err((_, other, _)) => panic!("a native overflow traps, got {other:?}"),
+        Ok((_, outcome)) => panic!("a native overflow traps, got {outcome:?}"),
+    };
+    // wasmtime's text for `Trap::StackOverflow`; red on Linux CI while this
+    // looked for "stack overflow", which the trap never says.
+    assert!(text.contains("call stack exhausted"), "{text}");
+    let fuel = gas_limit - compiled.call_fuel(false);
+    let pages = MAX_MEMORY_PAGES.min(usize::try_from(fuel / gas::MEMORY_PAGE_FUEL).unwrap());
+    assert_eq!(
+        reported,
+        gas_limit + gas::MEMORY_PAGE_FUEL * pages as u64,
+        "GAS-2's overflow figure"
+    );
+}

@@ -17,11 +17,12 @@ use primitive_types::U256;
 use crate::amount::{to_amount, to_u256};
 
 use crate::compress::{Key, Value};
-use crate::error::{Result, Violation};
+use crate::error::{Defect, Result, Violation};
 use crate::params::VALUE_BYTES;
 use crate::partial::VerifiedTree;
 
-/// An account as a leaf holds it: balance, then nonce, little-endian.
+/// An account as a leaf holds it: balance, then nonce, little-endian, then
+/// auth kind 0 (ADR-155).
 ///
 /// Byte-identical to the node's `Account::encode`, which a node test asserts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,24 +36,47 @@ pub struct AccountState {
 /// Width of the balance field inside a leaf: a little-endian `U256`.
 const BALANCE_BYTES: usize = 32;
 
+/// End of the nonce field inside a leaf; the auth kind follows.
+const NONCE_END: usize = BALANCE_BYTES + 8;
+
+/// Auth kind 0, the only kind defined (ROOT-1, the node's `AUTH_KIND_KEY`).
+const AUTH_KIND_KEY: u8 = 0;
+
 impl AccountState {
     /// Fixed-width leaf value.
     #[must_use]
     pub fn encode(&self) -> Value {
         let mut out = [0u8; VALUE_BYTES];
         self.balance.to_little_endian(&mut out[..BALANCE_BYTES]);
-        out[BALANCE_BYTES..].copy_from_slice(&self.nonce.to_le_bytes());
+        out[BALANCE_BYTES..NONCE_END].copy_from_slice(&self.nonce.to_le_bytes());
+        out[NONCE_END] = AUTH_KIND_KEY;
         out
     }
 
-    /// Decodes a leaf value. Every 40 bytes are some account.
-    #[must_use]
-    pub fn decode(value: &Value) -> Self {
-        let (balance, nonce) = value.split_at(BALANCE_BYTES);
-        Self {
-            balance: U256::from_little_endian(balance),
-            nonce: u64::from_le_bytes(nonce.try_into().unwrap_or_default()),
+    /// Decodes a leaf value's balance and nonce, refusing any auth kind but 0
+    /// as the node's `Account::decode` does (ROOT-1).
+    ///
+    /// Reading such a leaf as kind 0 would spend it under kind-0 rules and
+    /// write it back as kind 0, a post-root no full node computes. A later
+    /// kind is defined by an upgrade this transfer-only verifier does not
+    /// execute, so the block is undecidable here, not invalid.
+    ///
+    /// # Errors
+    ///
+    /// [`Defect::Ineligible`] for an auth kind other than 0.
+    pub fn decode(value: &Value) -> Result<Self> {
+        if value[NONCE_END] != AUTH_KIND_KEY {
+            return Err(Defect::Ineligible("account auth kind other than 0").into());
         }
+        let (balance, rest) = value.split_at(BALANCE_BYTES);
+        Ok(Self {
+            balance: U256::from_little_endian(balance),
+            nonce: u64::from_le_bytes(
+                rest[..NONCE_END - BALANCE_BYTES]
+                    .try_into()
+                    .unwrap_or_default(),
+            ),
+        })
     }
 }
 
@@ -122,8 +146,8 @@ where
 }
 
 fn load<D: Copy + Eq>(tree: &VerifiedTree<D>, key: &Key) -> Result<AccountState> {
-    Ok(tree
-        .get(key)?
+    tree.get(key)?
         .map(|value| AccountState::decode(&value))
-        .unwrap_or_default())
+        .transpose()
+        .map(Option::unwrap_or_default)
 }

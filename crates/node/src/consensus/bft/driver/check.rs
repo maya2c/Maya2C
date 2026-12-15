@@ -47,15 +47,32 @@ impl BftDriver {
         let authentic = match &envelope.message {
             Message::Propose { vertex, .. } if vertex.parents.len() > members => false,
             Message::Cert(cert) if cert.vertex.parents.len() > members => false,
-            Message::Propose { vertex, signature } => {
-                auth.verify(vertex.author, &vertex.digest(), signature)
-            }
+            Message::Propose { vertex, signature } => auth.verify(
+                vertex.author,
+                vertex.epoch,
+                vertex.round,
+                vertex.author,
+                &vertex.digest(),
+                signature,
+            ),
+            // A vote names no author: it is addressed to the vertex's author,
+            // and the signature is over that author's slot (CON-21). A vote
+            // re-addressed to anyone else, or broadcast, is checked at a slot
+            // it was not made for and is forged. Nor does it name an epoch:
+            // it is checked at the envelope's, which is this one.
             Message::Vote {
                 digest,
+                round,
                 voter,
                 signature,
-                ..
-            } => auth.verify(*voter, digest, signature),
+            } => auth.verify(
+                *voter,
+                envelope.epoch,
+                *round,
+                envelope.to,
+                digest,
+                signature,
+            ),
             Message::Cert(cert) => {
                 // Well formed first: an empty vote list verifies vacuously.
                 cert.is_well_formed(&self.checked_committee) && {
@@ -63,7 +80,16 @@ impl BftDriver {
                     cert.votes
                         .iter()
                         .zip(&cert.signatures)
-                        .all(|(voter, signature)| auth.verify(*voter, &digest, signature))
+                        .all(|(voter, signature)| {
+                            auth.verify(
+                                *voter,
+                                cert.vertex.epoch,
+                                cert.vertex.round,
+                                cert.vertex.author,
+                                &digest,
+                                signature,
+                            )
+                        })
                 }
             }
             // A fetch carries no signature; its sender's id is all there is.
