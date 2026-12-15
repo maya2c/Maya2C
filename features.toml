@@ -3897,3 +3897,14 @@ class = "RESEARCH"
 status = "working"
 tests = ["crate:maya-crypto-pq"]
 note = "ADR-152. Static ML-KEM-1024 identity per node, mutual implicit authentication by encapsulation plus key confirmation, pinned or trust-on-first-use. Sans-IO core tested in memory (round trip, impersonator without the decapsulation key, pin mismatch, tampered ciphertext, relayed binding). Not wired into the libp2p upgrade stack: the swarm does not use it yet."
+
+[[subsystem]]
+id = "beacon-frame"
+name = "Hash-only checkpoint beacon frame (version 1)"
+domain = "Kernel, networking and transport"
+paths = "`crates/spec-ref/src/beacon.rs`, `spec/07-networking.md`, `spec/tests/beacon.json`"
+tier = "frontier"
+class = "RESEARCH"
+status = "working"
+tests = ["crate:maya-spec-ref"]
+note = "ADR-173, hooks X8 and X21. Off-chain frame (spec/07 BCN-1..BCN-8): per-validator delayed-disclosure hash chain bound to the chain tag, committed slot schedule, 16-byte tags, 87 + 52n bytes, checked with BLAKE3 alone. Reference codec and receiver with unit tests (opening bounds, anchors, the BCN-6 clock test on caller-supplied readings, bounded work, BCN-8 equivocators); 37 vectors replayed by spec/verifier-ts. The node neither emits nor reads frames, the genesis bond commitment is item L8.7, and the receiver clock itself is the receiver's to trust. No radio test."
