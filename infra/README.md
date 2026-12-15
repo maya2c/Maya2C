@@ -65,7 +65,9 @@ That writes `alice.secret` (mode 0600, never printed) and `alice.public`. Only
 the public half is sent anywhere.
 
 The coordinator, for mainnet (`deploy/genesis/mainnet/README.md` has the inputs
-and the full checklist). `--supply 0` means no premine, no root key and no treasury:
+and the full checklist). `--supply 0` means no premine, no root key and no treasury.
+Mainnet has no security council, so there are no council keys or flags (ADR-050
+amendment 2026-12-06):
 
 ```bash
 genesis-ceremony --chain-id maya-mainnet \
@@ -73,7 +75,6 @@ genesis-ceremony --chain-id maya-mainnet \
     --validators validators.txt \
     --mining deploy/genesis/mainnet/mining.json \
     --mining-reserve 122753829695359067419575633036805965021648 \
-    --council council-public --council-threshold 2 --council-max-pause-blocks <N> \
     --min-self-bond 1000000000000000000000000000 --min-delegation 1000000000000000000000000 \
     --timestamp <UNIX> --out-dir out
 cargo xtask genesis-check out/genesis.json
