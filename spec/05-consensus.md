@@ -37,6 +37,8 @@ Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
 
 - **CON-26** A proposal whose voting has closed is Queued only if its turnout (for + against + abstain weight) is at least `MIN_QUORUM_WEIGHT` = 100,000 coins (10^29 base units), in addition to the relative quorum (`MIN_QUORUM_BPS` of eligible weight) and the approval floor; otherwise it is Rejected in the end-of-block pass of the first height past its close. The floor is compiled into `crates/governance/src/limits.rs` and no parameter names it (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
 - **CON-27** A proposal changing `DefaultSignatureSuite` (tag 10) is refused when made, and expires when it would execute, unless the value names a suite whose signatures need two independent signature families to forge; today that is `0x30` alone. The value the table holds before any vote (`0x11`) is not subject to this rule, and a `ScheduleUpgrade` sunset of `0x30` is not governed by it (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
+- **CON-28** A protocol-version entry of the upgrade schedule carries exactly the last scheduled version plus one: version 2 on a schedule with no version entry, and `v + 1` after version `v`. Any other version, including `u32::MAX` and a version at or below the last, is refused when the entry is written: by genesis validation for the genesis entries, and by schedule admission for a governance `ScheduleUpgrade`, both when the proposal is made and when it executes. A refused execution expires the proposal and the block is valid. Before this rule a version only had to grow, so one entry at `u32::MAX` closed the schedule for good, and one far above every binary halted every node with no release able to follow it (ADR-082 amendment 2026-12-07). Sunset-only entries carry no version and are not governed by it.
+- **CON-29** A schedule entry's activation height, and each sunset height it names, is at most `MAX_SCHEDULE_HORIZON_BLOCKS` = 31,536,000 blocks after the earliest height the entry can be written at, and its activation is at least its lead after the latest such height. For a write at one height (the council, a proposal's execution) both are that height; for a governance proposal they are its `executable_from` (horizon) and its `expires_after` (lead, WIN-1); for genesis the write height is 0 and no lead applies. A version's activation also lies after the last version's activation. An entry outside these bounds is refused, as in CON-28. With CON-28, any single admitted entry leaves the next version admissible one block later at an activation no more than one horizon away.
 
 ## Vectors and gaps
 
@@ -54,6 +56,15 @@ state root). CON-26 and CON-27 are the same kind of rule and are pinned there
 too (`governance_turnout_floor_*` at one base unit below the floor, at the
 floor, and summed across voters; `governance_default_suite_*` for every
 single-family suite and the hybrid).
+
+CON-28 and CON-29 have language-neutral vectors (`schedule_entry` in
+`consensus.json`, from `crates/spec-ref/src/consensus.rs`): a version entry,
+the schedule it joins and its write window, each case on a boundary (the next
+version, a skip, `u32::MAX`, the horizon and one past it, the lead and one
+short of it, a proposal window whose horizon counts from its first height).
+The node replays them through its own admission in
+`crates/node/tests/consensus_conformance.rs`; the governance and genesis paths
+are pinned in `upgrade_schedule_tests.rs` and `upgrade_rehearsal.rs`.
 
 DAG construction, the commit rule, finality and fork choice under DAG-BFT
 are specified only by the node's code and `crates/dag-bft`, and have no rule
