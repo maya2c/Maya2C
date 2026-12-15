@@ -25,7 +25,15 @@ impl Authenticator for Counting {
         vec![1]
     }
 
-    fn verify(&self, _signer: ValidatorId, _digest: &Digest, _signature: &[u8]) -> bool {
+    fn verify(
+        &self,
+        _signer: ValidatorId,
+        _epoch: u64,
+        _round: u64,
+        _author: ValidatorId,
+        _digest: &Digest,
+        _signature: &[u8],
+    ) -> bool {
         self.0.fetch_add(1, Ordering::Relaxed);
         true
     }
