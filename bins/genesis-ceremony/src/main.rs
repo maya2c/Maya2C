@@ -17,8 +17,9 @@
 //!
 //! That is the 2026 rc1 test-chain run, kept as an example of the flags; its
 //! genesis allocation is superseded. A value-bearing chain is refused any `--supply` but 0
-//! (ADR-044) and needs `--validators`, `--mining`, `--mining-reserve`,
-//! `--council` and the bond floors; the mainnet command is in
+//! (ADR-044), refused any council flag (ADR-050 amendment 2026-12-06), and
+//! needs `--validators`, `--mining`, `--mining-reserve` and the bond floors;
+//! the mainnet command is in
 //! `deploy/genesis/mainnet/README.md`.
 //!
 //! # A mainnet genesis has the shielded pool off
@@ -187,7 +188,8 @@ fn print_usage() {
          --mining-reserve <UNITS>     units the keyless mining reserve starts with;\n                               \
          paid out as block rewards, never minted\n  \
          --council <DIR>              security council (ADR-050): the *.council.public\n                               \
-         files from `council key`; required on a value-bearing chain\n  \
+         files from `council key`; test chains only, refused\n                               \
+         on a value-bearing chain (no council at mainnet)\n  \
          --council-threshold <N>      approvals a pause needs, a strict majority\n  \
          --council-max-pause-blocks <N>  longest single pause, in blocks\n  \
          --min-self-bond <UNITS>      least self bond to register a validator;\n                               \
@@ -296,13 +298,14 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
 /// so a refused run writes no directory and no key.
 fn check_launch_args(args: &Args) -> Result<(), Box<dyn Error>> {
     check_supply_policy(&args.chain_id, args.supply)?;
+    check_council_policy(
+        &args.chain_id,
+        args.council_dir.is_some()
+            || args.council_threshold.is_some()
+            || args.council_max_pause_blocks.is_some(),
+    )?;
     if !is_value_bearing(&args.chain_id) {
         return Ok(());
-    }
-    // ADR-050: a value-bearing chain launches with its bounded emergency
-    // brake, or it has none until a hard fork adds one.
-    if args.council_dir.is_none() {
-        return Err("a value-bearing chain needs --council <DIR> (ADR-050)".into());
     }
     // Without a committee the seven-validator floor is never checked and
     // the genesis is proof of work (ADR-047 amendment 2026-11-16).
@@ -324,6 +327,21 @@ fn check_supply_policy(chain_id: &str, supply: primitive_types::U256) -> Result<
     if is_value_bearing(chain_id) && !supply.is_zero() {
         return Err(format!(
             "{chain_id} launches with --supply 0: a genesis allocation to root keys or a treasury is refused (ADR-044)"
+        ));
+    }
+    Ok(())
+}
+
+/// No council at mainnet (ADR-050 amendment 2026-12-06): a value-bearing chain
+/// launches with no `security_council`, so no key held by a person can pause a
+/// module or stage a suite sunset. The automatic circuit breakers stay. Any
+/// council flag on such a chain is refused rather than ignored, so a command
+/// line copied from an older runbook fails loudly. Other chains may still
+/// carry a council for testing.
+fn check_council_policy(chain_id: &str, council_given: bool) -> Result<(), String> {
+    if is_value_bearing(chain_id) && council_given {
+        return Err(format!(
+            "{chain_id} launches with no security council: drop --council, --council-threshold and --council-max-pause-blocks (ADR-050 amendment 2026-12-06)"
         ));
     }
     Ok(())
@@ -1358,6 +1376,19 @@ mod mining_tests {
     }
 
     #[test]
+    fn a_council_on_mainnet_is_refused_and_a_testnet_may_keep_one() {
+        use super::check_council_policy;
+        // Mainnet launches without one, and needs none to assemble.
+        assert!(check_council_policy("maya-mainnet", false).is_ok());
+        for chain in ["maya-mainnet", " Mainnet ", "maya2c-mainnet-1"] {
+            let err = check_council_policy(chain, true).unwrap_err();
+            assert!(err.contains("no security council"), "{chain}: {err}");
+        }
+        assert!(check_council_policy("maya-testnet-2", true).is_ok());
+        assert!(check_council_policy("maya-testnet-2", false).is_ok());
+    }
+
+    #[test]
     fn a_mainnet_bond_must_be_exactly_the_minimum() {
         let floor = primitive_types::U256::from(1_000_000);
         assert!(committee::check_tiny_bonds(&members(), floor).is_ok());
@@ -1383,10 +1414,7 @@ mod mining_tests {
         // Without --validators the seven-validator floor (ADR-047 amendment
         // 2026-11-16) would never be checked: a proof-of-work mainnet genesis.
         // Refused at parse time, before run() creates the out dir or a key.
-        let mainnet = Args {
-            council_dir: Some("council".into()),
-            ..mainnet_args(0)
-        };
+        let mainnet = mainnet_args(0);
         let err = check_launch_args(&mainnet).unwrap_err().to_string();
         assert!(err.contains("--validators"), "{err}");
         let testnet = Args {
