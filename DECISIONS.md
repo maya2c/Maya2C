@@ -912,6 +912,28 @@ A sweep of the apply path after PR #500's governance index measured every end-of
 - `merged_records` and two sibling loops read the overlay by range instead of filtering every staged record; an equivalence test pins the output.
 - **Not fixed, for Eric:** the state root is O(all state) per block, and accounts cost fees alone to create (ADR-062a or a state-creation price); dust delegations at the default `min_delegation` (10 base units) can fill the staking record. (The contract gas cap and the storage-write charge this bullet once listed were closed by ADR-142, GAS-1/GAS-2.)
 - **Reveal pass budgets (PR #522 review):** the sealed reveal pass gets its own book budget and staking count, as it already gets its own contract gas, so plaintext transactions at a cap cannot make sealed actions fail and be consumed. Per-block work is at most twice each cap.
+## 2026-11-21 — S-033 committee floor holds at mainnet bonds (Eric 2026-11-14)
+
+Founder-brief audit question 17. Eric 2026-11-14 ("I approve everything, proceed") took the
+recommended option A, "merge the fix before the freeze".
+
+- **The merged floor did not protect a mainnet validator.** #246 (46a97a61, in the freeze
+  bb4e0940) counted the floor after the 1% downtime slash, and mainnet bonds equal
+  `min_self_bond` exactly (`xtask genesis-check`), so a down validator fell below the
+  minimum and was jailed whatever the floor said. The brief assumed a fix only needed
+  merging; it needed a rule change (Standing Order 9: reported in PR #524).
+- **Chosen: option (a)** of the ADR-070 amendment 2026-11-21. The floor is counted before
+  the slash; a kept validator is unpaid but slashed only if it stays at or above
+  `min_self_bond`. Not (b), which removes the downtime slash for everyone at mainnet bonds,
+  and not (c), which reverses the tiny-bond decision. Consensus-visible, so re-freeze work:
+  PR #524 is retitled `[re-freeze]` and waits for Eric's merge with the re-genesis.
+- **Economics note for Eric:** at mainnet bonds a kept validator loses its epoch reward but
+  no bond. This is the one place the change touches economics; say so if you want (b) or
+  (c) instead.
+- **Beyond any fix**: more than f seated validators gone for good leaves no quorum to reseat
+  anyone (the 2f + 1 rule); recovery is the social re-genesis (`docs/audit/KNOWN_ISSUES.md` #18).
+- **Not decided here**: `cargo xtask go-no-go` counts every self-run `high` row that is not
+  `closed` as a NO-GO; S-033 is `fixed`, not `closed`.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -1188,6 +1210,33 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too. `apps/dashboard`, `apps/hub/src-tauri` and `apps/wallet-gui/ui` take only pin-project-lite 0.2.19 (none of them resolves snow or wasmtime).
 - **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) passed unchanged on 48.0.11 in CI run 47543636236 at fe748fa7: job `nextest (core)` (ubuntu-26.04; `gas_golden_tests` 2/2 and `compiler_pin_tests` 5/5 PASS) and job `vm gas (aarch64)` (ubuntu-24.04-arm). Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
 - **Native code changes, fuel does not:** upstream 48.0.11 turns Cranelift LICM off whenever fuel metering is on (`wasmtime-internal-cranelift` `builder.rs` `set_tunables`: hoisted code in an untaken block was unmetered work, advisory 0638). `crates/vm` sets `consume_fuel(true)`, so fuel counts per instruction are unchanged (the golden vectors above), but the machine code Cranelift emits for loops differs from 48.0.10. The ADR-142 ns-per-fuel calibration was measured on the earlier compiler; on 48.0.11 it is MISSING until re-measured.
+
+## 2026-12-06 — Beacon frame v1 is hash-only, 87 + 52n bytes (ADR-173)
+
+Hooks X8 and X21 are fixed as one off-chain frame (spec/07 BCN-1..BCN-8):
+each validator tags a checkpoint statement with a key from its own
+delayed-disclosure hash chain and discloses the key `lag` slots later, so a
+receiver checks two-thirds finality with BLAKE3 alone. The statement names
+the same fields an X12 attestation signs (epoch, height, block id, rules
+digest). Size is arithmetic, not a radio measurement: 451 bytes for seven
+validators, 347 for a quorum of five, which replaces X8's "few dozen bytes"
+and the beyond list's estimate of about 256. The reference verifier is a
+module of `maya-spec-ref` (no new workspace member), and `cargo xtask
+spec-coverage` now counts every spec/07 rule as networking, not consensus.
+The node emits nothing; the genesis-bond commitment is item L8.7.
+
+Review follow-up, same day: the commitment (BCN-2) is a flat derive over
+`chain_tag ‖ length ‖ lag ‖ start ‖ interval ‖ tip ‖ few_time_root`, which
+replaces the Merkle root X21 sketched: every receiver needs all those fields
+together, so opening one leaf alone buys nothing. `start` and `interval` are
+each validator's slot schedule (TESLA's `T0` and `T_int`), so BCN-6 is a
+test a receiver can run on its own clock instead of an undefined window.
+Every chain step hashes the chain tag, so one secret reused on another
+network gives unrelated keys. `length` is capped at 2^22 slots, keys are
+checked from a cached anchor, and a key the schedule says cannot be public
+yet is ignored unhashed, which bounds receiver work. BCN-8 names an
+equivocator only by a tag that verifies in both frames, so a copied frame
+with a changed block id excludes nobody.
 ## 2026-12-06 — No security council at mainnet (Eric; ADR-050 amendment)
 
 - **Decision:** `maya-mainnet` launches with no `security_council`. The automatic circuit breakers stay; no person's key can pause or resume a module or stage a suite sunset. Replaces the 2026-10-18 "2-of-3 council at mainnet genesis".

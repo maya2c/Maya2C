@@ -3568,8 +3568,8 @@ paths = "`crates/staking`, `crates/node/src/state/staking.rs`, `crates/node/src/
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crate:maya-staking", "crates/staking/tests/scenario.rs", "crates/node/tests/bft_staking_tests.rs"]
-note = "Self-run pre-audit 2026-10-29 (S-001, S-006): records decode past the wire count cap, dust undelegations refused, same-epoch unbonding merged, and growth past 8 MiB refused per transaction, never for evidence. Not an external audit."
+tests = ["crate:maya-staking", "crates/staking/tests/scenario.rs", "crates/node/tests/bft_staking_tests.rs", "crates/node/tests/bft_follower_tests.rs"]
+note = "Self-run pre-audit 2026-10-29 (S-001, S-006): records decode past the wire count cap, dust undelegations refused, same-epoch unbonding merged, and growth past 8 MiB refused per transaction, never for evidence. S-033 committee floor (ADR-070, amended 2026-11-21 for the re-freeze): counted before the downtime slash, and a kept validator is not slashed below min_self_bond, so the floor holds at mainnet bonds (docs/audit/FINDINGS.md). Not an external audit."
 
 [[subsystem]]
 id = "security-council-pause"
@@ -3897,3 +3897,14 @@ class = "RESEARCH"
 status = "working"
 tests = ["crate:maya-crypto-pq"]
 note = "ADR-152. Static ML-KEM-1024 identity per node, mutual implicit authentication by encapsulation plus key confirmation, pinned or trust-on-first-use. Sans-IO core tested in memory (round trip, impersonator without the decapsulation key, pin mismatch, tampered ciphertext, relayed binding). Not wired into the libp2p upgrade stack: the swarm does not use it yet."
+
+[[subsystem]]
+id = "beacon-frame"
+name = "Hash-only checkpoint beacon frame (version 1)"
+domain = "Kernel, networking and transport"
+paths = "`crates/spec-ref/src/beacon.rs`, `spec/07-networking.md`, `spec/tests/beacon.json`"
+tier = "frontier"
+class = "RESEARCH"
+status = "working"
+tests = ["crate:maya-spec-ref"]
+note = "ADR-173, hooks X8 and X21. Off-chain frame (spec/07 BCN-1..BCN-8): per-validator delayed-disclosure hash chain bound to the chain tag, committed slot schedule, 16-byte tags, 87 + 52n bytes, checked with BLAKE3 alone. Reference codec and receiver with unit tests (opening bounds, anchors, the BCN-6 clock test on caller-supplied readings, bounded work, BCN-8 equivocators); 37 vectors replayed by spec/verifier-ts. The node neither emits nor reads frames, the genesis bond commitment is item L8.7, and the receiver clock itself is the receiver's to trust. No radio test."
