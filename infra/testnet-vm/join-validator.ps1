@@ -228,7 +228,8 @@ function Remove-Install {
         if (Test-Path $d) {
             # node_key is SYSTEM-only (ADR-049 amendment 2026-11-24): an elevated admin must take it back to delete it.
             # Through cmd: under 'Stop', Windows PowerShell 5.1 turns redirected native stderr into a terminating error.
-            cmd /c "takeown /F `"$d`" /R /A /D Y >nul 2>&1"
+            # No /D answer letter (it is Y in English, J in German...): stdin is closed instead, so no prompt can wait.
+            cmd /c "takeown /F `"$d`" /R /A <nul >nul 2>&1"
             cmd /c "icacls `"$d`" /grant *S-1-5-32-544:F /T /C /Q >nul 2>&1"
             Remove-Item $d -Recurse -Force; Write-Note "removed $d"
         }
