@@ -52,6 +52,7 @@ use crate::governance::{
 use crate::state::account::Address;
 use crate::state::context::BlockContext;
 use crate::state::db::{Overlay, StateDB};
+use crate::state::invariant_guard::Module;
 use crate::state::upgrades::ScheduleRequest;
 
 /// Most governance transactions one block may carry.
@@ -579,6 +580,15 @@ impl StateDB {
         overlay: &mut Overlay,
         context: BlockContext,
     ) -> Result<()> {
+        // A paused vote runs no clock (ADR-190 amendment 2026-12-15, F-4):
+        // nothing closes, executes or expires on votes the pause refused.
+        if self
+            .breaker(overlay, Module::Governance)?
+            .is_some_and(|breaker| breaker.holds_at(context.height))
+        {
+            return self.delay_open_proposals(overlay);
+        }
+
         // Everyone who can cast a vote: locked stake and decayed work credit,
         // the same two terms a ballot's weight is made of.
         let totals = self.totals_through(overlay)?;
@@ -677,6 +687,24 @@ impl StateDB {
             {
                 Self::put_record(overlay, key, record.encode());
             }
+        }
+        Ok(())
+    }
+
+    /// Moves every unsettled proposal's voting close, timelock and grace end
+    /// one block later, for one block of a governance pause. Heights stay
+    /// chain heights, so a pause of `n` blocks extends each deadline by `n`.
+    fn delay_open_proposals(&self, overlay: &mut Overlay) -> Result<()> {
+        for (key, bytes) in self.merged_records(overlay, PROPOSAL_PREFIX)? {
+            let mut record = ProposalRecord::decode(&bytes)?;
+            if record.proposal.state.is_settled() {
+                continue;
+            }
+            let schedule = &mut record.proposal.schedule;
+            schedule.voting_closes = schedule.voting_closes.saturating_add(1);
+            schedule.executable_from = schedule.executable_from.saturating_add(1);
+            schedule.expires_after = schedule.expires_after.saturating_add(1);
+            Self::put_record(overlay, key, record.encode());
         }
         Ok(())
     }

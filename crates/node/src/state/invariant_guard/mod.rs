@@ -93,7 +93,9 @@ pub enum Module {
     Shielded,
     /// Price feeds and the randomness beacon.
     Oracle,
-    /// Stake, proposals, votes.
+    /// Proposals and votes. Stake locks and mining are their own modules
+    /// (F-4): a pause of the vote must never stop block production or the
+    /// rewards miners are paid, and must not trap locked coin.
     Governance,
     /// WASM contracts: deploy and call.
     Vm,
@@ -115,6 +117,11 @@ pub enum Module {
     /// Vault configuration, requests and execution (ADR-030). A cancel belongs
     /// to no module — see [`Module::of`].
     Vault,
+    /// Mining payouts: shares and work claims. Off the governance breaker
+    /// since ADR-190 amendment 2026-12-15.
+    Mining,
+    /// Governance stake locks: lock and unlock.
+    Locks,
 }
 
 /// Every module, in tag order. The guard iterates it so a new variant cannot be
@@ -133,6 +140,8 @@ pub const MODULES: &[Module] = &[
     Module::ThreatIntel,
     Module::Iot,
     Module::Vault,
+    Module::Mining,
+    Module::Locks,
 ];
 
 impl Module {
@@ -153,6 +162,8 @@ impl Module {
             Self::ThreatIntel => 10,
             Self::Iot => 11,
             Self::Vault => 12,
+            Self::Mining => 13,
+            Self::Locks => 14,
         }
     }
 
@@ -173,6 +184,8 @@ impl Module {
             10 => Some(Self::ThreatIntel),
             11 => Some(Self::Iot),
             12 => Some(Self::Vault),
+            13 => Some(Self::Mining),
+            14 => Some(Self::Locks),
             _ => None,
         }
     }
@@ -194,6 +207,8 @@ impl Module {
             Self::ThreatIntel => "threat intel",
             Self::Iot => "iot anchor",
             Self::Vault => "vault",
+            Self::Mining => "mining",
+            Self::Locks => "governance locks",
         }
     }
 
@@ -235,14 +250,14 @@ impl Module {
             | TxKind::SubmitBeacon(_) => Some(Self::Oracle),
 
             // Mining shares pay out of the reserve, the same kind of work
-            // reward as a claim; one breaker halts both (ADR-044).
-            TxKind::ClaimWork(_)
-            | TxKind::MiningShare(_)
-            | TxKind::LockStake(_)
-            | TxKind::UnlockStake(_)
-            | TxKind::Propose(_)
-            | TxKind::CastVote(_)
-            | TxKind::CancelProposal(_) => Some(Self::Governance),
+            // reward as a claim; one breaker halts both (ADR-044). Not the
+            // governance breaker: pausing a vote must not stop miners' pay.
+            TxKind::ClaimWork(_) | TxKind::MiningShare(_) => Some(Self::Mining),
+            // Locks apart from votes, so a vote pause never traps coin.
+            TxKind::LockStake(_) | TxKind::UnlockStake(_) => Some(Self::Locks),
+            TxKind::Propose(_) | TxKind::CastVote(_) | TxKind::CancelProposal(_) => {
+                Some(Self::Governance)
+            }
 
             TxKind::DeployContract(_) | TxKind::CallContract(_) => Some(Self::Vm),
 
@@ -320,5 +335,46 @@ impl StateDB {
     ) -> Result<()> {
         self.check_value_conservation(overlay)?;
         self.check_anomalies(overlay, context.height)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Module;
+    use crate::core::TxKind;
+    use crate::core::governance_payload::{Ballot, StakeLock, StakeUnlock, WorkClaim};
+    use crate::core::mining_payload::MiningShare;
+    use primitive_types::U256;
+
+    /// F-4: a governance pause must never stop mining pay or trap locked coin,
+    /// so neither shares the vote's breaker.
+    #[test]
+    fn mining_and_stake_locks_are_off_the_governance_breaker() {
+        let share = TxKind::MiningShare(MiningShare { epoch: 1, nonce: 2 });
+        let claim = TxKind::ClaimWork(WorkClaim {
+            beneficiary: [1; 32],
+        });
+        assert_eq!(Module::of(&share), Some(Module::Mining));
+        assert_eq!(Module::of(&claim), Some(Module::Mining));
+
+        let lock = TxKind::LockStake(StakeLock {
+            amount: U256::one(),
+            unlock_height: 9,
+        });
+        let unlock = TxKind::UnlockStake(StakeUnlock {
+            amount: U256::one(),
+        });
+        assert_eq!(Module::of(&lock), Some(Module::Locks));
+        assert_eq!(Module::of(&unlock), Some(Module::Locks));
+
+        let vote = TxKind::CastVote(Ballot {
+            proposal: [2; 32],
+            choice: 0,
+        });
+        assert_eq!(Module::of(&vote), Some(Module::Governance));
+        assert_eq!(
+            Module::of(&TxKind::CancelProposal([3; 32])),
+            Some(Module::Governance)
+        );
     }
 }

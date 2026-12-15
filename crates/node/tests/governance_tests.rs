@@ -28,6 +28,7 @@ use custom_l1_node::error::NodeError;
 use custom_l1_node::governance::{
     PendingParameter, derive_proposal_id, pending_parameter_key, proposal_key,
 };
+use custom_l1_node::state::invariant_guard::{BreakerRecord, Invariant, Module, guard_key};
 use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
 use maya_governance::limits::{MIN_TIMELOCK_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS, MIN_VOTING_BLOCKS};
 use maya_governance::params::ParameterKey;
@@ -1415,4 +1416,106 @@ fn every_parameter_reads_as_its_compiled_default_before_any_vote() {
     for (key, value) in table.entries() {
         assert_eq!(value, key.bounds().default, "{}", key.label());
     }
+}
+
+// ---------------------------------------------------------------------------
+// pauses (F-4, ADR-190 amendment 2026-12-15)
+// ---------------------------------------------------------------------------
+
+/// Plants a pause of `module` over `[from, until)`, as a council pause writes it.
+fn pause(db: &StateDB, module: Module, from: u64, until: u64) {
+    let record = BreakerRecord {
+        module,
+        invariant: Invariant::CouncilPause,
+        tripped_at: from,
+        until,
+        paused_before: 0,
+    };
+    db.raw_put_for_test(&guard_key(module), &record.encode())
+        .expect("plant pause");
+}
+
+#[test]
+fn a_governance_pause_extends_the_vote_the_timelock_and_the_grace_by_its_length() {
+    const PAUSED: u64 = 10;
+    let fixture = fixture();
+    fixture.lock(0, 4_000_000, 200_000, 1);
+    fixture.lock(1, 4_000_000, 200_000, 2);
+    let (id, old_executable) = fixture.propose(ParameterKey::DexProtocolFeeBps, 25, 3);
+    let schedule = |f: &Fixture| f.db.proposal(&id).unwrap().unwrap().proposal.schedule;
+    let before = schedule(&fixture);
+    fixture.vote(0, id, Choice::For, 10).expect("vote");
+
+    pause(&fixture.db, Module::Governance, 100, 100 + PAUSED);
+    for height in 100..=100 + PAUSED {
+        fixture.apply(vec![], height).expect("block");
+    }
+    let after = schedule(&fixture);
+    assert_eq!(after.created, before.created);
+    assert_eq!(after.voting_closes, before.voting_closes + PAUSED);
+    assert_eq!(after.executable_from, before.executable_from + PAUSED);
+    assert_eq!(after.expires_after, before.expires_after + PAUSED);
+
+    // The pause refused ten blocks of voting and gave them back.
+    fixture
+        .vote(1, id, Choice::For, after.voting_closes)
+        .expect("a vote inside the extended window");
+    fixture
+        .apply(vec![], after.voting_closes + 1)
+        .expect("close");
+    assert_eq!(fixture.state_of(&id), ProposalState::Queued);
+
+    // The timelock did not run down during the pause.
+    fixture
+        .apply(vec![], old_executable)
+        .expect("old timelock end");
+    assert_eq!(fixture.parameter(ParameterKey::DexProtocolFeeBps), 0);
+    fixture
+        .apply(vec![], after.executable_from)
+        .expect("execute");
+    assert_eq!(fixture.state_of(&id), ProposalState::Executed);
+    assert_eq!(fixture.parameter(ParameterKey::DexProtocolFeeBps), 25);
+}
+
+#[test]
+fn a_governance_pause_halts_neither_mining_nor_stake_locks() {
+    use custom_l1_node::core::mining_payload::MiningShare;
+    let fixture = fixture();
+    pause(&fixture.db, Module::Governance, 1, 1_000);
+
+    // Refused at launch for its own reason, never by the breaker.
+    let claim = fixture.act(
+        0,
+        TxKind::ClaimWork(WorkClaim {
+            beneficiary: fixture.address(1),
+        }),
+        5,
+    );
+    assert!(
+        matches!(claim, Err(NodeError::WorkClaimInactive { .. })),
+        "{claim:?}"
+    );
+    let share = fixture.act(
+        0,
+        TxKind::MiningShare(MiningShare { epoch: 0, nonce: 0 }),
+        6,
+    );
+    assert!(
+        !matches!(share, Err(NodeError::ModuleHalted { .. })),
+        "{share:?}"
+    );
+    fixture.lock(0, 1_000, 1_000_000, 7);
+
+    let vote = fixture.act(
+        0,
+        TxKind::CastVote(Ballot {
+            proposal: [0; 32],
+            choice: Choice::For.tag(),
+        }),
+        8,
+    );
+    assert!(
+        matches!(vote, Err(NodeError::ModuleHalted { .. })),
+        "{vote:?}"
+    );
 }

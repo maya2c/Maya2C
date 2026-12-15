@@ -2581,7 +2581,7 @@ paths = "`crates/node/src/state/invariant_guard/`"
 tier = "core"
 class = "REAL"
 status = "verified"
-tests = ["crates/node/tests/byzantine_guard_tests.rs", "crates/node/tests/exploit_replays.rs"]
+tests = ["crates/node/tests/byzantine_guard_tests.rs", "crates/node/tests/exploit_replays.rs", "crates/node/tests/governance_tests.rs", "crates/node/tests/settlement_tests.rs"]
 
 [[subsystem]]
 id = "exploit-replay-suite"
