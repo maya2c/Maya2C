@@ -71,15 +71,18 @@ impl RecentBlocks {
 
 /// The gossip verdict on a DAG-BFT topic message, before any signature.
 fn classify_bft_frame(data: &[u8]) -> Verdict {
-    use crate::consensus::bft::{Envelope, attest, wire::WIRE_VERSION};
+    use crate::consensus::bft::{Envelope, attest, tripwire, wire::WIRE_VERSION};
     if data.len() > MAX_BFT_FRAME_BYTES {
         return Verdict::Ignore;
     }
-    // Engine frames, or block attestations (ADR-038), which carry their own
-    // first byte so neither can parse as the other.
+    // Engine frames, block attestations (ADR-038) or tripwire evidence
+    // (ADR-184), each with its own first byte so none parses as another.
     let decodes = match data.first().copied() {
         Some(WIRE_VERSION) => Envelope::decode(data).is_ok(),
         Some(attest::ATTEST_FRAME) => attest::Attestation::decode(data).is_ok(),
+        // Conflicting-quorum evidence (ADR-184): relayed once the BFT loop
+        // has verified it, like every other frame.
+        Some(tripwire::TRIPWIRE_FRAME) => tripwire::Evidence::decode(data).is_ok(),
         _ => return Verdict::Ignore,
     };
     if decodes {
@@ -425,6 +428,8 @@ fn unix_now() -> u64 {
 const _: () = {
     assert!(MAX_BFT_FRAME_BYTES > crate::consensus::bft::store::MAX_BATCH_BYTES);
     assert!(MAX_BFT_FRAME_BYTES < crate::network::behaviour::MAX_GOSSIP_MESSAGE_BYTES);
+    // A node gossips no evidence this guard would drop (ADR-184).
+    assert!(crate::consensus::bft::tripwire::MAX_GOSSIPED_EVIDENCE == MAX_BFT_FRAME_BYTES);
 };
 
 #[cfg(test)]
