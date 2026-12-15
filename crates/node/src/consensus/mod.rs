@@ -3,6 +3,7 @@
 pub mod bft;
 pub mod chain;
 pub mod difficulty;
+pub mod halt;
 pub mod miner;
 pub mod uint;
 
