@@ -195,13 +195,18 @@ fn with_no_sunset_scheduled_the_sweep_is_a_no_op() {
         .block(
             2,
             SuiteSunsets::EMPTY,
-            vec![chain.action(&alice, RetirementAction::CommitRecovery(alice_new.recovery()))],
+            vec![chain.action(
+                &alice,
+                RetirementAction::CommitRecovery(alice_new.recovery()),
+            )],
         )
         .unwrap();
     // Empty blocks far past where a sunset would be: nothing moves, the root
     // does not change, and the account still spends.
     let first = chain.block(SUNSET, SuiteSunsets::EMPTY, vec![]).unwrap();
-    let again = chain.block(SUNSET + 1, SuiteSunsets::EMPTY, vec![]).unwrap();
+    let again = chain
+        .block(SUNSET + 1, SuiteSunsets::EMPTY, vec![])
+        .unwrap();
     assert_eq!(first, again);
     assert_eq!(chain.vaulted(&alice.address()), None);
     assert_eq!(chain.balance(&alice.address()), FUNDS);
@@ -226,7 +231,10 @@ fn a_sunset_freezes_the_old_key_and_sweeps_while_other_accounts_transact() {
     chain
         .at(
             2,
-            vec![chain.action(&alice, RetirementAction::CommitRecovery(alice_new.recovery()))],
+            vec![chain.action(
+                &alice,
+                RetirementAction::CommitRecovery(alice_new.recovery()),
+            )],
         )
         .unwrap();
     // Deprecated, not yet sunset: the old key still spends and nothing is swept.
@@ -289,7 +297,10 @@ fn the_old_key_never_opens_the_vault_and_the_committed_key_does() {
     chain
         .at(
             2,
-            vec![chain.action(&alice, RetirementAction::CommitRecovery(alice_new.recovery()))],
+            vec![chain.action(
+                &alice,
+                RetirementAction::CommitRecovery(alice_new.recovery()),
+            )],
         )
         .unwrap();
     chain.at(SUNSET, vec![]).unwrap();
@@ -339,7 +350,10 @@ fn a_deprecated_key_cannot_redirect_a_registered_recovery_key() {
     chain
         .at(
             2,
-            vec![chain.action(&alice, RetirementAction::CommitRecovery(alice_new.recovery()))],
+            vec![chain.action(
+                &alice,
+                RetirementAction::CommitRecovery(alice_new.recovery()),
+            )],
         )
         .unwrap();
     let deprecated = ANNOUNCED + 1;
@@ -365,7 +379,10 @@ fn a_deprecated_key_cannot_redirect_a_registered_recovery_key() {
         .at(
             deprecated,
             vec![
-                chain.action(&alice, RetirementAction::CommitRecovery(alice_new.recovery())),
+                chain.action(
+                    &alice,
+                    RetirementAction::CommitRecovery(alice_new.recovery()),
+                ),
                 chain.action(&late, RetirementAction::CommitRecovery(eve.recovery())),
             ],
         )
@@ -377,7 +394,10 @@ fn a_deprecated_key_cannot_redirect_a_registered_recovery_key() {
         chain
             .at(
                 deprecated + 1,
-                vec![chain.action(&fresh, RetirementAction::CommitRecovery(other_old.recovery()))]
+                vec![chain.action(
+                    &fresh,
+                    RetirementAction::CommitRecovery(other_old.recovery())
+                )]
             )
             .is_err()
     );
@@ -451,7 +471,12 @@ fn the_sweep_examines_at_most_its_budget_per_block_and_finishes_the_pass() {
     for a in &addresses {
         seed_registration(&chain.db, a, &[0xAB; 32]);
     }
-    let vaulted = |chain: &Chain| addresses.iter().filter(|a| chain.vaulted(a).is_some()).count();
+    let vaulted = |chain: &Chain| {
+        addresses
+            .iter()
+            .filter(|a| chain.vaulted(a).is_some())
+            .count()
+    };
 
     // First sunset block: exactly the budget, and carol's transfer lands too.
     chain

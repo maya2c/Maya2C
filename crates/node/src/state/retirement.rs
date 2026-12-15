@@ -149,7 +149,9 @@ fn require_active(policy: &SuitePolicy, suite: SuiteId, height: u64) -> Result<(
     if policy.status(suite, height) == SuiteStatus::Active {
         Ok(())
     } else {
-        refuse(format!("{suite:?} is not an active suite at height {height}"))
+        refuse(format!(
+            "{suite:?} is not an active suite at height {height}"
+        ))
     }
 }
 
@@ -256,12 +258,13 @@ impl StateDB {
         height: u64,
     ) -> Result<()> {
         require_active(policy, key.suite, height)?;
-        if let Some(existing) = self.registration(overlay, sender)? {
-            if existing.recovery != key && policy.status(signer, height) != SuiteStatus::Active {
-                return refuse(format!(
-                    "{signer:?} is deprecated: the registered recovery key can no longer change"
-                ));
-            }
+        if let Some(existing) = self.registration(overlay, sender)?
+            && existing.recovery != key
+            && policy.status(signer, height) != SuiteStatus::Active
+        {
+            return refuse(format!(
+                "{signer:?} is deprecated: the registered recovery key can no longer change"
+            ));
         }
         let record = Registration {
             signer,
@@ -328,11 +331,8 @@ impl StateDB {
             return Ok(());
         }
         let cursor = self.record(overlay, CURSOR_KEY)?;
-        let page = self.scan_prefix_page(
-            ACCOUNT_PREFIX,
-            cursor.as_deref(),
-            SWEEP_BUDGET_PER_BLOCK,
-        )?;
+        let page =
+            self.scan_prefix_page(ACCOUNT_PREFIX, cursor.as_deref(), SWEEP_BUDGET_PER_BLOCK)?;
         for (key, _) in &page {
             let address: Address = key[ACCOUNT_PREFIX.len()..]
                 .try_into()
