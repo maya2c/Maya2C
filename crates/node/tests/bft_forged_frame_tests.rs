@@ -305,6 +305,7 @@ fn sign_as(chain: &Chain, committee: &Arc<[VerifyingKey]>, id: u16, vertex: &Ver
     );
     let ctx = SignContext {
         kind: SignKind::Vote,
+        epoch: vertex.epoch,
         round: vertex.round,
         author: vertex.author,
     };

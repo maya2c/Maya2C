@@ -1128,7 +1128,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         if args.bootstrap_from.is_some() && args.catch_up_from.is_empty() {
             eprintln!(
                 "warning: --bootstrap-from without --catch-up-from: this DAG-BFT node \
-                 will stay at the trusted block's height (or the snapshot's without                  --trusted-block); add --catch-up-from <the same URL>"
+                 will stay at the trusted block's height (or the snapshot's without \
+                 --trusted-block); add --catch-up-from <the same URL>"
             );
         }
         // The trust a catch-up may use (B49). A stale node is refused without a
