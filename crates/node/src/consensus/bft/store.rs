@@ -579,6 +579,23 @@ pub fn prune_epochs_before(root: &Path, first_kept: u64) -> Result<Vec<u64>> {
     Ok(removed)
 }
 
+/// This validator's own proposals and votes recorded for `epoch` under
+/// `root`, oldest first, without opening the logs for writing. Empty when the
+/// epoch has no log. What the doppelganger listen compares the network's
+/// frames with (ADR-182).
+///
+/// # Errors
+///
+/// [`NodeError::Storage`] if the log cannot be read or a record does not
+/// decode, as [`SafetyStore::open`].
+pub fn read_own(root: &Path, epoch: u64) -> Result<Vec<Envelope>> {
+    let path = root.join(format!("epoch-{epoch}")).join(SAFETY_LOG);
+    read_records(&path)?
+        .iter()
+        .map(|r| Envelope::decode(r))
+        .collect()
+}
+
 impl SafetyStore {
     /// Opens (creating if needed) `root/epoch-<epoch>` and reads back what an
     /// earlier run left there.

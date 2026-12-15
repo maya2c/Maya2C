@@ -1192,3 +1192,9 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 
 - **Decision 25:** `RecordEligibility` is refused below `RWA_ELIGIBILITY_ACTIVATION_HEIGHT = u64::MAX` (spec RWA-1). Refused, not a no-op, so the block that carries one is invalid and no `r:elg:` record is written. A compiled height, not a feature bit: the schedule can only switch on code the binary has, and what this waits for is a payload that carries the disclosure proof.
 - **Decision 24(c):** share admission refuses a fee-free share larger than the largest single-signature frame (`fee_exec::max_free_share_bytes()`, an empty share under the widest suite in the registry, measured by encoding it). Admission only; the block rule (24(b)) lands with #695.
+## 2026-12-06 — No security council at mainnet (Eric; ADR-050 amendment)
+
+- **Decision:** `maya-mainnet` launches with no `security_council`. The automatic circuit breakers stay; no person's key can pause or resume a module or stage a suite sunset. Replaces the 2026-10-18 "2-of-3 council at mainnet genesis".
+- **Enforced by:** `genesis-ceremony` refuses every council flag on a value-bearing chain id (it used to refuse to run *without* `--council`), and `cargo xtask genesis-check` refuses a genesis with a `security_council` section. `ceremony-rehearsal` and `proving` drop their council keys so they keep mainnet's shape.
+- **Not changed:** node consensus code. A genesis without a council already refuses every council action. Test chains may still carry one. A council after launch needs its own ADR and an activation height.
+- **Recorded in:** ADR-050 (amendment), `deploy/genesis/mainnet/README.md`, `docs/runbooks/genesis-ceremony.md`, `docs/runbooks/regenesis-checklist.md`, `infra/README.md`.
