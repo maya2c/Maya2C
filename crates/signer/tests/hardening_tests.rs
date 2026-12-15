@@ -137,6 +137,7 @@ fn import_refuses_an_author_outside_the_committee() {
         data: vec![ValidatorData {
             pubkey: hex_pubkey,
             signed_vertices: vec![Signed {
+                epoch: "0".into(),
                 round: "5".into(),
                 author: "1024".into(),
                 signing_root: "00".repeat(32),
@@ -161,6 +162,7 @@ fn a_refused_import_writes_nothing() {
     let mut db = SlashingDb::open(&path).unwrap();
     let pubkey = [7u8; 32];
     let entry = |round: &str, author: &str| Signed {
+        epoch: "0".into(),
         round: round.into(),
         author: author.into(),
         signing_root: "11".repeat(32),
@@ -195,20 +197,20 @@ fn a_compacted_database_keeps_records_written_after_compaction() {
     let path = dir.path().join("protection.db");
     {
         let mut db = SlashingDb::open(&path).unwrap();
-        db.approve(Kind::Vote, 1, 0, [1; 32]).unwrap();
+        db.approve(Kind::Vote, 0, 1, 0, [1; 32]).unwrap();
     }
     // One live record, 1100 lines: opening compacts the file.
     let line = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, line.repeat(1_100)).unwrap();
 
     let mut db = SlashingDb::open(&path).unwrap();
-    db.approve(Kind::Vote, 2, 0, [2; 32]).unwrap();
+    db.approve(Kind::Vote, 0, 2, 0, [2; 32]).unwrap();
     drop(db);
 
     let mut db = SlashingDb::open(&path).unwrap();
     assert!(
         matches!(
-            db.approve(Kind::Vote, 2, 0, [3; 32]),
+            db.approve(Kind::Vote, 0, 2, 0, [3; 32]),
             Err(DbError::Refused(Refusal::Conflict { .. }))
         ),
         "a record written after compaction was lost on reopen"
