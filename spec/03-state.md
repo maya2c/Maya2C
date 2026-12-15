@@ -27,7 +27,7 @@ order, and the first rule that fails is the result:
 - **ROOT-2** An internal node is `blake3(0x01 ‖ left ‖ right)`. *(positive only: defines a value)*
 - **ROOT-3** Leaves are paired left to right; an unpaired last node is promoted unchanged, not duplicated; this repeats until one node remains. With no leaves the root is 32 zero bytes. *(positive only: defines a value)*
 - **ROOT-4** Leaves are ordered by ascending address. With no other state layer present, the state root is this accounts root. *(positive only: defines a value)*
-- **ROOT-5** Each further layer (channels, notes, trading, governance, …) is folded in, in the order `state::proof::LAYER_ORDER` lists (the order `StateDB::state_layers` folds: channels, then the record layers in `RECORD_LAYERS` order, with stateless `sl:` before upgrade-schedule `up:`, then shielded, contracts, nullifiers; not the `StateLayer` declaration order), only once it holds a record, so a chain that never used a layer keeps the root it always had. *(positive only: defines a value)*
+- **ROOT-5** Each further layer (channels, notes, trading, governance, …) is folded in, in the order `state::proof::LAYER_ORDER` lists (the order `StateDB::state_layers` folds: channels, then the record layers in `RECORD_LAYERS` order, with stateless `sl:` before upgrade-schedule `up:` and suite-retirement `sr:` last, then shielded, contracts, nullifiers; not the `StateLayer` declaration order), only once it holds a record, so a chain that never used a layer keeps the root it always had. *(positive only: defines a value)*
 
 ## Governance and migration windows
 
@@ -39,6 +39,21 @@ proposal moves them (invariant 12). Values decided 2026-12-05 (DECISIONS.md).
 - **WIN-2** A suite deprecation's window, from announcement to sunset, is at least `MIN_MIGRATION_WINDOW` = 2,592,000 blocks, or `MIN_EMERGENCY_WINDOW` = 259,200 blocks when it is marked emergency. A shorter window is refused, at genesis and on chain. *(external vectors: crates/crypto-pq/src/agility/tests.rs)*
 - **WIN-3** A security-council suite sunset lies at least `COUNCIL_SUNSET_LEAD_BLOCKS` = `vault::MAX_DELAY_BLOCKS` + `MIN_MIGRATION_WINDOW` = 1,000,000 + 2,592,000 = 3,592,000 blocks after the height it is admitted at; a nearer one is refused (invariant 34). *(external vectors: crates/node/tests/upgrade_schedule_tests.rs)*
 - **WIN-4** An invariant-guard anomaly tripped at height `h` halts its module for `BREAKER_BLOCKS` = 3,600 blocks: a transaction of that module's kinds is refused with `ModuleHalted` at every height from `h` to `h + 3,599`, and accepted again from `h + 3,600` with nothing written to clear it. Transfers are never halted (invariant 28). *(external vectors: crates/node/tests/exploit_replays.rs)*
+
+## Suite retirement
+
+A suite that reaches its sunset height (WIN-2) stops signing at that height.
+These rules move what its accounts hold to the keys they registered, without
+a halt ([ADR-199](../docs/adr/ADR-199-zero-downtime-suite-retirement.md);
+the rules of `maya_crypto_pq::agility::migration`, run over node state).
+Payload tag 75, layer 27, prefix `sr:` (spec/11 R1-R3).
+
+- **RET-1** A retirement payload is `0 suite commitment[32]` (commit a recovery key), `1 suite commitment[32]` (rotate) or `2 owner[32]` (claim). A commitment is the 32-byte address the upgraded key controls. An unknown action or suite byte is a decode error. A retirement action is never executed from a sealed envelope, and no breaker halts it. *(external vectors: crates/node/src/core/retirement_payload.rs)*
+- **RET-2** Commit and rotate register `sr:a:<sender>` = `1 ‖ signer suite ‖ recovery suite ‖ commitment[32]`, where the signer suite is the transaction's suite tag (`0x30` for an untagged hybrid frame; a multisig sender is refused). The recovery suite must be `Active` at the height. A registration that already names a different key may be replaced only while the signer suite is `Active`; once it is deprecated, only the same key may be re-stated. Rotation also moves the sender's whole balance, after the fee, to the commitment address, which must differ from the sender. *(external vectors: crates/node/tests/suite_retirement_tests.rs)*
+- **RET-3** After every transaction and the end-of-block passes before the invariant guard, if any scheduled suite is at sunset, the sweep reads the cursor `sr:c` and examines at most `SWEEP_BUDGET_PER_BLOCK` = 256 committed `sr:a:` keys after it, in key order. For each whose signer suite is at sunset and whose account balance is non-zero, the balance moves into `sr:v:<address>` = `1 ‖ from suite ‖ recovery suite ‖ commitment[32] ‖ balance:u256le`, added to any balance already there, and the account balance becomes zero (its nonce is kept). The cursor becomes the last examined address when 256 were examined, and is deleted otherwise. With no suite at sunset the sweep reads and writes nothing. *(external vectors: crates/node/tests/suite_retirement_tests.rs)*
+- **RET-4** A claim of `owner` succeeds only if `sr:v:<owner>` exists, the transaction's sender address and signer suite equal its commitment and recovery suite, and that suite is `Active`. It deletes the entry and credits its balance to the sender. Any other claim is refused, so a key of the retired suite can never open an entry. *(external vectors: crates/node/tests/suite_retirement_tests.rs)*
+- **RET-5** An account that registered nothing is never swept; it is frozen by the sunset itself (TX rules refuse a signature of a sunset suite). *(external vectors: crates/node/tests/suite_retirement_tests.rs)*
+- **RET-6** `sr:v:` balances are native coin held by the protocol: the conservation guard counts their change like any other escrow (invariant 28). *(external vectors: crates/node/tests/suite_retirement_tests.rs)*
 
 ## Gaps
 

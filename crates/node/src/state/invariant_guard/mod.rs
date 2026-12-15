@@ -293,6 +293,11 @@ impl Module {
             // defence during the delay: halting it would hand a thief the
             // race. Everything else in a vault can wait for a breaker — held
             // value simply stays escrowed. The HTLC split, for the same reason.
+            // Never halted: retiring a broken suite is how the chain survives
+            // one, and a breaker able to stop it would turn a cryptographic
+            // break into a halt (ADR-199).
+            TxKind::Retirement(_) => None,
+
             TxKind::Vault(action) => match **action {
                 crate::core::vault_payload::VaultAction::Cancel { .. } => None,
                 _ => Some(Self::Vault),

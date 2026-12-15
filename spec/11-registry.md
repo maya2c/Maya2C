@@ -61,7 +61,8 @@ is never used.
 | 72 | `ProveBreach` | reserved | hook X14 |
 | 73 | `VoiceBond` | reserved | hook X15 (evidence kind 2) |
 | 74 | `Rekey` | reserved | owner decision 2026-11-30: a reservation on paper, no design |
-| 75-255 | — | unassigned | — |
+| 75 | `Retirement` | live | ADR-199 |
+| 76-255 | — | unassigned | — |
 
 ## R2. State layers (`StateLayer`)
 
@@ -99,7 +100,8 @@ records (ROOT-5), so a reserved layer moves no root until something writes it.
 | 24 | `Powers` | reserved | `maya powers state root v1` | `pw:` | hook X16 |
 | 25 | `PromiseBond` | reserved | `maya promise-bond state root v1` | `pb:` | hook X14 |
 | 26 | `DelegationFlow` | reserved | `maya delegation-flow state root v1` | — | hook X19 |
-| 27-255 | — | unassigned | — | — | — |
+| 27 | `SuiteRetirement` | live | `maya suite-retirement state root v1` | `sr:` | ADR-199 |
+| 28-255 | — | unassigned | — | — | — |
 
 A reserved layer whose prefix is `—` takes its prefix through its own ADR,
 checked against REG-4 then. Its position in `LAYER_ORDER` is fixed by the PR

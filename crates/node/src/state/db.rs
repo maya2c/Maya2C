@@ -1030,6 +1030,10 @@ impl StateDB {
         // After governance and before the invariants: the epoch boundary moves
         // bonds, rewards and slashes, which the conservation check must see.
         self.settle_staking(&mut overlay, &block.header, context)?;
+        // After every transaction, so a balance sent to a retired account in
+        // this block is swept with it; a no-op unless a suite is at sunset
+        // (ADR-199).
+        self.settle_retirement(&mut overlay, context)?;
 
         // Last, over the finished overlay. Running it earlier would check
         // a half-built block: the trading pass moves reserves and the
