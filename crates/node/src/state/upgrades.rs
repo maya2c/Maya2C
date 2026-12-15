@@ -23,7 +23,8 @@ use crate::error::{NodeError, Result};
 use crate::state::db::{Overlay, StateDB};
 use crate::state::vault::MAX_DELAY_BLOCKS;
 use crate::upgrade::{
-    FeatureActivations, FeatureSet, ProtocolUpgrade, UpgradeSchedule, refuse_unsupported,
+    FeatureActivations, FeatureSet, ProtocolUpgrade, SUPPORTED_PROTOCOL_VERSION, UpgradeSchedule,
+    refuse_unsupported_by,
 };
 use maya_crypto_pq::agility::{Network, SuitePolicy};
 use maya_crypto_pq::suite::SuiteId;
@@ -124,7 +125,23 @@ impl EffectiveSchedule {
     ///
     /// [`NodeError::UpgradeRequired`] at or past the unsupported entry's height.
     pub fn check_halt(&self, height: u64) -> Result<()> {
-        refuse_unsupported(self.upgrades.first_unsupported(), height)
+        self.check_halt_for(height, SUPPORTED_PROTOCOL_VERSION)
+    }
+
+    /// [`Self::check_halt`] for a node running up to version `supported`
+    /// (`Chain::check_upgrade_halt` passes its own; see
+    /// `ChainConfig::running_up_to`).
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::UpgradeRequired`] at or past the first entry above
+    /// `supported`.
+    pub fn check_halt_for(&self, height: u64, supported: u32) -> Result<()> {
+        refuse_unsupported_by(
+            self.upgrades.first_unsupported_by(supported),
+            height,
+            supported,
+        )
     }
 
     /// Whether a new entry may be written at `now`.
