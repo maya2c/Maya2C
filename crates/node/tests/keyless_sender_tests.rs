@@ -5,7 +5,9 @@
 //! whose derived sender is one of them. The rule is therefore pinned three
 //! ways: the check itself refuses each address; the two places a transaction
 //! enters (`StateDB::stage_transaction` and `Mempool::admit`) call it before
-//! anything else reads the sender; and the node's list is the list the
+//! anything else reads the sender; every other route that acts for a sender
+//! (payload dispatch, sealed reveals, the stateless verifier) is closed over
+//! the node's whole source tree; and the node's list is the list the
 //! reference implementation's vectors use. A transaction that merely *pays* a
 //! keyless address is still valid, which the last test runs end to end.
 
@@ -198,6 +200,176 @@ fn the_stateless_verifier_checks_the_sender_first() {
     assert!(
         senders.contains("StatelessError::Invalid"),
         "a keyless sender makes the block invalid, not unverifiable"
+    );
+}
+
+/// Every `.rs` file under `crates/node/src`, as (path relative to `src` with
+/// `/` separators, contents).
+fn node_sources() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut pending = vec![root.clone()];
+    let mut out = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let rel = path.strip_prefix(&root).unwrap().to_string_lossy();
+                let text = std::fs::read_to_string(&path).unwrap();
+                out.push((rel.replace('\\', "/"), text));
+            }
+        }
+    }
+    assert!(out.len() > 50, "the node's sources were not found");
+    out
+}
+
+/// Each line of the node's sources containing `needle`, as
+/// (file, enclosing `fn`, line). The enclosing function is the nearest
+/// preceding line that declares one.
+fn sites(sources: &[(String, String)], needle: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for (file, text) in sources {
+        let mut current = String::new();
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let decl = [
+                "fn ",
+                "pub fn ",
+                "pub(crate) fn ",
+                "const fn ",
+                "pub const fn ",
+            ]
+            .iter()
+            .find_map(|p| trimmed.strip_prefix(p));
+            if let Some(rest) = decl {
+                let end = rest.find(['(', '<']).unwrap_or(rest.len());
+                current = rest[..end].to_string();
+            }
+            if line.contains(needle) {
+                out.push((file.clone(), current.clone(), trimmed.to_string()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The (file, function) pairs of [`sites`].
+fn callers(sources: &[(String, String)], needle: &str) -> BTreeSet<(String, String)> {
+    sites(sources, needle)
+        .into_iter()
+        .map(|(file, function, _)| (file, function))
+        .collect()
+}
+
+fn pairs(expected: &[(&str, &str)]) -> BTreeSet<(String, String)> {
+    expected
+        .iter()
+        .map(|(f, n)| ((*f).to_string(), (*n).to_string()))
+        .collect()
+}
+
+/// STF-11 on every path, not only the two entry points. No key exists for a
+/// keyless address, so no test can sign as one; what can be proved is that
+/// every route by which state acts under a sender's authority starts at a
+/// checked entry. That route set is closed here over the whole node source
+/// tree, so a new caller anywhere fails this test until it is reviewed:
+///
+/// - `Transaction` has no sender field: `sender()` derives it from the keys
+///   (a hash of the hybrid key, a suite key or a multisig policy).
+/// - The full node executes a transaction only through `stage_transaction`,
+///   which applies STF-11 first (`both_entry_points_check_the_sender_first`),
+///   and dispatches its payload through `apply_kind`, called from nowhere else.
+/// - `apply_kind_for` takes a sender as an argument. Its callers are
+///   `apply_kind` (the transaction's own `sender()`) and `apply_revealed`
+///   (a sealed envelope's recorded sender).
+/// - That recorded sender is written only by `stage_envelope`, reached only
+///   from `apply_kind_for`, so it is a sender STF-11 already admitted.
+/// - The stateless verifier transfers only in `verify_block_under`, after
+///   `check_senders` (`the_stateless_verifier_checks_the_sender_first`).
+#[test]
+fn every_path_that_acts_for_a_sender_starts_at_the_check() {
+    let src = node_sources();
+
+    let decl = include_str!("../src/core/transaction.rs");
+    let start = decl.find("pub struct Transaction {").unwrap();
+    let fields = &decl[start..start + decl[start..].find("\n}").unwrap()];
+    assert!(
+        fields
+            .lines()
+            .map(str::trim_start)
+            .filter(|l| !l.starts_with("//"))
+            .all(|l| !l.contains("sender")),
+        "a Transaction field naming the sender would bypass the key derivation"
+    );
+    let sender = body(decl, "sender");
+    for derivation in [
+        "multisig_tx::multisig_address(auth.policy())",
+        "suite_address(auth.suite, &auth.public_key)",
+        "self.public_key.address()",
+    ] {
+        assert!(
+            sender.contains(derivation),
+            "sender() derives via {derivation}"
+        );
+    }
+
+    assert_eq!(
+        callers(&src, ".apply_kind("),
+        pairs(&[("state/db.rs", "stage_transaction")]),
+        "a payload is dispatched only from the checked entry point"
+    );
+    assert_eq!(
+        callers(&src, ".apply_kind_for("),
+        pairs(&[
+            ("state/settlement.rs", "apply_kind"),
+            ("state/sealed_exec.rs", "apply_revealed"),
+        ]),
+        "a new route acting for a sender must be reviewed against STF-11"
+    );
+    let kind = body(include_str!("../src/state/settlement.rs"), "apply_kind");
+    assert!(kind.contains("let sender = tx.sender();"));
+    assert!(kind.contains("self.apply_kind_for(overlay, &sender,"));
+
+    let revealed = sites(&src, ".apply_revealed(");
+    assert!(!revealed.is_empty());
+    for (file, function, line) in &revealed {
+        assert_eq!(
+            (file.as_str(), function.as_str()),
+            ("state/sealed_exec.rs", "settle_due")
+        );
+        assert!(
+            line.contains("&record.sender"),
+            "reveal acts for the recorded sender: {line}"
+        );
+    }
+    assert_eq!(
+        callers(&src, ".stage_envelope("),
+        pairs(&[("state/settlement.rs", "apply_kind_for")]),
+        "an envelope is recorded only for an admitted sender"
+    );
+    let written: BTreeSet<(String, String)> = sites(&src, "EnvelopeRecord {")
+        .into_iter()
+        .filter(|(_, _, line)| !line.starts_with("pub struct") && !line.starts_with("impl"))
+        .map(|(file, function, _)| (file, function))
+        .collect();
+    assert_eq!(
+        written,
+        pairs(&[("state/sealed_exec.rs", "stage_envelope")]),
+        "an envelope's sender is written only where it is staged"
+    );
+    let staged = body(
+        include_str!("../src/state/sealed_exec.rs"),
+        "stage_envelope",
+    );
+    assert!(staged.contains("sender: *sender,"));
+
+    assert_eq!(
+        callers(&src, " apply_transfer(&mut tree"),
+        pairs(&[("state/stateless.rs", "verify_block_under")]),
+        "the stateless verifier transfers only after check_senders"
     );
 }
 
