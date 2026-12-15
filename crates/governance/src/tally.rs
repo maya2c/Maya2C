@@ -203,6 +203,19 @@ impl Tally {
         turnout.mul_wide(bps(BPS_DENOMINATOR)) >= eligible.mul_wide(bps(quorum_bps))
     }
 
+    /// Whether turnout reaches the absolute floor `min_turnout` (ADR-180).
+    ///
+    /// The relative quorum above is a fraction of whatever is locked, which is
+    /// nothing at genesis. This is the half that does not scale down with the
+    /// electorate.
+    #[must_use]
+    pub fn meets_turnout_floor(&self, min_turnout: Amount) -> bool {
+        // As in `meets_quorum`: a tally past the ceiling reads as "not met",
+        // never as "met".
+        self.checked_turnout()
+            .is_some_and(|turnout| turnout >= min_turnout)
+    }
+
     /// Whether the share in favour reaches `approval_bps` of decisive votes.
     #[must_use]
     pub fn meets_approval(&self, approval_bps: u32) -> bool {

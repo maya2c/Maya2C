@@ -1,6 +1,6 @@
 # Maya2C
 
-Post-quantum L1 blockchain node in Rust (edition 2024, `rust-version = 1.88`,
+Post-quantum L1 blockchain node in Rust (edition 2024, `rust-version = 1.89`,
 `nightly-2026-07-15`). A virtual workspace of 87 members plus eleven crates
 deliberately outside it; the node is `crates/node` — [ADR-001](docs/adr/ADR-001-workspace-layout.md).
 
@@ -81,8 +81,10 @@ From Master Prompt 11, with how each is enforced *today*:
   Bytecode Alliance, ZcashFoundation), 909 `[[exemptions.*]]` entries still
   in `supply-chain/config.toml` (counted 2026-11-15), job `vet` in `security-audit.yml` with `continue-on-error`.
   `cargo deny` is the only blocking supply-chain gate.
-- CI fails on a >5% regression of tracked benchmarks — `cargo xtask bench-gate`,
-  gated on a `BENCH_RUNNER` that does not exist, so it never runs.
+- CI fails on a >5% regression of tracked benchmarks — `cargo xtask bench-gate`.
+  **Not enforced today**: no dedicated `BENCH_RUNNER` exists, so nightly.yml
+  runs it on a shared GitHub-hosted runner with `--report-only` (prints, never
+  fails, records nothing). Heavy runs that moved off the PC: docs/build.md.
 - Secrets never enter the repo, logs or chat; anything that costs money or
   touches real servers needs `APPROVED: <step name>`.
 

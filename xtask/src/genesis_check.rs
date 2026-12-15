@@ -12,6 +12,12 @@
 //! ADR-044), so a chain with mining passes at difficulty 0 and one without
 //! mining needs a block difficulty. The fee floor must be at least
 //! [`MIN_BASE_FEE`] (pre-audit S-007).
+//!
+//! No council (ADR-050 amendment 2026-12-06): a mainnet genesis carries no
+//! `security_council`. The council's keys use one signature family, and its
+//! powers in code reach past a bounded pause (it can stage suite sunsets, which
+//! are permanent schedule entries), so mainnet launches with the automatic circuit
+//! breakers only. A council can come later only behind an activation height.
 
 use maya_amount::Amount;
 use serde::Deserialize;
@@ -52,6 +58,11 @@ struct Genesis {
     /// Scheduled protocol upgrades. None may be pending at launch.
     #[serde(default)]
     protocol_upgrades: Vec<serde_json::Value>,
+    /// The genesis security council. Mainnet launches with none (ADR-050
+    /// amendment 2026-12-06); kept unparsed because only its presence matters.
+    /// `null` reads as absent, as the node reads it.
+    #[serde(default)]
+    security_council: Option<serde_json::Value>,
     bft: Bft,
 }
 
@@ -270,7 +281,7 @@ fn normalized_address(address: &str) -> String {
 /// empty means the genesis passes. The clock is a parameter so the window is
 /// testable and the policy never reads the wall clock itself.
 /// The launch rules that concern money, time and upgrades: no premine, no
-/// pending upgrade, a sane timestamp, and a tail. Split out of [`problems_at`] so
+/// pending upgrade, no council, a sane timestamp, and a tail. Split out of [`problems_at`] so
 /// each function stays readable.
 fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
     let mut out = Vec::new();
@@ -288,6 +299,12 @@ fn launch_rules(g: &Genesis, now: u64) -> Vec<String> {
             "{} protocol upgrade(s) scheduled at genesis: none may be pending at launch",
             g.protocol_upgrades.len()
         ));
+    }
+    if g.security_council.is_some() {
+        out.push(
+            "a security_council section: mainnet launches with no council, so no key held by a person can pause a module or stage a suite sunset (ADR-050 amendment 2026-12-06)"
+                .to_string(),
+        );
     }
     if g.timestamp.saturating_add(MAX_GENESIS_AGE_SECS) < now {
         out.push(format!(
@@ -756,6 +773,26 @@ mod tests {
             found.iter().any(|p| p.contains("protocol upgrade")),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn a_security_council_section_is_refused() {
+        let council = "\"security_council\":{\"members\":[\"aa\",\"bb\",\"cc\"],\"threshold\":2,\"max_pause_blocks\":21600},\"bft\"";
+        let g = genesis(20, true, &EVEN).replace("\"bft\"", council);
+        let found = check(&g).unwrap();
+        assert!(
+            found.iter().any(|p| p.contains("security_council")),
+            "{found:?}"
+        );
+        // A 1-of-1 council is refused the same way: presence is the breach.
+        let one = genesis(20, true, &EVEN).replace(
+            "\"bft\"",
+            "\"security_council\":{\"members\":[\"aa\"],\"threshold\":1,\"max_pause_blocks\":1},\"bft\"",
+        );
+        assert!(!check(&one).unwrap().is_empty());
+        // `null` is no council, as the node reads it.
+        let null = genesis(20, true, &EVEN).replace("\"bft\"", "\"security_council\":null,\"bft\"");
+        assert!(check(&null).unwrap().is_empty());
     }
 
     #[test]

@@ -23,6 +23,20 @@ fn seed(byte: u8) -> [u8; SEED_LEN] {
 // envelope
 // ---------------------------------------------------------------------------
 
+/// chacha20poly1305 0.11 scrubs its key on drop only with the `zeroize`
+/// feature, and `ZeroizeOnDrop` is implemented only then: dropping the feature
+/// from Cargo.toml makes this test fail to compile. The vault and the address
+/// book both seal with this type.
+#[test]
+fn the_sealing_cipher_zeroizes_its_key_on_drop() {
+    use chacha20poly1305::ChaCha20Poly1305;
+    use chacha20poly1305::aead::KeyInit;
+
+    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+    let cipher = ChaCha20Poly1305::new_from_slice(&[7u8; 32]).expect("32-byte key");
+    assert_zeroize_on_drop(&cipher);
+}
+
 #[test]
 fn a_sealed_seed_round_trips() {
     let original = seed(7);

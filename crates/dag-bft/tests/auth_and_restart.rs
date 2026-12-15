@@ -648,8 +648,8 @@ fn equivocation_evidence_is_judged_at_its_vertices_slot() {
     let evidence = |round: u64| maya_dag_bft::Equivocation {
         first_signature: mac(2, round, 2, &a.digest()),
         second_signature: mac(2, round, 2, &b.digest()),
-        first: a.clone(),
-        second: b.clone(),
+        first: a.header(),
+        second: b.header(),
     };
     assert!(evidence(1).is_valid(&Mac { me: 0 }));
     assert!(!evidence(2).is_valid(&Mac { me: 0 }));
