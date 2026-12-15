@@ -227,6 +227,9 @@ mod sys {
                 "(Get-Acl -LiteralPath $env:MAYA2C_ACL_PATH).Sddl",
             ])
             .env("MAYA2C_ACL_PATH", path)
+            // A PowerShell 7 parent's module path makes 5.1 load 7's
+            // Microsoft.PowerShell.Security, which fails, so Get-Acl is missing.
+            .env_remove("PSModulePath")
             .output()?;
         checked("reading the file's access list", &out)
     }
@@ -330,6 +333,39 @@ mod tests {
         drop(super::create_new(&path).unwrap());
         super::check(&path).unwrap();
         assert!(super::create_new(&path).is_err(), "overwrote a file");
+    }
+
+    /// Under a PowerShell 7 parent, `PSModulePath` lists 7's modules, and the
+    /// 5.1 child that reads the DACL failed to load Get-Acl, so `check` refused
+    /// every passphrase file (join-scripts, `install on windows-latest`). Re-runs
+    /// the test above in a child whose module path holds a 7-only
+    /// Microsoft.PowerShell.Security, with no process-wide env change.
+    #[cfg(windows)]
+    #[test]
+    fn check_works_under_a_powershell_7_module_path() {
+        let modules = tempfile::tempdir().unwrap();
+        let module = modules.path().join("Microsoft.PowerShell.Security");
+        std::fs::create_dir(&module).unwrap();
+        std::fs::write(
+            module.join("Microsoft.PowerShell.Security.psd1"),
+            "@{ ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.0'; \
+             CmdletsToExport = @('Get-Acl') }",
+        )
+        .unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "owner_only::tests::create_new_in_a_folder_everyone_can_read_is_owner_only",
+                "--test-threads=1",
+            ])
+            .env("PSModulePath", modules.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
     }
 
     #[test]

@@ -271,6 +271,7 @@ mod tests {
                     "(Get-Acl -LiteralPath $env:P).Sddl",
                 ])
                 .env("P", &path)
+                .env_remove("PSModulePath") // a PowerShell 7 parent's modules break 5.1
                 .output()
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_owned()

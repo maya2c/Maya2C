@@ -148,10 +148,15 @@ fn run_text(program: &str, args: &[&str]) -> Option<String> {
 }
 
 fn powershell(script: &str) -> Option<String> {
-    run_text(
-        "powershell",
-        &["-NoProfile", "-NonInteractive", "-Command", script],
-    )
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        // A PowerShell 7 parent's module path breaks 5.1's CimCmdlets autoload.
+        .env_remove("PSModulePath")
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Free bytes on the volume holding `dir`.

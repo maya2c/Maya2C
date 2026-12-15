@@ -247,6 +247,7 @@ fn sddl(path: &std::path::Path) -> String {
             "(Get-Acl -LiteralPath $env:P).Sddl",
         ])
         .env("P", path)
+        .env_remove("PSModulePath") // a PowerShell 7 parent's modules break 5.1
         .output()
         .unwrap();
     String::from_utf8(out.stdout).unwrap()
