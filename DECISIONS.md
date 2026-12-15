@@ -1188,6 +1188,20 @@ curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for
 ## 2026-12-01 — the launch phase ends at a genesis format-freeze height, and the operator floor binds there (CON-22, STK-25)
 
 Owner decisions 2026-11-30 #1 and #3. `GenesisConfig.format_freeze_height` is a genesis value. It is folded into the id when non-zero, required on a value-bearing chain, and read through `ChainConfig::format_freeze_height`. Zero means no launch phase, so no existing genesis or id changes. The five-operator floor (STK-17) now binds from that height. Before it, a value-bearing genesis may bond exactly one operator, provided `bft.staking.single_operator` names it. The disclosure is part of the id and the commitment sheet, and it must match every bond. Inventing four operator addresses to pass the floor would have made the genesis misstate who runs the chain. Two to four operators stay refused, and the seven-seat floor is unchanged. The node, `genesis-ceremony` (`--format-freeze-height`, `--single-operator`) and `xtask genesis-check` apply the same rule. Built: the genesis-time check, judged at height 0, plus a height-parameterised `launch_phase::check_operator_floor`. Not built, and left for a decision: what a running node does at the freeze height if fewer than five operators are bonded, and whether the freeze height has an upper bound. ADR-082 and ADR-070 amendments 2026-12-01.
+## 2026-12-05 — Governance and migration windows are sized for one-second blocks before genesis (Eric)
+
+Eric decided on 2026-12-05 that the block-counted windows are fixed before genesis, not after it. The chain makes about one block a second (`docs/block-time.md`), and these compiled windows were sized at the 15 s proof-of-work spacing, so each lasted a fifteenth of what its comment promised: an 8-minute vote, a 16-minute exit window, a 4.8-hour emergency migration. A short window gives a captured majority less time to be noticed and dissenters less time to leave, which is the risk this closes. The values (consensus constants, a re-freeze change):
+
+- **`MIN_VOTING_BLOCKS`** 480 -> 7,200 (2 h) and **`MIN_TIMELOCK_BLOCKS`** 960 -> 14,400 (4 h), `crates/governance/src/limits.rs` (invariant 12).
+- **`MAX_VOTING_BLOCKS`** 100,000 -> 1,500,000 (about 17.4 d) and **`MAX_TIMELOCK_BLOCKS`** 200,000 -> 3,000,000 (about 34.7 d): the two ceilings keep the wall-clock time their 15 s sizes meant, so the x15 floors do not squeeze the legal range. Ceilings only; no minimum lead moves with them.
+- **`EXECUTION_GRACE_BLOCKS` stays 100,000** (about 27.8 h). It is not in Eric's list, and rescaling it would cost without buying anything: `settle_governance` runs every block and executes a queued proposal, or expires it, at exactly `executable_from`, so no proposal ever waits inside the grace on chain; but `propose` measures a `ScheduleUpgrade` lead from `executable_from + EXECUTION_GRACE_BLOCKS`, so 1,500,000 would have added about 16.2 days to every governance upgrade and governance suite sunset. With it at 100,000 the shortest governance upgrade is 7,200 + 14,400 + 100,000 + 2,592,000 = 2,713,600 blocks from the proposal (about 31.4 d), and an emergency suite sunset through governance at least 2,972,800 (about 34.4 d), pinned by `the_shortest_governance_upgrade_from_proposal_is_pinned`. Eric may still choose 1,500,000; that is an owner question on the PR.
+- **`MIN_MIGRATION_WINDOW`** 172,800 -> 2,592,000 (30 d) and **`MIN_EMERGENCY_WINDOW`** 17,280 -> 259,200 (3 d), `crates/crypto-pq/src/agility/mod.rs`. This replaces the 2026-11-08 "2-day migration window stays".
+- **Council sunset lead** follows, being derived (`vault::MAX_DELAY_BLOCKS + MIN_MIGRATION_WINDOW`): 1,172,800 -> 3,592,000 blocks (about 41.6 d), replacing the 13.6 d recorded on 2026-11-08 (ADR-082 H3, invariant 34).
+- **Unchanged:** `WORK_HALF_LIFE_BLOCKS` is already 86,400 on master. `MIN_UPGRADE_LEAD_BLOCKS` and `MAX_SCHEDULE_HORIZON_BLOCKS` were already sized at 1 block/s.
+
+Why the longer ceilings are safe: the horizon stays one year, and the whole worst-case schedule fits inside it (open + 1,500,000 voting + 3,000,000 timelock + 100,000 grace + 2,592,000 upgrade lead = 7,192,000 blocks, against 31,536,000). All schedule arithmetic is `saturating_add` on `u64`. A stake lock lasts to the proposal's `executable_from`, so a voter's stake can now be held for up to 4,500,000 blocks (about 52 d) by a proposal that uses the longest windows; it was 300,000. The scope is the constants only: the certified-time windows, lead changes, storage fee and pruning (ADR-158, PR #500) are separate and await Eric. Pinned by the value tests in `crates/governance/tests/limits_tests.rs`, `crates/crypto-pq/src/agility/tests.rs`, `the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window` and `the_shortest_governance_upgrade_from_proposal_is_pinned`.
+
+**Existing chains must restart from a new genesis on this binary.** There is no activation height: the constants change for every height, which is right before mainnet genesis and wrong for any chain already running. `effective_schedule_through` and `SuiteSunsets::new` re-validate every stored `up:` sunset on each read through `verification_policy` -> `with_deprecation`, so a testnet, attacknet or proving chain holding a governance or council sunset whose window lies between the old and the new floor (172,800 to 2,592,000 blocks ordinary, 17,280 to 259,200 emergency) would fail every block apply and every proposal after the upgrade, which halts it. Such networks are re-genesised, not upgraded in place.
 ## 2026-12-05 — Genesis reservation numbers confirmed (ADR-156, spec/11)
 
 The owner confirms the renumbering in spec/11-registry.md: the genesis hooks take payload tags 69-74, state layers 22-26 (prefixes `pw:` and `pb:`), feature bits 47-62 and wire/txid kind 15, the next free values after ADR-086 and ADR-135. A read-only check of origin/master (60f77a14) and a separate design review both found no collision; ADR-135:119 names the same next-free values on its own. Released values (feature bits 11-17, wire and txid 11) stay unused before genesis, and ADR-108's bit 16 follows ADR-135's release. The registry gains R14, the signature-suite and KEM id tables, with `0x31` reserved for the Fortress suite (ML-DSA-87 + SLH-DSA-SHA2-256s), to be built after genesis; KEM `0x31` is a separate namespace. Recorded in the same review: block-time constants written for 15 s blocks get fixed before genesis in their own PR, and the u64 → u128 feature-set widening (#506, then #700) lands only if green by 2026-12-15, otherwise mainnet launches on u64.
@@ -1206,3 +1220,36 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 ## 2026-12-06 — the format-freeze height is capped at the schedule horizon, and the spec states that nothing enforces the operator floor in-run (CON-22, STK-25)
 
 Review of #704. A value-bearing genesis could name `format_freeze_height = u64::MAX` and keep the one-operator exception for ever; the node, `genesis-ceremony` and `xtask genesis-check` now refuse `F` above `MAX_FORMAT_FREEZE_HEIGHT` = `MAX_SCHEDULE_HORIZON_BLOCKS` = 31,536,000 on a value-bearing chain (a ceiling, not the launch value; the owner may lower it). The 2026-12-01 heading above says the floor "binds there": only the genesis-time half of decision 3 is built. CON-22 and STK-25 now say the floor is judged at height 0 only and that a client must not refuse a block for crossing `F`, so a second client built from the spec cannot split from this node. The in-run behaviour at `F` is NOT BUILT and goes to the owner, with refusal of blocks at `h ≥ F` (preceded by a public warning a lead ahead) recommended. ADR-070 and ADR-082 amendments 2026-12-06.
+
+## 2026-12-06 — Beacon frame v1 is hash-only, 87 + 52n bytes (ADR-173)
+
+Hooks X8 and X21 are fixed as one off-chain frame (spec/07 BCN-1..BCN-8):
+each validator tags a checkpoint statement with a key from its own
+delayed-disclosure hash chain and discloses the key `lag` slots later, so a
+receiver checks two-thirds finality with BLAKE3 alone. The statement names
+the same fields an X12 attestation signs (epoch, height, block id, rules
+digest). Size is arithmetic, not a radio measurement: 451 bytes for seven
+validators, 347 for a quorum of five, which replaces X8's "few dozen bytes"
+and the beyond list's estimate of about 256. The reference verifier is a
+module of `maya-spec-ref` (no new workspace member), and `cargo xtask
+spec-coverage` now counts every spec/07 rule as networking, not consensus.
+The node emits nothing; the genesis-bond commitment is item L8.7.
+
+Review follow-up, same day: the commitment (BCN-2) is a flat derive over
+`chain_tag ‖ length ‖ lag ‖ start ‖ interval ‖ tip ‖ few_time_root`, which
+replaces the Merkle root X21 sketched: every receiver needs all those fields
+together, so opening one leaf alone buys nothing. `start` and `interval` are
+each validator's slot schedule (TESLA's `T0` and `T_int`), so BCN-6 is a
+test a receiver can run on its own clock instead of an undefined window.
+Every chain step hashes the chain tag, so one secret reused on another
+network gives unrelated keys. `length` is capped at 2^22 slots, keys are
+checked from a cached anchor, and a key the schedule says cannot be public
+yet is ignored unhashed, which bounds receiver work. BCN-8 names an
+equivocator only by a tag that verifies in both frames, so a copied frame
+with a changed block id excludes nobody.
+## 2026-12-06 — No security council at mainnet (Eric; ADR-050 amendment)
+
+- **Decision:** `maya-mainnet` launches with no `security_council`. The automatic circuit breakers stay; no person's key can pause or resume a module or stage a suite sunset. Replaces the 2026-10-18 "2-of-3 council at mainnet genesis".
+- **Enforced by:** `genesis-ceremony` refuses every council flag on a value-bearing chain id (it used to refuse to run *without* `--council`), and `cargo xtask genesis-check` refuses a genesis with a `security_council` section. `ceremony-rehearsal` and `proving` drop their council keys so they keep mainnet's shape.
+- **Not changed:** node consensus code. A genesis without a council already refuses every council action. Test chains may still carry one. A council after launch needs its own ADR and an activation height.
+- **Recorded in:** ADR-050 (amendment), `deploy/genesis/mainnet/README.md`, `docs/runbooks/genesis-ceremony.md`, `docs/runbooks/regenesis-checklist.md`, `infra/README.md`.

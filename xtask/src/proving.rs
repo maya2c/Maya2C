@@ -119,26 +119,8 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
     }
     std::fs::write(work.join("validators.txt"), lines).map_err(|e| e.to_string())?;
 
-    // Three council keys, public halves only in the folder the tool reads.
-    let council = work.join("council");
-    let keys = work.join("council-keys");
-    std::fs::create_dir_all(&council).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&keys).map_err(|e| e.to_string())?;
-    let pass = work.join("council-pass");
-    std::fs::write(&pass, PASSWORD).map_err(|e| e.to_string())?;
-    for label in ["c1", "c2", "c3"] {
-        devnet::output(
-            Command::new(devnet::bin("genesis-ceremony"))
-                .args(["council", "key", "--label", label, "--passphrase-file"])
-                .arg(&pass)
-                // Throwaway keys on a networked host (ADR-183).
-                .arg("--i-am-offline-confirmed")
-                .current_dir(&keys),
-        )?;
-        let public = format!("{label}.council.public");
-        std::fs::copy(keys.join(&public), council.join(&public)).map_err(|e| e.to_string())?;
-    }
-
+    // No council: mainnet launches without one (ADR-050 amendment 2026-12-06),
+    // and `genesis-check` refuses a genesis that names one.
     let out = work.join("ceremony");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -152,14 +134,7 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
             .arg(work.join("validators.txt"))
             .arg("--mining")
             .arg(root.join("deploy/genesis/mainnet/mining.json"))
-            .args(["--mining-reserve", RESERVE, "--council"])
-            .arg(&council)
-            .args([
-                "--council-threshold",
-                "2",
-                "--council-max-pause-blocks",
-                "7200",
-            ])
+            .args(["--mining-reserve", RESERVE])
             .args(["--min-self-bond", &MIN_SELF_BOND.to_string()])
             .args(["--min-delegation", &MIN_DELEGATION.to_string()])
             .args(["--timestamp", &now.to_string(), "--out-dir"])
