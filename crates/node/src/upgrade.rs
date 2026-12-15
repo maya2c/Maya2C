@@ -256,11 +256,25 @@ impl UpgradeSchedule {
 ///
 /// [`NodeError::UpgradeRequired`] when `height` is at or past `unsupported`.
 pub fn refuse_unsupported(unsupported: Option<ProtocolUpgrade>, height: u64) -> Result<()> {
+    refuse_unsupported_by(unsupported, height, SUPPORTED_PROTOCOL_VERSION)
+}
+
+/// [`refuse_unsupported`] for a node running up to version `supported`, which
+/// the error reports.
+///
+/// # Errors
+///
+/// [`NodeError::UpgradeRequired`] when `height` is at or past `unsupported`.
+pub fn refuse_unsupported_by(
+    unsupported: Option<ProtocolUpgrade>,
+    height: u64,
+    supported: u32,
+) -> Result<()> {
     match unsupported {
         Some(u) if height >= u.activation_height => Err(NodeError::UpgradeRequired {
             version: u.version,
             height: u.activation_height,
-            supported: SUPPORTED_PROTOCOL_VERSION,
+            supported,
         }),
         _ => Ok(()),
     }
