@@ -1192,6 +1192,32 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 
 - **Decision 25:** `RecordEligibility` is refused below `RWA_ELIGIBILITY_ACTIVATION_HEIGHT = u64::MAX` (spec RWA-1). Refused, not a no-op, so the block that carries one is invalid and no `r:elg:` record is written. A compiled height, not a feature bit: the schedule can only switch on code the binary has, and what this waits for is a payload that carries the disclosure proof.
 - **Decision 24(c):** share admission refuses a fee-free share larger than the largest single-signature frame (`fee_exec::max_free_share_bytes()`, an empty share under the widest suite in the registry, measured by encoding it). Admission only; the block rule (24(b)) lands with #695.
+## 2026-12-06 — Beacon frame v1 is hash-only, 87 + 52n bytes (ADR-173)
+
+Hooks X8 and X21 are fixed as one off-chain frame (spec/07 BCN-1..BCN-8):
+each validator tags a checkpoint statement with a key from its own
+delayed-disclosure hash chain and discloses the key `lag` slots later, so a
+receiver checks two-thirds finality with BLAKE3 alone. The statement names
+the same fields an X12 attestation signs (epoch, height, block id, rules
+digest). Size is arithmetic, not a radio measurement: 451 bytes for seven
+validators, 347 for a quorum of five, which replaces X8's "few dozen bytes"
+and the beyond list's estimate of about 256. The reference verifier is a
+module of `maya-spec-ref` (no new workspace member), and `cargo xtask
+spec-coverage` now counts every spec/07 rule as networking, not consensus.
+The node emits nothing; the genesis-bond commitment is item L8.7.
+
+Review follow-up, same day: the commitment (BCN-2) is a flat derive over
+`chain_tag ‖ length ‖ lag ‖ start ‖ interval ‖ tip ‖ few_time_root`, which
+replaces the Merkle root X21 sketched: every receiver needs all those fields
+together, so opening one leaf alone buys nothing. `start` and `interval` are
+each validator's slot schedule (TESLA's `T0` and `T_int`), so BCN-6 is a
+test a receiver can run on its own clock instead of an undefined window.
+Every chain step hashes the chain tag, so one secret reused on another
+network gives unrelated keys. `length` is capped at 2^22 slots, keys are
+checked from a cached anchor, and a key the schedule says cannot be public
+yet is ignored unhashed, which bounds receiver work. BCN-8 names an
+equivocator only by a tag that verifies in both frames, so a copied frame
+with a changed block id excludes nobody.
 ## 2026-12-06 — No security council at mainnet (Eric; ADR-050 amendment)
 
 - **Decision:** `maya-mainnet` launches with no `security_council`. The automatic circuit breakers stay; no person's key can pause or resume a module or stage a suite sunset. Replaces the 2026-10-18 "2-of-3 council at mainnet genesis".
