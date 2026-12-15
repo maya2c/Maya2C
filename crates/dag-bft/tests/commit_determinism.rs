@@ -16,6 +16,8 @@
 //! certificates before the one round `K - 1` certificate that completes the
 //! vote for anchor `K - 2`, so a single step commits anchors `K - 2` and `K`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use maya_dag_bft::{
     Certificate, Committee, Digest, GC_DEPTH, Message, Params, SubDag, Unauthenticated, Validator,
     ValidatorId, Vertex,

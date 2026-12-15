@@ -89,8 +89,9 @@ the same blocks and compute the same state.
    proposal is kept whole; each older one is restored as the vote for its own
    slot, which still blocks a second signature there, and each vote comes back
    without its signature, which restore never reads. A new epoch directory and
-   log get a directory fsync, and on the first start so does the new `bft/`
-   directory inside the data directory (Unix; std cannot flush a directory on
+   log get a directory fsync, and every open also fsyncs the data directory,
+   so the `bft/` entry made on the first start (by the instance lock, before
+   the store opens) is durable (Unix; std cannot flush a directory on
    Windows).
 6. **The anchored bootstrap ends at the trusted block, and a snapshot import is
    capped (CON-02, CON-15).** See the ADR-060 amendment.

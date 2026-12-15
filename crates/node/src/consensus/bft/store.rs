@@ -657,7 +657,6 @@ impl SafetyStore {
     /// what it claims to be, and guessing past it could forget a vote.
     pub fn open(root: &Path, epoch: u64) -> Result<(Self, Recovered)> {
         let dir = root.join(format!("epoch-{epoch}"));
-        let new_root = !root.exists();
         std::fs::create_dir_all(&dir).map_err(|e| io_err("create", &dir, &e))?;
         let safety_path = dir.join(SAFETY_LOG);
         let certs_path = dir.join(CERTS_LOG);
@@ -683,11 +682,12 @@ impl SafetyStore {
         // them: their names must be on disk before a record in them counts.
         sync_dir(&store.dir)?;
         sync_dir(root)?;
-        // On a validator's first start `root` (`<data-dir>/bft`) is new too,
-        // and that start is the genesis launch, where the safety guard never
-        // refuses: losing the whole directory there would let the node sign
-        // round 1 again.
-        if new_root && let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty()) {
+        // `root` (`<data-dir>/bft`) may be new too: on a validator's first
+        // start, the genesis launch, where the safety guard never refuses,
+        // losing the whole directory would let the node sign round 1 again.
+        // Synced on every open, not only when `root` looks new here, because
+        // the instance lock creates `bft/` before this store is opened.
+        if let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty()) {
             sync_dir(parent)?;
         }
         Ok((
