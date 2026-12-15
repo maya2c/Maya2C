@@ -404,6 +404,16 @@ mod tests {
         custom_l1_node::crypto::hybrid::generate_signing_key().expect("keygen")
     }
 
+    /// chacha20poly1305 0.11 scrubs its key on drop only with the `zeroize`
+    /// feature, and `ZeroizeOnDrop` is implemented only then: dropping the
+    /// feature from Cargo.toml makes this test fail to compile.
+    #[test]
+    fn the_keystore_cipher_zeroizes_its_key_on_drop() {
+        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let cipher = build_cipher(&[7u8; 32]).expect("32-byte key");
+        assert_zeroize_on_drop(&cipher);
+    }
+
     #[test]
     fn encrypt_then_decrypt_recovers_the_same_key() {
         let key = test_key();

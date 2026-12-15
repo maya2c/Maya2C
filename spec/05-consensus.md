@@ -30,14 +30,19 @@ Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
   - Admitted payloads are emitted in commit order, so execution order is the commit order restricted to the admitted set.
   - The bytes charged are raw payload bytes, per author. Payloads not admitted are not in the block and stay with their proposers.
   - Decode work per block is at most `DECODE_BUDGET`. Removing repeats compares raw bytes and decodes nothing (ADR-072).
-
 - **CON-17** A passed governance change to a block-validity parameter (`ParameterKey::is_validity_rule`: tags 2 to 8, 17 and 18, the DEX fill and order ceilings, the oracle and shielded per-block caps, the VM memory, module and default-gas bounds, and the per-transaction and per-block contract gas caps of ADR-142) is not in force at its proposal's execution height `E`. It is held in `g:pending:<tag>` and is in force from height `E + MIN_UPGRADE_LEAD_BLOCKS` (2,592,000): the end-of-block pass of height `E + MIN_UPGRADE_LEAD_BLOCKS − 1` writes it into `g:params`, so the committed table at that tip is the one the activation block is judged by. At most one change waits per key; a later passed change to the same key replaces it. Tags 1, 9 and 10 (protocol fee, proposal deposit, default suite) are in force from `E + 1` as before. A change whose value is outside its key's range at `E` expires the proposal and the block is valid; a waiting value outside the range at promotion is deleted and never applied. `g:params` is written at execution only when a key in force from `E + 1` changed, and at promotion only when a value was promoted (ADR-082 amendment 2026-11-15). *(external vectors: crates/node/tests/governance_tests.rs)*
+- **CON-18** A DAG-BFT vertex's digest, the value every proposal signature, vote and parent link refers to, is `blake3("maya2c/dag-bft/vertex/v3" ‖ epoch_u64 ‖ round_u64 ‖ author_u32 ‖ timestamp_ms_u64 ‖ parents_root ‖ batch_root)`, where `parents_root = blake3_derive_key("maya2c dag-bft vertex parents v1", n_u64 ‖ parent*n)` and `batch_root = blake3_derive_key("maya2c dag-bft vertex batch v1", m_u64 ‖ blake3(tx)*m)`, all integers little-endian. Equivocation evidence (`ReportEquivocation`) is the staking action `0x05 ‖ kind_u8 ‖ len_u64 ‖ header ‖ len_u64 ‖ header` with evidence kind 0, each header a signed vertex header `0x01 ‖ epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ parents_root ‖ batch_root ‖ sig_len_u64 ‖ sig`, so a report is the same size whatever the two vertices carried: double-signing stays provable on chain at any block size (ADR-155, NEW-1). `sig_len` is at most the largest signature of any validator suite (CRY-7), 4,627 bytes with ML-DSA-87, so one header is at most 101 + 4,627 = 4,728 bytes; the bound moves with the validator suite list, never with the block size. A header is refused at decode when its version byte is not 1, when its author is `0xFFFFFFFF` or wider than this build's index (CON-19), when `sig_len` is over the bound, or when any byte follows the signature. The evidence kind byte names what the evidence proves: 0 is consensus equivocation, the only kind decoded; 1 (an invalid state transition, in a certified block) and 2 (a bonded account signing two contradictory statements) are reserved, and an action of kind 1, kind 2 or any other kind is refused at decode, whatever follows the kind byte, until a binary that activates that kind and defines its body (ADR-155 amendment 2026-12-01, X15); the activations are the reserved feature bits 55 (kind 1) and 56 (kind 2) of the registry, spec/11 R4 and R9. An action without the kind byte, the layout before it, is not read as kind 0.
+- **CON-19** A certificate record is `0x01 ‖ vertex ‖ k_u64 ‖ (voter_u32 ‖ sig_len_u64 ‖ sig)*k`, with `vertex = epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ n_u64 ‖ parent*n ‖ m_u64 ‖ (len_u64 ‖ tx)*m`. The first byte is the record's format version; a record of any other version is refused, never read as version 1. Every validator id on the DAG-BFT wire (frame sender and addressee, vertex author, voter, and the attester in a block attestation frame `0xA7 ‖ epoch_u64 ‖ height_u64 ‖ block_id ‖ validator_u32 ‖ sig`, the frame attestation equivocation evidence will store once #686 lands) is four bytes; this build's committee index is 16 bits, so an id above 65,535 is refused at decode, and a wider committee later changes no encoding (ADR-155, C2, NEW-7). The value `0xFFFFFFFF` is reserved: in a frame's sender it means "no sender" (an observer) and in its addressee "every validator"; it is never a validator id, so a vertex author or voter of `0xFFFFFFFF` is refused at any committee width. `0x0000FFFF` is the ordinary id 65,535 as a vertex author or voter. In a frame's sender and addressee this build refuses `0x0000FFFF`: 65,535 is its in-memory broadcast value, so reading it as an id would give one frame two encodings; no committee of this build has a member at that index. The gossip frame version is 2.
+- **CON-21** A validator signature fills one slot and commits to it: the signed bytes are `domain ‖ epoch (u64 LE) ‖ round (u64 LE) ‖ author (u32 LE) ‖ digest`; the author is four bytes although validator ids are `u16` today, so a wider committee changes no signed byte. The epoch is the staking epoch whose committee signs: DAG rounds restart at 0 in every epoch, so `(round, author)` alone names a different slot in each epoch (review of #693, decided 2026-11-30). For a vertex or a vote the domain is `"maya2c/dag-bft/vote/v1"`, the epoch, round and author are the voted vertex's own, and the digest is `BLAKE3-derive-key("maya2c dag-bft vote chain v1", chain_tag ‖ vertex_digest)`. For a block attestation the domain is `"maya2c block attestation v1"`, the epoch is the attesting committee's, the round is the height, the author is the attester's committee index, and the digest is the attestation digest `BLAKE3-derive-key("maya2c block attestation digest v1", chain_tag ‖ epoch (u64 LE) ‖ height (u64 LE) ‖ block_id)` (ADR-038). A signature over the same digest at another epoch, round or author does not verify, so equivocation evidence and certificates are judged at the slot their vertex names (ADR-033 amendments 2026-11-24 and 2026-11-30, CT-05). A signer's protection record refuses a second digest for a filled `(epoch, round, author)` slot, keeps the current and the previous epoch, refuses an older epoch, and refuses one more than 2 epochs past the highest it has signed in (an operator opens a later one after a longer absence); for attestations the slot is the height alone, across epochs: a second attestation digest at one height is refused under any committee index or epoch. Language-neutral vectors: `vote_signed_bytes` and `attestation_signed_bytes` in `consensus.json`, from `crates/spec-ref/src/signing.rs`, replayed against the node (`crates/node/tests/consensus_conformance.rs`) and by `spec/verifier-ts`. The node's own end-to-end vectors are `the_vote_signed_bytes_vector` (crates/node/src/consensus/bft/auth.rs) and `the_attestation_signed_bytes_vector` (crates/node/src/consensus/bft/attest.rs); the layout vector is in crates/dag-bft/src/auth.rs and the signer's behaviour in crates/signer/tests/slot_label_tests.rs and crates/signer/tests/epoch_tests.rs.
+
+- **CON-26** A proposal whose voting has closed is Queued only if its turnout (for + against + abstain weight) is at least `MIN_QUORUM_WEIGHT` = 100,000 coins (10^29 base units), in addition to the relative quorum (`MIN_QUORUM_BPS` of eligible weight) and the approval floor; otherwise it is Rejected in the end-of-block pass of the first height past its close. The floor is compiled into `crates/governance/src/limits.rs` and no parameter names it (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
+- **CON-27** A proposal changing `DefaultSignatureSuite` (tag 10) is refused when made, and expires when it would execute, unless the value names a suite whose signatures need two independent signature families to forge; today that is `0x30` alone. The value the table holds before any vote (`0x11`) is not subject to this rule, and a `ScheduleUpgrade` sunset of `0x30` is not governed by it (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
 
 ## Vectors and gaps
 
 CON-1 to CON-3 are in `spec/tests/headers.json`, CON-4 in
 `state_transitions.json` (a declared root that matches and one that does
-not) and CON-5 to CON-8, CON-10, CON-11 and CON-12 in `consensus.json`. CON-6's vectors pin the
+not) and CON-5 to CON-8, CON-10, CON-11, CON-12, CON-18, CON-19 and CON-21 in `consensus.json`. CON-6's vectors pin the
 comparison of a hash with a target; the proof-of-work hash itself
 (`argonblake-pow`) has no language-neutral vector.
 
@@ -45,7 +50,10 @@ CON-17 has no language-neutral vector: it is a rule over the governance
 layer's records, pinned by `crates/node/tests/governance_tests.rs` (the
 activation boundary, a replacement at `E + MIN_UPGRADE_LEAD_BLOCKS - 1`, a
 mixed proposal, a dropped out-of-range value, and the record being under the
-state root).
+state root). CON-26 and CON-27 are the same kind of rule and are pinned there
+too (`governance_turnout_floor_*` at one base unit below the floor, at the
+floor, and summed across voters; `governance_default_suite_*` for every
+single-family suite and the hybrid).
 
 DAG construction, the commit rule, finality and fork choice under DAG-BFT
 are specified only by the node's code and `crates/dag-bft`, and have no rule
@@ -55,8 +63,22 @@ Attestation collection is node-local, not a validity rule: a node counts one
 attestation per `(epoch, height, validator)`, refuses one of another epoch than
 its collector's and one that does not verify against the epoch's committee, and
 ignores a repeat naming the block already
-counted without verifying it again (ADR-147). No rule IDs, no vectors. Node:
-`crates/node/src/consensus/bft/attest.rs`.
+counted without verifying it again (ADR-147). An attestation at or below the
+newest checkpoint is never counted, but within 64 heights of it it is still
+verified and checked against the first attestation held for its slot, so a
+second block at a checkpointed height is reported as equivocation; older
+than that it is dropped unverified. The first attestations held are pruned
+against the lowest of the incoming height, the local tip and the newest
+checkpoint, never the incoming height alone. Nothing (first attestations or
+partial sets) is kept more than 128 heights below the local tip, and an
+attestation below that is dropped unverified, except at the newest
+checkpoint's height, where the checkpoint's own signatures are the first half
+a second block from one of its signers pairs with. Detection is windowed and the pair is reported, not
+kept. A validator writes each height and block it attests to `attest.log` and
+fsyncs it before signing; a failed append is cut back to the last whole
+record. After a restart it attests nothing at or below the highest height
+logged except that same block again. No rule IDs, no vectors. Node:
+`crates/node/src/consensus/bft/attest.rs`, `store.rs`, `driver.rs`.
 
 Catch-up by certificate replay (ADR-052) is specified by its ADR and the node,
 with no rule IDs and no conformance vectors yet. Its wire rule: `get_certificates`

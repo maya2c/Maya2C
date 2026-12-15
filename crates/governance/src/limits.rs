@@ -24,21 +24,26 @@
 //! those two moments, and a value that was legal when proposed must not become
 //! law after it stopped being legal.
 
+use maya_amount::Amount;
+
 /// Fewest blocks a proposal must remain open for voting.
 ///
-/// 480 blocks — sized as about two hours at the 15-second PoW target in
-/// `consensus::difficulty::TARGET_BLOCK_TIME`, which is 8 minutes at the
-/// measured DAG-BFT rate of about one block a second (`docs/block-time.md`,
-/// open item 2). The intent: long enough that a vote cannot be opened and
-/// closed between two glances at a block explorer.
-pub const MIN_VOTING_BLOCKS: u64 = 480;
+/// 7,200 blocks: two hours at one block per second (`round_interval_ms` 500,
+/// an anchor every two rounds; `docs/block-time.md`). It was 480, which was two
+/// hours only at the 15-second PoW spacing and 8 minutes at the real rate. Long
+/// enough that a vote cannot be opened and closed between two glances at a
+/// block explorer (Eric, 2026-12-05: fixed before genesis).
+pub const MIN_VOTING_BLOCKS: u64 = 7_200;
 
 /// Most blocks a proposal may remain open.
 ///
 /// A ceiling as well as a floor, because a proposal open for a year is a
 /// proposal whose voters have long since changed their minds and whose locked
 /// stake is stranded behind it.
-pub const MAX_VOTING_BLOCKS: u64 = 100_000;
+///
+/// 1,500,000 blocks, about 17.4 days at one block per second: the wall-clock
+/// time the original 100,000 blocks of 15 s meant.
+pub const MAX_VOTING_BLOCKS: u64 = 1_500_000;
 
 /// Fewest blocks between a proposal passing and executing.
 ///
@@ -48,15 +53,18 @@ pub const MAX_VOTING_BLOCKS: u64 = 100_000;
 /// with no dissent mechanism, which is why this is a floor rather than a
 /// default.
 ///
-/// 960 blocks: sized as about four hours at the 15-second PoW target, which is
-/// 16 minutes at about one block a second (`docs/block-time.md`, open item 2).
-pub const MIN_TIMELOCK_BLOCKS: u64 = 960;
+/// 14,400 blocks: four hours at one block per second. It was 960, which was
+/// four hours only at 15-second blocks and 16 minutes at the real rate.
+pub const MIN_TIMELOCK_BLOCKS: u64 = 14_400;
 
 /// Most blocks a proposal may wait between passing and executing.
 ///
 /// Bounded so a passed proposal cannot sit indefinitely and execute into a
 /// chain that has moved on. Past this it expires unexecuted.
-pub const MAX_TIMELOCK_BLOCKS: u64 = 200_000;
+///
+/// 3,000,000 blocks, about 34.7 days at one block per second: the original
+/// 200,000 blocks of 15 s.
+pub const MAX_TIMELOCK_BLOCKS: u64 = 3_000_000;
 
 /// Least turnout, in basis points of eligible stake, for a vote to count.
 ///
@@ -64,6 +72,31 @@ pub const MAX_TIMELOCK_BLOCKS: u64 = 200_000;
 /// legitimate — that is a social question — but the point below which a result
 /// is plainly an artefact of who happened to be awake.
 pub const MIN_QUORUM_BPS: u32 = 1_000;
+
+/// Least turnout, in whole coins, for any vote to count (ADR-180).
+///
+/// 100,000: the minimum self-bond (1,000 coins) of every seat in a 100-seat
+/// committee. [`MIN_QUORUM_BPS`] is relative to whatever is locked, and nothing
+/// is locked at genesis, so without an absolute floor the first address to
+/// lock anything is the whole electorate and meets the quorum alone. With it,
+/// a capture has to lock as much as the whole committee's minimum bonds, past
+/// the execution height.
+///
+/// A defence in depth, not the fix for low-turnout capture. It is a fixed
+/// figure that never scales with supply: one holder of 100,000 coins still
+/// passes anything alone, and a dominant miner (70% of issuance) can hold that
+/// much about 20 days after genesis. Keeping governance off until a height
+/// written in the genesis document is the change that closes the hole
+/// (ADR-180, "Scope").
+///
+/// It stops binding once locked weight passes 1,000,000 coins, where ten
+/// percent of the denominator is the higher bar. Until about 100,000 coins
+/// have been issued (about two weeks after genesis at the first era's rate) no
+/// proposal can pass.
+pub const MIN_QUORUM_COINS: u128 = 100_000;
+
+/// [`MIN_QUORUM_COINS`] in base units, 10^29: what turnout is compared with.
+pub const MIN_QUORUM_WEIGHT: Amount = Amount::from_u128(MIN_QUORUM_COINS * maya_amount::ONE_COIN);
 
 /// Least share of decisive votes, in basis points, needed to pass.
 ///
@@ -81,6 +114,15 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// how long it *may* be executed for afterwards. Without it, a proposal that
 /// nobody executed stays executable forever, and a stale change lands years
 /// later into a chain nobody expected it in.
+///
+/// 100,000 blocks, about 27.8 hours at one block per second. Deliberately *not*
+/// rescaled with the 2026-12-05 windows (DECISIONS.md): the node's end-of-block
+/// pass (`settle_governance`) executes a queued proposal, or expires it, at
+/// exactly `executable_from`, so no proposal ever waits inside this window on
+/// chain. What the window does do is lengthen every governance upgrade: a
+/// `ScheduleUpgrade` lead is measured from `executable_from + EXECUTION_GRACE_BLOCKS`
+/// (the last height the proposal could execute at), so each block added here is
+/// a block added to the shortest governance upgrade and governance suite sunset.
 pub const EXECUTION_GRACE_BLOCKS: u64 = 100_000;
 
 /// Fewest blocks between a scheduled protocol upgrade's execution and its

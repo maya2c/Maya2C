@@ -1,0 +1,187 @@
+# Long fuzzing campaigns: hours per target on standard GitHub-hosted runners,
+# the runs that otherwise hold the development PC for a day.
+#
+# nightly.yml (10 min a target) and security-audit.yml (60 s on a PR, 15 min
+# nightly) are regression checks against the committed corpus. This is the
+# search for new inputs: up to 320 minutes a target, every target on its own
+# runner, libFuzzer in fork mode on all of the runner's cores.
+#
+# The grown corpus is uploaded, not committed. Merging it into fuzz/corpus is
+# a person's change (`cargo fuzz cmin` first), so a campaign never writes to
+# the tree. A crash fails the job and its reproducer is kept for 90 days.
+name: fuzz-campaign
+
+on:
+  schedule:
+    # Saturday 01:00 UTC, 300 minutes a target.
+    - cron: "0 1 * * 6"
+    # Tuesday and Thursday 01:00 UTC, 120 minutes a target: the runners are
+    # free on a public repository, and a search that only runs on weekends
+    # leaves a week's commits unfuzzed beyond nightly.yml's 10 minutes.
+    - cron: "0 1 * * 2,4"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes of fuzzing per target (1-320; GitHub stops a job at 360)"
+        type: string
+        default: "300"
+      target:
+        description: "One fuzz target by name, or all"
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-campaign-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The target list is read from fuzz/Cargo.toml, so a new [[bin]] is
+  # campaigned without editing this file (nightly.yml keeps a static list).
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+      seconds: ${{ steps.list.outputs.seconds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: fuzz/Cargo.toml
+          sparse-checkout-cone-mode: false
+      - id: list
+        env:
+          # A dispatch names its budget; the mid-week schedule is shorter.
+          MINUTES: ${{ inputs.minutes || (github.event.schedule == '0 1 * * 2,4' && '120') || '300' }}
+          TARGET: ${{ inputs.target || 'all' }}
+        run: |
+          [[ "$MINUTES" =~ ^[0-9]+$ ]] && [ "$MINUTES" -ge 1 ] && [ "$MINUTES" -le 320 ] \
+            || { echo "::error::minutes must be 1-320, got '$MINUTES'"; exit 1; }
+          all=$(awk '/^\[\[bin\]\]/ { b = 1; next } b && /^name = / { gsub(/"/, "", $3); print $3; b = 0 }' fuzz/Cargo.toml)
+          [ -n "$all" ] || { echo "::error::no [[bin]] in fuzz/Cargo.toml"; exit 1; }
+          if [ "$TARGET" = all ]; then
+            pick=$all
+          else
+            grep -qx -- "$TARGET" <<< "$all" || { echo "::error::no fuzz target '$TARGET'"; exit 1; }
+            pick=$TARGET
+          fi
+          echo "targets=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$pick")" >> "$GITHUB_OUTPUT"
+          echo "seconds=$(( MINUTES * 60 ))" >> "$GITHUB_OUTPUT"
+          echo "$(wc -l <<< "$pick") target(s), $MINUTES min each" >> "$GITHUB_STEP_SUMMARY"
+
+  fuzz:
+    name: campaign / ${{ matrix.target }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    # Up to 320 min of fuzzing plus setup and the ASan build, under GitHub's 360.
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      # Leaves room under the org's concurrent-job limit for ci.yml and the
+      # merge queue. 12, not 20: the limit is not something this file can
+      # read, and a campaign that starves PR checks costs more than one that
+      # takes longer.
+      max-parallel: 12
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev llvm-dev libssl-dev pkg-config mold
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-07-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: fuzz
+          key: fuzz
+      - uses: taiki-e/install-action@82fc405565b9cf90abfe700ba43b4751ce2fe422 # cargo-fuzz
+        with:
+          tool: cargo-fuzz
+
+      # Built in its own step so the budget below is all fuzzing.
+      - name: Build ${{ matrix.target }}
+        working-directory: fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo fuzz build --target x86_64-unknown-linux-gnu "$TARGET"
+
+      # Fork mode: one libFuzzer worker per core, sharing and merging into
+      # fuzz/corpus/<target>. rss_limit is per worker; 3 GiB each keeps four
+      # workers inside the runner's memory. A crash stops the campaign and
+      # fails the step. Timeouts and OOMs are saved but, as libFuzzer's fork
+      # mode defaults, do not stop it. Every reproducer lands in
+      # fuzz/artifacts/<target>/ and is uploaded whatever the outcome.
+      - name: Fuzz ${{ matrix.target }}
+        working-directory: fuzz
+        timeout-minutes: 335
+        env:
+          TARGET: ${{ matrix.target }}
+          SECONDS_BUDGET: ${{ needs.plan.outputs.seconds }}
+        run: |
+          mkdir -p "corpus/$TARGET"
+          before=$(find "corpus/$TARGET" -type f | wc -l)
+          echo "corpus before: $before files" | tee -a "$GITHUB_STEP_SUMMARY"
+          set +e
+          cargo fuzz run --target x86_64-unknown-linux-gnu "$TARGET" \
+            -- \
+            -fork="$(nproc)" \
+            -max_total_time="$SECONDS_BUDGET" \
+            -max_len=65536 \
+            -rss_limit_mb=3072 \
+            -timeout=5 \
+            -print_final_stats=1 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          after=$(find "corpus/$TARGET" -type f | wc -l)
+          {
+            echo "- target: $TARGET, budget ${SECONDS_BUDGET} s, workers $(nproc), commit $(git rev-parse HEAD)"
+            echo "- corpus after: $after files (+$(( after - before )))"
+            echo "- exit code: $code"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: Upload grown corpus
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-corpus-${{ matrix.target }}
+          path: fuzz/corpus/${{ matrix.target }}/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-log-${{ matrix.target }}
+          path: ${{ runner.temp }}/fuzz.log
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Upload crash, timeout and OOM reproducers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 90
