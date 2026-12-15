@@ -44,10 +44,10 @@ impl StateDB {
         };
         let size = tx.to_bytes().len();
         // A mining share that moves nothing pays no base fee: a new miner
-        // holds no coin, and Bitcoin's first miners paid none either. Its bytes
-        // still count toward the base-fee step, and the per-block share cap
-        // bounds how many there can be (ADR-044).
-        let required = if matches!(tx.kind, TxKind::MiningShare(_)) && tx.outputs.is_empty() {
+        // holds no coin, and Bitcoin's first miners paid none either. The
+        // per-block share cap bounds how many there can be (ADR-044).
+        let free = matches!(tx.kind, TxKind::MiningShare(_)) && tx.outputs.is_empty();
+        let required = if free {
             U256::zero()
         } else {
             maya_stateless_core::amount::to_u256(fees.required(size))
@@ -66,9 +66,15 @@ impl StateDB {
             .fee_burn
             .checked_add(required)
             .ok_or(NodeError::BalanceOverflow)?;
-        overlay.fee_bytes = overlay
-            .fee_bytes
-            .saturating_add(u64::try_from(size).unwrap_or(u64::MAX));
+        // The step counts exactly the bytes the base fee priced (ADR-191).
+        // Counting a free share's bytes let a producer fill blocks past
+        // target at no cost and raise the price every paying sender owes
+        // by up to one denominator's share per block.
+        if !free {
+            overlay.fee_bytes = overlay
+                .fee_bytes
+                .saturating_add(u64::try_from(size).unwrap_or(u64::MAX));
+        }
         Ok(())
     }
 

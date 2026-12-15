@@ -394,7 +394,10 @@ fn a_registry_refuses_a_non_canonical_encoding_of_a_usable_key() {
             checked += 1;
         }
     }
-    assert!(checked > 0, "no usable canonical key found, so nothing was tested");
+    assert!(
+        checked > 0,
+        "no usable canonical key found, so nothing was tested"
+    );
 }
 
 // ---------------------------------------------------------------------------

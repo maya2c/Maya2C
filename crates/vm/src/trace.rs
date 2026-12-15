@@ -77,7 +77,8 @@ pub enum Step {
 /// before the host function runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CallSite {
-    /// Wasm module offset of the calling instruction.
+    /// Offset of the calling instruction in the *deployed* module (what the
+    /// contract's DWARF describes), not in the depth-bounded rewrite that runs.
     pub offset: Option<usize>,
     /// Fuel (gas) left at that moment; the difference between two steps is
     /// the gas the guest spent between them.

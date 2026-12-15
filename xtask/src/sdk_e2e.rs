@@ -116,8 +116,10 @@ fn typescript(work: &std::path::Path, sender: &str) -> Result<(), String> {
     let txid = devnet::field(&signed, "txid").unwrap_or_default();
     println!("signed in Rust: txid {txid}");
     let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+    // `--no`: run the lockfile's vitest from sdks/sdk-js/node_modules or fail.
+    // Without it a missing install makes npx fetch the newest vitest and run it.
     let status = Command::new(npx)
-        .args(["vitest", "run", "test/live-node.test.ts"])
+        .args(["--no", "vitest", "run", "test/live-node.test.ts"])
         .current_dir(devnet::root().join("sdks").join("sdk-js"))
         .env("MAYA_GATEWAY_URL", format!("http://{GATEWAY}"))
         .env("MAYA_RAW_TX", raw)
