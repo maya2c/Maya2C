@@ -8,8 +8,10 @@
 //! | authenticity | [`auth`] | ML-DSA-87 validator signatures on proposals, votes, certificates |
 //! | transport | [`wire`] | one bounded, canonical frame per gossip message |
 //! | safety across restarts | [`store`] | own proposals and votes fsync'd before sending |
+//! | one signer per key | [`doppelganger`] | a directory lock, and a listen for this key's frames before signing (ADR-182) |
 //! | execution | [`builder`] | one block per committed anchor, derived, never proposed |
 //! | the loop | [`driver`] | frames in; frames, blocks and evidence out |
+//! | conflicting quorums | [`tripwire`] | halt, keep and gossip the proof (ADR-184) |
 //!
 //! A node without a validator key runs the same driver as an *observer*: it
 //! verifies certificates, runs the commit rule and builds the same blocks, but
@@ -38,10 +40,12 @@ pub mod auth;
 pub mod builder;
 pub mod catchup;
 pub mod certsync;
+pub mod doppelganger;
 pub mod driver;
 pub mod evidence;
 pub mod remote;
 pub mod store;
+pub mod tripwire;
 pub mod wire;
 
 pub use auth::MlDsaAuthenticator;

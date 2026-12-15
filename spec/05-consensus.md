@@ -36,6 +36,8 @@ Node: `crates/node/src/core/block.rs`, `crates/node/src/consensus/`.
 - **CON-21** A validator signature fills one slot and commits to it: the signed bytes are `domain ‖ epoch (u64 LE) ‖ round (u64 LE) ‖ author (u32 LE) ‖ digest`; the author is four bytes although validator ids are `u16` today, so a wider committee changes no signed byte. The epoch is the staking epoch whose committee signs: DAG rounds restart at 0 in every epoch, so `(round, author)` alone names a different slot in each epoch (review of #693, decided 2026-11-30). For a vertex or a vote the domain is `"maya2c/dag-bft/vote/v1"`, the epoch, round and author are the voted vertex's own, and the digest is `BLAKE3-derive-key("maya2c dag-bft vote chain v1", chain_tag ‖ vertex_digest)`. For a block attestation the domain is `"maya2c block attestation v1"`, the epoch is the attesting committee's, the round is the height, the author is the attester's committee index, and the digest is the attestation digest `BLAKE3-derive-key("maya2c block attestation digest v1", chain_tag ‖ epoch (u64 LE) ‖ height (u64 LE) ‖ block_id)` (ADR-038). A signature over the same digest at another epoch, round or author does not verify, so equivocation evidence and certificates are judged at the slot their vertex names (ADR-033 amendments 2026-11-24 and 2026-11-30, CT-05). A signer's protection record refuses a second digest for a filled `(epoch, round, author)` slot, keeps the current and the previous epoch, refuses an older epoch, and refuses one more than 2 epochs past the highest it has signed in (an operator opens a later one after a longer absence); for attestations the slot is the height alone, across epochs: a second attestation digest at one height is refused under any committee index or epoch. Language-neutral vectors: `vote_signed_bytes` and `attestation_signed_bytes` in `consensus.json`, from `crates/spec-ref/src/signing.rs`, replayed against the node (`crates/node/tests/consensus_conformance.rs`) and by `spec/verifier-ts`. The node's own end-to-end vectors are `the_vote_signed_bytes_vector` (crates/node/src/consensus/bft/auth.rs) and `the_attestation_signed_bytes_vector` (crates/node/src/consensus/bft/attest.rs); the layout vector is in crates/dag-bft/src/auth.rs and the signer's behaviour in crates/signer/tests/slot_label_tests.rs and crates/signer/tests/epoch_tests.rs.
 
 - **CON-22** The format-freeze height `F` is a genesis value, `format_freeze_height` (u64). It names where the launch phase ends. In this release `F` is read only when a genesis is validated, at height 0 (STK-25); no rule reads it at a running height, and a block is never refused for being at or above `F`. A rule that binds in-run at `F` (the operator floor at the freeze among them) is NOT BUILT: it is added by its own rule ID once its behaviour is decided, and until then a client must not enforce one. `F = 0`, the default, is no launch phase. A non-zero `F` is folded into the genesis id after every other genesis commitment as `blake3_derive_key("maya2c genesis format freeze height v1")` over the previous commitment followed by `F` little-endian; `F = 0` leaves the id unchanged. A genesis whose chain id contains `mainnet` (case and surrounding space ignored) is refused when `F = 0` or when `F` is above `MAX_FORMAT_FREEZE_HEIGHT` = 31,536,000, the schedule horizon (`MAX_SCHEDULE_HORIZON_BLOCKS`) every genesis-committed lever obeys; another chain id is not bounded. (Owner decision 2026-11-30 #1, ADR-082 amendments 2026-12-01 and 2026-12-06.) *(external vectors: crates/node/tests/genesis_tests.rs)*
+- **CON-26** A proposal whose voting has closed is Queued only if its turnout (for + against + abstain weight) is at least `MIN_QUORUM_WEIGHT` = 100,000 coins (10^29 base units), in addition to the relative quorum (`MIN_QUORUM_BPS` of eligible weight) and the approval floor; otherwise it is Rejected in the end-of-block pass of the first height past its close. The floor is compiled into `crates/governance/src/limits.rs` and no parameter names it (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
+- **CON-27** A proposal changing `DefaultSignatureSuite` (tag 10) is refused when made, and expires when it would execute, unless the value names a suite whose signatures need two independent signature families to forge; today that is `0x30` alone. The value the table holds before any vote (`0x11`) is not subject to this rule, and a `ScheduleUpgrade` sunset of `0x30` is not governed by it (ADR-180). *(external vectors: crates/node/tests/governance_tests.rs)*
 
 ## Vectors and gaps
 
@@ -49,7 +51,10 @@ CON-17 has no language-neutral vector: it is a rule over the governance
 layer's records, pinned by `crates/node/tests/governance_tests.rs` (the
 activation boundary, a replacement at `E + MIN_UPGRADE_LEAD_BLOCKS - 1`, a
 mixed proposal, a dropped out-of-range value, and the record being under the
-state root).
+state root). CON-26 and CON-27 are the same kind of rule and are pinned there
+too (`governance_turnout_floor_*` at one base unit below the floor, at the
+floor, and summed across voters; `governance_default_suite_*` for every
+single-family suite and the hybrid).
 
 CON-22 has no language-neutral vector: no genesis id is computed outside the
 node yet. It is pinned by `crates/node/tests/genesis_tests.rs` (the id moves
@@ -66,8 +71,22 @@ Attestation collection is node-local, not a validity rule: a node counts one
 attestation per `(epoch, height, validator)`, refuses one of another epoch than
 its collector's and one that does not verify against the epoch's committee, and
 ignores a repeat naming the block already
-counted without verifying it again (ADR-147). No rule IDs, no vectors. Node:
-`crates/node/src/consensus/bft/attest.rs`.
+counted without verifying it again (ADR-147). An attestation at or below the
+newest checkpoint is never counted, but within 64 heights of it it is still
+verified and checked against the first attestation held for its slot, so a
+second block at a checkpointed height is reported as equivocation; older
+than that it is dropped unverified. The first attestations held are pruned
+against the lowest of the incoming height, the local tip and the newest
+checkpoint, never the incoming height alone. Nothing (first attestations or
+partial sets) is kept more than 128 heights below the local tip, and an
+attestation below that is dropped unverified, except at the newest
+checkpoint's height, where the checkpoint's own signatures are the first half
+a second block from one of its signers pairs with. Detection is windowed and the pair is reported, not
+kept. A validator writes each height and block it attests to `attest.log` and
+fsyncs it before signing; a failed append is cut back to the last whole
+record. After a restart it attests nothing at or below the highest height
+logged except that same block again. No rule IDs, no vectors. Node:
+`crates/node/src/consensus/bft/attest.rs`, `store.rs`, `driver.rs`.
 
 Catch-up by certificate replay (ADR-052) is specified by its ADR and the node,
 with no rule IDs and no conformance vectors yet. Its wire rule: `get_certificates`
@@ -77,4 +96,34 @@ page, a page that makes no progress, and any certificate without a quorum
 epoch's committee. A page must end where its records end, and a finished epoch
 is complete only if the replayed history contains its attested end (the epoch's
 final checkpoint, a quorum-signed block id at a height). A peer's `done` is not
-evidence of completeness. Vectors: NOT YET (gap). Node: `crates/node/src/consensus/bft/certsync.rs`.
+evidence of completeness. A valid certificate for a slot the node already
+logged, certifying another vertex, halts the node (below). Vectors: NOT YET (gap). Node: `crates/node/src/consensus/bft/certsync.rs`.
+
+The conflicting-quorum tripwire (ADR-184) is node policy, not a validity rule:
+no block or state root depends on it, and it has no rule ID. A node halts, by a
+flag that persists across restarts and that only an operator clears, when it
+holds two certificates for one `(epoch, round, author)` slot with different
+vertex digests, each with a quorum of valid signatures from the epoch's
+committee. Only two quorum-valid artifacts for one slot with different
+content trigger it: a single quorum checkpoint naming another block than the
+node's own at its height is not a trigger (that node diverged and resyncs from
+the attested blocks; it does not halt). A halt found by a
+certificate replay that runs beside a live engine stops that engine at once,
+not at the next restart. A halted node proposes, votes,
+attests, builds and imports nothing, and serves reads. The evidence is gossiped
+as a frame whose first byte is `0xA9`: kind 1 is two length-prefixed (u32 LE)
+certificates in the certificate-log encoding, kind 2 is reserved (a pair of
+quorum checkpoints for one `(epoch, height)`, not built) and refused at
+decode, kind 3 is the compact form
+of kind 1 (epoch u64, round u64, author u32, then per side the 32-byte vertex
+digest, a u16 vote count and per vote its u32 voter index and u16
+length-prefixed signature, all LE), after a version byte of 1. Every validator
+id in the frame is four bytes and follows CON-19: `0xFFFFFFFF` and any id above
+this build's 16-bit index are refused at decode. A vote signs only the slot
+(epoch, round, author) and the digest (CON-21), so
+kind 3 verifies exactly as kind 1 does; a node gossips kind 3 when kind 1
+exceeds the 5 MiB frame bound. A receiver verifies the evidence against the
+committee of its epoch and halts on a certificate or vote pair that verifies,
+whatever its own history. A halted node gossips its
+evidence again every 60 s of its ticks. Vectors: NOT YET (gap). Node:
+`crates/node/src/consensus/bft/tripwire.rs`, `crates/node/src/consensus/halt.rs`.

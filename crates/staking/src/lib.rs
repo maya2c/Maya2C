@@ -48,7 +48,9 @@ pub use maya_amount::Amount;
 pub use concentration::{Concentration, concentration};
 pub use epoch::{EpochOutcome, MAX_HELD_TOMBSTONES, MIN_COMMITTEE, Participation};
 pub use params::{
-    CHURN_DIVISOR, MAX_ACTIVATION_DELAY_EPOCHS, MAX_JAIL_EPOCHS, MAX_UNBONDING_EPOCHS, Params,
+    CHURN_DIVISOR, MAINNET_BLOCKS_PER_DAY, MAINNET_EPOCH_BLOCKS, MAINNET_JAIL_BLOCKS,
+    MAINNET_UNBONDING_BLOCKS, MAX_ACTIVATION_DELAY_EPOCHS, MAX_JAIL_EPOCHS, MAX_UNBONDING_EPOCHS,
+    Params, epochs_covering,
 };
 pub use types::{
     Address, Effect, Entry, Leave, Stake, StakeError, Staking, Status, Unbonding, ValidatorId,

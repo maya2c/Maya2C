@@ -27,13 +27,18 @@ use super::auth::MlDsaAuthenticator;
 use super::builder::{build_block, unseal};
 use super::remote::ValidatorKey;
 use super::store::SafetyStore;
+use super::tripwire::TRIPWIRE_FRAME;
 use super::wire::{BROADCAST, Envelope};
 use crate::consensus::{BlockId, Chain, InsertOutcome};
 use crate::core::{ChainTag, Transaction};
 use crate::crypto::validator_keys::VerifyingKey;
 use crate::error::{NodeError, Result};
 
+#[cfg(test)]
+mod attest_tests;
 mod check;
+mod halt;
+mod listen;
 
 /// Everything a node needs to run one epoch of DAG-BFT.
 #[derive(Clone)]
@@ -182,6 +187,19 @@ fn tip_seal(chain: &Chain) -> Option<(u64, u64)> {
     chain.get(&chain.tip()).map(|tip| unseal(tip.header.nonce))
 }
 
+/// Whether this validator may attest `block` at `height`, given the highest
+/// attestation it already made this epoch. Above it, yes; at it, only the
+/// same block again; below it, never: the log keeps only the highest, and a
+/// height it has passed may hold a block it no longer remembers. A refusal
+/// costs one checkpoint; a second block at an attested height is a double
+/// sign.
+fn may_attest(attested: Option<(u64, BlockId)>, height: u64, block: &BlockId) -> bool {
+    match attested {
+        None => true,
+        Some((h, b)) => height > h || (height == h && b == *block),
+    }
+}
+
 /// One epoch's engine, its safety log, and the bookkeeping between them.
 pub struct BftDriver {
     engine: Validator<MlDsaAuthenticator>,
@@ -211,6 +229,9 @@ pub struct BftDriver {
     weights: Option<Arc<[u64]>>,
     /// Attestations gathered into the newest checkpoint (ADR-038).
     attestations: Collector,
+    /// The highest height this validator attested this epoch and the block,
+    /// as `attest.log` holds it: what [`may_attest`] checks a new one against.
+    attested: Option<(u64, BlockId)>,
     /// Set after catching up through a checkpoint: this node lacks the DAG
     /// history that says which vertices were already ordered, so a block it
     /// derived could differ from the network's. It votes and proposes, which
@@ -231,9 +252,20 @@ pub struct BftDriver {
     /// engine commits again (see `overtaken`).
     overtaken_since: Option<(u64, u64)>,
     /// The chain's next height is governed by a protocol version this binary
-    /// does not implement (ADR-082). Sticky: the chain cannot pass the halt on
-    /// this binary, so the engine is never fed again and signs nothing more.
+    /// does not implement (ADR-082), or the node-local halt flag is set
+    /// (ADR-184: conflicting quorums seen). Sticky: the engine is never fed
+    /// again and signs nothing more. The flag outlives a restart; see
+    /// `driver/halt.rs`.
     halted: bool,
+    /// The evidence a halted node gossips again now and then (ADR-184); see
+    /// `driver/halt.rs`.
+    regossip: halt::Regossip,
+    /// Listening for another instance of this validator before signing
+    /// (ADR-182, `listen`). The engine is an observer until it ends.
+    listening: Option<listen::Listening>,
+    /// After the listen: the same watch, fed what this process signs, so a
+    /// twin whose listen overlapped this one's is still seen (ADR-182).
+    live_watch: Option<super::doppelganger::Watch>,
 }
 
 impl core::fmt::Debug for BftDriver {
@@ -381,6 +413,9 @@ impl BftDriver {
             committee: Arc::clone(committee),
             weights,
             attestations: Collector::for_epoch(epoch),
+            // Before the certificate replay below: a block it rebuilds is
+            // attested only if that does not contradict the log.
+            attested: recovered.attested,
             follower: false,
             resumed_at: 0,
             // The anchor the tip was built for, so a block that later
@@ -392,7 +427,13 @@ impl BftDriver {
             closing: None,
             overtaken_since: None,
             halted: false,
+            regossip: halt::Regossip::default(),
+            listening: None,
+            live_watch: None,
         };
+        // Before any replay: a halted node rebuilds its engine but lets
+        // nothing it produces out (ADR-184).
+        driver.resume_halt(step)?;
         // Own proposals and votes first: they set the round, so replaying
         // certificates cannot make the engine sign a slot it already signed.
         for envelope in recovered.safety {
@@ -486,13 +527,21 @@ impl BftDriver {
     ///
     /// A storage or chain fault. A frame that does not decode, names another
     /// epoch, or is addressed to someone else is not an error; it is ignored.
+    /// While listening ([`BftDriver::open_listening`]), and while signing
+    /// after a listen, [`NodeError::DuplicateInstance`] once, for an authentic
+    /// frame this validator's key signed that this process did not.
     pub fn on_frame(&mut self, chain: &mut Chain, now_ms: u64, bytes: &[u8]) -> Result<Step> {
         let mut step = Step::default();
         if self.halted {
             return Ok(step);
         }
+        self.listen_frame(chain, now_ms, bytes)?;
         if bytes.first() == Some(&ATTEST_FRAME) {
             self.on_attestation(chain, bytes, &mut step);
+            return Ok(step);
+        }
+        if bytes.first() == Some(&TRIPWIRE_FRAME) {
+            self.on_evidence(bytes, &mut step);
             return Ok(step);
         }
         let Ok(envelope) = Envelope::decode(bytes) else {
@@ -500,6 +549,14 @@ impl BftDriver {
         };
         let addressed = envelope.to == BROADCAST || Some(envelope.to) == self.id;
         if envelope.epoch != self.epoch || !addressed || Some(envelope.from) == self.id {
+            return Ok(step);
+        }
+        // Before the engine, which drops a certificate for a held slot unread:
+        // a second quorum for that slot is the one thing it must not drop.
+        if let Message::Cert(c) = &envelope.message
+            && let Some(evidence) = self.conflicting_certificate(c)
+        {
+            self.trip(&evidence, &mut step);
             return Ok(step);
         }
         // Not logged here: a frame's certificate is unverified until the
@@ -578,6 +635,7 @@ impl BftDriver {
             validator: self.id,
             committee: u16::try_from(self.committee.len()).unwrap_or(u16::MAX),
             follower: self.follower,
+            halted: self.halted,
         }
     }
 
@@ -610,6 +668,24 @@ impl BftDriver {
         };
         let tag = ChainTag::from_genesis(chain.genesis());
         let height = chain.height();
+        if !may_attest(self.attested, height, &block) {
+            step.notices.push(format!(
+                "not attesting block at height {height}: this validator already attested \
+                 up to height {} this epoch and will not sign a second block there",
+                self.attested.map_or(0, |(h, _)| h)
+            ));
+            return;
+        }
+        // On disk before a signature exists, so no restart can lose it.
+        if self.attested != Some((height, block)) {
+            if let Err(e) = self.store.record_attestation(height, &block) {
+                step.notices.push(format!(
+                    "attestation at height {height} not recorded, not signed: {e}"
+                ));
+                return;
+            }
+            self.attested = Some((height, block));
+        }
         let Some(signature) = signer.sign_attestation(id, &tag, self.epoch, height, &block) else {
             return;
         };
@@ -620,7 +696,11 @@ impl BftDriver {
             validator: id,
             signature,
         };
+        if let Some(watch) = self.live_watch.as_mut() {
+            watch.note_attestation(height, block);
+        }
         step.frames.push(attestation.encode());
+        self.attestations.set_tip(height);
         self.collect(attestation, &tag, step);
     }
 
@@ -634,6 +714,9 @@ impl BftDriver {
         let tag = ChainTag::from_genesis(chain.genesis());
         if attestation.epoch == self.epoch {
             if attestation.height <= chain.height().saturating_add(ATTEST_AHEAD) {
+                // The local height, not the frame's, bounds what evidence
+                // the collector forgets.
+                self.attestations.set_tip(chain.height());
                 self.collect(attestation, &tag, step);
             }
         } else if let Some(closing) = self
@@ -645,6 +728,7 @@ impl BftDriver {
             // against that epoch's committee. A forged one is refused before
             // it counts, which is all an error here means; an equivocation is
             // reported like one in the live epoch.
+            closing.attestations.set_tip(closing.last_height);
             if let Ok(Collected::Equivocation(pair)) = closing.attestations.add(
                 attestation,
                 &tag,
@@ -652,7 +736,7 @@ impl BftDriver {
                 closing.weights.as_deref(),
             ) {
                 step.notices.push(format!(
-                    "validator {} attested two blocks at height {} of epoch {} — evidence held",
+                    "validator {} attested two blocks at height {} of epoch {} — evidence reported, not kept",
                     pair.1.validator, pair.1.height, pair.1.epoch
                 ));
             }
@@ -662,18 +746,22 @@ impl BftDriver {
     fn collect(&mut self, attestation: Attestation, tag: &ChainTag, step: &mut Step) {
         // Counted, ignored, a new checkpoint, or a forged attestation refused
         // before it counted: only an equivocation is for the node to act on.
+        // A checkpoint naming another block than this node's own is not a
+        // tripwire trigger (ADR-184): one quorum and one local history that
+        // differ is a resync, not proof of a captured committee.
         if let Ok(Collected::Equivocation(pair)) =
             self.attestations
                 .add(attestation, tag, &self.committee, self.weights.as_deref())
         {
             step.notices.push(format!(
-                "validator {} attested two blocks at height {} — evidence held",
+                "validator {} attested two blocks at height {} — evidence reported, not kept",
                 pair.1.validator, pair.1.height
             ));
         }
     }
 
-    /// Periodic work: re-broadcasts and anchor timeouts.
+    /// Periodic work: re-broadcasts and anchor timeouts. On a node halted by
+    /// the tripwire, only its evidence, again every `EVIDENCE_REGOSSIP_MS`.
     ///
     /// # Errors
     ///
@@ -681,7 +769,11 @@ impl BftDriver {
     pub fn on_tick(&mut self, chain: &mut Chain, now_ms: u64) -> Result<Step> {
         let mut step = Step::default();
         if self.halted {
+            self.regossip(now_ms, &mut step);
             return Ok(step);
+        }
+        if let Some(booted) = self.listen_tick(chain, now_ms)? {
+            return Ok(booted);
         }
         // A builder switches epochs on the boundary block it builds. A block
         // imported instead (a follower's, or one a former follower's
@@ -750,6 +842,14 @@ impl BftDriver {
             self.log_certificate(c)?;
         }
         for (dest, message) in out.sends {
+            // A keyless observer (a listening validator among them) has no
+            // committee index, so its fetch would leave as from = BROADCAST.
+            // Every peer's frame check judges that forged and punishes the
+            // sender, and no peer would answer it (`on_fetch` ignores a
+            // sender outside the committee), so it is not sent.
+            if self.id.is_none() && matches!(message, Message::Fetch(_)) {
+                continue;
+            }
             let to = match dest {
                 Dest::All => BROADCAST,
                 Dest::To(v) => v,
@@ -763,6 +863,7 @@ impl BftDriver {
             match &envelope.message {
                 Message::Propose { .. } | Message::Vote { .. } => {
                     self.store.record_own(&envelope)?;
+                    self.note_own(&envelope);
                 }
                 Message::Cert(_) | Message::Fetch(_) => {}
             }
@@ -849,11 +950,7 @@ impl BftDriver {
         if self.halted {
             return Ok(true);
         }
-        match chain
-            .state()
-            .effective_schedule()?
-            .check_halt(chain.height() + 1)
-        {
+        match chain.check_upgrade_halt(chain.height() + 1) {
             Ok(()) => Ok(false),
             Err(halt @ NodeError::UpgradeRequired { .. }) => {
                 self.halted = true;
@@ -901,9 +998,21 @@ impl BftDriver {
             weights: self.weights.clone(),
             attestations: std::mem::take(&mut self.attestations),
         };
+        // A halt survives the switch even if its flag never reached the disk
+        // (ADR-184): the new engine boots from the flag alone.
+        let halted = self.halted;
+        // A listen in progress carries over: the new engine is booted
+        // without the key too, and the listen moves to the new epoch's log.
+        // A live watch carries over too, and moves now: the new engine
+        // already signs.
+        let listening = self.listening.take();
+        let live_watch = self.live_watch.take();
         *self = next;
+        self.halted |= halted;
         self.closing = Some(closing);
-        Ok(())
+        self.listening = listening;
+        self.live_watch = live_watch;
+        self.rearm_live(chain, now_ms, &step.frames)
     }
 
     /// Whether the anchor `(epoch, round)` is at or behind the tip's seal.
@@ -980,5 +1089,25 @@ mod release_tests {
         let released = release_unincluded(&mut queued, &own, &BTreeSet::new());
         assert_eq!(released, vec![past_cut]);
         assert!(queued.is_empty());
+    }
+
+    #[test]
+    fn nothing_at_stake_a_restart_never_attests_a_second_block_at_an_attested_height() {
+        // What `attest.log` recovered: block [1; 32] at height 10.
+        let logged = Some((10, [1; 32]));
+        assert!(may_attest(None, 10, &[2; 32]), "nothing attested yet");
+        assert!(
+            may_attest(logged, 10, &[1; 32]),
+            "the same block again is no double sign"
+        );
+        assert!(
+            !may_attest(logged, 10, &[2; 32]),
+            "a rebuilt block that differs at the attested height"
+        );
+        assert!(
+            !may_attest(logged, 9, &[1; 32]),
+            "a height below the log's highest may hold a forgotten block"
+        );
+        assert!(may_attest(logged, 11, &[2; 32]));
     }
 }
