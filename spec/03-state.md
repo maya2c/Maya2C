@@ -46,4 +46,10 @@ proposal moves them (invariant 12). Values decided 2026-12-05 (DECISIONS.md).
 - The end-of-block passes (sealed swaps, trading, oracle, governance,
   invariant guard) run after the transfers; with no records they are inert,
   which is what the vectors exercise. Their own rules are specified by code.
+  Two of them refuse a transaction to bound the pass (ADR-062 amendment
+  2026-11-13): a sealed envelope whose reveal height already holds
+  `MAX_SEALED_PER_REVEAL_HEIGHT` = 128 envelopes, and a DEX order that would
+  bring the resting orders of the books a block touches above
+  `MAX_BOOK_ORDERS_PER_BLOCK` = 16,384 (the block's first book is always
+  admitted). Pinned by `crates/node/src/state/scan_bounds_tests.rs`.
 - The sparse accounts tree (stateless mode, dark) has no vectors.
