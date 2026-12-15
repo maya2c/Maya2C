@@ -920,6 +920,28 @@ Owner decision (Eric 2026-11-14, "I approve everything, proceed"). The rule sat 
 - **Third review (2026-11-23), under the same approval (Eric 2026-11-14):** (1) a `#[path]` attribute outside a test item is now a violation, and a `mod` carrying one never marks a file as a test: `#[cfg(test)] mod helpers;` beside `#[path = "helpers.rs"] mod live;` used to drop `helpers.rs`, which ships as `live`, and an out-of-`src/` path was never read. No linked crate uses `#[path]`. (2) `mod x;` declarations are counted in macro bodies too before a module is called test-only. (3) The model-entry check reads excluded files as well; an exclusion waives floats only. (4) The six node-crate exclusions are gone: those files are scanned and their floats are `ALLOW` entries listing the exact tokens, so a new float in `rpc/` or `network/` fails; a test pins that nothing in the node crate or binary is excluded. Only `archive` and `hal/ebpf-net` remain excluded. This supersedes "no test pins it" above for the node files. (5) The ML denylist adds `linfa`, `smartcore`, `dfdx`, `llama-cpp-*`, `mistralrs`, `kalosm`, `luminal` and says it is not exhaustive; `clippy::float_arithmetic` for the scanned crates is a BACKLOG item. (6) The neural-path claim is narrowed: it covers non-test `src/` files of linked crates; node tests, benches and `bins/neural-gas-trainer` name the path and are not linked. (7) features.toml now names `xtask/src/float_check/tests.rs`, so deleting the tests fails the ledger. The `devlog.rs` fix is a prerequisite duplicated by PR #649; once #649 merges and master is merged in, that hunk leaves this diff.
 - **Master merged in (2026-12-07):** master already carries a `time`-based `devlog.rs`, so this branch takes master's file and the devlog bullet above no longer describes the diff. #542 is merged: the model and rule live in `crates/neural-fee` (`maya-neural-fee`), which the node does not link, and `crates/node/src/neural_gas/` is gone. The model check follows it: `MODEL_ENTRY` is now the neural crate's own names (`maya_neural_fee`, `neural_next_base_fee`, `next_base_fee_by_rule`, `FeeRule`, `MODEL_V1`), the fee-market linear names (`apply_block_fees`, `resolve_base_fee`) leave it because they no longer reach a model, `maya-neural-fee` in the ML denylist is a live crate rather than a reserved name, and `crates/node/src/neural_gas` leaves `MUST_SCAN`. The CLAUDE.md and `docs/master-prompts/` citation hunks are dropped from this PR; the pointer from the retired invariant 20 to 36 is in `docs/invariants.md`.
 
+## 2026-11-21 — S-033 committee floor holds at mainnet bonds (Eric 2026-11-14)
+
+Founder-brief audit question 17. Eric 2026-11-14 ("I approve everything, proceed") took the
+recommended option A, "merge the fix before the freeze".
+
+- **The merged floor did not protect a mainnet validator.** #246 (46a97a61, in the freeze
+  bb4e0940) counted the floor after the 1% downtime slash, and mainnet bonds equal
+  `min_self_bond` exactly (`xtask genesis-check`), so a down validator fell below the
+  minimum and was jailed whatever the floor said. The brief assumed a fix only needed
+  merging; it needed a rule change (Standing Order 9: reported in PR #524).
+- **Chosen: option (a)** of the ADR-070 amendment 2026-11-21. The floor is counted before
+  the slash; a kept validator is unpaid but slashed only if it stays at or above
+  `min_self_bond`. Not (b), which removes the downtime slash for everyone at mainnet bonds,
+  and not (c), which reverses the tiny-bond decision. Consensus-visible, so re-freeze work:
+  PR #524 is retitled `[re-freeze]` and waits for Eric's merge with the re-genesis.
+- **Economics note for Eric:** at mainnet bonds a kept validator loses its epoch reward but
+  no bond. This is the one place the change touches economics; say so if you want (b) or
+  (c) instead.
+- **Beyond any fix**: more than f seated validators gone for good leaves no quorum to reseat
+  anyone (the 2f + 1 rule); recovery is the social re-genesis (`docs/audit/KNOWN_ISSUES.md` #18).
+- **Not decided here**: `cargo xtask go-no-go` counts every self-run `high` row that is not
+  `closed` as a NO-GO; S-033 is `fixed`, not `closed`.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -1166,6 +1188,20 @@ on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
 ## 2026-11-30 — curve25519-dalek is built with its serial backend, everywhere (RUSTSEC-2026-0620)
 
 curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for some points (upstream #934, fixed in 5.1.0 only). 4.1.3, which maya-vrf, maya-mev, maya-custody-mpc, the node, snow 0.10 and ed25519-dalek 2 require and which has no fixed release, picks that backend *at run time* when compiled on nightly, which this tree always is, on any CPU with avx512ifma + avx512vl. For maya-vrf that is a consensus divergence between validators on different hardware, not a red check. Decision: `.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` in a `[target.'cfg(all())']` table (joined with the per-target mold and getrandom flags instead of replaced by them, which a `[build] rustflags` would have been); 5.0.0 → 5.1.0 in every lockfile that had it; `RUSTSEC-2026-0620` ignored in `deny.toml` and `deny.tauri.toml` because 4.1.3 stays. Serial rather than AVX2 because the AVX2 path still lives inside the same `simd` backend that does the runtime AVX-512 selection, and serial is the one value both 4.x and 5.x build scripts accept unconditionally. It fails closed: maya-vrf, maya-mev and maya-custody-mpc `compile_error!` without the cfg, and their shared build script (`crates/build-guard/dalek_backend_build.rs`) refuses any `CARGO_CFG_CURVE25519_DALEK_BACKEND` but exactly `serial`, because dalek ignores the override once a second value is present. What anyone overriding flags must know: an environment `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replaces every config rustflag, so it must carry the cfg itself; cargo-fuzz, OSS-Fuzz, the Dockerfiles and `cargo xtask pgo` now do (docs/build.md). The cost of serial against AVX2 for VRF and ed25519 is not measured.
+
+## 2026-12-01 — Keyless protocol addresses never send (ADR-157)
+
+The mining reserve, the fee collector, the fee sink and a new promise-bond
+reserve address are on one compiled list, and a transaction whose derived
+sender is on it is invalid before every other rule, its signatures included
+(spec/03 STF-11). It was already true that nobody holds a key for them, but
+only as a consequence of how addresses are derived; a future suite or policy
+format could break that silently. Now it is a rule with vectors, checked at
+apply, at mempool admission and preflight, and by the stateless verifier the
+light client uses, so a light client cannot accept a block full nodes refuse. Paying these addresses is unaffected. The
+promise-bond address follows the other reserves' ASCII-tag form; whether
+genesis funds it is a separate decision (owner decision 2026-11-30, hook
+X14).
 
 ## 2026-12-05 — Governance and migration windows are sized for one-second blocks before genesis (Eric)
 
