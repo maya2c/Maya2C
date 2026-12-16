@@ -119,8 +119,10 @@ impl EffectiveSchedule {
         self.upgrades.features()
     }
 
-    /// Refuses `height` if a version this binary does not implement is in
-    /// force there (ADR-082: the halt is driven by committed state).
+    /// Refuses `height` if the first entry this binary does not support is in
+    /// force there: a version above [`crate::upgrade::SUPPORTED_PROTOCOL_VERSION`],
+    /// or a feature bit outside [`crate::upgrade::FeatureSet::IMPLEMENTED`]
+    /// (ADR-082 and its amendment: the halt is driven by committed state).
     ///
     /// # Errors
     ///
@@ -150,9 +152,16 @@ impl EffectiveSchedule {
     /// Refuses an entry that schedules nothing, a version other than the last
     /// plus one (CON-28), a height that does not lie after every existing one of
     /// its kind, an activation fewer than `min_lead` blocks after `now` or more
-    /// than the horizon after it (CON-29), unknown feature bits, features on a
+    /// than the horizon after it (CON-29), features (known or not) on a
     /// sunset-only entry, and any sunset the genesis policy would refuse (a
     /// duplicate, the default suite, or a window shorter than the minimum).
+    ///
+    /// Feature bits this binary does not implement (undefined ones, and zkML)
+    /// are admitted on a version entry: the entry is then unsupported here and [`Self::check_halt`] stops
+    /// the node at its activation (ADR-082 amendment). Refusing them would make
+    /// every older binary reject the block that schedules a later binary's
+    /// feature, a fork at the vote. Governance gains nothing it lacked: it can
+    /// already schedule a version this binary does not implement.
     ///
     /// # Errors
     ///
@@ -196,9 +205,6 @@ impl EffectiveSchedule {
         }
         if request.version.is_none() && request.sunsets.is_empty() {
             return refuse("a schedule entry must schedule a version or a sunset".into());
-        }
-        if !request.features.is_known() {
-            return refuse(format!("unknown feature bits {:#x}", request.features.0));
         }
         if request.version.is_none() && request.features.0 != 0 {
             return refuse("a sunset-only entry cannot switch features on".into());
