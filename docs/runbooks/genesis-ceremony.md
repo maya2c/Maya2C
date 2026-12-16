@@ -3,39 +3,83 @@
 `bins/genesis-ceremony`. One coordinator, N participants on their own
 machines. No secret key ever leaves the machine it was made on.
 
-## Each participant, on their own machine
+## Every key is made on an offline machine (ADR-183)
 
-1. `genesis-ceremony contribute --label <name> --out-dir <fresh dir>`: makes a
-   root key and keeps the secret local. Send the `<name>.public` file and
-   note the `commitment` the tool prints.
-2. `maya2c-node --generate-validator-key <path>`: send the public key it
-   prints, and nothing else.
+Not on a daily-use computer, and never on a machine that runs AI agents,
+auto-updating tools or build jobs: anything with network access at the moment
+a key exists can copy it, and a root or council key cannot be reissued.
+
+- Boot a dedicated machine from a freshly written live USB of a Linux
+  distribution, with the release binaries copied on a second USB stick whose
+  sha256 you checked against the published release on another machine.
+- Disconnect it: network cable out, Wi-Fi and Bluetooth off (`rfkill block
+  all`), then `sudo ip link set <name> down` for every interface but `lo`.
+  `ip -br link` should show only `lo` as `UP`.
+- The tool checks this. On Linux `contribute`, `council key` and a
+  single-party run that makes keys refuse while any non-loopback interface in
+  `/sys/class/net` is up. On any other platform it cannot check and refuses
+  unless you pass `--i-am-offline-confirmed`, which you pass only after
+  disconnecting by hand. The flag is printed on the output as an operator
+  confirmation, not as a check that passed.
+- Add dice: `--dice-entropy -`, then type at least 100 rolls of a real d6
+  (digits 1-6, spaces allowed, empty line to finish). They are hashed together
+  with fresh OS randomness for every key, so a bad OS random source or a
+  careless transcript alone cannot weaken the key. Only a hash of the
+  transcript is printed (`dice entropy … transcript hash …`); note it. Burn or
+  shred the paper the rolls were written on once the key is backed up.
+- Afterwards carry only the `.public` file (and the sealed or secret file to
+  its backup media) off the machine, then power it off. A live USB keeps
+  nothing.
+
+## Each participant, on the offline machine
+
+1. `genesis-ceremony contribute --label <name> --out-dir <fresh dir>
+   --dice-entropy -`: makes a root key and keeps the secret local. Send the
+   `<name>.public` file and note the `commitment` and the dice transcript hash
+   the tool prints.
+2. `maya2c-node --generate-validator-key <path>`: on the offline machine too,
+   sealed with `--validator-passphrase-file`. Move the sealed file to the
+   validator host afterwards; send the public key it prints, and nothing else.
 3. `l1-wallet --keystore <path> generate`: the operator address that will hold
    the bond. Send the address.
 
-## Each council member, on their own device (ADR-050)
+## Each council member, on an offline machine (test chains only; ADR-050, ADR-183)
 
-Three devices by default: this PC, the MacBook, and an offline backup. Every approval names its chain (`--genesis`), so approvals for one chain never count on another (ADR-050). Still, give each chain its own keys.
+**Mainnet has no council** (ADR-050 amendment 2026-12-06). Do not make council
+keys for `maya-mainnet`: the tool refuses every council flag on a
+value-bearing chain id, and `cargo xtask genesis-check` refuses a genesis with
+a `security_council` section. This section applies to a test chain that
+carries a council.
+
+Every council key is generated on an offline machine prepared as above, one
+member at a time, never on a computer used for daily work or for development.
+Each member then keeps their sealed key on their own media. Every approval
+names its chain (`--genesis`), so approvals for one chain never count on
+another (ADR-050). Still, give each chain its own keys.
 
 - Put a long random passphrase in a file on another drive than the key, and a
   paper copy somewhere safe. Never type it on a command line.
-- `genesis-ceremony council key --label <pc|mac|paper> --passphrase-file <file>
-  --out-dir <fresh dir>`: writes `<label>.council.sealed` (keep it) and
-  `<label>.council.public` (send it). Note the `commitment` it prints.
+- `genesis-ceremony council key --label <label> --passphrase-file <file>
+  --out-dir <fresh dir> --dice-entropy -`: writes `<label>.council.sealed`
+  (keep it) and `<label>.council.public` (send it). Note the `commitment` and
+  the dice transcript hash it prints.
 
 ## Coordinator
 
 4. Collect every `*.public` into one directory. Write `validators.txt`, one
-   `label key operator bond` line per validator; at least 4 lines for a
-   value-bearing chain id.
+   `label key operator bond` line per validator; at least 7 lines for a
+   value-bearing chain id (ADR-047 amendment 2026-11-16). A value-bearing
+   assemble refuses to run without `--validators`, and on mainnet `--supply`
+   must be 0 (ADR-044).
 5. ```
    genesis-ceremony assemble --chain-id <id> --supply <units> \
        --contributions <dir> --validators validators.txt \
-       --timestamp <launch unix time> --out-dir coord        --council <dir of *.council.public> --council-threshold 2        --council-max-pause-blocks <Eric's number>
+       --timestamp <launch unix time> --out-dir coord
    ```
-   A value-bearing chain id refuses to assemble without `--council`, and the
-   tool refuses a council directory that holds a `.council.sealed` file.
-   Each member checks the commitment beside their label on the sheet.
+   A value-bearing chain id refuses `--council`, `--council-threshold` and
+   `--council-max-pause-blocks`. A test chain may add them; the tool then
+   refuses a council directory that holds a `.council.sealed` file.
+   Each participant checks the commitment beside their label on the sheet.
 6. Publish `validators.txt`, the `*.public` files and the exact command line.
 
 ## Everyone checks
@@ -85,9 +129,10 @@ Three devices by default: this PC, the MacBook, and an offline backup. Every app
 - After the fix, three simultaneous-start trials: every node at height ≥ 3 in
   4 s, 0 failed connections.
 
-## Using the brake (ADR-050)
+## Using the brake (ADR-050; test chains with a council only)
 
-A pause needs two of the three council devices. Nonce: the council's current
+Mainnet has no council, so this procedure does not apply to it. On a test
+chain with a 2-of-3 council, a pause needs two of the three council devices. Nonce: the council's current
 nonce (0 for the first action; it goes up by one after every action).
 
 1. On each of two member devices:

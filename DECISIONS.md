@@ -444,7 +444,7 @@ deliberately left at 64 bits, and why, are tabled in ADR-048.
   and is not claimed to be better than any chain's.
 ## 2026-10-28 — Supply, capacity and the governance deposit (Claude decided, Eric delegated)
 
-- **Supply stays 21M coins at 18 decimals (2026-10-26 stands).** Capacity is already the
+- **Supply stays 21M coins at 18 decimals (2026-10-26 stands).** *[Superseded 2026-11-16, Eric 2026-11-14 MCQ: the headline is the 19,687,500 coins the four halving eras issue, as coded; the tail and the 7,000 bond coins are shown separately; 24 decimals since ADR-068.]* Capacity is already the
   maximum (U256, 2^256 base units, the EVM width), and 18 decimals is Ethereum's divisibility
   and 10^10 times Bitcoin's. A supply at the ceiling would make each coin worthless and
   overflow on the first reward. Eric's aim, "no numberwise disadvantage, and value", is met
@@ -511,7 +511,7 @@ refuses or clamps. Bare `*` on amounts appears only on constants (`10 * COIN`) a
   change, pre-genesis.
 - LOW-7: protocol floor unchanged (1 unit); mainnet genesis sets min_base_fee ≥ 10^6 (runbook).
 - INFO-8: no protocol supply cap; genesis is the cap; with the tail, total > 21M by design
-  (runbook).
+  (runbook). *[Superseded 2026-11-16, Eric 2026-11-14 MCQ: the headline is the 19,687,500 coins the four halving eras issue, as coded; the tail and the 7,000 bond coins are shown separately; 24 decimals since ADR-068.]*
 ## 2026-10-28 — No second public soak; the next public genesis is mainnet (Eric)
 
 Relayed through session maya2c-9a, Eric's words: "we validate for 7 days and we continue, no
@@ -524,7 +524,7 @@ network before mainnet.
 ## 2026-10-29 — Supply, miner pay, freeze rule (Eric delegated: "you decide the best for me")
 
 - **No 512-bit amounts, no new minting.** Eric: "I don't wanna involve 512 bits". Supply
-  stays ADR-068: about 21M coins over the halving phase, then a tail paid forever from the
+  stays ADR-068: about 21M coins over the halving phase, *[Superseded 2026-11-16, Eric 2026-11-14 MCQ: the headline is the 19,687,500 coins the four halving eras issue, as coded; the tail and the 7,000 bond coins are shown separately; 24 decimals since ADR-068.]* then a tail paid forever from the
   keyless genesis reserve sized to the last `u64` height. Nothing is ever minted, so the end
   of the halving phase changes nothing for miners: the tail simply continues. The 2^256
   base-unit total discussed on 10-29 is not built.
@@ -846,13 +846,13 @@ Owner approved the recommended option for each item below. Docs only; no consens
 - **A5 and B43, supply wording (ADR-044):** the text now matches the code.
   - One coin is 10^24 base units (`maya_amount::COIN_DECIMALS = 24`, `ONE_COIN = 10^24`, `crates/amount/src/lib.rs`).
   - `fee_market::supply::MAX_SUPPLY` = `Amount::MAX` = 2^256 − 1 base units (`crates/fee-market/src/supply.rs`).
-  - 21,000,000 coins is the halving-phase emission budget (ADR-068), not the cap. The old "21M × 10^8" wording is removed from ADR-044 and `docs/fee-market.md`.
+  - 21,000,000 coins is the halving-phase emission budget (ADR-068), not the cap. *[Superseded 2026-11-16, Eric 2026-11-14 MCQ: the headline is the 19,687,500 coins the four halving eras issue, as coded; the tail and the 7,000 bond coins are shown separately; 24 decimals since ADR-068.]* The old "21M × 10^8" wording is removed from ADR-044 and `docs/fee-market.md`.
   - The reserve is an explicit allocation to the keyless `MINING_RESERVE`, not `MAX_SUPPLY − Σ allocations`. With a tail, genesis refuses a reserve below `lifetime_emission()` (`crates/node/src/genesis.rs`).
 - **B-16, fee treasury (code check):** the 20% share is burned today, as decided.
   - The node sets `treasury_bps: 0` (`crates/node/src/genesis.rs`). The base fee moves wholly to `FEE_SINK` (`crates/node/src/state/fee_exec.rs`, `settle_fees`).
   - The 80/20 split in `crates/fee-market/src/execute.rs` has no caller outside the crate.
   - `docs/fee-market.md` and `docs/site/authored/transactions.mdx` now say so.
-  - Still differs: `spec/04-fees.md` FEE-1 defines the treasury split as live, and the crate default `FeeConfig::TESTING` uses 2000 bps. Not changed here (consensus spec). Open item.
+  - Still differs: `spec/04-fees.md` FEE-1 defines the treasury split as live, and the crate default `FeeConfig::TESTING` uses 2000 bps. Not changed here (consensus spec). Open item. *[Closed by #692 (spec 4 v0.2.0): FEE-1 states the 100% base-fee burn. Eric 2026-11-14 MCQ: the econ model runs at `treasury_bps = 0` since the genesis-records PR.]*
 - **B30, council (ADR-050):** `max_pause_blocks` = 6 hours of blocks, the value ADR-050 already records (2026-10-19 settings). The block count is computed at the ceremony. The offline council key is held in owner-held offline hardware; the location is not published. ADR-050 now carries this decision.
 - **B45:** the `release/*` ruleset is applied by the lead session, not by this PR.
 - **C15, doc drift:**
@@ -916,6 +916,38 @@ Eric 2026-11-24: every limit liftable without a hard fork, each fix a guarantee 
 - **Extension root.** The header grows once, to 177 bytes: a 32-byte root after the version byte, inside the bytes the id and the proof of work cover, all zeros and refused otherwise until an activation defines it (ADR-053 ordered-set root, body-chunk root, certificate root). #573 kept the header at 145 to spare the miners, Stratum V2, XDP and the light client a 146th byte; this pays the width once, before genesis, so adding a root later changes a value, not the header's width, id or proof-of-work input. Header decoders (light client, pool, bootstrap client) and Stratum V2, whose jobs carry neither the root nor the version byte, still need a release when a root is defined. No earlier range moved; three BLAKE3 blocks as before.
 - **Access lists.** Wire version 14 (the next after the v4 umbrella's claims) is reserved and refused by name, rather than a field added to versions 5 to 8 that every encoder would carry empty.
 - **Not done:** chunked gossip and sync framing. Node-local, and #702 asserts that a block at the highest votable cap fits one frame and one sync response.
+## 2026-11-16 — Genesis records and public wording made consistent (Eric 2026-11-14 MCQ)
+
+Eric 2026-11-14 MCQ, answers (2), (3) and (4). PR "[re-freeze] genesis records and public wording".
+
+- **Validator floor 7:** `genesis-ceremony` refused fewer than 4 validators on a value-bearing chain while `genesis-check` refused fewer than 7, so the ceremony could write a genesis its own check rejected. `MIN_LAUNCH_VALIDATORS` is now 7 (`bins/genesis-ceremony/src/committee.rs`), pinned by `mainnet_needs_seven_validators_a_testnet_does_not`. ADR-047 amendment 2026-11-16. The node accepts any committee size, as before.
+- **Supply headline 19,687,500:** the coins the four halving eras issue, as coded (`the_mainnet_halving_era_pays_19_687_500_coins_then_the_tail_from_epoch_140256`). The tail after those eras and the 7,000 coins of genesis bonds are shown as separate figures. Older records that say 21M are marked superseded above, not deleted.
+- **Burn:** the econ SIM now states the recorded 100% base-fee burn (ADR-029; B-16 above), as FEE-1 already does since spec 4 v0.2.0, #692. An earlier draft of this PR edited FEE-1 as well; that edit was dropped in favour of master's text, and `spec/04-fees.md` is unchanged here. The split function is **not** deleted: it is called by the econ SIM, `spec-ref`, a Kani harness, the Lean and Z3 proofs and the FEE-1 vectors, so it is not dead code, and deleting it would lower `cargo xtask proof-ratchet`. The node never calls it (`FeesGenesis::record` fixes `treasury_bps: 0`). B-16 was closed by #692, not by this PR.
+- **Public sentence:** "Pre-audit: no external audit yet; validators run by one operator at launch; external audit planned after funding." On the site (FAQ, launch ladder), README, SECURITY.md, MISSION.md, EMPIRE.md, ADR-042, LAUNCH.md, the announcement draft, the exchange notes and the OSTIF application. It replaces "external audit pending".
+- **Review follow-up (same PR):** a value-bearing ceremony without `--validators` is now refused, since it would skip the floor and write a proof-of-work genesis (`a_mainnet_without_a_committee_is_refused_and_a_testnet_may_omit_one`); the node still has no runtime floor. `spec/tests/units.json` no longer publishes a 21M cap: it carries `halving_era_issuance_coins` 19,687,500 and the exact schedule sum in base units (pinned by `coin_constants_match_the_spec_vector`). The site's `/v1/supply` example now shows the real genesis shape (reserve plus bonds, about 1.23 × 10^17 coins) and says the reserve is counted as circulating until a later node release. Testnet copy says it is paused. The headline is worded as a schedule total that is at most paid. Follow-up: `harden-host.ps1` still checks only v2..v4 until the mainnet start script fixes v5..v7's ports.
+- **Review round 2 (same answers):** a value-bearing run without `--validators` is refused in `parse_args` (`check_launch_args`), before any directory or key is written, and both `run()` and `assemble` read the committee and council before creating the out dir. The ceremony and foundation-validator runbooks, the explorer HUD (seven validators drawn) and the econ SIM's validator floor (7) follow the floor. The Hub's testnet chip reads "Built (testnet paused)". The spec README now records the spec 9 in-place correction as a dated note only; the earlier general rule (pre-genesis spec corrections without a MIP) is withdrawn, because no decision of Eric's covers it.
+## 2026-11-21 — S-033 committee floor holds at mainnet bonds (Eric 2026-11-14)
+
+Founder-brief audit question 17. Eric 2026-11-14 ("I approve everything, proceed") took the
+recommended option A, "merge the fix before the freeze".
+
+- **The merged floor did not protect a mainnet validator.** #246 (46a97a61, in the freeze
+  bb4e0940) counted the floor after the 1% downtime slash, and mainnet bonds equal
+  `min_self_bond` exactly (`xtask genesis-check`), so a down validator fell below the
+  minimum and was jailed whatever the floor said. The brief assumed a fix only needed
+  merging; it needed a rule change (Standing Order 9: reported in PR #524).
+- **Chosen: option (a)** of the ADR-070 amendment 2026-11-21. The floor is counted before
+  the slash; a kept validator is unpaid but slashed only if it stays at or above
+  `min_self_bond`. Not (b), which removes the downtime slash for everyone at mainnet bonds,
+  and not (c), which reverses the tiny-bond decision. Consensus-visible, so re-freeze work:
+  PR #524 is retitled `[re-freeze]` and waits for Eric's merge with the re-genesis.
+- **Economics note for Eric:** at mainnet bonds a kept validator loses its epoch reward but
+  no bond. This is the one place the change touches economics; say so if you want (b) or
+  (c) instead.
+- **Beyond any fix**: more than f seated validators gone for good leaves no quorum to reseat
+  anyone (the 2f + 1 rule); recovery is the social re-genesis (`docs/audit/KNOWN_ISSUES.md` #18).
+- **Not decided here**: `cargo xtask go-no-go` counts every self-run `high` row that is not
+  `closed` as a NO-GO; S-033 is `fixed`, not `closed`.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -1030,6 +1062,17 @@ Raised with Eric, not decided here: one gas-filling call per block crowds out ot
 - **Not done:** `spec/` has no VM gas section and `spec-ref` cannot compute wasm gas, so there is no conformance vector here; #674 adds spec rule VMI-1. Stack depth is still a byte budget that differs by tier (open, ADR-034 amendment).
 ## 2026-11-17 — Node-local network, RPC and validator-guard bounds enter re-freeze bundle 3 (Claude, Eric 2026-11-17 pre-approval)
 
+## 2026-11-24 — Format room before genesis: evidence at any block size, versioned certificates, account auth kind, proof version (Eric 2026-11-24)
+
+Eric 2026-11-24: every ceiling another network might one day need is closed before genesis, and each fix is a guarantee the chain makes from block 0. ADR-155.
+
+- **Double-signing is provable at any block size (NEW-1).** The vertex digest hashes a parents root and a batch root (CON-18), so equivocation evidence is two signed vertex headers, each at most 101 bytes plus the largest validator signature (4,728 with ML-DSA-87). Before, two full-batch proposals made an 8,415,023-byte report against the 4 MiB transaction cap: the offence could not be filed.
+- **Certificates name their format; ids fit any committee (C2, NEW-7).** A certificate record starts with version byte 1; every validator id on the BFT wire is four bytes, and the digest hashes the author as four. This build's index stays 16-bit and refuses a wider id at decode (CON-19). Broadcast and no-sender are `0xFFFFFFFF` on the wire, never an id at any width, so `0x0000FFFF` stays validator 65,535 after the widening (PR #696 review). Gossip frame version 2.
+- **Accounts carry an auth kind (P7).** The record is 41 bytes, the last byte 0 (the authorization the address commits to: a single key of any transaction suite, or a v8 multisig policy) and refused otherwise; the byte is in every state leaf (ROOT-1). The stateless leaf value follows (41 bytes).
+- **STARK proofs carry a version byte (P3).** Byte 1 before the Plonky3 encoding; another version is refused before decoding.
+- **Takes effect at the re-genesis.** Block ids, state roots, the genesis id and certificate bytes change; the testnet re-genesises with the rest of the re-freeze.
+- **Not changed here (at first):** the block attestation frame still carried a two-byte validator index (attestation evidence is #680/#686's). Widened 2026-12-01, below.
+- **Evidence kind byte and four-byte attestation index (owner decision 2026-11-30 #6, hook X15; ADR-155 item 7, 2026-12-01).** The evidence action is `5 kind body`: kind 0 is today's equivocation report, unchanged after the byte; kinds 1 (invalid state transition) and 2 (account single voice) are reserved and refused at decode, as is any other kind, until a binary defines and activates them. The attestation frame's index is `u32` like the signed bytes (#693, CON-21), so CON-05 attestation evidence is fixed-width too. STF-10 states that applying a transaction is a pure function of its witness, the transaction and the block context. Re-genesis, with the rest of the format room.
 ## 2026-11-24 — Consensus signatures commit to their slot (audit CT-05, Eric 2026-11-24, option B1)
 
 - **Guarantee:** a validator signature is valid for exactly one `(round, author)` slot. The signed bytes are `domain ‖ round ‖ author ‖ digest` for vertices, votes and block attestations (spec CON-21). A compromised node cannot get a remote-signer validator to equivocate by giving a false slot label: the signature it gets back fills the slot it named and verifies for nothing at the slot it hid.
@@ -1158,7 +1201,34 @@ curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for
 - **`flags` must be 0.** Bit 0 is reserved for the claim window (hook X5). Any value decodes; a set bit is refused at every height until a binary that implements it activates it.
 - **Checked before any signature and past the verified-signature cache.** The cache key has no height, so the check runs on every call. The mempool refuses an expired transaction at tip + 1 and, on a DAG-BFT node, evicts expired entries each committed round (the proof-of-work devnet miner settles no rounds; there an expired entry holds pool room until displaced, and building and staging still refuse it).
 - **Domains unchanged.** `tx.v5`, `tx.suite.v3` and `tx.multisig.v3` arrived in the same unmerged PR (#573), and no signature under the layout without the terms was ever persisted.
+## 2026-12-01 — Keyless protocol addresses never send (ADR-157)
 
+The mining reserve, the fee collector, the fee sink and a new promise-bond
+reserve address are on one compiled list, and a transaction whose derived
+sender is on it is invalid before every other rule, its signatures included
+(spec/03 STF-11). It was already true that nobody holds a key for them, but
+only as a consequence of how addresses are derived; a future suite or policy
+format could break that silently. Now it is a rule with vectors, checked at
+apply, at mempool admission and preflight, and by the stateless verifier the
+light client uses, so a light client cannot accept a block full nodes refuse. Paying these addresses is unaffected. The
+promise-bond address follows the other reserves' ASCII-tag form; whether
+genesis funds it is a separate decision (owner decision 2026-11-30, hook
+X14).
+
+## 2026-12-05 — Governance and migration windows are sized for one-second blocks before genesis (Eric)
+
+Eric decided on 2026-12-05 that the block-counted windows are fixed before genesis, not after it. The chain makes about one block a second (`docs/block-time.md`), and these compiled windows were sized at the 15 s proof-of-work spacing, so each lasted a fifteenth of what its comment promised: an 8-minute vote, a 16-minute exit window, a 4.8-hour emergency migration. A short window gives a captured majority less time to be noticed and dissenters less time to leave, which is the risk this closes. The values (consensus constants, a re-freeze change):
+
+- **`MIN_VOTING_BLOCKS`** 480 -> 7,200 (2 h) and **`MIN_TIMELOCK_BLOCKS`** 960 -> 14,400 (4 h), `crates/governance/src/limits.rs` (invariant 12).
+- **`MAX_VOTING_BLOCKS`** 100,000 -> 1,500,000 (about 17.4 d) and **`MAX_TIMELOCK_BLOCKS`** 200,000 -> 3,000,000 (about 34.7 d): the two ceilings keep the wall-clock time their 15 s sizes meant, so the x15 floors do not squeeze the legal range. Ceilings only; no minimum lead moves with them.
+- **`EXECUTION_GRACE_BLOCKS` stays 100,000** (about 27.8 h). It is not in Eric's list, and rescaling it would cost without buying anything: `settle_governance` runs every block and executes a queued proposal, or expires it, at exactly `executable_from`, so no proposal ever waits inside the grace on chain; but `propose` measures a `ScheduleUpgrade` lead from `executable_from + EXECUTION_GRACE_BLOCKS`, so 1,500,000 would have added about 16.2 days to every governance upgrade and governance suite sunset. With it at 100,000 the shortest governance upgrade is 7,200 + 14,400 + 100,000 + 2,592,000 = 2,713,600 blocks from the proposal (about 31.4 d), and an emergency suite sunset through governance at least 2,972,800 (about 34.4 d), pinned by `the_shortest_governance_upgrade_from_proposal_is_pinned`. Eric may still choose 1,500,000; that is an owner question on the PR.
+- **`MIN_MIGRATION_WINDOW`** 172,800 -> 2,592,000 (30 d) and **`MIN_EMERGENCY_WINDOW`** 17,280 -> 259,200 (3 d), `crates/crypto-pq/src/agility/mod.rs`. This replaces the 2026-11-08 "2-day migration window stays".
+- **Council sunset lead** follows, being derived (`vault::MAX_DELAY_BLOCKS + MIN_MIGRATION_WINDOW`): 1,172,800 -> 3,592,000 blocks (about 41.6 d), replacing the 13.6 d recorded on 2026-11-08 (ADR-082 H3, invariant 34).
+- **Unchanged:** `WORK_HALF_LIFE_BLOCKS` is already 86,400 on master. `MIN_UPGRADE_LEAD_BLOCKS` and `MAX_SCHEDULE_HORIZON_BLOCKS` were already sized at 1 block/s.
+
+Why the longer ceilings are safe: the horizon stays one year, and the whole worst-case schedule fits inside it (open + 1,500,000 voting + 3,000,000 timelock + 100,000 grace + 2,592,000 upgrade lead = 7,192,000 blocks, against 31,536,000). All schedule arithmetic is `saturating_add` on `u64`. A stake lock lasts to the proposal's `executable_from`, so a voter's stake can now be held for up to 4,500,000 blocks (about 52 d) by a proposal that uses the longest windows; it was 300,000. The scope is the constants only: the certified-time windows, lead changes, storage fee and pruning (ADR-158, PR #500) are separate and await Eric. Pinned by the value tests in `crates/governance/tests/limits_tests.rs`, `crates/crypto-pq/src/agility/tests.rs`, `the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window` and `the_shortest_governance_upgrade_from_proposal_is_pinned`.
+
+**Existing chains must restart from a new genesis on this binary.** There is no activation height: the constants change for every height, which is right before mainnet genesis and wrong for any chain already running. `effective_schedule_through` and `SuiteSunsets::new` re-validate every stored `up:` sunset on each read through `verification_policy` -> `with_deprecation`, so a testnet, attacknet or proving chain holding a governance or council sunset whose window lies between the old and the new floor (172,800 to 2,592,000 blocks ordinary, 17,280 to 259,200 emergency) would fail every block apply and every proposal after the upgrade, which halts it. Such networks are re-genesised, not upgraded in place.
 ## 2026-12-05 — Genesis reservation numbers confirmed (ADR-156, spec/11)
 
 The owner confirms the renumbering in spec/11-registry.md: the genesis hooks take payload tags 69-74, state layers 22-26 (prefixes `pw:` and `pb:`), feature bits 47-62 and wire/txid kind 15, the next free values after ADR-086 and ADR-135. A read-only check of origin/master (60f77a14) and a separate design review both found no collision; ADR-135:119 names the same next-free values on its own. Released values (feature bits 11-17, wire and txid 11) stay unused before genesis, and ADR-108's bit 16 follows ADR-135's release. The registry gains R14, the signature-suite and KEM id tables, with `0x31` reserved for the Fortress suite (ML-DSA-87 + SLH-DSA-SHA2-256s), to be built after genesis; KEM `0x31` is a separate namespace. Recorded in the same review: block-time constants written for 15 s blocks get fixed before genesis in their own PR, and the u64 → u128 feature-set widening (#506, then #700) lands only if green by 2026-12-15, otherwise mainnet launches on u64.
@@ -1167,6 +1237,9 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Why now:** the required `cargo-deny` check went red on master and on every queued PR. RUSTSEC-2026-0626 (snow 0.10.0, the P2P Noise handshake: crafted input can stall a connection, and a limited disclosure of a sealed public key in the XX pattern) and a yanked pin-project-lite 0.2.17 stopped the merge queue from 2026-12-01; on 2026-12-04, 14 advisories were published against wasmtime 48.0.10, all fixed in 48.0.11.
 - **Reachable in the consensus VM:** Cranelift spill-slot and jump-offset overflows (0634, 0637, critical), LICM fuel amplification (0638: execution time superlinear in fuel, a way for a contract to stall validators) and missing Spectre guards on `memory.copy`/`memory.fill` (0639). The component-model and GC advisories sit in features `crates/vm` compiles out.
 - **Fork cost:** the wasmtime pin is consensus-critical (a bump is a hard fork). Genesis is a fresh chain, so it costs no extra fork. `WASMTIME_VERSION`/`CRANELIFT_VERSION` move to 48.0.11/0.135.11; `compiler_pin_tests.rs` holds all 25 compiler packages to them; regalloc2 and wasmparser did not move.
+- **snow 0.10.2 moves its own crypto a major line** (from 0.10.1): curve25519-dalek 4.1.3 -> 5.1.0 (the fixed release; the serial cfg still applies), chacha20poly1305, sha2, blake2 and aes-gcm 0.10 -> 0.11, and a new crate `cpubits` 0.1.1 (crates.io, used by aes 0.9 / polyval 0.7). All are snow-only reverse dependencies, reached through libp2p-noise 0.47. Wire compatibility with 0.10.0 peers: NOT VERIFIED locally; the P2P tests in CI cover it.
+- **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too.
+- **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) must pass unchanged in CI's VM job before merge. Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
 - **snow 0.10.2 moves its own crypto a major line** (from 0.10.0): curve25519-dalek 4.1.3 -> 5.1.0 (the fixed release; the serial cfg still applies), chacha20poly1305, sha2, blake2 and aes-gcm 0.10 -> 0.11, and a new crate `cpubits` 0.1.1 (crates.io, used by aes 0.9 / polyval 0.7). New or moved in the root lock and reached only through snow (libp2p-noise 0.47): aes 0.9.2, aes-gcm 0.11.1, blake2 0.11.0, cpubits 0.1.1, ctr 0.10.1, ghash 0.6.0, polyval 0.7.3. Not snow-only: chacha20poly1305 0.11 is also used by `bins/l1-wallet` and `apps/wallet-gui/core`, and curve25519-dalek 5.1 and sha2 0.11 were already in the tree through libp2p. Wire compatibility with 0.10.0 peers: NOT VERIFIED locally; the P2P tests in CI cover it.
 - **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too. `apps/dashboard`, `apps/hub/src-tauri` and `apps/wallet-gui/ui` take only pin-project-lite 0.2.19 (none of them resolves snow or wasmtime).
 - **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) passed unchanged on 48.0.11 in CI run 47543636236 at fe748fa7: job `nextest (core)` (ubuntu-26.04; `gas_golden_tests` 2/2 and `compiler_pin_tests` 5/5 PASS) and job `vm gas (aarch64)` (ubuntu-24.04-arm). Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
@@ -1176,3 +1249,39 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Wire 15, not 9.** The build map reserved the two-part annex (hook X20) as wire 9, but ADR-086 already claims 9 for the account-authority frame; the owner-confirmed registry (2026-12-05) gives the annex 15. `WIRE_VERSION_ANNEX = 15` is refused at decode by name, as 14 is, and the registry row stays `reserved` because no layout exists. Wire 14 flips from `pending` to `dormant` (R5, R6), as the registry said #705 would.
 - **Extension record entries named (spec/11 R12a).** Entry 1 snapshot root (X12), 2 witness-proof root (X11), 3 history shard root (X22), then the three roots ADR-155 §4 already named (ADR-053 ordered set, body chunk, certificate). Naming fixes which feature owns which entry; it defines no layout and no root. Every entry stays absent because the header root must be zero (`ExtensionRootNotZero`), so this changes no byte, id or vector.
 - **`HashId` moves to `core/hash_id.rs`** with id 1 named `RESERVED_SHA3_256` (hook X2) and still refused, so the code that defines a second hash imports it without editing `block.rs`; `core::block::HashId` stays a re-export. CON-16 now points at the registry's hash-id table.
+
+## 2026-12-06 — The successor claim's bytes are fixed before genesis (ADR-161, spec/11 R15; defaults pending owner confirmation)
+
+Hook X17(a) becomes a written format: `"maya2c.successor-claim.v1" ‖ chain_tag ‖ finalized_height (u64 LE) ‖ state_root ‖ address ‖ successor_id ‖ new_key_commitment`, 193 bytes, checked in the order suite, length, domain, address, signature (SCL-1..3), and honoured by a successor only under SCL-4: value read at one snapshot root the successor names, key-only accounts (no vault policy, authorization kind 0, no `ka:` record, not a multisig), and no suite sunset at or below the snapshot height. Nothing in consensus reads a claim, so the R11 row stays `reserved`. **Pending the owner's confirmation** (ADR-161 "Defaults taken here"), these are technical defaults, not owner decisions: no expiry field (a claim is checked after this chain stops; the build map's L1.5 byte list, not SP3's consumer list, is followed); with a zero `successor_id`, `new_key_commitment` carries a verifier's challenge; suite `0x30`'s untagged TX-2 address may claim, so today's v5/v6 accounts are covered; vault, multisig and other non-key-authority accounts wait for a later domain version; one snapshot for value; sunset suites refused; which of several claims wins is the successor's rule. The vectors live in `spec/tests/successor_claims.json`, not `keys.json` as the build map said, so the `spec-vectors` hub file is untouched.
+## 2026-12-06 — Beacon frame v1 is hash-only, 87 + 52n bytes (ADR-173)
+
+Hooks X8 and X21 are fixed as one off-chain frame (spec/07 BCN-1..BCN-8):
+each validator tags a checkpoint statement with a key from its own
+delayed-disclosure hash chain and discloses the key `lag` slots later, so a
+receiver checks two-thirds finality with BLAKE3 alone. The statement names
+the same fields an X12 attestation signs (epoch, height, block id, rules
+digest). Size is arithmetic, not a radio measurement: 451 bytes for seven
+validators, 347 for a quorum of five, which replaces X8's "few dozen bytes"
+and the beyond list's estimate of about 256. The reference verifier is a
+module of `maya-spec-ref` (no new workspace member), and `cargo xtask
+spec-coverage` now counts every spec/07 rule as networking, not consensus.
+The node emits nothing; the genesis-bond commitment is item L8.7.
+
+Review follow-up, same day: the commitment (BCN-2) is a flat derive over
+`chain_tag ‖ length ‖ lag ‖ start ‖ interval ‖ tip ‖ few_time_root`, which
+replaces the Merkle root X21 sketched: every receiver needs all those fields
+together, so opening one leaf alone buys nothing. `start` and `interval` are
+each validator's slot schedule (TESLA's `T0` and `T_int`), so BCN-6 is a
+test a receiver can run on its own clock instead of an undefined window.
+Every chain step hashes the chain tag, so one secret reused on another
+network gives unrelated keys. `length` is capped at 2^22 slots, keys are
+checked from a cached anchor, and a key the schedule says cannot be public
+yet is ignored unhashed, which bounds receiver work. BCN-8 names an
+equivocator only by a tag that verifies in both frames, so a copied frame
+with a changed block id excludes nobody.
+## 2026-12-06 — No security council at mainnet (Eric; ADR-050 amendment)
+
+- **Decision:** `maya-mainnet` launches with no `security_council`. The automatic circuit breakers stay; no person's key can pause or resume a module or stage a suite sunset. Replaces the 2026-10-18 "2-of-3 council at mainnet genesis".
+- **Enforced by:** `genesis-ceremony` refuses every council flag on a value-bearing chain id (it used to refuse to run *without* `--council`), and `cargo xtask genesis-check` refuses a genesis with a `security_council` section. `ceremony-rehearsal` and `proving` drop their council keys so they keep mainnet's shape.
+- **Not changed:** node consensus code. A genesis without a council already refuses every council action. Test chains may still carry one. A council after launch needs its own ADR and an activation height.
+- **Recorded in:** ADR-050 (amendment), `deploy/genesis/mainnet/README.md`, `docs/runbooks/genesis-ceremony.md`, `docs/runbooks/regenesis-checklist.md`, `infra/README.md`.

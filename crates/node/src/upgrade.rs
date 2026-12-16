@@ -2,19 +2,20 @@
 //! Prompt 15 §4, ADR-082).
 //!
 //! The chain's upgrade schedule is a list of `(version, activation_height,
-//! features)` entries. Versions are the rules epoch and only ever increase;
-//! heights only ever increase. Each entry names the dark features it switches
+//! features)` entries. Versions are the rules epoch and advance by exactly one
+//! per entry when admitted (CON-28); heights only ever increase. Each entry names the dark features it switches
 //! on ([`FeatureSet`]), so any feature can join any later version. The list is
 //! the genesis entries plus the entries governance or the security council
 //! writes on chain ([`crate::state::upgrades`]). Nothing is inferred from which
 //! binary happens to be running.
 //!
 //! This binary implements the rules of versions up to
-//! [`SUPPORTED_PROTOCOL_VERSION`]. Asked to insert a block at a height where
-//! the schedule says a later version is in force, it refuses with
-//! [`NodeError::UpgradeRequired`] instead of validating that block under rules
-//! it does not have, which is how a lagging node would otherwise fork itself
-//! off silently.
+//! [`SUPPORTED_PROTOCOL_VERSION`] and the feature bits in
+//! [`FeatureSet::IMPLEMENTED`]. Asked to insert a block at a height where the
+//! schedule puts a later version, or an entry carrying a bit outside that set,
+//! in force, it refuses with [`NodeError::UpgradeRequired`] instead of
+//! validating that block under rules it does not have, which is how a lagging
+//! node would otherwise fork itself off silently.
 //!
 //! Version 1 is the protocol as specified in `spec/` v0.1.0. Version 2 is the
 //! first epoch whose binaries implement the dark-feature gates and the
@@ -59,10 +60,22 @@ impl FeatureSet {
     /// Every bit this binary defines. A bit outside it names no feature.
     pub const KNOWN: u64 = (1 << 8) - 1;
 
-    /// Whether every bit names a defined feature.
+    /// Every bit this binary can execute: the known bits less zkML, which
+    /// stays unimplemented until `zkml::verdict` is a real verifier (M3).
+    pub const IMPLEMENTED: u64 = Self::KNOWN & !Self::ZKML;
+
+    /// Whether every bit names a feature this binary defines. An entry
+    /// carrying any other bit is still valid: it is unsupported here, and this
+    /// binary halts at its height (ADR-082 amendment).
     #[must_use]
     pub const fn is_known(self) -> bool {
         self.0 & !Self::KNOWN == 0
+    }
+
+    /// The bits this binary cannot execute: undefined ones, and zkML.
+    #[must_use]
+    pub const fn unimplemented(self) -> u64 {
+        self.0 & !Self::IMPLEMENTED
     }
 
     /// Whether `bit` is set.
@@ -75,8 +88,10 @@ impl FeatureSet {
 /// The activation height of each dark feature, as a schedule resolves it.
 ///
 /// `Copy`, so it can sit in every block context. Each field is the
-/// compiled-in "never" unless the schedule activates that feature at or below
-/// [`SUPPORTED_PROTOCOL_VERSION`].
+/// compiled-in "never" unless an entry this binary supports
+/// ([`ProtocolUpgrade::is_supported_by`]: version at or below
+/// [`SUPPORTED_PROTOCOL_VERSION`], no bit outside [`FeatureSet::IMPLEMENTED`])
+/// activates that feature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeatureActivations {
     /// Delivery-versus-payment swaps.
@@ -127,6 +142,18 @@ pub struct ProtocolUpgrade {
     pub features: FeatureSet,
 }
 
+impl ProtocolUpgrade {
+    /// Whether a binary implementing versions up to `supported`, with this
+    /// binary's feature bits, can execute this entry. An entry with a bit this
+    /// binary does not implement is unsupported however low its version.
+    /// Support is a property of the binary, never of validity: every binary
+    /// admits the same entries, and each halts at the first it cannot execute.
+    #[must_use]
+    pub const fn is_supported_by(&self, supported: u32) -> bool {
+        self.version <= supported && self.features.unimplemented() == 0
+    }
+}
+
 /// A validated upgrade schedule, ordered by height.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpgradeSchedule {
@@ -135,7 +162,12 @@ pub struct UpgradeSchedule {
 
 impl UpgradeSchedule {
     /// Validates `upgrades`: every version above 1, versions strictly
-    /// increasing with strictly increasing heights, no unknown feature bits.
+    /// increasing with strictly increasing heights. Feature bits are not
+    /// checked here: a bit this binary cannot execute (undefined, or zkML)
+    /// makes the entry unsupported ([`Self::first_unsupported`]), not invalid.
+    /// The rule must not depend on the binary, or an older and a newer node
+    /// would disagree on the block that writes the entry: a fork at the vote
+    /// instead of a halt at activation.
     ///
     /// # Errors
     ///
@@ -152,21 +184,6 @@ impl UpgradeSchedule {
                 return Err(NodeError::Decode(format!(
                     "protocol upgrade to version {} at height {} does not follow version {} at height {}",
                     u.version, u.activation_height, last.version, last.activation_height
-                )));
-            }
-            if !u.features.is_known() {
-                return Err(NodeError::Decode(format!(
-                    "protocol upgrade to version {} names unknown features {:#x}",
-                    u.version, u.features.0
-                )));
-            }
-            // zkML is refused until `zkml::verdict` is a real verifier: a
-            // schedule that switched it on would make the chain accept proofs
-            // nothing checks (ADR-082, M3).
-            if u.features.contains(FeatureSet::ZKML) {
-                return Err(NodeError::Decode(format!(
-                    "protocol upgrade to version {} schedules zkML, which is refused until its verifier exists",
-                    u.version
                 )));
             }
             last = *u;
@@ -186,6 +203,43 @@ impl UpgradeSchedule {
         self.upgrades.last().map_or(1, |u| u.version)
     }
 
+    /// The one version the next entry may carry: the last plus one (CON-28,
+    /// ER-27). `None` only after `u32::MAX`, which the rule itself makes
+    /// unreachable: each entry adds one, and entries are at least a lead apart.
+    ///
+    /// Only growth was required before, so one entry at `u32::MAX` would have
+    /// closed the schedule for good, and one far above this binary's version
+    /// would have halted every node with no binary able to follow it.
+    #[must_use]
+    pub fn next_version(&self) -> Option<u32> {
+        self.last_version().checked_add(1)
+    }
+
+    /// Refuses a schedule whose versions skip a number: the first entry must
+    /// be version 2 and each later one the previous plus one (CON-28).
+    ///
+    /// Kept out of [`Self::new`] on purpose. `new` also reads the schedule out
+    /// of committed state on every block, and a reader that refused what an
+    /// older binary had admitted would stop the chain instead of following it.
+    /// Admission (genesis and every on-chain writer) is where the rule binds.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Decode`] naming the first entry that skips.
+    pub fn check_versions_contiguous(&self) -> Result<()> {
+        let mut expected: u32 = 2;
+        for u in &self.upgrades {
+            if u.version != expected {
+                return Err(NodeError::Decode(format!(
+                    "protocol upgrade at height {} is version {}; the next version is {expected}",
+                    u.activation_height, u.version
+                )));
+            }
+            expected = expected.saturating_add(1);
+        }
+        Ok(())
+    }
+
     /// The protocol version in force at `height`.
     #[must_use]
     pub fn version_at(&self, height: u64) -> u32 {
@@ -196,16 +250,16 @@ impl UpgradeSchedule {
             .map_or(1, |u| u.version)
     }
 
-    /// The height each dark feature activates at: the earliest entry at or
-    /// below [`SUPPORTED_PROTOCOL_VERSION`] that switches it on. An entry above
-    /// it contributes nothing, because this binary halts at that entry's
+    /// The height each dark feature activates at: the earliest supported entry
+    /// (version at or below [`SUPPORTED_PROTOCOL_VERSION`], no unimplemented bits)
+    /// that switches it on. Any other entry contributes nothing, because this binary halts at that entry's
     /// height instead ([`Self::first_unsupported`]).
     #[must_use]
     pub fn features(&self) -> FeatureActivations {
         let at = |bit: u64, default: u64| {
             self.upgrades
                 .iter()
-                .find(|u| u.version <= SUPPORTED_PROTOCOL_VERSION && u.features.contains(bit))
+                .find(|u| u.is_supported_by(SUPPORTED_PROTOCOL_VERSION) && u.features.contains(bit))
                 .map_or(default, |u| u.activation_height)
         };
         let never = FeatureActivations::default();
@@ -221,28 +275,32 @@ impl UpgradeSchedule {
         }
     }
 
-    /// The first scheduled upgrade this binary does not implement, if any.
+    /// The first scheduled upgrade this binary does not implement, if any: a
+    /// version above [`SUPPORTED_PROTOCOL_VERSION`] or a feature bit outside
+    /// [`FeatureSet::IMPLEMENTED`].
     #[must_use]
     pub fn first_unsupported(&self) -> Option<ProtocolUpgrade> {
         self.first_unsupported_by(SUPPORTED_PROTOCOL_VERSION)
     }
 
     /// [`Self::first_unsupported`] for a binary implementing up to `supported`.
-    /// Lets a test model an older binary.
+    /// Lets a test model an older binary. The feature bits are always this
+    /// binary's, so it cannot model a binary that implements more of them.
     #[must_use]
     pub fn first_unsupported_by(&self, supported: u32) -> Option<ProtocolUpgrade> {
         self.upgrades
             .iter()
             .copied()
-            .find(|u| u.version > supported)
+            .find(|u| !u.is_supported_by(supported))
     }
 
-    /// Refuses `height` if the version in force there is newer than this
-    /// binary supports.
+    /// Refuses `height` if the first entry this binary does not support
+    /// ([`Self::first_unsupported`]: a newer version, or a bit outside
+    /// [`FeatureSet::IMPLEMENTED`]) is in force there.
     ///
     /// # Errors
     ///
-    /// [`NodeError::UpgradeRequired`] with the height the unsupported version
+    /// [`NodeError::UpgradeRequired`] with the height the unsupported entry
     /// activated at, so the message reads "upgrade required before height H".
     pub fn check(&self, height: u64) -> Result<()> {
         refuse_unsupported(self.first_unsupported(), height)
@@ -256,11 +314,26 @@ impl UpgradeSchedule {
 ///
 /// [`NodeError::UpgradeRequired`] when `height` is at or past `unsupported`.
 pub fn refuse_unsupported(unsupported: Option<ProtocolUpgrade>, height: u64) -> Result<()> {
+    refuse_unsupported_by(unsupported, height, SUPPORTED_PROTOCOL_VERSION)
+}
+
+/// [`refuse_unsupported`] for a node running up to version `supported`, which
+/// the error reports.
+///
+/// # Errors
+///
+/// [`NodeError::UpgradeRequired`] when `height` is at or past `unsupported`.
+pub fn refuse_unsupported_by(
+    unsupported: Option<ProtocolUpgrade>,
+    height: u64,
+    supported: u32,
+) -> Result<()> {
     match unsupported {
         Some(u) if height >= u.activation_height => Err(NodeError::UpgradeRequired {
             version: u.version,
             height: u.activation_height,
-            supported: SUPPORTED_PROTOCOL_VERSION,
+            supported,
+            unimplemented_features: u.features.unimplemented(),
         }),
         _ => Ok(()),
     }
@@ -324,9 +397,13 @@ mod tests {
     }
 
     #[test]
-    fn unknown_feature_bits_are_rejected() {
-        let bad = with(2, 10, FeatureSet::KNOWN + 1);
-        assert!(UpgradeSchedule::new(vec![bad]).is_err());
+    fn unknown_feature_bits_make_an_entry_unsupported_not_invalid() {
+        let later = with(2, 10, FeatureSet::DVP | (FeatureSet::KNOWN + 1));
+        let s = UpgradeSchedule::new(vec![later]).unwrap();
+        assert_eq!(s.first_unsupported(), Some(later));
+        assert!(s.check(9).is_ok());
+        assert!(s.check(10).is_err());
+        assert_eq!(s.features(), FeatureActivations::default());
     }
 
     #[test]
@@ -344,9 +421,14 @@ mod tests {
     }
 
     #[test]
-    fn zkml_cannot_be_scheduled() {
-        let refused = UpgradeSchedule::new(vec![with(2, 10, FeatureSet::ZKML)]);
-        assert!(refused.is_err(), "zkML has no verifier yet (M3)");
+    fn zkml_on_a_supported_version_is_valid_but_halts_and_never_activates() {
+        // M3: zkML has no verifier yet, so this binary cannot execute it. The
+        // entry is valid in every binary (no fork at the vote) and halts this
+        // one at its height; the feature never switches on here.
+        let s = UpgradeSchedule::new(vec![with(2, 10, FeatureSet::ZKML)]).unwrap();
+        assert!(s.check(9).is_ok());
+        assert!(s.check(10).is_err(), "zkML has no verifier yet (M3)");
+        assert_eq!(s.features().zkml, u64::MAX);
     }
 
     #[test]

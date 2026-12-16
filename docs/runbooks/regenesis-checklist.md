@@ -10,7 +10,7 @@ against a live server on its own.
 | Item | Why it needs a fresh chain | Evidence it works |
 |---|---|---|
 | `bft.mining` (ADR-044), funded keyless reserve | mining has never run on the live testnet | `cargo xtask mining-localnet` |
-| Security council 2-of-3 (ADR-050) | the old genesis has none | `genesis-ceremony council ...` |
+| No security council on mainnet (ADR-050 amendment 2026-12-06) | a mainnet genesis must carry no `security_council`; a test chain may still carry one | `cargo xtask genesis-check` (`a_security_council_section_is_refused`); the ceremony refuses council flags on `maya-mainnet` |
 | wasmtime 48.0.11 (from 48.0.10, 2026-12-05, RUSTSEC-2026-0633..0648) | consensus-VM bump, a hard fork; gas must match the golden vectors recorded on 48.0.8 | `crates/vm/tests/gas_golden_tests.rs`, `compiler_pin_tests.rs`, vm tests |
 | `memory_init_cow(false)` (ADR-034 amendment 2026-11-23) | gas changes for every contract with a data segment (was host-dependent: Linux and Windows disagreed). Testnet validators upgrade together or the network is re-genesised; a mixed testnet splits on calls whose gas limit falls in the old gap | `a_data_segment_costs_the_same_gas_on_every_host_and_tier`, `gas_golden_tests.rs` |
 | Consensus signatures cover their slot, `domain ‖ epoch ‖ round ‖ author ‖ digest` (CT-05, ADR-033 amendments 2026-11-24 and 2026-11-30, spec CON-21) | every vertex, vote and attestation signature changes bytes; old and new binaries reject each other's votes. Validators and their remote signers upgrade together, or the testnet re-genesises. A remote signer's protection file and interchange format change too (records carry their epoch, format `5-maya2c-3`): an old file is refused at startup, so each signer starts a new protection file with the new genesis | `slot_label_tests.rs`, `epoch_tests.rs`, `remote_signer_tests.rs`, `a_signature_fills_only_the_slot_it_was_made_for` |
@@ -30,7 +30,8 @@ against a live server on its own.
 
 1. `cargo xtask genesis-check <genesis.json>` passes on the candidate file. It enforces
    (`xtask/src/genesis_check.rs`, the full list is in `deploy/genesis/mainnet/README.md`):
-   no premine (only the keyless reserve is funded); `protocol_upgrades` empty; timestamp
+   no genesis allocation (only the keyless reserve is funded); `protocol_upgrades` empty; no
+   `security_council` section; timestamp
    within 365 days old and 90 days ahead; tail above zero; reserve exactly the lifetime
    emission; at least 7 validators; `anchor_timeout_ms` at least 500; staking floors set
    (1,000 coins self-bond, 1 coin delegation); every bond equal to `min_self_bond`; no
@@ -50,12 +51,20 @@ against a live server on its own.
 
 ## 2. Keys (Eric present; Claude never holds a key)
 
+Every key below is generated on an **offline machine** booted for the purpose
+(`docs/runbooks/genesis-ceremony.md`, "Every key is made on an offline
+machine"; ADR-183), never on a development or agent host, and never on a
+machine that is online while the key exists.
+
 1. One validator key per validator: `maya2c-node --generate-validator-key PATH
-   --validator-passphrase-file F` on the machine that will run it. Sealed from
-   creation; the passphrase file lives off the repo drive.
-2. Three council keys on three devices: `genesis-ceremony council key --label L
-   --passphrase-file F`. Copy only `*.council.public` into the council folder;
-   the tool refuses a folder holding a `.sealed` file.
+   --validator-passphrase-file F` on the offline machine. Sealed from creation;
+   the passphrase file lives off the repo drive. The sealed file is then
+   carried to the host that will run the validator.
+2. No council keys for mainnet (ADR-050 amendment 2026-12-06): mainnet launches
+   with no council. A test chain that wants one makes its keys with
+   `genesis-ceremony council key --label L --passphrase-file F --dice-entropy -`
+   on the offline machine and copies only `*.council.public` into the council
+   folder (`docs/runbooks/genesis-ceremony.md`).
 3. Back up each sealed key and its passphrase in two places before genesis.
 
 ## 3. Assemble (Eric runs; output is public except `*.secret`)
@@ -63,13 +72,12 @@ against a live server on its own.
 ```
 genesis-ceremony --chain-id <ID> --supply 0 \
   --validators validators.txt --mining mining.json --mining-reserve <UNITS> \
-  --council council-public --council-threshold 2 --council-max-pause-blocks <N> \
   --min-self-bond <UNITS> --min-delegation <UNITS> \
   --timestamp <UNIX> --out-dir out
 ```
 
 No `--difficulty-bits`: with a DAG-BFT committee the ceremony writes difficulty 0 whatever it is
-given. `--council-max-pause-blocks` is 6 hours of blocks (ADR-050): 21600 at one block a second.
+given. No council flags: on `maya-mainnet` the ceremony refuses them (ADR-050 amendment 2026-12-06).
 `--timestamp` must be within 365 days before and 90 days after the moment `genesis-check` runs,
 or the check refuses it. Rehearse all of this first with `cargo xtask ceremony-rehearsal`
 (throwaway keys, seven local validators; `reports/sessions/2026-11-08-ceremony-dry-run.md`).
@@ -79,7 +87,7 @@ or the check refuses it. Rehearse all of this first with `cargo xtask ceremony-r
 `mainnet_chain_id_has_a_prefix`. Until then a `maya-mainnet` node serves hex only and no
 `address_text`; the rehearsal's address check fails on purpose to keep the step visible.
 
-`--supply 0` is the mainnet path (ADR-044, Eric 2026-11-07): no premine; genesis holds only the
+`--supply 0` is the mainnet path (ADR-044, Eric 2026-11-07): no genesis allocation; genesis holds only the
 keyless mining reserve and the disclosed minimum validator bonds (7 x min-self-bond = 7,000 coins at 1,000 each; DECISIONS 2026-11-08). The ceremony
 refuses any other supply on `maya-mainnet`, and writes no root key and no treasury. Amounts are base
 units, 24 decimals (ADR-068): one coin is 10^24. **The chain's total supply is
@@ -123,12 +131,12 @@ chain-id.
   `bft.fees.min_base_fee` to at least `1000000` (the 18-decimal equivalent of 1 unit); the
   constant stays 1 so test genesis files keep working.
 - **Supply:** there is no protocol-wide cap. Total supply is exactly what genesis allocates:
-  `--mining-reserve` + bonds (`--supply 0`: no premine; genesis holds only the keyless mining
+  `--mining-reserve` + bonds (`--supply 0`: no genesis allocation; genesis holds only the keyless mining
   reserve and the disclosed minimum validator bonds, 7 x min-self-bond = 7,000 coins), printed as `total supply` before
-  signing. The four
-  halving eras issue 19,687,500 coins in total; the tail then pays forever (ADR-068), so the
+  signing. The schedule for the
+  four halving eras totals 19,687,500 coins (at most that is paid); the tail then pays forever (ADR-068), so the
   reserve holds the lifetime emission (about 1.23 × 10^17 coins) and the total is far above
-  21M by design. Check both printed lines before `APPROVED: sign genesis`.
+  the 19,687,500-coin halving-era issuance by design. Check both printed lines before `APPROVED: sign genesis`.
 - Tail (DECISIONS 2026-10-29): `tail_epoch_reward` = 1% of 21M coins a year divided by
   epochs per year at the mainnet epoch length, in base units (10^24 per coin). That 1% holds
   only at one block a second: issuance is 23.96 coins × epochs per year, so it is 210,000

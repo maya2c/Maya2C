@@ -83,6 +83,28 @@ one validator that is building, not following: a follower can only serve
 checkpoints at or below its own tip, and a list of followers alone recovers
 slowly or not at all.
 
+A restarted validator first listens as an observer (ADR-182: at least five
+seconds, then eight new certified rounds or fifteen seconds, plus up to five
+seconds at random; `--doppelganger-rounds`, `--doppelganger-window-ms`). A key
+that is jailed stays an observer until the epoch that seats it. If the node
+prints `Another process is signing with this validator's key` (while listening,
+or later while signing), a second process is signing with the same key: a
+restored backup, a second start, or a standby host. Both may already have signed
+one round; check for equivocation evidence against this validator. Find and
+stop that process before anything else; do not restart this one with the listen
+off. `instance.lock` in `bft/` is held by the running process and released when
+it exits; never delete it to get past the refusal.
+
+If no second process exists anywhere, check what the message names. "an
+attestation of height H by validator V (this node started at S)" with H above S
+can be this validator's own attestation from before the restart, re-published by
+a peer (any peer can re-send an old attestation at any time). That happens when
+the chain database came back behind what the validator had attested: a power
+loss, or a restored or re-synced `state` with `bft/` kept. Let the node catch up
+until its chain height is at least H, then restart it; the listen then starts
+above H. Only do this after you have ruled out a second process: the same message
+is what a real twin produces.
+
 The validator was jailed for its downtime. It rejoins the committee by
 itself after `jail_epochs` (2). Until then the committee is one seat
 smaller, so do not restart another validator in that window.
@@ -96,3 +118,35 @@ is acted on: a new genesis that carries over the last finalised state root
 and a committee without the missing seats, signed off by the remaining
 validators and announced. The owner decides it; Claude prepares the state
 export and the announcement, and nothing more.
+
+## A node reports `halted` after seeing conflicting quorums (ADR-184)
+
+`get_bft_status` says `"halted": true` and the log has a line starting
+`bft: HALTED:`. The node saw two quorums of the committee sign conflicting
+history (two certificates for one DAG slot with different vertices) and
+stopped on purpose: it proposes, votes, attests and imports nothing, and keeps
+serving reads. Restarting does not change that.
+
+1. Do not clear it to "get the chain moving". Two valid quorums mean more than
+   a third of the committee's keys signed both sides, or a safety bug. Treat
+   it as a key compromise (`key-compromise.md`) until shown otherwise.
+2. The evidence is in `<data-dir>/bft/`: `halt.json` (reason, one line,
+   evidence file name) and `halt-evidence-*.bin`. Copy both off the host
+   before anything else.
+3. Other nodes that verify the evidence halt too, whatever their own
+   history. A follower whose certificate-replay rescue found the conflict
+   halts at once, with `catch-up: certificate replay ... failed` just before
+   the `HALTED` line.
+4. A node whose own blocks differ from what a quorum checkpoint finalized is
+   **not** halted by this mechanism: one quorum against one local history
+   means this node diverged (a determinism bug, a damaged data directory),
+   not that the committee signed both sides. It shows as a node whose
+   blocks the others do not attest. Stop it, move its state directory aside
+   (keep it for the investigation), and resync from a healthy peer; open a
+   determinism-split issue with both histories.
+5. Only after the cause is understood, and the committee keys are safe or
+   replaced, the operator runs `maya2c-node --data-dir <dir> --clear-halt`
+   and restarts. Evidence files are kept. If the conflicting certificate is
+   still in circulation the node halts again.
+6. A halted node gossips its evidence every minute. Peers that verify it halt
+   too; that is the mechanism working, not a second incident.

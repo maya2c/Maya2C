@@ -49,7 +49,8 @@ pub enum SuiteId {
     Ed25519 = 0x01,
     /// ML-DSA-65 (FIPS 204), NIST category 3.
     MlDsa65 = 0x10,
-    /// ML-DSA-87 (FIPS 204), NIST category 5. The mainnet default.
+    /// ML-DSA-87 (FIPS 204), NIST category 5. One family alone, so not the
+    /// default: the default is the two-family hybrid 0x30.
     MlDsa87 = 0x11,
     /// SLH-DSA-SHA2-128s (FIPS 205), NIST category 1.
     SlhDsaSha2_128s = 0x20,
@@ -57,6 +58,8 @@ pub enum SuiteId {
     SlhDsaShake256f = 0x21,
     /// ML-DSA-65 and SLH-DSA-SHA2-128s, both of which must verify. Byte for
     /// byte the pair `custom_l1_node::crypto::hybrid` has always written.
+    /// The mainnet default: a forger must break a lattice and a hash-based
+    /// scheme at once.
     HybridMlDsa65SlhDsa128s = 0x30,
 }
 

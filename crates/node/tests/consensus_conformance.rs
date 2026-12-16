@@ -1,7 +1,7 @@
 //! The production node against `spec/tests/consensus.json`: retargeting
 //! (CON-5), the work check (CON-6), fork choice by cumulative work (CON-7),
-//! the prune horizon (CON-8) and the verification path for v7/v8 frames
-//! (TX-4). The vectors come from `crates/spec-ref`, which shares no code with
+//! the prune horizon (CON-8), the verification path for v7/v8 frames
+//! (TX-4), and upgrade-schedule admission (CON-28, CON-29). The vectors come from `crates/spec-ref`, which shares no code with
 //! the node; any disagreement fails with the case id.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -287,6 +287,114 @@ fn check(case: &Value) {
                 "{id}"
             );
         }
+        "vertex_digest" => {
+            let v = vertex(&case["vertex"]);
+            let header = v.header();
+            assert_eq!(
+                hex::encode(header.parents_root),
+                expect["parents_root"].as_str().unwrap(),
+                "{id}"
+            );
+            assert_eq!(
+                hex::encode(header.batch_root),
+                expect["batch_root"].as_str().unwrap(),
+                "{id}"
+            );
+            assert_eq!(
+                hex::encode(v.digest()),
+                expect["digest"].as_str().unwrap(),
+                "{id}"
+            );
+        }
+        "certificate_record" => {
+            use custom_l1_node::consensus::bft::wire::{decode_certificate, encode_certificate};
+            let bytes = hex::decode(case["bytes"].as_str().unwrap()).unwrap();
+            let decoded = decode_certificate(&bytes);
+            assert_eq!(outcome(decoded.is_ok()), want, "{id}: {decoded:?}");
+            if let Ok(cert) = decoded {
+                assert_eq!(cert.vertex, vertex(&case["vertex"]), "{id}");
+                let votes: Vec<(u16, Vec<u8>)> = case["votes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| {
+                        (
+                            u16::try_from(num(&v["voter"])).unwrap(),
+                            hex::decode(v["signature"].as_str().unwrap()).unwrap(),
+                        )
+                    })
+                    .collect();
+                let got: Vec<(u16, Vec<u8>)> = cert
+                    .votes
+                    .iter()
+                    .copied()
+                    .zip(cert.signatures.clone())
+                    .collect();
+                assert_eq!(got, votes, "{id}");
+                assert_eq!(encode_certificate(&cert), bytes, "{id}: one encoding");
+            }
+        }
+        "signed_header" => {
+            use custom_l1_node::consensus::bft::wire::{
+                decode_signed_header, encode_signed_header,
+            };
+            let bytes = hex::decode(case["bytes"].as_str().unwrap()).unwrap();
+            let decoded = decode_signed_header(&bytes);
+            assert_eq!(outcome(decoded.is_ok()), want, "{id}: {decoded:?}");
+            if let Ok((header, signature)) = decoded {
+                assert_eq!(header, vertex(&case["vertex"]).header(), "{id}");
+                assert_eq!(
+                    hex::encode(&signature),
+                    case["signature"].as_str().unwrap(),
+                    "{id}"
+                );
+                assert_eq!(
+                    encode_signed_header(&header, &signature),
+                    bytes,
+                    "{id}: one encoding"
+                );
+            }
+        }
+        "account_record" => {
+            use custom_l1_node::state::Account;
+            let bytes = hex::decode(case["bytes"].as_str().unwrap()).unwrap();
+            let decoded = Account::decode(&bytes);
+            assert_eq!(outcome(decoded.is_ok()), want, "{id}: {decoded:?}");
+            if let Ok(account) = decoded {
+                assert_eq!(
+                    account.balance.to_string(),
+                    case["balance"].as_str().unwrap(),
+                    "{id}"
+                );
+                assert_eq!(account.nonce, num(&case["nonce"]), "{id}");
+                assert_eq!(account.encode().to_vec(), bytes, "{id}: one encoding");
+            }
+        }
+        "evidence_action" => {
+            use custom_l1_node::core::codec::ByteReader;
+            use custom_l1_node::core::staking_payload::StakingAction;
+            let bytes = hex::decode(case["bytes"].as_str().unwrap()).unwrap();
+            let mut reader = ByteReader::new(&bytes);
+            let decoded = StakingAction::decode(&mut reader).and_then(|a| {
+                reader.finish()?;
+                Ok(a)
+            });
+            assert_eq!(outcome(decoded.is_ok()), want, "{id}: {decoded:?}");
+            if let Ok(action) = decoded {
+                let StakingAction::ReportEquivocation { first, second } = &action else {
+                    panic!("{id}: kind 0 is a ReportEquivocation, got {action:?}");
+                };
+                assert_eq!(hex::encode(first), case["first"].as_str().unwrap(), "{id}");
+                assert_eq!(
+                    hex::encode(second),
+                    case["second"].as_str().unwrap(),
+                    "{id}"
+                );
+                let mut again = Vec::new();
+                action.encode_into(&mut again);
+                assert_eq!(again, bytes, "{id}: one encoding");
+            }
+        }
         "vote_signed_bytes" => {
             let auth = MlDsaAuthenticator::observer(
                 Vec::new().into(),
@@ -318,7 +426,81 @@ fn check(case: &Value) {
                 "{id}"
             );
         }
+        "schedule_entry" => {
+            let (ok, why) = schedule_entry(case);
+            assert_eq!(outcome(ok), want, "{id}: {why}");
+        }
         other => panic!("{id}: unknown fn {other}"),
+    }
+}
+
+/// CON-28 and CON-29 through the node's own admission
+/// (`EffectiveSchedule::admit_between`), on a schedule holding every version
+/// from 2 to `last_version`, the last at `last_height`.
+fn schedule_entry(case: &Value) -> (bool, String) {
+    use custom_l1_node::crypto::suites::SuiteSunsets;
+    use custom_l1_node::state::upgrades::{EffectiveSchedule, ScheduleRequest};
+    use custom_l1_node::upgrade::{FeatureSet, ProtocolUpgrade, UpgradeSchedule};
+    use maya_governance::limits::{MAX_SCHEDULE_HORIZON_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS};
+
+    let id = case["id"].as_str().unwrap();
+    assert_eq!(num(&case["lead"]), MIN_UPGRADE_LEAD_BLOCKS, "{id}: lead");
+    assert_eq!(
+        num(&case["horizon"]),
+        MAX_SCHEDULE_HORIZON_BLOCKS,
+        "{id}: horizon"
+    );
+    let small = |k: &str| u32::try_from(case[k].as_u64().unwrap()).unwrap();
+    let (last_version, last_height) = (small("last_version"), num(&case["last_height"]));
+    let versions = (2..=last_version)
+        .map(|version| ProtocolUpgrade {
+            version,
+            activation_height: last_height - u64::from(last_version - version),
+            features: FeatureSet::default(),
+        })
+        .collect();
+    let schedule = EffectiveSchedule {
+        upgrades: UpgradeSchedule::new(versions).unwrap(),
+        sunsets: SuiteSunsets::EMPTY,
+        last_version_height: last_height,
+        last_sunset_height: 0,
+    };
+    let request = ScheduleRequest {
+        activation: num(&case["activation"]),
+        version: Some(small("version")),
+        features: FeatureSet::default(),
+        sunsets: Vec::new(),
+    };
+    match schedule.admit_between(
+        &request,
+        num(&case["earliest"]),
+        num(&case["latest"]),
+        MIN_UPGRADE_LEAD_BLOCKS,
+        SuiteId::MlDsa87,
+    ) {
+        Ok(()) => (true, String::new()),
+        Err(e) => (false, e.to_string()),
+    }
+}
+
+fn vertex(v: &Value) -> maya_dag_bft::Vertex {
+    let hexes = |k: &str| -> Vec<Vec<u8>> {
+        v[k].as_array()
+            .unwrap()
+            .iter()
+            .map(|h| hex::decode(h.as_str().unwrap()).unwrap())
+            .collect()
+    };
+    maya_dag_bft::Vertex {
+        epoch: num(&v["epoch"]),
+        round: num(&v["round"]),
+        author: u16::try_from(num(&v["author"])).unwrap(),
+        timestamp_ms: num(&v["timestamp_ms"]),
+        parents: hexes("parents")
+            .into_iter()
+            .map(|p| p.try_into().unwrap())
+            .collect(),
+        batch: hexes("batch"),
     }
 }
 

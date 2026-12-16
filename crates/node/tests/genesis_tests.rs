@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 use primitive_types::U256;
 use std::sync::Arc;
 
@@ -418,7 +419,7 @@ fn the_upgrade_schedule_suite_deprecations_and_pow_floor_each_change_the_id() {
     sunset.suite_deprecations = vec![SuiteDeprecationGenesis {
         suite: 0x10,
         announced_at: 100,
-        sunset_height: 1_000_100,
+        sunset_height: 100 + MIN_MIGRATION_WINDOW,
         emergency: false,
     }];
     let mut floor = config();
@@ -457,14 +458,14 @@ fn a_genesis_names_only_valid_suite_deprecations() {
     config.suite_deprecations = vec![SuiteDeprecationGenesis {
         suite: 0x02,
         announced_at: 100,
-        sunset_height: 1_000_100,
+        sunset_height: 100 + MIN_MIGRATION_WINDOW,
         emergency: false,
     }];
     assert!(config.validate().is_err(), "unknown suite byte");
     config.suite_deprecations[0].suite = 0x10;
     config.suite_deprecations[0].sunset_height = 50;
     assert!(config.validate().is_err(), "sunset before announcement");
-    config.suite_deprecations[0].sunset_height = 1_000_100;
+    config.suite_deprecations[0].sunset_height = 100 + MIN_MIGRATION_WINDOW;
     assert!(config.validate().is_ok());
 
     assert_eq!(
@@ -473,12 +474,39 @@ fn a_genesis_names_only_valid_suite_deprecations() {
     );
 }
 
+#[test]
+fn a_genesis_names_only_implemented_feature_bits() {
+    // Admission and stored records accept bits this binary cannot execute
+    // (ADR-082 amendment), but a genesis is written for this binary: an entry
+    // naming one is a mistake, refused at boot rather than halting later.
+    let entry = |features| ProtocolUpgrade {
+        version: 2,
+        activation_height: 100,
+        features: FeatureSet(features),
+    };
+    for bad in [
+        FeatureSet::ZKML,
+        1 << 63,
+        FeatureSet::IOT | FeatureSet::ZKML,
+    ] {
+        let mut config = config();
+        config.protocol_upgrades = vec![entry(bad)];
+        assert!(config.validate().is_err(), "{bad:#x} validated");
+        assert!(config.seeded_records().is_err(), "{bad:#x} seeded");
+    }
+    let mut config = config();
+    config.protocol_upgrades = vec![entry(FeatureSet::IMPLEMENTED)];
+    assert!(config.validate().is_ok());
+    assert!(config.seeded_records().is_ok());
+}
+
 /// Genesis id of a DAG-BFT genesis with no upgrade levers (ADR-082). A golden
 /// value: a change here means every existing BFT genesis changed identity.
-/// Re-pinned for ADR-155: the header is 177 bytes (a reserved extension root),
-/// and the id hashes the header.
+/// Re-pinned for ADR-155 twice over: the header is 177 bytes (a reserved
+/// extension root, #705) and the id hashes the header; and the auth-kind byte
+/// is in every account leaf (#696), so the allocations' state root moved too.
 const PINNED_BFT_EMPTY_LEVERS_ID: &str =
-    "4169bb27ad6264366841e936d0c4c18463ae310b3ff053509c3851eb66fe95ab";
+    "c5484505862a830506657003e41078598b91db8d32d70f2b6bc1ccc9cec4d5c8";
 
 #[test]
 fn a_bft_genesis_with_empty_levers_has_its_pinned_id() {

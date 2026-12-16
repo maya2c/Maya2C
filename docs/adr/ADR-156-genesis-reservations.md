@@ -1,7 +1,7 @@
 # ADR-156: Genesis reservations, one registry for every number space
 
 - **Status:** proposed, 2026-12-01. Lands before genesis with the re-freeze.
-- **Decision owner:** Eric, owner decision 2026-11-30 (the genesis hooks X1-X22 are taken as hooks; features come after genesis). The renumbering in "Deviations" below waits for his confirmation, recorded in `DECISIONS.md` before this ADR merges. Until then the hook numbers are proposed, and `spec/11-registry.md` says so at its top.
+- **Decision owner:** Eric, owner decision 2026-11-30 (the genesis hooks X1-X22 are taken as hooks; features come after genesis). The renumbering in "Deviations" below was confirmed by him on 2026-12-05 (`DECISIONS.md`, 2026-12-05), and `spec/11-registry.md` records the confirmation.
 - **Related:** [spec/11-registry.md](../../spec/11-registry.md), ADR-082 (upgrade levers), ADR-086, ADR-107, ADR-135 (the v4 number allocation), ADR-143 (header hash id), ADR-155 (format room); spec ROOT-5, CON-16; invariants 25 and 29.
 
 ## Context
@@ -28,12 +28,19 @@ or a domain string that is fixed at genesis and refused until activation.
 **One file, `spec/11-registry.md`, lists every value of every space, with a
 status (`live`, `dormant`, `pending`, `claimed`, `reserved`, `released`,
 `retired`, `never`, `unassigned`). A test parses the file and requires each decoder on
-master to accept exactly the `live` values and refuse every other one.**
+master to accept exactly the `live` values and refuse every other one, with
+the feature-bit carve-out in item 2.**
 
 1. The rows cover each space completely, each value once (REG-2). A gap or an
    overlap fails the test.
 2. A value that is not `live` is refused by its decoder: an unknown tag, layer,
-   bit, wire version or `up:` kind is an error, never a default (REG-1, REG-5).
+   wire version or `up:` kind is an error, never a default (REG-1, REG-5).
+   Feature bits are carved out (amended 2026-12-14, with ADR-082's 2026-11-12
+   amendment): a non-live bit is never executed and `FeatureSet::is_known`
+   reports only live bits, but an upgrade-schedule entry naming one is admitted
+   and stored (CON-14), and a binary that does not implement the bit halts at
+   the entry's activation height (CON-15). Refusing the entry would fork the
+   binary at the governance vote instead.
 3. A PR that makes a value live changes its row in the same commit. If code
    gains a value the table does not call `live`, the test fails, which is the
    point: two branches cannot both take 54 without one of them editing this
@@ -45,8 +52,11 @@ master to accept exactly the `live` values and refuse every other one.**
    still be in the code. A reserved state-key prefix is not prefix-related to
    any live or claimed one (REG-4).
 5. Spaces whose decoder is not on master yet (account authorization kinds,
-   evidence kinds, the header hash id) are listed now. The PR that brings
-   each decoder adds its check to `reservation_table_tests.rs`.
+   evidence kinds, single-voice key kinds, the header hash id) are listed now. The PR that brings
+   each decoder adds its check to `reservation_table_tests.rs`. ADR-155
+   (#696) brought the authorization-kind and evidence-kind decoders and added
+   their checks; ADR-143 (#573) brought the hash-id decoder and the signed
+   transaction flag byte (R11a) and added theirs.
 6. The promise list of hook X9 is written as five planned mechanical
    admission checks, CNS-1 to CNS-5, and four written promises that no
    admission check can test. The five are a plain list, not rule lines: they
@@ -65,9 +75,11 @@ The hook reservations, after every existing claim:
 | `up:` kinds | `e` erratum (X13), `x` successor (X17) |
 | Auth kinds | 1 smart policy (ADR-107), 2 leased agent (X4), 3 delegated (X19), 4 island-capped (X10) |
 | Evidence kinds | 1 invalid transition, 2 single voice (X15) |
+| Single-voice key kinds | 0 the account's own key, 1 hash-based single-voice root (X15; paper, nothing reads the byte) |
 | Hash ids | 1 SHA3-256 (X2) |
 | Signing domains | successor claim (X17), kill ticket (X4), island batch (X10), beacon checkpoint (X8, X21) |
-| Annex items | 1 `valid_until`, 2 claim flag, 3 `display_digest`, 4 `effects_digest`, 5 mandate reference |
+| Transaction flag bits | 0 claim window (X5) |
+| Annex items | 3 `display_digest`, 4 `effects_digest`, 5 mandate reference (1 `valid_until` and 2 claim flag are `never`: TX-7 signs both in the transaction body) |
 
 ## Deviations from the first draft allocation
 
@@ -93,7 +105,9 @@ is asked for before any other PR builds on these numbers.
 
 - Every later PR that adds a tag, layer, bit, wire version or `up:` kind
   edits `spec/11-registry.md`. The test makes forgetting that a red build.
-- Each reserved row is a promise to refuse, not a feature. Nothing here is
+- Each reserved row is a promise to refuse, not a feature. For a feature bit
+  the promise is never to execute it, and to halt at the activation of an
+  entry that names it, not to refuse the entry. Nothing here is
   active, and nothing here changes a state root, a frame or the genesis id.
 - Released numbers (bits 11-17, wire version and txid kind 11) may be
   assigned again, but only by a row in this file. ADR-108 still names bit 16

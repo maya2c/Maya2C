@@ -8,7 +8,7 @@ How the node fits together: [ARCHITECTURE.md](ARCHITECTURE.md).
 ## 1. Toolchain
 
 - Rust is pinned by `rust-toolchain.toml` (`nightly-2026-07-15`, edition 2024,
-  `rust-version = 1.88`). `rustup` installs it on the first `cargo` call.
+  `rust-version = 1.89`). `rustup` installs it on the first `cargo` call.
 - `.cargo/config.toml` sets `jobs = 4`. Keep it: wider builds exhaust memory
   and fail as `os error 1455` or `can't find crate` ([build.md](build.md)).
 - Optional: `cargo-nextest`, `cargo-deny`, `cargo-fuzz` (nightly), `cargo-vet`.
