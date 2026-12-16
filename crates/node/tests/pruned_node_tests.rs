@@ -379,6 +379,11 @@ fn a_pruned_node_bootstraps_without_a_single_body_below_the_snapshot() {
         "held a body it never fetched"
     );
     assert_eq!(state.uncovered_keys().expect("scan"), Vec::<Vec<u8>>::new());
+    // The snapshot's contract code and storage landed through `write_batch`,
+    // which the contracts cache cannot follow; blocks 51..=70 applied over it.
+    // No full fold may have refuted the cache on either node (PR #643 review).
+    assert_eq!(state.contracts_root_stats().repairs, 0);
+    assert_eq!(archive.chain.state().contracts_root_stats().repairs, 0);
 }
 
 // ---------------------------------------------------------------------------
