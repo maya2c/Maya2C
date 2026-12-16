@@ -229,11 +229,24 @@ the genesis document. Below that height, proposals, votes and settlement are all
 refused. That gate is the change that closes the genesis hole, and it is not yet
 built (ADR-180, "Scope").
 
-### The default suite can only move to two signature families
+### The default suite is pinned to two signature families
 
-`crypto.default_signature_suite` may be voted only to a suite whose signatures need
+Since 2026-12-07 (#691, ADR-082 amendment 2026-12-07, CRY-9, CON-27)
+`crypto.default_signature_suite` is pinned: its range is the single value `0x30`,
+the hybrid, and a proposal naming it is refused whatever it carries, `0x30`
+included. No vote and no council action can move the default or sunset `0x30`;
+moving it is a release with an activation height. The node also refuses to read
+a one-family value. The paragraphs below describe the earlier states.
+
+`crypto.default_signature_suite` could be voted only to a suite whose signatures need
 two independent families to forge, which today is `0x30` alone. The compiled
 default (`0x11`) stays in force until such a vote passes.
+
+Since the #691 amendment of 2026-12-06 (owner decision 2, CRY-9) the compiled
+default is the hybrid `0x30`, so the default starts on the only suite a vote may
+choose, and a vote cannot move it at all; `0x30` cannot be sunset while it is the
+default. The points below describe the state before that amendment, when the
+default was `0x11`.
 
 This narrows the default-suite downgrade; it does not close it (ADR-180):
 

@@ -29,6 +29,15 @@ pub enum GovernanceError {
         /// Largest permitted.
         max: maya_amount::Amount,
     },
+    /// A proposal named a parameter no vote may change
+    /// ([`ParameterKey::is_pinned`]): the default signature suite's family
+    /// floor (ADR-180, CRY-9). Moving it is a release, not a vote.
+    ParameterPinned {
+        /// Parameter involved.
+        key: ParameterKey,
+        /// Value that was proposed.
+        value: maya_amount::Amount,
+    },
     /// A proposal carried no changes, or more than
     /// [`crate::params::MAX_CHANGES_PER_PROPOSAL`].
     ChangeCountOutOfRange {
@@ -123,6 +132,11 @@ impl fmt::Display for GovernanceError {
             } => write!(
                 f,
                 "{} = {value} is outside the permitted range [{min}, {max}]",
+                key.label()
+            ),
+            Self::ParameterPinned { key, value } => write!(
+                f,
+                "{} = {value} refused: the parameter is pinned and moves only with a release",
                 key.label()
             ),
             Self::ChangeCountOutOfRange { count } => {

@@ -205,18 +205,24 @@ fn past_activation_v7_verifies_and_the_policy_applies() {
 }
 
 #[test]
-fn governance_default_suite_is_ml_dsa_87_and_is_checked_by_the_node() {
+fn governance_default_suite_is_the_hybrid_and_is_checked_by_the_node() {
+    // Decision 2: every new account starts under two signature families.
     let table = ParameterTable::new();
     assert_eq!(
         suites::default_suite(&table).expect("default"),
-        SuiteId::MlDsa87
-    );
-    let hybrid = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(0x30));
-    assert_eq!(
-        suites::default_suite(&hybrid).expect("0x30"),
         SuiteId::HybridMlDsa65SlhDsa128s
     );
-    // Inside the governance range, but no suite: refused by the node.
+    // CRY-9 is a family floor, not a strength floor: a one-family suite is
+    // refused when the table is read, at category 1 (0x20) and at category 5
+    // (0x21) alike.
+    for one_family in [0x10u64, 0x11, 0x20, 0x21] {
+        let moved = table.with(
+            ParameterKey::DefaultSignatureSuite,
+            Amount::from_u64(one_family),
+        );
+        assert!(suites::default_suite(&moved).is_err(), "{one_family:#04x}");
+    }
+    // A byte that names no suite: refused by the node.
     let hole = table.with(ParameterKey::DefaultSignatureSuite, Amount::from_u64(0x12));
     assert!(suites::default_suite(&hole).is_err());
     assert!(suites::policy(&table, &custom_l1_node::crypto::suites::SuiteSunsets::EMPTY).is_ok());
@@ -255,12 +261,16 @@ fn governance_default_suite_is_ml_dsa_87_and_is_checked_by_the_node() {
         )
         .is_ok()
     );
-    // The governance range itself excludes Ed25519.
-    assert!(
-        ParameterKey::DefaultSignatureSuite
-            .check(Amount::from_u64(0x01))
-            .is_err()
-    );
+    // Governance refuses every value for the pinned key before the node
+    // looks: Ed25519, a one-family suite, and the hybrid itself (ADR-180).
+    for byte in [0x01u64, 0x11, 0x30] {
+        assert!(
+            ParameterKey::DefaultSignatureSuite
+                .check(Amount::from_u64(byte))
+                .is_err(),
+            "{byte:#04x}"
+        );
+    }
 }
 
 #[test]

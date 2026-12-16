@@ -288,20 +288,23 @@ impl ParameterKey {
                 max: Amount::from_u128(100_000 * COIN),
                 default: Amount::from_u128(10 * COIN),
             },
-            // A registry byte, not a quantity: the range spans the
-            // post-quantum ids (0x10 ML-DSA-65 .. 0x30 the hybrid) and so
-            // excludes Ed25519 (0x01) by construction. A byte inside the range
-            // that names no suite is refused by the node when it reads the
-            // table (`crypto::suites::default_suite`), because this crate has
-            // no dependencies and cannot know the registry. ML-DSA-87 (0x11)
-            // is the brief's mainnet default. A *vote* may set only a suite
-            // with two signature families (today 0x30); the node refuses the
-            // rest in `crypto::suites::check_parameter` (ADR-180). The minimum
-            // stays 0x10 because the compiled default must lie in its range.
+            // A registry byte, not a quantity, and pinned: min = max = the
+            // compiled default, the hybrid 0x30 (owner decision 2,
+            // 2026-11-30), so every new account starts under two signature
+            // families and a break of one assumption alone forges nothing.
+            // The default is the cheapest downgrade a captured majority could
+            // buy (FREAK, Logjam), so no vote moves it, not even to itself
+            // ([`Self::is_pinned`]); and since a sunset of the default is
+            // refused on every path, no vote or council can retire 0x30
+            // either. Moving the floor, to a later two-family suite say, is a
+            // release with an activation height, never a vote (CRY-9). The
+            // node holds the same family floor when it reads the table
+            // (`crypto::suites::suite_for_default`), because this crate has no
+            // dependencies and cannot know the registry.
             Self::DefaultSignatureSuite => Bounds {
-                min: Amount::from_u64(0x10),
+                min: Amount::from_u64(0x30),
                 max: Amount::from_u64(0x30),
-                default: Amount::from_u64(0x11),
+                default: Amount::from_u64(0x30),
             },
             // ADR-142. Gas is priced at about 1 ns of measured native work
             // per unit, so these are time bounds. The default lets one call
@@ -353,7 +356,8 @@ impl ParameterKey {
             | Self::VmMaxBlockGas => true,
             // A rate and a deposit change what a valid transaction pays, not
             // whether it is valid. The default suite chooses what wallets
-            // sign with; it does not decide what verifies (invariant 31).
+            // sign with; it does not decide what verifies (invariant 31). It
+            // is pinned besides (`is_pinned`), so there is no change to delay.
             Self::DexProtocolFeeBps
             | Self::GovernanceProposalDeposit
             | Self::DefaultSignatureSuite => false,
@@ -379,14 +383,46 @@ impl ParameterKey {
         }
     }
 
+    /// Whether no vote may change this key at all: its range is the single
+    /// compiled value, and a proposal naming it is refused whatever it
+    /// carries. Refused rather than admitted as a no-op, because an executed
+    /// change writes the value into state, and a stored copy would outlive the
+    /// release that later moves the compiled floor.
+    ///
+    /// No wildcard arm: a new key does not compile until somebody decides
+    /// whether a vote may move it. A pinned key has `min == max == default`
+    /// (`pinned_keys_have_a_single_value`).
+    #[must_use]
+    pub const fn is_pinned(self) -> bool {
+        match self {
+            // ADR-180, CRY-9: the family floor for the default suite.
+            Self::DefaultSignatureSuite => true,
+            Self::DexProtocolFeeBps
+            | Self::DexMaxFillsPerBlock
+            | Self::DexMaxOrdersPerBook
+            | Self::OracleMaxFeedSubmissionsPerBlock
+            | Self::ShieldedMaxPerBlock
+            | Self::VmMaxMemoryPages
+            | Self::VmMaxModuleBytes
+            | Self::VmDefaultGasLimit
+            | Self::GovernanceProposalDeposit
+            | Self::VmMaxTxGas
+            | Self::VmMaxBlockGas => false,
+        }
+    }
+
     /// Checks a proposed value against this parameter's range.
     ///
     /// # Errors
     ///
-    /// Returns [`GovernanceError::ParameterOutOfRange`] with the range, so the
-    /// rejection says what would have been acceptable rather than only that
-    /// this was not.
+    /// [`GovernanceError::ParameterPinned`] for a key no vote may change, and
+    /// otherwise [`GovernanceError::ParameterOutOfRange`] with the range, so
+    /// the rejection says what would have been acceptable rather than only
+    /// that this was not.
     pub fn check(self, value: Amount) -> Result<()> {
+        if self.is_pinned() {
+            return Err(GovernanceError::ParameterPinned { key: self, value });
+        }
         let bounds = self.bounds();
         if bounds.contains(value) {
             Ok(())
@@ -582,6 +618,57 @@ mod tests {
                 key.check(Amount::from_u64(0)).is_err(),
                 "{} may be set to zero",
                 key.label()
+            );
+        }
+    }
+
+    #[test]
+    fn pinned_keys_have_a_single_value() {
+        // A pinned key's range is its compiled value and nothing else, so the
+        // pin and the bounds tell one story.
+        for key in ALL_KEYS {
+            let bounds = key.bounds();
+            assert_eq!(
+                key.is_pinned(),
+                bounds.min == bounds.max,
+                "{} pin and range disagree",
+                key.label()
+            );
+            if key.is_pinned() {
+                assert_eq!(bounds.default, bounds.min, "{}", key.label());
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_suite_is_pinned_to_the_two_family_hybrid() {
+        // ADR-180, CRY-9 (owner decision 2): min = max = 0x30, and no vote
+        // moves it, not even to the value it holds, because an executed
+        // change would store a copy that outlives the release moving the floor.
+        let key = ParameterKey::DefaultSignatureSuite;
+        let hybrid = Amount::from_u64(0x30);
+        assert_eq!(
+            key.bounds(),
+            Bounds {
+                min: hybrid,
+                max: hybrid,
+                default: hybrid,
+            }
+        );
+        for byte in [0x01u64, 0x10, 0x11, 0x20, 0x21, 0x30, 0x31] {
+            let value = Amount::from_u64(byte);
+            assert_eq!(
+                key.check(value),
+                Err(GovernanceError::ParameterPinned { key, value }),
+                "{byte:#04x}"
+            );
+        }
+        // Only that key: every other key still takes its own default.
+        for other in ALL_KEYS.iter().filter(|k| **k != key) {
+            assert!(
+                other.check(other.bounds().default).is_ok(),
+                "{}",
+                other.label()
             );
         }
     }
