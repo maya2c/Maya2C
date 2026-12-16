@@ -35,6 +35,7 @@ fn member(i: u8) -> SigningKey {
 
 fn chain(dir: &TempDir) -> Chain {
     let config = GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "council-rehearsal".into(),
         timestamp: 1_000_000,
         difficulty_bits: 0,

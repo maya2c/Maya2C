@@ -59,6 +59,7 @@ fn mining() -> MiningGenesis {
 fn config(mining: Option<MiningGenesis>) -> GenesisConfig {
     let validator = keys::signing_key_from_seed(&[1; 32]).unwrap();
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "mining-live".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,

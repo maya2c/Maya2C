@@ -98,6 +98,16 @@ pub struct ChainConfig {
     /// `shielded_activation_height` (ADR-037). Every block context the chain
     /// builds carries it ([`Chain::context_at`]).
     pub shielded_activation: u64,
+    /// The genesis's format-freeze height (CON-22): where the launch phase
+    /// ends. Zero, the default, is no launch phase. Carried here so that a
+    /// rule written later to bind at the freeze reads the one value the
+    /// genesis committed ([`crate::genesis::GenesisConfig::chain_config`]).
+    ///
+    /// No rule reads it while the chain runs yet. Today the height is judged
+    /// only at genesis load (height 0, STK-25); what a node does at `F` itself
+    /// is NOT BUILT and waits on a written decision, so no block is refused
+    /// for crossing it.
+    pub format_freeze_height: u64,
     /// The newest protocol version this node runs (ADR-082): a height where a
     /// later one is in force is not this node's to judge. Always
     /// [`SUPPORTED_PROTOCOL_VERSION`] except through
@@ -115,6 +125,7 @@ impl Default for ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            format_freeze_height: 0,
             supported_version: SUPPORTED_PROTOCOL_VERSION,
         }
     }
@@ -136,6 +147,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            format_freeze_height: 0,
             supported_version: SUPPORTED_PROTOCOL_VERSION,
         }
     }
@@ -167,6 +179,7 @@ impl ChainConfig {
             dag: DagConfig::MAINNET,
             fixed_target: false,
             shielded_activation: SHIELDED_ACTIVATION_HEIGHT,
+            format_freeze_height: 0,
             supported_version: SUPPORTED_PROTOCOL_VERSION,
         }
     }
@@ -176,6 +189,15 @@ impl ChainConfig {
     #[must_use]
     pub fn with_shielded_activation(mut self, height: u64) -> Self {
         self.shielded_activation = height;
+        self
+    }
+
+    /// The same configuration with the launch phase ending at `height`
+    /// (CON-22; zero is no launch phase). Carried, not enforced in-run: see
+    /// [`Self::format_freeze_height`].
+    #[must_use]
+    pub fn with_format_freeze_height(mut self, height: u64) -> Self {
+        self.format_freeze_height = height;
         self
     }
 

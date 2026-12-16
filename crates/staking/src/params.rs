@@ -6,6 +6,18 @@ use maya_amount::Amount;
 /// Basis points denominator.
 pub const BPS: u64 = 10_000;
 
+/// Longest unbonding delay a parameter set may name. Genesis writes it
+/// (`bft.staking.rules`), and `epoch + unbonding_epochs` is computed at every
+/// unbond and every deferred exit: bounded here, the sum cannot overflow
+/// before the epoch counter passes 2⁶⁴ − 2³², which no chain reaches. The
+/// mainnet window, [`MAINNET_UNBONDING_BLOCKS`] at one-hour epochs, is 504.
+pub const MAX_UNBONDING_EPOCHS: u64 = 1 << 32;
+
+/// Longest downtime jail a parameter set may name, for the same reason:
+/// `epoch + 1 + jail_epochs` is computed at every boundary, and an error
+/// there refuses every block at that height. The mainnet jail is 24.
+pub const MAX_JAIL_EPOCHS: u64 = 1 << 32;
+
 /// Blocks in a day on mainnet: 86,400 s ÷ 1 s per block. Blocks are measured
 /// at about one second (`docs/block-time.md`), and every window below is
 /// stated in wall time first and converted at that rate, because a window
@@ -111,9 +123,11 @@ impl Params {
         }
     }
 
-    /// Whether every basis-point field is at most 100% and the unbonding delay
-    /// is at least one epoch. At zero, funds would leave at the next boundary and
-    /// the window in which evidence can still slash them would be empty.
+    /// Whether every basis-point field is at most 100%, the unbonding delay
+    /// is at least one epoch, and neither delay passes its maximum
+    /// ([`MAX_UNBONDING_EPOCHS`], [`MAX_JAIL_EPOCHS`]). At zero, funds would
+    /// leave at the next boundary and the window in which evidence can still
+    /// slash them would be empty.
     #[must_use]
     pub const fn is_valid(&self) -> bool {
         (self.double_sign_slash_bps as u64) <= BPS
@@ -122,6 +136,8 @@ impl Params {
             && (self.max_commission_bps as u64) <= BPS
             && self.max_validators > 0
             && self.unbonding_epochs > 0
+            && self.unbonding_epochs <= MAX_UNBONDING_EPOCHS
+            && self.jail_epochs <= MAX_JAIL_EPOCHS
             && !self.min_self_bond.is_zero()
     }
 }

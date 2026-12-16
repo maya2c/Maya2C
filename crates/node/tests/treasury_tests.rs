@@ -19,6 +19,7 @@ fn allocation(byte: u8, balance: u64) -> Allocation {
 
 fn config(treasury: Option<TreasuryGenesis>) -> GenesisConfig {
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "maya-genesis-rc1".to_string(),
         timestamp: 1_767_225_600,
         difficulty_bits: 12,

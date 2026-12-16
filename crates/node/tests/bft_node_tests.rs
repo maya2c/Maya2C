@@ -143,6 +143,7 @@ const _: () = assert!(OLD_VERSION >= 1, "a version below the scheduled one exist
 /// history (a resync, ADR-184; no tripwire halts on it), not an upgrade.
 fn seed_scheduled_version(state_dir: &PathBuf) {
     let config = GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "bft-upgrade-halt".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,

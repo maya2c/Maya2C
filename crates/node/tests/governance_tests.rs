@@ -754,19 +754,18 @@ fn governance_default_suite_a_single_family_default_cannot_be_proposed() {
 }
 
 #[test]
-fn work_credit_held_by_those_who_stay_home_counts_in_the_quorum_denominator() {
-    // Vote weight is locked stake plus work credit, so the electorate quorum is
-    // measured against must be both. Measured against locked stake alone, one
-    // miner's small credit meets quorum on a chain where a great deal more work
-    // is held by miners who did not vote (audit H-2).
+fn claimed_work_neither_votes_nor_counts_toward_the_quorum() {
+    // G6 (Eric 2026-11-24): governance weight is locked stake only. Work
+    // credit claimed with claims switched on neither votes nor dilutes the
+    // quorum, so a miner who stays home cannot block a decision and one who
+    // votes adds nothing.
     //
-    // Set at the boundary so that any work credit at all decides it, and above
-    // ADR-180's absolute floor so the floor cannot: the voter locks exactly the
-    // floor (1,000,000 units, 100,000 coins) and a non-voter locks nine times
-    // that, so turnout is exactly 10% of the locked stake. A block's work
-    // credit is far below the floor, which is why the voter's weight is stake
-    // here rather than work; what matters is only that the non-voting work
-    // lands in the denominator.
+    // Set at the boundary so that any work credit in the denominator would
+    // decide it (the setup audit H-2 used for the old rule), and at ADR-180's
+    // absolute floor so the floor is met exactly: the voter locks the floor
+    // and a non-voter locks nine times that, so turnout is exactly 10% of the
+    // locked stake. Under the old rule the stay-home miner's credit tipped
+    // this to Rejected; under G6 it must not.
     let voter_lock = 1_000_000;
     assert_eq!(units(voter_lock), turnout_floor());
     let setup = |stay_home_miner: bool| {
@@ -774,7 +773,6 @@ fn work_credit_held_by_those_who_stay_home_counts_in_the_quorum_denominator() {
         fixture.lock(0, voter_lock, 200_000, 1);
         fixture.lock(1, voter_lock * 9, 200_000, 2);
         if stay_home_miner {
-            // A miner earns work credit for twenty blocks and never votes.
             for height in 3..23 {
                 fixture
                     .act_with_claims(
@@ -793,22 +791,33 @@ fn work_credit_held_by_those_who_stay_home_counts_in_the_quorum_denominator() {
                     .expect("credit")
                     > 0
             );
+            assert_eq!(
+                fixture
+                    .db
+                    .voting_power(&fixture.address(2), 23)
+                    .expect("power"),
+                U256::zero()
+            );
         }
         let (id, executable) = fixture.propose(ParameterKey::DexProtocolFeeBps, 25, 23);
-        fixture.vote(0, id, Choice::For, 24).expect("vote");
+        if stay_home_miner {
+            assert!(
+                fixture.vote(2, id, Choice::Against, 24).is_err(),
+                "work credit alone carries no vote"
+            );
+        }
+        fixture.vote(0, id, Choice::For, 25).expect("vote");
         fixture.apply(vec![], executable).expect("settle");
         (fixture, id)
     };
 
-    // Control: locked stake alone, so the quorum is met exactly and the floor
-    // is met exactly. It passes, so neither rule rejects the case below.
     let (control, id) = setup(false);
     assert_eq!(control.state_of(&id), ProposalState::Executed);
 
-    // The same vote with the stay-home miner's credit in the denominator.
+    // The same vote with the stay-home miner's credit on the chain.
     let (fixture, id) = setup(true);
-    assert_eq!(fixture.state_of(&id), ProposalState::Rejected);
-    assert_eq!(fixture.parameter(ParameterKey::DexProtocolFeeBps), 0);
+    assert_eq!(fixture.state_of(&id), ProposalState::Executed);
+    assert_eq!(fixture.parameter(ParameterKey::DexProtocolFeeBps), 25);
 }
 
 #[test]

@@ -62,6 +62,7 @@ fn genesis_config(bond: u64) -> GenesisConfig {
         .collect();
     let op = hex::encode(operator().address());
     GenesisConfig {
+        format_freeze_height: 0,
         chain_id: "bft-follower-test".to_string(),
         timestamp: 1_000_000,
         difficulty_bits: 0,
@@ -85,6 +86,7 @@ fn genesis_config(bond: u64) -> GenesisConfig {
             fees: None,
             mining: None,
             staking: Some(StakingGenesis {
+                single_operator: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: (0..VALIDATORS)
                     .map(|_| GenesisBond {
@@ -97,6 +99,7 @@ fn genesis_config(bond: u64) -> GenesisConfig {
                 max_validators: 100,
                 min_delegation: primitive_types::U256::from(10),
                 stake_weighted: false,
+                rules: None,
             }),
         }),
     }
