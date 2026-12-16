@@ -57,8 +57,8 @@ use crate::core::sealed_payload::{
 use crate::error::{NodeError, Result};
 use crate::sealed::{
     COMMITTEE_KEY, CommitteeRecord, EnvelopeRecord, MAX_REVEAL_DELAY, MAX_REVEAL_SHARES_PER_BLOCK,
-    MAX_SEALED_PER_BLOCK, MIN_REVEAL_DELAY, envelope_height_prefix, envelope_key,
-    share_envelope_prefix, share_key,
+    MAX_SEALED_PER_BLOCK, MAX_SEALED_PER_REVEAL_HEIGHT, MIN_REVEAL_DELAY, envelope_height_prefix,
+    envelope_key, share_envelope_prefix, share_key,
 };
 use crate::state::account::Address;
 use crate::state::context::BlockContext;
@@ -124,15 +124,17 @@ impl StateDB {
     /// The ciphertext is not decrypted, inspected, or validated beyond its
     /// shape — there is nothing here that could inspect it, which is the point.
     /// What *is* checked is everything visible: that a committee exists, that
-    /// the reveal height is in the future and not too far into it, and that the
-    /// block has not already accepted more envelopes than it may.
+    /// the reveal height is in the future and not too far into it, and that
+    /// neither the block nor the reveal height already holds as many envelopes
+    /// as it may.
     ///
     /// # Errors
     ///
     /// - [`NodeError::SealedCommitteeUnset`] on a chain with no committee.
     /// - [`NodeError::SealedRevealWindow`] for a reveal height in this block,
     ///   in the past, or beyond [`MAX_REVEAL_DELAY`].
-    /// - [`NodeError::SealedBlockLimit`] past [`MAX_SEALED_PER_BLOCK`].
+    /// - [`NodeError::SealedBlockLimit`] past [`MAX_SEALED_PER_BLOCK`], or
+    ///   past [`MAX_SEALED_PER_REVEAL_HEIGHT`] waiting for the same height.
     /// - [`NodeError::SealedEnvelopeExists`] for a repeated identifier.
     pub(crate) fn stage_envelope(
         &self,
@@ -182,6 +184,30 @@ impl StateDB {
         let key = envelope_key(envelope.reveal_height, &id);
         if self.record(overlay, &key)?.is_some() {
             return Err(NodeError::SealedEnvelopeExists(hex::encode(id)));
+        }
+
+        // Keys only, never the values: a height may hold 128 envelopes of up
+        // to `MAX_SEALED_CIPHERTEXT` each, and a refused envelope pays no fee
+        // and is retried every block, so reading them would be ~16 MiB of
+        // unpaid work per attempt (PR #522 review). A height still ahead of
+        // this block has nothing deleted under it, and every staged key here
+        // was checked absent from storage, so the two counts simply add.
+        let prefix = envelope_height_prefix(envelope.reveal_height);
+        let queued = self
+            .count_keys_under(&prefix, MAX_SEALED_PER_REVEAL_HEIGHT)?
+            .saturating_add(
+                overlay
+                    .records_under(&prefix)
+                    .filter(|(_, v)| v.is_some())
+                    .count(),
+            );
+        if queued >= MAX_SEALED_PER_REVEAL_HEIGHT {
+            return Err(NodeError::SealedBlockLimit {
+                reason: format!(
+                    "reveal height {} already holds {MAX_SEALED_PER_REVEAL_HEIGHT} envelopes",
+                    envelope.reveal_height
+                ),
+            });
         }
 
         StateDB::put_record(
@@ -312,11 +338,24 @@ impl StateDB {
         // Restored on every path, an early error included: the overlay must
         // never be left in sealed mode with the plaintext gas dropped, even
         // though every caller today discards it on `Err` (PR #549 review).
+        //
+        // The book and staking budgets are split the same way and for the same
+        // reason: four plaintext swaps on full books, or sixteen plaintext
+        // staking transactions, would otherwise make every revealed swap, order
+        // or staking action due here fail and be consumed (PR #522 review).
+        // `touched_pairs` stays shared, so a book plaintext already touched
+        // costs the reveal pass nothing. Each budget is therefore at most twice
+        // its cap per block (the book budget only while
+        // `dex.max_orders_per_book` is at most `MAX_BOOK_ORDERS_PER_BLOCK`).
         let plaintext_gas = std::mem::take(&mut overlay.vm_gas);
+        let plaintext_books = std::mem::take(&mut overlay.book_orders);
+        let plaintext_staking = std::mem::take(&mut overlay.staking_actions);
         overlay.revealing = true;
         let settled = self.settle_due(overlay, due, &committee, context);
         overlay.revealing = false;
         overlay.vm_gas = overlay.vm_gas.saturating_add(plaintext_gas);
+        overlay.book_orders = overlay.book_orders.saturating_add(plaintext_books);
+        overlay.staking_actions = overlay.staking_actions.saturating_add(plaintext_staking);
         settled
     }
 
