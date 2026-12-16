@@ -55,6 +55,13 @@ maya-contract-safety = { path = "../contract-safety" }
 # (present on 48.0.8 too); fixed by `memory_init_cow(false)` in src/config.rs,
 # see the ADR-034 amendment 2026-11-23 and PR #674. Rides the mainnet genesis,
 # which is a fresh chain.
+# 48.0.10 -> 48.0.11 (2026-12-05, RUSTSEC-2026-0633..0643 and 0646..0648, 14
+# advisories, all fixed in 48.0.11). Reachable here: Cranelift spill-slot and
+# jump-offset overflows (0634, 0637, critical), LICM fuel amplification (0638:
+# execution time superlinear in fuel, a validator-stall vector) and missing
+# Spectre guards on memory.copy/fill (0639). The component-model and GC ones are
+# compiled out below. Rides the mainnet genesis (a fresh chain); gas golden and
+# tier-differential tests must pass unchanged in CI before this merges.
 #
 # default-features = false drops gc, component-model, threads, and
 # stack-switching, each of which is a determinism or attack-surface liability
@@ -62,7 +69,7 @@ maya-contract-safety = { path = "../contract-safety" }
 # The module cache key. Already in the tree through `archive`, `identity`
 # and `rwa`; the cache needs a digest, not anything algebraic.
 blake3 = "1"
-wasmtime = { version = "=48.0.10", default-features = false, features = [
+wasmtime = { version = "=48.0.11", default-features = false, features = [
     "cranelift",
     # The Pulley interpreter tier (`src/tier.rs`). Without it wasmtime can
     # compile *to* Pulley but refuses to run the bytecode on a native host.

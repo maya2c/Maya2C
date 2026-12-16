@@ -43,6 +43,11 @@ const UNKNOWN_BIT: u128 = 1 << 127;
 /// The height the chain's copy of the entry activates at.
 const H: u64 = 6;
 
+/// One balance or lock unit is 10^23 base units, a tenth of a coin, as in
+/// `upgrade_schedule_tests.rs`: the passing vote must clear ADR-180's absolute
+/// turnout floor of 100,000 coins (`MIN_QUORUM_WEIGHT`).
+const UNIT_EXP: usize = 23;
+
 const PROPOSED_AT: u64 = 3;
 const EXECUTABLE: u64 = PROPOSED_AT + MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS;
 const FIRST_LEGAL_ACTIVATION: u64 = EXECUTABLE + EXECUTION_GRACE_BLOCKS + MIN_UPGRADE_LEAD_BLOCKS;
@@ -85,7 +90,7 @@ fn governance_written_entry() -> ProtocolUpgrade {
         db.put_account(
             &holder.address(),
             &Account {
-                balance: U256::from(10_000_000u64) + U256::exp10(27),
+                balance: U256::from(10_000_000u64) * U256::exp10(UNIT_EXP) + U256::exp10(27),
                 nonce: 0,
             },
         )
@@ -93,7 +98,7 @@ fn governance_written_entry() -> ProtocolUpgrade {
     }
     for (i, holder) in holders.iter().enumerate() {
         let lock = StakeLock {
-            amount: U256::from(4_000_000u64),
+            amount: U256::from(4_000_000u64) * U256::exp10(UNIT_EXP),
             unlock_height: 200_000,
         };
         act(&db, holder, TxKind::LockStake(lock), i as u64 + 1).expect("lock");

@@ -91,6 +91,14 @@ pub enum NodeError {
     #[error("storage error: {0}")]
     Storage(String),
 
+    /// Another instance of this validator is running: on this host (its BFT
+    /// directory is locked) or on the network (a frame signed with its key
+    /// that its own safety log does not hold). Separate from
+    /// [`NodeError::Storage`] because the remedy is not a disk: it is finding
+    /// and stopping the other instance before either signs again (ADR-182).
+    #[error("another instance of this validator: {0}")]
+    DuplicateInstance(String),
+
     /// The transaction's nonce did not match the sender's expected next nonce.
     ///
     /// This is the condition that rejects a replayed or double-spent
@@ -115,6 +123,16 @@ pub enum NodeError {
         required: primitive_types::U256,
         /// Sum of the transaction's outputs to the collector.
         offered: primitive_types::U256,
+    },
+
+    /// The transaction's sender is a keyless protocol address (STF-11): the
+    /// mining reserve, the fee collector, the fee sink or the promise-bond
+    /// reserve. No key exists for one, so a transaction that resolves to it is
+    /// refused whatever its signatures say.
+    #[error("sender {address} is a keyless protocol address and never sends (STF-11)")]
+    KeylessSender {
+        /// Hex-encoded sender address.
+        address: String,
     },
 
     /// The sender cannot cover the transaction's outputs.

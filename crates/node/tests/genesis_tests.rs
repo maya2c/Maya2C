@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 use primitive_types::U256;
 use std::sync::Arc;
 
@@ -423,7 +424,7 @@ fn the_upgrade_schedule_suite_deprecations_and_pow_floor_each_change_the_id() {
     sunset.suite_deprecations = vec![SuiteDeprecationGenesis {
         suite: 0x10,
         announced_at: 100,
-        sunset_height: 1_000_100,
+        sunset_height: 100 + MIN_MIGRATION_WINDOW,
         emergency: false,
     }];
     let mut floor = config();
@@ -456,7 +457,6 @@ fn every_field_of_a_genesis_upgrade_changes_the_id() {
     let variants: Vec<(&str, ProtocolUpgrade)> = {
         let u = base.protocol_upgrades[0];
         vec![
-            ("version", ProtocolUpgrade { version: 3, ..u }),
             (
                 "activation_height",
                 ProtocolUpgrade {
@@ -532,6 +532,22 @@ fn every_field_of_a_genesis_upgrade_changes_the_id() {
         shadow.chain_id_commitment(),
         "shadow_blocks left the genesis commitment unchanged"
     );
+    // `version`: a lone version 3 skips version 2 and is refused at genesis
+    // (CON-28), so it too is pinned on the commitment.
+    let mut skipped = base.clone();
+    skipped.protocol_upgrades = vec![ProtocolUpgrade {
+        version: 3,
+        ..base.protocol_upgrades[0]
+    }];
+    assert!(
+        skipped.genesis_block().is_err(),
+        "a skipped version is refused at genesis"
+    );
+    assert_ne!(
+        base.chain_id_commitment(),
+        skipped.chain_id_commitment(),
+        "version left the genesis commitment unchanged"
+    );
 }
 
 #[test]
@@ -584,14 +600,14 @@ fn a_genesis_names_only_valid_suite_deprecations() {
     config.suite_deprecations = vec![SuiteDeprecationGenesis {
         suite: 0x02,
         announced_at: 100,
-        sunset_height: 1_000_100,
+        sunset_height: 100 + MIN_MIGRATION_WINDOW,
         emergency: false,
     }];
     assert!(config.validate().is_err(), "unknown suite byte");
     config.suite_deprecations[0].suite = 0x10;
     config.suite_deprecations[0].sunset_height = 50;
     assert!(config.validate().is_err(), "sunset before announcement");
-    config.suite_deprecations[0].sunset_height = 1_000_100;
+    config.suite_deprecations[0].sunset_height = 100 + MIN_MIGRATION_WINDOW;
     assert!(config.validate().is_ok());
 
     assert_eq!(
@@ -634,8 +650,10 @@ fn a_genesis_names_only_implemented_feature_bits() {
 
 /// Genesis id of a DAG-BFT genesis with no upgrade levers (ADR-082). A golden
 /// value: a change here means every existing BFT genesis changed identity.
+/// Re-pinned for ADR-155: the auth-kind byte is in every account leaf, so the
+/// allocations' state root, and with it the id, moved.
 const PINNED_BFT_EMPTY_LEVERS_ID: &str =
-    "fb6a41f4e8bd082cb6f4cff551cb31676e06a73796da0515e982c34d820f498e";
+    "742cb6df386d6a578982e2ac4fe2e0804cecbe69135a26fc5c1b13077a78f704";
 
 #[test]
 fn a_bft_genesis_with_empty_levers_has_its_pinned_id() {

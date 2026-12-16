@@ -22,17 +22,25 @@ use custom_l1_node::governance::derive_proposal_id;
 use custom_l1_node::state::constitution::ChainRule;
 use custom_l1_node::state::upgrades::{ScheduleRequest, SunsetSpec};
 use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
-use custom_l1_node::upgrade::{FeatureSet, ProtocolUpgrade, SUPPORTED_PROTOCOL_VERSION};
+use custom_l1_node::upgrade::{
+    FeatureSet, ProtocolUpgrade, SUPPORTED_PROTOCOL_VERSION, refuse_unsupported,
+};
 use maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 use maya_crypto_pq::suite::SuiteId;
-use maya_governance::limits::{MIN_TIMELOCK_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS, MIN_VOTING_BLOCKS};
+use maya_governance::limits::{
+    MAX_SCHEDULE_HORIZON_BLOCKS, MIN_TIMELOCK_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS, MIN_VOTING_BLOCKS,
+};
 use maya_governance::tally::Choice;
 use tempfile::TempDir;
 
 mod common;
 
 const HOLDERS: usize = 2;
+/// Each holder's spendable balance, in units of [`UNIT_EXP`].
 const BALANCE: u64 = 10_000_000;
+/// One balance or lock unit is 10^23 base units, a tenth of a coin: a passing
+/// vote must clear ADR-180's absolute turnout floor of 100,000 coins.
+const UNIT_EXP: usize = 23;
 /// Blocks a proposal stays open before its timelock: voting plus timelock.
 const PROPOSED_AT: u64 = 3;
 const EXECUTABLE: u64 = PROPOSED_AT + MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS;
@@ -95,7 +103,9 @@ fn fixture_on(value_bearing: bool) -> Fixture {
         db.put_account(
             &holder.address(),
             &Account {
-                balance: primitive_types::U256::from(BALANCE) + primitive_types::U256::exp10(27),
+                balance: primitive_types::U256::from(BALANCE)
+                    * primitive_types::U256::exp10(UNIT_EXP)
+                    + primitive_types::U256::exp10(27),
                 nonce: 0,
             },
         )
@@ -134,7 +144,8 @@ impl Fixture {
         self.act(
             index,
             TxKind::LockStake(custom_l1_node::core::governance_payload::StakeLock {
-                amount: primitive_types::U256::from(amount),
+                amount: primitive_types::U256::from(amount)
+                    * primitive_types::U256::exp10(UNIT_EXP),
                 unlock_height,
             }),
             height,
@@ -214,6 +225,41 @@ fn a_passed_schedule_upgrade_is_written_and_activates_its_feature_at_its_height(
     assert!(schedule.check_halt(FIRST_LEGAL_ACTIVATION).is_ok());
 }
 
+/// Invariant 34: the council lead is derived, not chosen, and the derivation is
+/// the vault's longest delay plus the 30-day migration window at one block per
+/// second. A change to either constant moves the lead, and this test is where a
+/// reviewer sees it move (1,172,800 before the 1 block/s rescale).
+#[test]
+fn the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window() {
+    use custom_l1_node::state::upgrades::COUNCIL_SUNSET_LEAD_BLOCKS;
+    use custom_l1_node::state::vault::MAX_DELAY_BLOCKS;
+    assert_eq!(MIN_MIGRATION_WINDOW, 2_592_000);
+    assert_eq!(
+        COUNCIL_SUNSET_LEAD_BLOCKS,
+        MAX_DELAY_BLOCKS + MIN_MIGRATION_WINDOW
+    );
+    assert_eq!(COUNCIL_SUNSET_LEAD_BLOCKS, 3_592_000);
+}
+
+/// The shortest governance upgrade, counted from the height its proposal is
+/// made: the voting floor, the timelock floor, the execution grace (the lead is
+/// measured from the last height the proposal could execute at) and the upgrade
+/// lead. The two tests either side of this one show `FIRST_LEGAL_ACTIVATION` is
+/// the real boundary at `propose`; this one states it as a number, so a change
+/// to any of the four constants shows up here in days. 2,713,600 blocks is about
+/// 31.4 days at one block per second (2,693,440 before the 2026-12-05 windows).
+/// A governance sunset is announced at its activation, so an emergency suite
+/// sunset through governance adds at least `MIN_EMERGENCY_WINDOW` on top.
+#[test]
+fn the_shortest_governance_upgrade_from_proposal_is_pinned() {
+    use maya_governance::limits::EXECUTION_GRACE_BLOCKS;
+    assert_eq!(
+        FIRST_LEGAL_ACTIVATION - PROPOSED_AT,
+        MIN_VOTING_BLOCKS + MIN_TIMELOCK_BLOCKS + EXECUTION_GRACE_BLOCKS + MIN_UPGRADE_LEAD_BLOCKS
+    );
+    assert_eq!(FIRST_LEGAL_ACTIVATION - PROPOSED_AT, 2_713_600);
+}
+
 #[test]
 fn a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal() {
     let f = fixture();
@@ -235,25 +281,80 @@ fn a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal() {
 
 #[test]
 fn a_version_this_binary_lacks_halts_at_the_height_the_committed_entry_names() {
+    // On an empty schedule the only admissible version is 2 (CON-28), which
+    // this binary implements, so the binary that lacks it is modelled as one
+    // implementing version 1 only. A genesis-seeded entry above this binary's
+    // version halts the real binary: `upgrade_rehearsal.rs`.
     let f = fixture();
-    let scheduled = SUPPORTED_PROTOCOL_VERSION + 1;
+    let scheduled = 2;
+    let older_binary = scheduled - 1;
     let id = f
         .propose(upgrade(scheduled, FIRST_LEGAL_ACTIVATION, 0))
         .expect("propose");
     f.pass(id);
 
     let schedule = f.db.effective_schedule().expect("schedule");
-    schedule
-        .check_halt(FIRST_LEGAL_ACTIVATION - 1)
-        .expect("the block before the activation is ours to judge");
-    let halt = schedule
-        .check_halt(FIRST_LEGAL_ACTIVATION)
+    let unsupported = schedule.upgrades.first_unsupported_by(older_binary);
+    refuse_unsupported(unsupported, FIRST_LEGAL_ACTIVATION - 1)
+        .expect("the block before the activation is the older binary's to judge");
+    let halt = refuse_unsupported(unsupported, FIRST_LEGAL_ACTIVATION)
         .expect_err("the activation height is refused");
     assert!(
-        matches!(halt, NodeError::UpgradeRequired { version, height, supported, .. }
-            if version == scheduled && height == FIRST_LEGAL_ACTIVATION
-                && supported == SUPPORTED_PROTOCOL_VERSION),
+        matches!(halt, NodeError::UpgradeRequired { version, height, .. }
+            if version == scheduled && height == FIRST_LEGAL_ACTIVATION),
         "{halt}"
+    );
+    schedule
+        .check_halt(FIRST_LEGAL_ACTIVATION)
+        .expect("this binary implements version 2 and does not halt");
+}
+
+#[test]
+fn a_version_that_skips_one_is_refused_at_proposal_and_writes_nothing() {
+    // CON-28 / ER-27: a jump, or the u32::MAX entry that would close the
+    // schedule for good, never reaches a vote.
+    let f = fixture();
+    for version in [SUPPORTED_PROTOCOL_VERSION + 1, u32::MAX] {
+        let refused = f
+            .propose(upgrade(version, FIRST_LEGAL_ACTIVATION, 0))
+            .expect_err("a version other than the next one");
+        assert!(refused.to_string().contains("next version 2"), "{refused}");
+    }
+    assert!(
+        f.db.effective_schedule()
+            .unwrap()
+            .upgrades
+            .entries()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_activation_past_the_horizon_from_the_first_execution_height_is_refused_at_proposal() {
+    // CON-29: the proposal can execute from `EXECUTABLE`, and execution checks
+    // the horizon from there. An activation inside the horizon from the last
+    // execution height but past it from the first would pass the vote and then
+    // expire, so the proposal is refused.
+    let f = fixture();
+    let past = EXECUTABLE + MAX_SCHEDULE_HORIZON_BLOCKS + 1;
+    assert!(past <= EXPIRES_AFTER + MAX_SCHEDULE_HORIZON_BLOCKS);
+    assert!(
+        f.propose(upgrade(SUPPORTED_PROTOCOL_VERSION, past, 0))
+            .is_err(),
+        "one block past the horizon from the first execution height"
+    );
+    let id = f
+        .propose(upgrade(
+            SUPPORTED_PROTOCOL_VERSION,
+            EXECUTABLE + MAX_SCHEDULE_HORIZON_BLOCKS,
+            0,
+        ))
+        .expect("at the horizon from the first execution height");
+    f.pass(id);
+    assert_eq!(
+        f.db.effective_schedule().unwrap().last_version_height,
+        EXECUTABLE + MAX_SCHEDULE_HORIZON_BLOCKS,
+        "executed at the first execution height, inside the horizon"
     );
 }
 
@@ -593,10 +694,10 @@ fn a_value_bearing_chain_still_schedules_the_allow_list_and_a_later_version() {
         .check_halt(u64::MAX)
         .expect("an allowed entry never halts this binary");
 
-    let g = value_bearing_fixture();
-    g.propose(upgrade(
+    // The next version (CON-28) on the same chain, after the one just written.
+    f.propose(upgrade(
         SUPPORTED_PROTOCOL_VERSION + 1,
-        FIRST_LEGAL_ACTIVATION,
+        FIRST_LEGAL_ACTIVATION + 1,
         0,
     ))
     .expect("a later version with no new bit is admitted");
@@ -652,7 +753,8 @@ fn a_proposal_with_an_unknown_feature_bit_is_accepted_and_its_entry_written() {
     let f = fixture();
     let id = f
         .propose(upgrade(
-            SUPPORTED_PROTOCOL_VERSION + 1,
+            // The next version (CON-28); the unknown bit is what is under test.
+            SUPPORTED_PROTOCOL_VERSION,
             FIRST_LEGAL_ACTIVATION,
             FeatureSet::DVP | UNKNOWN_BIT,
         ))

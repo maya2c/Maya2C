@@ -51,6 +51,19 @@ fn config(protocol_upgrades: Vec<ProtocolUpgrade>) -> GenesisConfig {
     }
 }
 
+/// `last` with every version before it, one at a time from 2 (CON-28), at
+/// heights 1, 2, ... ahead of it. A genesis that skipped a version is refused.
+fn leading_to(last: ProtocolUpgrade) -> Vec<ProtocolUpgrade> {
+    let mut entries: Vec<ProtocolUpgrade> = (2..last.version)
+        .zip(1u64..)
+        .map(|(version, activation_height)| {
+            ProtocolUpgrade::new(version, activation_height, [0x72; 32])
+        })
+        .collect();
+    entries.push(last);
+    entries
+}
+
 fn open(dir: &TempDir, config: &GenesisConfig) -> Chain {
     let state = Arc::new(StateDB::open(dir.path()).unwrap());
     config.seed_state(&state).unwrap();
@@ -82,7 +95,7 @@ fn a_version_this_binary_does_not_implement_halts_the_chain_at_its_height() {
         shadow_blocks: 0,
     };
     let dir = TempDir::new().unwrap();
-    let mut chain = open(&dir, &config(vec![scheduled]));
+    let mut chain = open(&dir, &config(leading_to(scheduled)));
     extend_to(&mut chain, H - 1);
 
     // The block at H is built, then refused on import with the halt.
@@ -154,7 +167,7 @@ fn a_regtest_genesis_scheduled_at_height_3_accepts_block_2_and_halts_at_3_across
         vectors_len: 0,
         shadow_blocks: 0,
     };
-    let cfg = config(vec![scheduled]);
+    let cfg = config(leading_to(scheduled));
     let dir = TempDir::new().unwrap();
     let mut chain = open(&dir, &cfg);
     extend_to(&mut chain, 2);
@@ -181,5 +194,42 @@ fn a_regtest_genesis_scheduled_at_height_3_accepts_block_2_and_halts_at_3_across
     assert!(
         matches!(halt, NodeError::UpgradeRequired { height: 3, .. }),
         "{halt}"
+    );
+}
+
+#[test]
+fn a_genesis_that_skips_a_version_or_passes_the_horizon_is_refused() {
+    // CON-28 and CON-29 at genesis: the entry `admit` refuses on chain cannot
+    // be seeded from block 0 instead.
+    use maya_governance::limits::MAX_SCHEDULE_HORIZON_BLOCKS;
+    let skip = ProtocolUpgrade::new(SUPPORTED_PROTOCOL_VERSION + 1, H, [0x72; 32]);
+    assert!(
+        config(vec![skip]).genesis_block().is_err(),
+        "version 3 with no version 2"
+    );
+    let closing = ProtocolUpgrade {
+        version: u32::MAX,
+        ..skip
+    };
+    assert!(
+        config(vec![closing]).genesis_block().is_err(),
+        "version u32::MAX"
+    );
+    assert!(
+        config(leading_to(skip)).genesis_block().is_ok(),
+        "versions 2 then 3"
+    );
+    let far = ProtocolUpgrade::new(2, MAX_SCHEDULE_HORIZON_BLOCKS + 1, [0x72; 32]);
+    assert!(
+        config(vec![far]).genesis_block().is_err(),
+        "one past the horizon from height 0"
+    );
+    let at_horizon = ProtocolUpgrade {
+        activation_height: MAX_SCHEDULE_HORIZON_BLOCKS,
+        ..far
+    };
+    assert!(
+        config(vec![at_horizon]).genesis_block().is_ok(),
+        "at the horizon from height 0"
     );
 }

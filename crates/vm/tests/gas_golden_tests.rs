@@ -5,7 +5,11 @@
 //! gas is deterministic (same call, same gas) and identical across tiers; they
 //! do not notice the whole schedule moving by one unit. These numbers do. They
 //! were recorded on wasmtime 48.0.8 before the 48.0.10 bump and held
-//! unchanged across it on Windows. If a wasmtime bump changes one, the bump is
+//! unchanged across it on Windows. They held unchanged again across 48.0.11
+//! (PR #736, CI run 47543636236: `nextest (core)` on ubuntu-26.04 and
+//! `vm gas (aarch64)` on ubuntu-24.04-arm), which turns Cranelift LICM off
+//! under fuel metering: the native code for loops changed, the fuel did not.
+//! If a wasmtime bump changes one, the bump is
 //! a gas schedule change and needs to be treated as one, not re-recorded
 //! quietly. One vector was re-recorded, for a config change rather than a
 //! bump: "host calls" has a data segment, and turning copy-on-write memory

@@ -46,9 +46,12 @@ the suite policy, the mempool, and the RPC.
   (`UpgradeSchedule::new`), and **sunsets** strictly increase in announcement
   height among sunsets only. A sunset never fixes the height a version must
   follow, or the reverse (H1).
+- **Next version.** A version entry carries exactly the last scheduled
+  version plus one, 2 on an empty schedule (amendment 2026-12-07, CON-28).
 - **Horizon.** An activation or a sunset height may not pass the write height
   plus `MAX_SCHEDULE_HORIZON_BLOCKS` (about one year at one block per second),
-  so one far entry cannot set a floor for every later one (H1).
+  so one far entry cannot set a floor for every later one (H1). A proposal's
+  horizon counts from its first execution height (amendment 2026-12-07, CON-29).
 - **Lead.** An entry is admitted only if its activation is at least the
   compiled lead after the height it is written at:
   `MIN_UPGRADE_LEAD_BLOCKS` (30 days at one block per second) for governance,
@@ -93,17 +96,44 @@ would stop the chain over a vote that passed.
 `announced_at` and suite sunsets. It has no version and no features, so the
 council can retire a suite and schedule nothing else. Its own 2-of-3 approvals
 (ADR-050) and nonce apply unchanged. It has **no emergency window** (H3), and
-its lead is `COUNCIL_SUNSET_LEAD_BLOCKS`, about 13.6 days at one block per
-second (1,000,000 + 172,800 blocks).
+its lead is `COUNCIL_SUNSET_LEAD_BLOCKS`, about 41.6 days at one block per
+second (1,000,000 + 2,592,000 = 3,592,000 blocks).
 
 **Why the council lead is what it is (H3).** A vault delay is at most
 `vault::MAX_DELAY_BLOCKS` (1,000,000 blocks, about 11.6 days). A council sunset
 announced just before a withdrawal could freeze the funds past the sunset height
 unless the lead covers the delay. The migration window is the time users have to
 move to another suite. The lead is the sum, derived from the constants. The
-reviewer's figure of about 18.6 days assumes a 7-day migration window. The code's
-`MIN_MIGRATION_WINDOW` is 172,800 blocks (2 days). The figure is recorded in
-DECISIONS.md, and the decision on the window is open before mainnet.
+reviewer's figure of about 18.6 days assumed a 7-day migration window. The code's
+`MIN_MIGRATION_WINDOW` is 2,592,000 blocks (30 days at 1 block/s), decided before
+genesis (DECISIONS.md, 2026-12-05), which replaces the 2-day window recorded on
+2026-11-08.
+
+**Amendment 2026-12-05 (windows for 1-second blocks, Eric).** These are new
+value decisions at the canonical 1 block/s, not a unit fix: the earlier figures
+were already stated at 1 block/s, so the numbers themselves changed. The floors
+are now
+`MIN_VOTING_BLOCKS` 7,200 (2 hours, was 480), `MIN_TIMELOCK_BLOCKS` 14,400
+(4 hours, was 960), `MIN_MIGRATION_WINDOW` 2,592,000 (30 days, was 172,800) and
+`MIN_EMERGENCY_WINDOW` 259,200 (3 days, was 17,280), so
+`COUNCIL_SUNSET_LEAD_BLOCKS` is 3,592,000 blocks (about 41.6 days). The lead is
+derived, so it moves with the window. The voting and timelock ceilings moved
+x15 with them, so they keep the wall-clock time their 15 s sizes meant:
+`MAX_VOTING_BLOCKS` 1,500,000 (was 100,000) and `MAX_TIMELOCK_BLOCKS` 3,000,000
+(was 200,000). `EXECUTION_GRACE_BLOCKS` stays 100,000: the end-of-block pass
+executes or expires a queued proposal at exactly `executable_from`, so the
+grace is never waited in, but a `ScheduleUpgrade` lead is measured from
+`executable_from + EXECUTION_GRACE_BLOCKS`, so raising it would only lengthen
+every governance upgrade. A governance upgrade therefore takes at least
+2,713,600 blocks from its proposal (about 31.4 days; 7,200 + 14,400 + 100,000 +
+2,592,000), and an emergency suite sunset through governance at least 2,972,800
+(about 34.4 days, the emergency window counted from the activation that
+announces it). A chain already running when these constants change must restart
+from a new genesis: stored sunsets are re-validated against the new floors on
+every read. Pinned by
+`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window` and
+`the_shortest_governance_upgrade_from_proposal_is_pinned`
+(`crates/node/tests/upgrade_schedule_tests.rs`).
 
 **No exit-only mode.** An exit a broken suite can still sign would let an attacker
 exit a victim's funds too. Users migrate by transferring to an address under
@@ -431,6 +461,51 @@ Further dependents:
   PR #500's `CANONICAL_ROUND_INTERVAL_MS` lands they should be derived from
   it, so a change to the canonical rate turns them red.
 
+### Amendment 2026-12-07: one version at a time, and the horizon at every admission
+
+**Problem.** Two gaps in the rules above, both reachable by one passed vote:
+
+- A version only had to grow. One entry at `u32::MAX` left no version to
+  schedule after it, so the schedule was closed for good. One entry far above
+  every binary (say 1,000) halted every node at its activation, and the next
+  release could only implement it by skipping every number in between.
+- Governance checked the horizon at proposal time from `expires_after`, the
+  last height the proposal could execute at, but the end-of-block pass executes
+  at `executable_from`, and execution re-checks the horizon from there. An
+  activation between the two horizons passed the proposal check, won its vote,
+  and then expired at execution. Genesis entries were checked for neither rule.
+
+**Decision.**
+
+- **CON-28.** A version entry carries exactly the last scheduled version plus
+  one: 2 on an empty schedule. `UpgradeSchedule::next_version` names it, and
+  `EffectiveSchedule::admit` refuses any other, so both the proposal check and
+  the execution re-check apply it (a refused execution expires the proposal, as
+  before). Genesis applies it through `UpgradeSchedule::check_versions_contiguous`.
+- **CON-29.** `EffectiveSchedule::admit_between(request, earliest, latest, ..)`
+  measures the horizon from `earliest` and the lead from `latest`. Governance
+  passes `executable_from` and `expires_after`; a write at one height (the
+  council, an execution) passes that height twice through `admit`. Genesis
+  entries are writes at height 0: no activation, announcement or sunset past
+  `MAX_SCHEDULE_HORIZON_BLOCKS` (`EffectiveSchedule::check_genesis`).
+- **Not in `UpgradeSchedule::new`.** `new` also reads committed state on every
+  block. Putting the next-version rule there would make a binary refuse to
+  read a schedule an older binary had admitted, which stops the chain rather
+  than following it. The rule binds at admission, where the state is written.
+
+**What this does and does not close.** After any single admitted entry, the
+next version is admissible one block later at an activation at most one
+horizon away (pinned by `after_any_single_admitted_entry_an_honest_next_entry_is_still_admissible`).
+An entry dated at the horizon still holds every later version for up to that
+long, about a year at one block per second; a shorter horizon, and a cancel or
+postpone path for a pending entry, are owner decisions not taken here (invariant
+34 forbids removal today). The research feature bits remain schedulable by
+`is_known`; a compiled allow-list for them is proposed separately (#570).
+
+Spec: CON-28 and CON-29 in `spec/05-consensus.md`, vectors `schedule_entry` in
+`spec/tests/consensus.json` from `crates/spec-ref`, replayed by
+`crates/node/tests/consensus_conformance.rs`.
+
 ## Consequences
 
 - **A schedule can be changed after launch**, which is the point. The genesis
@@ -439,7 +514,7 @@ Further dependents:
   `pow_limit_bits` is folded in. The tree pins no PoW id. A pinned BFT id with
   empty levers is recorded in `genesis_tests.rs` (see below).
 - **Leads are long.** A governance upgrade takes at least 30 days from
-  execution to activation. A council sunset takes about 13.6 days (H3). A chain cannot be tested
+  execution to activation. A council sunset takes about 41.6 days (H3). A chain cannot be tested
   across those heights, so the on-chain halt is checked at the state level and
   the chain-level halt on genesis-seeded entries.
 - **Mempool admission** and the stateless verifier use the effective schedule

@@ -5,7 +5,8 @@
 //! its entries into these records, so the state root commits to them and every
 //! reader — block context, halt check, suite policy, mempool, RPC — reads one
 //! source. No entry is ever removed or moved earlier: a record is written once,
-//! and a new entry must lie after every existing one.
+//! a new entry must lie after every existing one, a new version is exactly the
+//! last plus one (CON-28), and no height lies past the horizon (CON-29).
 //!
 //! Records, all under [`UPGRADE_PREFIX`]:
 //!
@@ -25,7 +26,8 @@ use crate::state::constitution::ChainRule;
 use crate::state::db::{Overlay, StateDB};
 use crate::state::vault::MAX_DELAY_BLOCKS;
 use crate::upgrade::{
-    FeatureActivations, FeatureSet, ProtocolUpgrade, UpgradeSchedule, refuse_unsupported,
+    FeatureActivations, FeatureSet, ProtocolUpgrade, SUPPORTED_PROTOCOL_VERSION, UpgradeSchedule,
+    refuse_unsupported_by,
 };
 use maya_crypto_pq::agility::{Network, SuitePolicy};
 use maya_crypto_pq::suite::SuiteId;
@@ -38,6 +40,9 @@ use maya_governance::limits::MAX_SCHEDULE_HORIZON_BLOCKS;
 /// the sunset height. There is no emergency window on this path and no exit-only
 /// mode: an exit a broken suite could sign would let an attacker exit a victim's
 /// funds too, so users migrate by transfer.
+///
+/// 1,000,000 + 2,592,000 = 3,592,000 blocks, about 41.6 days at one block per
+/// second (1,172,800 before the 1 block/s rescale of the migration window).
 pub const COUNCIL_SUNSET_LEAD_BLOCKS: u64 =
     MAX_DELAY_BLOCKS + maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 
@@ -147,16 +152,33 @@ impl EffectiveSchedule {
     ///
     /// [`NodeError::UpgradeRequired`] at or past the unsupported entry's height.
     pub fn check_halt(&self, height: u64) -> Result<()> {
-        refuse_unsupported(self.upgrades.first_unsupported(), height)
+        self.check_halt_for(height, SUPPORTED_PROTOCOL_VERSION)
+    }
+
+    /// [`Self::check_halt`] for a node running up to version `supported`
+    /// (`Chain::check_upgrade_halt` passes its own; see
+    /// `ChainConfig::running_up_to`).
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::UpgradeRequired`] at or past the first entry above
+    /// `supported`.
+    pub fn check_halt_for(&self, height: u64, supported: u32) -> Result<()> {
+        refuse_unsupported_by(
+            self.upgrades.first_unsupported_by(supported),
+            height,
+            supported,
+        )
     }
 
     /// Whether a new entry may be written at `now`.
     ///
-    /// Refuses an entry that schedules nothing, a version or a height that does
-    /// not lie after every existing one, an activation fewer than `min_lead`
-    /// blocks after `now`, features (known or not) on a sunset-only entry,
-    /// and any sunset the genesis policy would refuse (a duplicate, the default
-    /// suite, or a window shorter than the minimum).
+    /// Refuses an entry that schedules nothing, a version other than the last
+    /// plus one (CON-28), a height that does not lie after every existing one of
+    /// its kind, an activation fewer than `min_lead` blocks after `now` or more
+    /// than the horizon after it (CON-29), features (known or not) on a
+    /// sunset-only entry, and any sunset the genesis policy would refuse (a
+    /// duplicate, the default suite, or a window shorter than the minimum).
     ///
     /// On a chain that does not carry value, feature bits this binary does not
     /// implement (undefined ones, and zkML) are admitted on a version entry:
@@ -185,7 +207,37 @@ impl EffectiveSchedule {
         default_suite: SuiteId,
         rule: ChainRule,
     ) -> Result<()> {
+        self.admit_between(request, now, now, min_lead, default_suite, rule)
+    }
+
+    /// [`Self::admit`] for an entry that may be written at any height from
+    /// `earliest` to `latest`, as a passed proposal may execute anywhere in its
+    /// grace window. The lead is measured from `latest` and the horizon from
+    /// `earliest`, so the entry clears both at every height it can land at.
+    ///
+    /// Measuring the horizon from `latest` instead, as the proposal check once
+    /// did, let a proposal through whose activation the execution re-check
+    /// (from the executing height) would always refuse: the vote would pass
+    /// and then expire.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admit`], and when `earliest` is after `latest`.
+    pub fn admit_between(
+        &self,
+        request: &ScheduleRequest,
+        earliest: u64,
+        latest: u64,
+        min_lead: u64,
+        default_suite: SuiteId,
+        rule: ChainRule,
+    ) -> Result<()> {
         let refuse = |reason: String| Err(NodeError::Governance { reason });
+        if earliest > latest {
+            return refuse(format!(
+                "a schedule entry's write window {earliest}..={latest} is empty"
+            ));
+        }
         if request.version.is_none() && request.sunsets.is_empty() {
             return refuse("a schedule entry must schedule a version or a sunset".into());
         }
@@ -212,18 +264,18 @@ impl EffectiveSchedule {
             ));
         }
         crate::state::constitution::admit_entry(rule, request)?;
-        // Heights are bounded above as well as below. Without a horizon one far
-        // entry would fix the floor for every later entry of its kind.
-        let horizon = now.saturating_add(MAX_SCHEDULE_HORIZON_BLOCKS);
+        // Heights are bounded above as well as below (CON-29). Without a horizon
+        // one far entry would fix the floor for every later entry of its kind.
+        let horizon = earliest.saturating_add(MAX_SCHEDULE_HORIZON_BLOCKS);
         if request.activation > horizon {
             return refuse(format!(
-                "activation {} is past the {MAX_SCHEDULE_HORIZON_BLOCKS}-block horizon from height {now}",
+                "activation {} is past the {MAX_SCHEDULE_HORIZON_BLOCKS}-block horizon from height {earliest}",
                 request.activation
             ));
         }
-        if now.saturating_add(min_lead) > request.activation {
+        if latest.saturating_add(min_lead) > request.activation {
             return refuse(format!(
-                "activation {} is under the {min_lead}-block lead from height {now}",
+                "activation {} is under the {min_lead}-block lead from height {latest}",
                 request.activation
             ));
         }
@@ -231,6 +283,16 @@ impl EffectiveSchedule {
         // Versions order among versions only, and sunsets among sunsets only, so
         // a sunset can never fix the height a version must follow (H1).
         if let Some(version) = request.version {
+            // One version at a time (CON-28, ER-27). Growth alone let one entry
+            // at u32::MAX close the schedule for good, and one far above any
+            // binary halt every node with no release able to follow it.
+            let next = self.upgrades.next_version();
+            if Some(version) != next {
+                return refuse(match next {
+                    Some(next) => format!("version {version} is not the next version {next}"),
+                    None => format!("version {version}: the schedule has no next version"),
+                });
+            }
             if request.activation <= self.last_version_height {
                 return refuse(format!(
                     "version {version} at {} must follow the last version at {}",
@@ -302,6 +364,38 @@ impl EffectiveSchedule {
             vectors_len: request.vectors_len,
             shadow_blocks: request.shadow_blocks,
         }
+    }
+
+    /// Genesis is the schedule's first write, at height 0, so its entries obey
+    /// the rules every later write does: versions one at a time from 2
+    /// (CON-28), and no activation, announcement or sunset past the horizon
+    /// from height 0 (CON-29). Without this a genesis file could carry the very
+    /// entry `admit` refuses on chain, and pin or close the schedule from block 0.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Decode`] naming the first entry that breaks a rule.
+    pub fn check_genesis(upgrades: &UpgradeSchedule, sunsets: &SuiteSunsets) -> Result<()> {
+        upgrades.check_versions_contiguous()?;
+        let past = |what: &str, height: u64| {
+            Err(NodeError::Decode(format!(
+                "genesis {what} at height {height} is past the {MAX_SCHEDULE_HORIZON_BLOCKS}-block horizon"
+            )))
+        };
+        if let Some(u) = upgrades
+            .entries()
+            .iter()
+            .find(|u| u.activation_height > MAX_SCHEDULE_HORIZON_BLOCKS)
+        {
+            return past("protocol upgrade", u.activation_height);
+        }
+        if let Some(s) = sunsets.entries().find(|s| {
+            s.announced_at > MAX_SCHEDULE_HORIZON_BLOCKS
+                || s.sunset_height > MAX_SCHEDULE_HORIZON_BLOCKS
+        }) {
+            return past("suite sunset", s.sunset_height.max(s.announced_at));
+        }
+        Ok(())
     }
 
     /// The entry a request writes, as records: the version (if any) and the
@@ -474,347 +568,5 @@ fn decode_sunset(key: &[u8], bytes: &[u8]) -> Result<SuiteSunset> {
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
-
-    use super::*;
-    use crate::crypto::suites::check_parameter;
-    use maya_governance::limits::{MAX_SCHEDULE_HORIZON_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS};
-    use maya_governance::params::ParameterKey;
-
-    const NOW: u64 = 1_000;
-    /// The halt-at-activation model: a chain that carries no value.
-    const DEVNET: ChainRule = ChainRule::DEVNET;
-    const DEFAULT: SuiteId = SuiteId::MlDsa87;
-    const WINDOW: u64 = maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
-
-    fn empty() -> EffectiveSchedule {
-        EffectiveSchedule {
-            upgrades: UpgradeSchedule::default(),
-            sunsets: SuiteSunsets::EMPTY,
-            last_version_height: 0,
-            last_sunset_height: 0,
-        }
-    }
-
-    /// A schedule that already holds one sunset of `suite`, announced at `announced`.
-    fn with_sunset(suite: SuiteId, announced: u64) -> EffectiveSchedule {
-        let sunsets = SuiteSunsets::new(&[SuiteSunset {
-            suite,
-            announced_at: announced,
-            sunset_height: announced + WINDOW,
-            emergency: false,
-        }])
-        .unwrap();
-        EffectiveSchedule {
-            sunsets,
-            last_sunset_height: announced,
-            ..empty()
-        }
-    }
-
-    const RULES: [u8; 32] = [0x72; 32];
-
-    fn version_at(activation: u64) -> ScheduleRequest {
-        ScheduleRequest {
-            activation,
-            version: Some(SUPPORTED_VERSION_FOR_TESTS),
-            features: FeatureSet(FeatureSet::DVP),
-            binary_hash: [0; 32],
-            rules_digest: RULES,
-            vectors_root: [0; 32],
-            vectors_len: 0,
-            shadow_blocks: 0,
-            sunsets: Vec::new(),
-        }
-    }
-
-    const SUPPORTED_VERSION_FOR_TESTS: u32 = crate::upgrade::SUPPORTED_PROTOCOL_VERSION;
-
-    fn council_sunset(announced: u64, suite: SuiteId) -> ScheduleRequest {
-        ScheduleRequest {
-            activation: announced,
-            version: None,
-            features: FeatureSet::default(),
-            binary_hash: [0; 32],
-            rules_digest: [0; 32],
-            vectors_root: [0; 32],
-            vectors_len: 0,
-            shadow_blocks: 0,
-            sunsets: vec![SunsetSpec {
-                suite: suite.to_byte(),
-                sunset_height: announced + WINDOW,
-                emergency: false,
-            }],
-        }
-    }
-
-    #[test]
-    fn a_far_council_sunset_does_not_block_a_later_governance_upgrade() {
-        // H1: the sunset is announced near the horizon; a governance upgrade at
-        // its first legal height is before that announcement. The old shared
-        // floor refused it. Sunsets and versions order only among themselves.
-        let far = NOW + MAX_SCHEDULE_HORIZON_BLOCKS - WINDOW;
-        let schedule = with_sunset(SuiteId::MlDsa65, far);
-        let first_legal = NOW + MIN_UPGRADE_LEAD_BLOCKS;
-        schedule
-            .admit(
-                &version_at(first_legal),
-                NOW,
-                MIN_UPGRADE_LEAD_BLOCKS,
-                DEFAULT,
-                DEVNET,
-            )
-            .expect("a version after a far sunset is admitted");
-    }
-
-    #[test]
-    fn a_council_sunset_after_a_pending_upgrade_does_not_veto_a_later_upgrade() {
-        // H1: a pending version at `pending` and a sunset announced after it.
-        // A version between them is still admitted.
-        let pending = NOW + MIN_UPGRADE_LEAD_BLOCKS;
-        let sunset_at = pending + 500_000;
-        let mut schedule = with_sunset(SuiteId::MlDsa65, sunset_at);
-        schedule.upgrades = UpgradeSchedule::new(vec![ProtocolUpgrade {
-            features: FeatureSet(FeatureSet::DVP),
-            ..ProtocolUpgrade::new(SUPPORTED_VERSION_FOR_TESTS, pending, RULES)
-        }])
-        .unwrap();
-        schedule.last_version_height = pending;
-        let between = pending + 1;
-        let request = ScheduleRequest {
-            version: Some(SUPPORTED_VERSION_FOR_TESTS + 1),
-            ..version_at(between)
-        };
-        schedule
-            .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
-            .expect("a version between a version and a later sunset is admitted");
-    }
-
-    #[test]
-    fn a_height_past_the_horizon_is_refused_for_versions_and_sunsets() {
-        let beyond = NOW + MAX_SCHEDULE_HORIZON_BLOCKS + 1;
-        assert!(
-            empty()
-                .admit(
-                    &version_at(beyond),
-                    NOW,
-                    MIN_UPGRADE_LEAD_BLOCKS,
-                    DEFAULT,
-                    DEVNET
-                )
-                .is_err()
-        );
-        // A sunset whose sunset height passes the horizon is refused too.
-        let late_sunset = NOW + MAX_SCHEDULE_HORIZON_BLOCKS - WINDOW + 1;
-        assert!(
-            empty()
-                .admit(
-                    &council_sunset(late_sunset, SuiteId::MlDsa65),
-                    NOW,
-                    COUNCIL_SUNSET_LEAD_BLOCKS,
-                    DEFAULT,
-                    DEVNET
-                )
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn the_governance_default_suite_cannot_be_sunset() {
-        // H2: sunsetting the default would make every block refuse its frames.
-        // ML-DSA-65 sunset while it is the governance default: refused.
-        let sunset = council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::MlDsa65);
-        assert!(
-            empty()
-                .admit(
-                    &sunset,
-                    NOW,
-                    COUNCIL_SUNSET_LEAD_BLOCKS,
-                    SuiteId::MlDsa65,
-                    DEVNET
-                )
-                .is_err()
-        );
-        // Once governance has moved the default to ML-DSA-87, it is admitted.
-        assert!(
-            empty()
-                .admit(&sunset, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT, DEVNET)
-                .is_ok()
-        );
-    }
-
-    #[test]
-    fn a_default_suite_with_a_schedule_entry_cannot_be_chosen_by_governance() {
-        // H2: the governance default may not name a suite already scheduled.
-        let value = maya_dex::Amount::from_u64(u64::from(SuiteId::MlDsa65.to_byte()));
-        let scheduled = with_sunset(SuiteId::MlDsa65, NOW + COUNCIL_SUNSET_LEAD_BLOCKS);
-        assert!(
-            check_parameter(
-                ParameterKey::DefaultSignatureSuite,
-                value,
-                &scheduled.sunsets
-            )
-            .is_err()
-        );
-        assert!(
-            check_parameter(
-                ParameterKey::DefaultSignatureSuite,
-                value,
-                &SuiteSunsets::EMPTY
-            )
-            .is_ok()
-        );
-    }
-
-    #[test]
-    fn a_suite_the_network_does_not_permit_cannot_be_sunset() {
-        // Ed25519 has no post-quantum security and is not permitted on mainnet.
-        let request = council_sunset(NOW + COUNCIL_SUNSET_LEAD_BLOCKS, SuiteId::Ed25519);
-        assert!(
-            empty()
-                .admit(&request, NOW, COUNCIL_SUNSET_LEAD_BLOCKS, DEFAULT, DEVNET)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn zkml_is_admitted_but_halts_this_binary_at_its_activation() {
-        // M3: this binary cannot verify zkML proofs, so an entry switching it on
-        // halts it rather than running unverified proofs. Admission does not
-        // refuse it: a later binary with a real verifier writes the same entry,
-        // and a refusal here would fork at the vote.
-        let activation = NOW + MIN_UPGRADE_LEAD_BLOCKS;
-        let request = ScheduleRequest {
-            features: FeatureSet(FeatureSet::ZKML),
-            binary_hash: [0; 32],
-            ..version_at(activation)
-        };
-        empty()
-            .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
-            .expect("admitted");
-        let (entry, _) = EffectiveSchedule::entry_for(&request);
-        let schedule = UpgradeSchedule::new(entry.into_iter().collect()).unwrap();
-        assert!(schedule.check(activation - 1).is_ok());
-        assert!(schedule.check(activation).is_err());
-        assert_eq!(schedule.features().zkml, u64::MAX);
-    }
-
-    #[test]
-    fn a_sunset_only_entry_that_names_a_release_is_refused() {
-        // CON-14: a release hash belongs to a version. `entry_for` writes no
-        // `up:v` record for a sunset-only entry, so a hash on one would be
-        // committed in the proposal and then silently dropped.
-        let announced = NOW + MIN_UPGRADE_LEAD_BLOCKS;
-        let named = ScheduleRequest {
-            binary_hash: [1; 32],
-            ..council_sunset(announced, SuiteId::MlDsa65)
-        };
-        let err = empty()
-            .admit(&named, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
-            .expect_err("a sunset-only entry with a release hash is refused");
-        assert!(err.to_string().contains("names no release"), "{err}");
-        empty()
-            .admit(
-                &council_sunset(announced, SuiteId::MlDsa65),
-                NOW,
-                MIN_UPGRADE_LEAD_BLOCKS,
-                DEFAULT,
-                DEVNET,
-            )
-            .expect("the same entry with no release hash is admitted");
-    }
-
-    #[test]
-    fn a_version_entry_names_its_rules_and_carries_no_shadow_run() {
-        // Hook X12: a version that cannot say which rules it runs is refused
-        // when it is written, on every chain.
-        let activation = NOW + MIN_UPGRADE_LEAD_BLOCKS;
-        let admit = |request: &ScheduleRequest| {
-            empty().admit(request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
-        };
-        let unnamed = ScheduleRequest {
-            rules_digest: [0; 32],
-            ..version_at(activation)
-        };
-        let err = admit(&unnamed).expect_err("a zero rules digest is refused");
-        assert!(err.to_string().contains("no rules digest"), "{err}");
-        admit(&version_at(activation)).expect("a named digest is admitted");
-
-        let shadow = ScheduleRequest {
-            shadow_blocks: 1,
-            ..version_at(activation)
-        };
-        let err = admit(&shadow).expect_err("a shadow run is refused");
-        assert!(err.to_string().contains("shadow_blocks"), "{err}");
-
-        let half_log = ScheduleRequest {
-            vectors_len: 3,
-            ..version_at(activation)
-        };
-        assert!(admit(&half_log).is_err(), "a length without a root");
-        let log = ScheduleRequest {
-            vectors_root: [7; 32],
-            vectors_len: 3,
-            ..version_at(activation)
-        };
-        admit(&log).expect("a root and its length are admitted");
-
-        // A sunset-only entry writes no `up:v` record, so a digest or a log
-        // on one would be committed in the proposal and then dropped.
-        let sunset_with_rules = ScheduleRequest {
-            rules_digest: RULES,
-            ..council_sunset(activation, SuiteId::MlDsa65)
-        };
-        assert!(admit(&sunset_with_rules).is_err());
-    }
-
-    #[test]
-    fn a_value_bearing_chain_refuses_a_bit_outside_the_allow_list_at_admission() {
-        // Owner decision 14: on a chain that carries value, the same entries
-        // that halt a devnet at activation are refused when they are written.
-        let activation = NOW + MIN_UPGRADE_LEAD_BLOCKS;
-        for bit in [
-            FeatureSet::WORK_CLAIM,
-            FeatureSet::DVP,
-            FeatureSet::ZKML,
-            1 << 63,
-        ] {
-            let request = ScheduleRequest {
-                features: FeatureSet(bit),
-                ..version_at(activation)
-            };
-            assert!(
-                empty()
-                    .admit(
-                        &request,
-                        NOW,
-                        MIN_UPGRADE_LEAD_BLOCKS,
-                        DEFAULT,
-                        ChainRule::value_bearing_at(NOW)
-                    )
-                    .is_err(),
-                "bit {bit:#x} on a value-bearing chain"
-            );
-            assert!(
-                empty()
-                    .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT, DEVNET)
-                    .is_ok(),
-                "bit {bit:#x} on a devnet"
-            );
-        }
-        let allowed = ScheduleRequest {
-            features: FeatureSet(crate::state::constitution::MAINNET_ALLOWED),
-            ..version_at(activation)
-        };
-        empty()
-            .admit(
-                &allowed,
-                NOW,
-                MIN_UPGRADE_LEAD_BLOCKS,
-                DEFAULT,
-                ChainRule::value_bearing_at(NOW),
-            )
-            .expect("the allow-list itself is admitted");
-    }
-}
+#[path = "upgrades_tests.rs"]
+mod tests;

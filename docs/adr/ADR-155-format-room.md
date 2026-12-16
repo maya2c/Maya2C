@@ -22,21 +22,13 @@ once afterwards.
 
 ## Decision
 
-Each item below is a guarantee the chain makes from its genesis block once
-the pull request that implements it has landed. They ship as separate pull
-requests, stacked where an open PR already owns the code; the rule IDs are in
-`spec/`. Which PR brings which item, and so what is in the tree when only
-some of them have landed:
-
-| Item | Pull request |
-|---|---|
-| 1, 2, and §6's account auth kind and proof version byte | #696 |
-| 3 | #702 |
-| 4, and §6's reserved wire version 14 | #705 |
-| 5 | #700 |
-
-An item whose PR has not landed is a decision, not yet a property of the
-code: its tests, vectors and spec rules arrive with that PR.
+Each item below is a guarantee the chain makes from its genesis block. They
+ship as separate pull requests, stacked where an open PR already owns the
+code; the rule IDs are in `spec/`. Items 1, 2 and 6 (auth kind, proof
+version) land with #696, and item 5 with #700. Items 3 and 4 and the
+transaction version 14 bullet are **pending**: #702 and #705 carry the code
+and tests, and each flips its own line when it lands. Until then they are the
+decision, not a guarantee of this tree.
 
 ### 1. Double-signing is provable at any block size (NEW-1, CON-18)
 
@@ -51,7 +43,8 @@ batch_root   = blake3_derive_key("maya2c dag-bft vertex batch v1",   m ‖ blake
 
 A proposal signature covers the header, so equivocation evidence is two signed
 headers (`1 ‖ epoch ‖ round ‖ author_u32 ‖ timestamp_ms ‖ parents_root ‖
-batch_root ‖ sig`), 8,293 bytes at most each, whatever the two vertices carried.
+batch_root ‖ sig`), each at most 101 bytes plus the largest validator
+signature (4,728 bytes with ML-DSA-87, ADR-153), whatever the two vertices carried.
 Before, evidence was two whole `Propose` frames: two full 4 MiB batches made a
 report of 8,415,023 bytes, twice the 4 MiB transaction cap, so the offence could
 not be filed at all (`format_room_tests`, red run). The engine also keeps
@@ -64,13 +57,23 @@ Every validator id on the DAG-BFT wire (sender, addressee, author, voter) is
 four bytes, and the digest hashes the author as four bytes. The in-memory
 index stays `u16` in this build, and an id above 65,535 is refused at decode,
 so a committee wider than that later is a binary change that alters no
-encoding and no digest. The gossip frame version is 2.
+encoding and no digest. Broadcast (addressee) and no-sender (an observer's
+frame) travel as `0xFFFFFFFF`, which is never a validator id at any width: a
+vertex author or voter of all ones is refused, and `0x0000FFFF` is the
+ordinary id 65,535 there. In a frame's sender and addressee this build
+refuses 65,535: it is the in-memory broadcast value, so accepting it would give
+one frame two encodings (no committee of this build reaches that index). A 16-bit sentinel written as `0x0000FFFF` would have
+turned into validator 65,535's address the day the index widened, so the
+sentinel is fixed in the bytes, not in the in-memory type. The gossip frame
+version is 2.
 
 Not changed here: the block attestation frame (ADR-038) still carries a
 two-byte validator index. Attestations are not stored on chain yet; the
 evidence format CON-05 adds for them (open PRs #680 and #686) should use four.
 
 ### 3. Block bytes and transaction count move by vote, inside compiled ceilings (B1, NEW-4)
+
+*Pending #702 / #705.*
 
 `BlockMaxBytes` and `BlockMaxTransactions` become `ParameterKey`s (tags 21
 and 22) with the block-validity lead of ADR-082 amendment b. Their ranges end at
@@ -87,6 +90,8 @@ the governed `vm.max_module_bytes` range allows (2 MiB), so no passed vote can
 set a module size every decoder refuses.
 
 ### 4. The header has a slot for roots it does not compute yet (C12, B5, B6)
+
+*Pending #705.*
 
 One 32-byte extension root is reserved in the header, inside the bytes the
 block id and the proof of work cover. It is all zeros, and a header with any
@@ -163,11 +168,14 @@ never a sunset.
 ### 6. Accounts, transactions and proofs have their version bytes (P7, B17, P3)
 
 - An account record is 41 bytes: balance, nonce, then an auth kind byte
-  (0 = the address's own key, the only kind executed). The byte is in every
+  (0 = the authorization the address commits to under the transaction
+  versions in force: a single key of any transaction suite, or a v8 multisig
+  policy; vault rules stay in their own record. It is the only kind
+  executed, and every account at genesis has it). The byte is in every
   state leaf (ROOT-1). A smart-account policy or another key scheme is a new
   kind a scheduled upgrade defines, not a new record layout. A record naming
   an unknown kind is refused.
-- Transaction wire version 14 is reserved for a transaction carrying an
+- *(Pending #702 / #705.)* Transaction wire version 14 is reserved for a transaction carrying an
   access list, its declared read and write set (B17, pre-genesis half; the
   next number after the v4 umbrella's claims). It is refused at decode by name
   until the rule that defines its layout activates, so the number can never
@@ -177,6 +185,38 @@ never a sunset.
 - A STARK proof starts with a version byte (1). A later circuit, field or hash
   is a new version a verifier can tell apart from the bytes alone; an unknown
   one is refused before decoding.
+
+### 7. Evidence names its kind; attestations carry four-byte ids (amendment 2026-12-01; X15, decision 6)
+
+Owner decision 2026-11-30 (#6, hook X15), landed with #696 on top of #693.
+
+- **Evidence kind byte (CON-18).** The staking evidence action is
+  `0x05 ‖ kind ‖ body`. Kind 0 is consensus equivocation, its body the two
+  length-prefixed signed headers of item 1, unchanged. Kind 1 (an invalid
+  state transition in a certified block) and kind 2 (a bonded account
+  signing two contradictory statements) are reserved; they, and every other
+  kind, are refused at decode whatever follows, until a binary that activates
+  the kind defines its body. One evidence action can then carry more than a
+  double sign without a second action format. The old layout without the
+  kind byte is not read as kind 0. The registry (spec/11, ADR-156) holds the
+  numbers: R9 lists the kinds, and the activations are feature bits 55
+  (`EVIDENCE_TRANSITION`, kind 1) and 56 (`SINGLE_VOICE`, kind 2), both
+  reserved. Decoding a kind does not depend on the feature set today: no
+  binary defines a body for either, so refusing them unconditionally is the
+  only rule two nodes can agree on.
+- **Transition purity (STF-10).** Applying one transaction is a pure function
+  of its pre-state witness, the transaction and the block context, stated in
+  spec/03 with a vector: a record the transaction does not read does not
+  change its outcome. Kind 1 depends on it.
+- **Attestation index (CON-19).** The block attestation frame carries the
+  attester's committee index as `u32`, as #693 already signs it (CON-21), so
+  attestation equivocation evidence is a four-byte-id format as well. The
+  in-memory index stays `u16`; a wider index, all ones included, is refused
+  at decode.
+
+Not done here: no kind-1 or kind-2 body, verifier or slashing rule exists,
+and the per-block trace root an invalid-transition proof would want is not
+added (it hashes on the apply path and is unmeasured).
 
 ## Consequences
 
@@ -188,7 +228,8 @@ never a sunset.
 - Validators widen nothing in memory today; the four-byte ids cost two bytes
   per id on the wire.
 - Each refused value (an unknown certificate version, an id over 65,535, an
-  unknown auth kind, an unknown proof version, a non-zero extension root) is a
+  unknown auth kind, an unknown proof version, and with #705 a non-zero
+  extension root) is a
   decode error, so an old binary meeting a new encoding stops instead of
   reading it as something else.
 
@@ -208,15 +249,24 @@ never a sunset.
 
 - 24 (execution reproduces the declared root): roots change, the rule does not.
 - 25 (state under the root): the auth kind is inside the account leaf.
-- 31 (transaction wire): version 14 is reserved; versions 5 to 8 are unchanged.
-- 33 (block byte cap): the cap becomes a governed value under a compiled
-  ceiling; `block_bytes_tests.rs` pins both.
-- 34 (upgrade schedule): the upgrade record layout widens.
+- 34 (upgrade schedule): the upgrade record layout widens (item 5, #700).
+
+Pending with items 3 and 4 (each later PR adds its line when it lands): 31
+(version 14 reserved) and 33 (the block byte cap under a compiled ceiling).
 
 ## Verification
 
-Red runs before each change and green runs after are in each item's pull
-request. Item 5 (#700): `crates/node/tests/upgrade_record_tests.rs`, the
+Red runs before each change and green runs after are in the pull requests and
+`reports/sessions/2026-11-24-format-room.md`. Item 7: `format_room_tests` (evidence
+kinds 0, 1, 2 and unknown; the attestation index), `evidence_action` vectors
+in `consensus.json` and STF-10's `untouched-record-does-not-change-the-outcome`
+in `state_transitions.json`. Vectors: CON-18, CON-19 in
+`spec/tests/consensus.json` (the vertex digest, the certificate record and the
+signed header with its refusals, and ROOT-1's account record with an unknown
+auth kind); ROOT-1's leaf in `spec/tests/state_transitions.json`,
+regenerated by `cargo run -p maya-spec-ref --bin spec-vectors`.
+
+Item 5 (#700): `crates/node/tests/upgrade_record_tests.rs`, the
 high-bit halt cases in `unknown_bit_halt_tests.rs`,
 `upgrade_schedule_tests.rs` and `bft_node_tests.rs` (feature bit 127, above
 what a 64-bit record could carry), and the sunset-only refusal in
@@ -226,9 +276,7 @@ what a 64-bit record could carry), and the sunset-only refusal in
 `spec/tests/consensus.json` (from `crates/spec-ref/src/upgrade.rs`, replayed
 by `consensus_conformance.rs` and `spec/verifier-ts`), the genesis-id and
 refusal tests in `genesis_tests.rs`, and the record, refusal and reserved-kind
-tests in `upgrade_record_tests.rs`. The other items add their
-own targets and vectors (CON-18 and CON-19 in `spec/tests/consensus.json`,
-ROOT-1 in `spec/tests/state_transitions.json`) when they land.
+tests in `upgrade_record_tests.rs`.
 
 ## Prior art
 
