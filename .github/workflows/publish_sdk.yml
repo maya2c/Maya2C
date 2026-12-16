@@ -71,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           # vitest 5 requires Node 22+ (dev toolchain only; `engines` is for consumers).
           node-version: "22"
@@ -146,7 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           # The rust-toolchain.toml pin. This was "1.88", meant to match
           # `rust-version`, but it could not have compiled anything: cibuildwheel
@@ -162,7 +162,7 @@ jobs:
       # manylinux this needs a toolchain the default image does not have, which
       # is why cibuildwheel drives the Linux build inside a container.
       - name: Build wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           # The crate moved to sdks/ on 2026-09-20; `sdk-ffi` named nothing.
           package-dir: sdks/sdk-ffi
