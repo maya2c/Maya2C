@@ -353,7 +353,10 @@ jobs:
     # locally. A cancelled job keeps no log, so the limit was hiding results
     # rather than catching hangs; .config/nextest.toml now kills a hung test
     # after 20 minutes and names it.
-    timeout-minutes: 150
+    # 240, not 150: on 2026-12-15 master run 49522314175 was cancelled at
+    # 151 minutes with no failing test, and a cancelled master run stalls
+    # every merge behind it. A hung test is still caught by nextest.toml.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Free runner disk

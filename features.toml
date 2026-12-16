@@ -3092,7 +3092,7 @@ tier = "core"
 class = "REAL"
 status = "verified"
 tests = ["crates/node/tests/genesis_tests.rs", "crate:genesis-ceremony"]
-note = "Multi-party genesis key ceremony, distinct from the genesis file writer. Keys only on an offline machine (network-interface check, fail closed off Linux) with optional dice mixed into OS randomness (ADR-183)."
+note = "Multi-party genesis key ceremony, distinct from the genesis file writer. A value-bearing chain needs at least 7 validators, the same floor as genesis-check (ADR-047 amendment; mainnet_needs_seven_validators_a_testnet_does_not), and a value-bearing ceremony without --validators is refused (a_mainnet_without_a_committee_is_refused_and_a_testnet_may_omit_one). Keys only on an offline machine (network-interface check, fail closed off Linux) with optional dice mixed into OS randomness (ADR-183)."
 
 [[subsystem]]
 id = "benchmark-suite"
