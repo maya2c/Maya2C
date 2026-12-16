@@ -526,8 +526,12 @@ impl StateDB {
         record.dispute_balance_b = closure.balance_b;
         record.dispute_closer = *submitter;
         record.dispute_commitment = closure.revocation_commitment;
-        record.dispute_deadline = context
-            .height
+        // On the channels clock, not the height: a pause of the module
+        // refuses the penalty claim, so it must not run the window down
+        // (ADR-190 amendment 2026-12-15). Equal to the height until the
+        // module is first halted.
+        record.dispute_deadline = self
+            .module_clock(overlay, Module::Channels, context.height)?
             .checked_add(record.dispute_window)
             .ok_or(NodeError::BalanceOverflow)?;
 
@@ -609,11 +613,13 @@ impl StateDB {
         }
 
         // Finalizing early would close the very window the penalty depends on.
-        if context.height < record.dispute_deadline {
+        // `height` in the error is the channels clock the deadline is kept on.
+        let clock = self.module_clock(overlay, Module::Channels, context.height)?;
+        if clock < record.dispute_deadline {
             return Err(NodeError::DisputeWindowOpen {
                 channel,
                 deadline: record.dispute_deadline,
-                height: context.height,
+                height: clock,
             });
         }
 

@@ -85,7 +85,9 @@ pub struct ChannelRecord {
     pub dispute_balance_a: U256,
     /// Party B's balance in the disputed state.
     pub dispute_balance_b: U256,
-    /// Height at and after which a dispute may be finalized.
+    /// Channels-module clock at and after which a dispute may be finalized
+    /// (`StateDB::module_clock`): the height, less every block the module
+    /// was halted. The two are equal until the module is first halted.
     pub dispute_deadline: u64,
     /// Address that submitted the disputed state. Only the *other* party may
     /// claim a penalty — the closer proving its own state stale is meaningless.

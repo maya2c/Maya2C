@@ -226,9 +226,16 @@ leaving the rest of a broken subsystem running.
 | `Dex` | assets, pools, liquidity, swaps, routes, the order book |
 | `Shielded` | the shielded pool |
 | `Oracle` | price feeds and the randomness beacon |
-| `Governance` | stake, proposals, votes, work claims |
+| `Governance` | proposals and votes |
 | `Vm` | contract deploy and call |
 | `Sealed` | the sealed mempool: envelopes and decryption shares |
+| `Mining` | mining shares and work claims (tag 13) |
+| `Locks` | governance stake lock and unlock (tag 14) |
+
+The table lists the modules this section discusses; `Module` in
+`invariant_guard/mod.rs` has the full set. Mining and locks left the
+`Governance` breaker in the ADR-190 amendment of 2026-12-15: a pause of the
+vote must never stop miners' pay or trap locked coin (spec WIN-5).
 
 There is **no `Transfer` module**, and that is the design rather than an
 omission. `Module::of(TxKind::Transfer)` returns `None`, so a plain
@@ -241,8 +248,15 @@ if it is to survive somebody adding a module.
 ### The record
 
 ```text
-g:guard:<module tag>  ->  module | invariant | tripped_at | until
+g:guard:<module tag>  ->  module | invariant | tripped_at | until | paused_before
 ```
+
+`paused_before` counts the halted blocks of every earlier window. A pause
+extends its own module's deadlines by its length (spec WIN-6): an open
+proposal's schedule moves one block per halted governance block, and a channel
+dispute deadline is kept on the channels clock (`StateDB::module_clock`, the
+height less the halted blocks), so a pause that refuses the defender cannot
+also run their window down.
 
 `until = tripped_at + 3,600`, saturating: one hour at one block per second
 (60 × 60 s ÷ 1 s). Until 2026-12 it was 100, written as "roughly twenty-five

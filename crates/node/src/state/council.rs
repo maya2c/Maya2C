@@ -22,7 +22,7 @@ use crate::error::{NodeError, Result};
 use crate::state::context::BlockContext;
 use crate::state::db::{Overlay, StateDB};
 use crate::state::invariant_guard::Module;
-use crate::state::invariant_guard::breaker::{BreakerRecord, Invariant, guard_key};
+use crate::state::invariant_guard::breaker::Invariant;
 use crate::state::upgrades::{
     COUNCIL_SUNSET_LEAD_BLOCKS, EffectiveSchedule, ScheduleRequest, SunsetSpec,
 };
@@ -178,7 +178,7 @@ impl StateDB {
         };
         let module = Module::from_tag(module_tag)
             .ok_or_else(|| NodeError::Decode(format!("unknown module {module_tag}")))?;
-        let record = match action.kind {
+        let until = match action.kind {
             // Returned above; refused here rather than trusted to stay that way.
             CouncilKind::SunsetSuites { .. } => return refuse("a sunset is not a pause".into()),
             CouncilKind::Pause { blocks, .. } => {
@@ -188,23 +188,19 @@ impl StateDB {
                         council.max_pause_blocks
                     ));
                 }
-                BreakerRecord {
-                    module,
-                    invariant: Invariant::CouncilPause,
-                    tripped_at: context.height,
-                    until: context.height.saturating_add(blocks),
-                }
+                context.height.saturating_add(blocks)
             }
             // Ending a pause writes one that has already expired, so the
             // record still says who last acted and when.
-            CouncilKind::Resume { .. } => BreakerRecord {
-                module,
-                invariant: Invariant::CouncilPause,
-                tripped_at: context.height,
-                until: context.height,
-            },
+            CouncilKind::Resume { .. } => context.height,
         };
-        StateDB::put_record(overlay, guard_key(module), record.encode().to_vec());
+        self.write_breaker(
+            overlay,
+            module,
+            Invariant::CouncilPause,
+            context.height,
+            until,
+        )?;
         council.nonce = council.nonce.saturating_add(1);
         StateDB::put_record(overlay, COUNCIL_KEY.to_vec(), council.encode());
         Ok(())
