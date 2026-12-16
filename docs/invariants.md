@@ -215,6 +215,9 @@ phase that did it.
     so the breaker cannot be *bought*: `SHIELDED_DRAIN_FLOOR` exempts a pool too
     thin for its percentage to mean anything, because a rate with no floor is a
     lever anyone can pull to halt the module for the price of one fee.
+    (Open: at `COIN_DECIMALS = 24` the floor's 1,000,000 base units is
+    10^-18 of a coin and no longer does this; it must be rescaled before any
+    genesis activates the shielded pool, ADR-190.)
     `g:guard:` sits under the governance prefix (asserted at compile time) so it
     is already under the state root per 25.
     `crates/node/tests/exploit_replays.rs` pins it; see
@@ -284,6 +287,17 @@ phase that did it.
     `crates/node/tests/council_pause_tests.rs`
     (`a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version`)
     — ADR-082.
+    A version entry is exactly the last scheduled version plus one (2 on an
+    empty schedule), at genesis and on chain, and no entry's heights lie past
+    `MAX_SCHEDULE_HORIZON_BLOCKS` from the earliest height it can be written
+    at, so one entry can neither close the schedule (`u32::MAX`) nor skip to a
+    version no binary implements (CON-28, CON-29; ADR-082 amendment 2026-12-07).
+    Pinned by `upgrade_schedule_tests.rs`
+    (`a_version_that_skips_one_is_refused_at_proposal_and_writes_nothing`,
+    `an_activation_past_the_horizon_from_the_first_execution_height_is_refused_at_proposal`),
+    `upgrade_rehearsal.rs`
+    (`a_genesis_that_skips_a_version_or_passes_the_horizon_is_refused`) and
+    the `schedule_entry` vectors in `spec/tests/consensus.json`.
     A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
     tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
     (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block

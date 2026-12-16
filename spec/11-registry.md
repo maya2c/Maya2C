@@ -438,7 +438,13 @@ SDKs, the light client) are outside the scan and are not listed.
 | `maya2c.successor-claim.v1` | ownership claim on a successor chain | reserved | hook X17 |
 | `maya2c.kill-ticket.v1` | pre-signed revocation of an agent's authority | reserved | hook X4 |
 | `maya2c.island-batch.v1` | offline payment batch | reserved | hook X10 |
-| `maya2c.beacon-checkpoint.v1` | compact signed checkpoint | reserved | hooks X8, X21 |
+| `maya2c.beacon-checkpoint.v1` | beacon frame v1, hash-only checkpoint (spec/07 BCN-1..BCN-8, ADR-173; reference in `spec-ref/beacon.rs`, outside the scanned trees) | reserved | hooks X8, X21 |
+
+**Address tags.** The keyless protocol addresses (spec/03 STF-11, ADR-157)
+are ASCII tags zero-padded to 32 bytes, not domains: `maya2c/mining/reserve/v1`,
+`maya2c/fee/collector/v1` and `maya2c/promise/bond/v1` (the fee sink is 32 zero
+bytes). The code writes them as byte arrays, so the scan above does not see
+them. No domain may take one of these strings.
 
 ## R12. Annex item types
 
