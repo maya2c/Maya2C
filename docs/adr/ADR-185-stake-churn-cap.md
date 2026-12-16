@@ -183,7 +183,10 @@ The review's recommended design (items 1 to 4 under "What this does not close") 
    own timestamp; the node refuses it on load and `cargo xtask genesis-check` refuses the file.
    `genesis-ceremony` writes the earliest allowed value unless `--staking-opening-time` says
    otherwise, and states it on the commitment sheet. A genesis without one (a devnet) has no
-   bootstrap phase and no cap.
+   bootstrap phase and no cap. Where the opening time or the minimum stake age is non-zero,
+   the clock starts at the genesis timestamp: left at zero, stake bonded in block 1 got a
+   ready time `min_stake_age_secs` after 1970 and voted at the first boundary (review of
+   #745).
 2. **The rate is certified time, not epochs.** The budget is
    `committee_stake × min(clock − epoch_start, 86,400) ÷ (833 × 3,600)`, at least one unit:
    1/833 (about 0.12%) of the committee per hour. The clock is the block header's timestamp,

@@ -1111,6 +1111,13 @@ impl GenesisConfig {
         }
         state.active.clone_from(&active);
         state.params.opening_time = params.opening_time;
+        // STK-26: where time matters the clock starts at the genesis
+        // timestamp. Left at 0, stake bonded in block 1 would be ready at
+        // `min_stake_age_secs` after 1970 and vote at the first boundary.
+        // Devnets (both zero) keep the clock at 0 and their version-3 record.
+        if params.opening_time != 0 || params.min_stake_age_secs != 0 {
+            state.observe_time(self.timestamp);
+        }
         // Genesis bonds are eligible for epoch 0's rewards, not pending.
         state.pending_self.clear();
         state.pending_delegations.clear();

@@ -125,8 +125,12 @@ impl Mesh {
     }
 
     fn with(stake_weighted: bool) -> Self {
+        Self::of(&genesis_with(stake_weighted), 0)
+    }
+
+    /// A mesh on `config` whose engine clock starts at `now` milliseconds.
+    fn of(config: &GenesisConfig, now: u64) -> Self {
         let root = TempDir::new().unwrap();
-        let config = genesis_with(stake_weighted);
         let committee: Arc<[VerifyingKey]> = config
             .bft
             .as_ref()
@@ -158,9 +162,13 @@ impl Mesh {
                     ..Params::default()
                 },
             };
-            let (driver, step) =
-                BftDriver::open(&setup, &root.path().join(format!("bft-{i}")), &mut chain, 0)
-                    .unwrap();
+            let (driver, step) = BftDriver::open(
+                &setup,
+                &root.path().join(format!("bft-{i}")),
+                &mut chain,
+                now,
+            )
+            .unwrap();
             opening.push((i, step));
             members.push(Member { driver, chain });
         }
@@ -168,7 +176,7 @@ impl Mesh {
             root,
             members,
             queue: VecDeque::new(),
-            now: 0,
+            now,
             equivocations: Vec::new(),
         };
         for (i, step) in opening {
@@ -972,4 +980,167 @@ fn get_supply_counts_what_staking_holds() {
     );
     assert_eq!(report.total, expected);
     assert_eq!(report.circulating, expected);
+}
+
+/// STK-26 and STK-21 through running nodes, so the node wiring of the
+/// bootstrap rules is pinned and not only the staking crate: the genesis
+/// loader writes the opening time and the minimum stake age into the record
+/// and starts the clock at the genesis timestamp; every block moves the clock
+/// to its header time; a `Register` before the opening is refused; one after
+/// it waits in `entering` and stays out of the committee until its age has
+/// passed. Losing either line of the wiring would launch a chain with
+/// registration open and no churn cap, or with registration never opening.
+#[test]
+fn registration_waits_for_the_opening_and_new_stake_for_its_age() {
+    const HOUR: u64 = 3_600;
+    let mut config = genesis();
+    let t0 = config.timestamp;
+    let opening = t0 + HOUR;
+    staking_of(&mut config).opening_time = Some(opening);
+    staking_of(&mut config).rules = Some(StakingRules {
+        min_stake_age_secs: HOUR,
+        ..StakingRules::DEVNET
+    });
+    config.validate().unwrap();
+    // A minute after genesis, so a block's certified time is above `t0`.
+    let mut mesh = Mesh::of(&config, (t0 + 60) * 1_000);
+
+    // (a) The genesis record carries both values, clock at the genesis time.
+    let genesis_record = record(&mesh);
+    assert_eq!(genesis_record.staking.params.opening_time, opening);
+    assert_eq!(genesis_record.staking.params.min_stake_age_secs, HOUR);
+    assert_eq!(
+        genesis_record.staking.clock, t0,
+        "the clock starts at genesis"
+    );
+    assert_eq!(
+        genesis_record.encode()[0],
+        5,
+        "a record with churn state is v5"
+    );
+
+    a_first_block_delegation_waits_its_age(&mut mesh, t0 + HOUR);
+
+    // (b) + (c) Before the opening: every node ordered the Register and
+    // dropped it, and the clock follows the tip's certified time.
+    let newcomer = validator_id(&validator_key(4).verifying_key().to_bytes());
+    let early = register(4, 20_000, 1);
+    mesh.submit(&early);
+    mesh.run_until(|m| {
+        m.members
+            .iter()
+            .all(|x| x.chain.height() >= 3 && !x.driver.is_queued(&early.txid()))
+    });
+    mesh.agree();
+    assert!(mesh.members.iter().all(|x| x.chain.height() >= 3));
+    let chain = &mesh.members[0].chain;
+    let tip_time = chain.get(&chain.tip()).unwrap().header.timestamp;
+    let now = record(&mesh);
+    assert!(tip_time > t0 && tip_time < opening, "tip time {tip_time}");
+    assert_eq!(now.staking.clock, tip_time, "the clock is the tip's time");
+    assert_eq!(now.encode()[0], 5);
+    assert!(
+        !now.staking.validators.contains_key(&newcomer),
+        "Register before the opening time was accepted"
+    );
+
+    // (d) Past the opening a Register (nonce 1 again: the first consumed
+    // nothing) is accepted, once a block whose certified time is past it has
+    // moved the clock, and waits in `entering`.
+    mesh.now = (opening + 60) * 1_000;
+    mesh.run_until(|m| {
+        m.members.iter().all(|x| {
+            x.chain
+                .state()
+                .committed_staking()
+                .unwrap()
+                .unwrap()
+                .staking
+                .clock
+                >= opening
+        })
+    });
+    mesh.submit(&register(4, 15_000, 1));
+    mesh.run_until(|m| record(m).staking.validators.contains_key(&newcomer));
+    let now = record(&mesh);
+    assert!(
+        now.staking.validators.contains_key(&newcomer),
+        "never registered"
+    );
+    assert!(now.staking.clock >= opening);
+    let entry = now
+        .staking
+        .entering
+        .iter()
+        .find(|e| e.validator == newcomer)
+        .copied()
+        .expect("a new bond waits in entering");
+    assert_eq!(entry.amount, maya_ledger_math::Amount::from_u64(15_000));
+    assert!(entry.ready_time >= now.staking.clock + HOUR);
+
+    // Two boundaries inside its age: still out of the committee.
+    let epoch = mesh.members[0].driver.epoch();
+    mesh.run_until(|m| m.all_in_epoch(epoch + 2));
+    assert!(mesh.all_in_epoch(epoch + 2), "no epoch boundary reached");
+    mesh.agree();
+    assert!(record(&mesh).staking.clock < entry.ready_time);
+    assert!(
+        !mesh.committee(0).contains(&newcomer),
+        "stake younger than min_stake_age_secs was seated"
+    );
+
+    // Once its age has passed it enters, within the churn budget, at the
+    // next boundary, and every node seats it. A day on, so the budget is a
+    // full day's share (40,000 x 24 / 833 = 1,152): the 500 delegation ahead
+    // of it in the queue takes 500 and the rest is the newcomer's.
+    mesh.now = (entry.ready_time + 86_400) * 1_000;
+    let epoch = mesh.members[0].driver.epoch();
+    mesh.run_until(|m| m.all_in_epoch(epoch + 2));
+    assert!(mesh.all_in_epoch(epoch + 2), "no epoch boundary reached");
+    mesh.agree();
+    let committee = mesh.committee(0);
+    assert!(committee.contains(&newcomer), "aged stake never entered");
+    for i in 0..NODES {
+        assert_eq!(
+            mesh.committee(i),
+            committee,
+            "node {i} chose another committee"
+        );
+    }
+}
+
+/// Node 0's committed staking record.
+fn record(mesh: &Mesh) -> custom_l1_node::state::staking::StakingRecord {
+    mesh.members[0]
+        .chain
+        .state()
+        .committed_staking()
+        .unwrap()
+        .unwrap()
+}
+
+/// D6 at the node: a delegation in the first blocks waits its whole age from
+/// the genesis time, so at the first boundary the validator still votes its
+/// genesis bond. With the clock left at 0 its ready time would be 1970 plus
+/// the age, and part of it would vote at once.
+fn a_first_block_delegation_waits_its_age(mesh: &mut Mesh, earliest_ready: u64) {
+    let first = validator_id(&validator_key(0).verifying_key().to_bytes());
+    mesh.submit(&staking_tx(
+        StakingAction::Delegate {
+            validator: first,
+            amount: primitive_types::U256::from(500),
+        },
+        0,
+    ));
+    mesh.run_until(|m| m.all_in_epoch(1) && !record(m).staking.entering.is_empty());
+    assert!(mesh.all_in_epoch(1), "no epoch boundary reached");
+    let now = record(mesh);
+    assert_eq!(now.staking.epoch, 1);
+    assert_eq!(
+        now.staking.voting_stake(&first),
+        maya_ledger_math::Amount::from_u64(10_000),
+        "a block-1 delegation voted before min_stake_age_secs"
+    );
+    assert_eq!(now.staking.entering.len(), 1);
+    assert!(now.staking.entering[0].ready_time >= earliest_ready);
 }
