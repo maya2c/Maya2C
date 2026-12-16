@@ -17,10 +17,12 @@ use custom_l1_node::error::NodeError;
 use custom_l1_node::governance::derive_proposal_id;
 use custom_l1_node::state::upgrades::{ScheduleRequest, SunsetSpec};
 use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
-use custom_l1_node::upgrade::{FeatureSet, SUPPORTED_PROTOCOL_VERSION};
+use custom_l1_node::upgrade::{FeatureSet, SUPPORTED_PROTOCOL_VERSION, refuse_unsupported};
 use maya_crypto_pq::agility::MIN_MIGRATION_WINDOW;
 use maya_crypto_pq::suite::SuiteId;
-use maya_governance::limits::{MIN_TIMELOCK_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS, MIN_VOTING_BLOCKS};
+use maya_governance::limits::{
+    MAX_SCHEDULE_HORIZON_BLOCKS, MIN_TIMELOCK_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS, MIN_VOTING_BLOCKS,
+};
 use maya_governance::tally::Choice;
 use tempfile::TempDir;
 
@@ -249,25 +251,80 @@ fn a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal() {
 
 #[test]
 fn a_version_this_binary_lacks_halts_at_the_height_the_committed_entry_names() {
+    // On an empty schedule the only admissible version is 2 (CON-28), which
+    // this binary implements, so the binary that lacks it is modelled as one
+    // implementing version 1 only. A genesis-seeded entry above this binary's
+    // version halts the real binary: `upgrade_rehearsal.rs`.
     let f = fixture();
-    let scheduled = SUPPORTED_PROTOCOL_VERSION + 1;
+    let scheduled = 2;
+    let older_binary = scheduled - 1;
     let id = f
         .propose(upgrade(scheduled, FIRST_LEGAL_ACTIVATION, 0))
         .expect("propose");
     f.pass(id);
 
     let schedule = f.db.effective_schedule().expect("schedule");
-    schedule
-        .check_halt(FIRST_LEGAL_ACTIVATION - 1)
-        .expect("the block before the activation is ours to judge");
-    let halt = schedule
-        .check_halt(FIRST_LEGAL_ACTIVATION)
+    let unsupported = schedule.upgrades.first_unsupported_by(older_binary);
+    refuse_unsupported(unsupported, FIRST_LEGAL_ACTIVATION - 1)
+        .expect("the block before the activation is the older binary's to judge");
+    let halt = refuse_unsupported(unsupported, FIRST_LEGAL_ACTIVATION)
         .expect_err("the activation height is refused");
     assert!(
-        matches!(halt, NodeError::UpgradeRequired { version, height, supported }
-            if version == scheduled && height == FIRST_LEGAL_ACTIVATION
-                && supported == SUPPORTED_PROTOCOL_VERSION),
+        matches!(halt, NodeError::UpgradeRequired { version, height, .. }
+            if version == scheduled && height == FIRST_LEGAL_ACTIVATION),
         "{halt}"
+    );
+    schedule
+        .check_halt(FIRST_LEGAL_ACTIVATION)
+        .expect("this binary implements version 2 and does not halt");
+}
+
+#[test]
+fn a_version_that_skips_one_is_refused_at_proposal_and_writes_nothing() {
+    // CON-28 / ER-27: a jump, or the u32::MAX entry that would close the
+    // schedule for good, never reaches a vote.
+    let f = fixture();
+    for version in [SUPPORTED_PROTOCOL_VERSION + 1, u32::MAX] {
+        let refused = f
+            .propose(upgrade(version, FIRST_LEGAL_ACTIVATION, 0))
+            .expect_err("a version other than the next one");
+        assert!(refused.to_string().contains("next version 2"), "{refused}");
+    }
+    assert!(
+        f.db.effective_schedule()
+            .unwrap()
+            .upgrades
+            .entries()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_activation_past_the_horizon_from_the_first_execution_height_is_refused_at_proposal() {
+    // CON-29: the proposal can execute from `EXECUTABLE`, and execution checks
+    // the horizon from there. An activation inside the horizon from the last
+    // execution height but past it from the first would pass the vote and then
+    // expire, so the proposal is refused.
+    let f = fixture();
+    let past = EXECUTABLE + MAX_SCHEDULE_HORIZON_BLOCKS + 1;
+    assert!(past <= EXPIRES_AFTER + MAX_SCHEDULE_HORIZON_BLOCKS);
+    assert!(
+        f.propose(upgrade(SUPPORTED_PROTOCOL_VERSION, past, 0))
+            .is_err(),
+        "one block past the horizon from the first execution height"
+    );
+    let id = f
+        .propose(upgrade(
+            SUPPORTED_PROTOCOL_VERSION,
+            EXECUTABLE + MAX_SCHEDULE_HORIZON_BLOCKS,
+            0,
+        ))
+        .expect("at the horizon from the first execution height");
+    f.pass(id);
+    assert_eq!(
+        f.db.effective_schedule().unwrap().last_version_height,
+        EXECUTABLE + MAX_SCHEDULE_HORIZON_BLOCKS,
+        "executed at the first execution height, inside the horizon"
     );
 }
 

@@ -439,11 +439,13 @@ impl StateDB {
         .map_err(governance_error)?;
 
         // The lead is measured from the proposal's last possible execution
-        // height, so every height it can execute at still leaves the full lead
-        // (ADR-082). Execution re-checks it from the height it actually runs.
+        // height and the horizon from its first, so every height it can
+        // execute at clears both (ADR-082, CON-29). Execution re-checks them,
+        // and the next-version rule (CON-28), from the height it actually runs.
         if let Some(upgrade) = &submission.upgrade {
-            self.effective_schedule_through(overlay)?.admit(
+            self.effective_schedule_through(overlay)?.admit_between(
                 &schedule_request(upgrade),
+                proposal.schedule.executable_from,
                 proposal.schedule.expires_after,
                 maya_governance::limits::MIN_UPGRADE_LEAD_BLOCKS,
                 self.default_after(overlay, &submission.changes)?,

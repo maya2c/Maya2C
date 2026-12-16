@@ -381,13 +381,18 @@ impl Mempool {
     /// [`NodeError::MissingSignature`] for bad authorization,
     /// [`NodeError::InvalidNonce`] for a stale nonce,
     /// [`NodeError::InsufficientBalance`] when the sender cannot cover the
-    /// outputs, or [`NodeError::BalanceOverflow`] on arithmetic overflow.
+    /// outputs, [`NodeError::KeylessSender`] for a keyless protocol sender
+    /// (STF-11), or [`NodeError::BalanceOverflow`] on arithmetic overflow.
     pub fn validate(&self, tx: &Transaction) -> Result<()> {
         self.validate_with(tx, Gaps::Refuse)
     }
 
     /// [`Mempool::validate`], with the gap rule as `gaps` says.
     fn validate_with(&self, tx: &Transaction, gaps: Gaps) -> Result<()> {
+        // STF-11 first, as at apply, so a preflight through `validate` gives
+        // the verdict `admit` and the executor give (ADR-157). Ahead of the
+        // mining-share shortcut too: no transaction kind exempts a sender.
+        crate::state::keyless::check_sender(&tx.sender())?;
         // The state checks run *before* the signature, and that is a reversal
         // of what this function used to do, for a cost reason (ADR-013):
         //
@@ -687,6 +692,9 @@ impl Mempool {
     fn admit(&self, tx: Transaction, queued_at: Option<u64>) -> Result<Admitted> {
         let hash = tx.txid();
         let sender = tx.sender();
+        // STF-11: a keyless protocol address never sends, so the executor
+        // would refuse it; refusing here keeps it off the gossip mesh too.
+        crate::state::keyless::check_sender(&sender)?;
 
         // Cheap duplicate check before the expensive signature verification, so
         // repeated gossip of a known transaction costs almost nothing.

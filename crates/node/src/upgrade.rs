@@ -2,8 +2,8 @@
 //! Prompt 15 §4, ADR-082).
 //!
 //! The chain's upgrade schedule is a list of `(version, activation_height,
-//! features)` entries. Versions are the rules epoch and only ever increase;
-//! heights only ever increase. Each entry names the dark features it switches
+//! features)` entries. Versions are the rules epoch and advance by exactly one
+//! per entry when admitted (CON-28); heights only ever increase. Each entry names the dark features it switches
 //! on ([`FeatureSet`]), so any feature can join any later version. The list is
 //! the genesis entries plus the entries governance or the security council
 //! writes on chain ([`crate::state::upgrades`]). Nothing is inferred from which
@@ -184,6 +184,43 @@ impl UpgradeSchedule {
     #[must_use]
     pub fn last_version(&self) -> u32 {
         self.upgrades.last().map_or(1, |u| u.version)
+    }
+
+    /// The one version the next entry may carry: the last plus one (CON-28,
+    /// ER-27). `None` only after `u32::MAX`, which the rule itself makes
+    /// unreachable: each entry adds one, and entries are at least a lead apart.
+    ///
+    /// Only growth was required before, so one entry at `u32::MAX` would have
+    /// closed the schedule for good, and one far above this binary's version
+    /// would have halted every node with no binary able to follow it.
+    #[must_use]
+    pub fn next_version(&self) -> Option<u32> {
+        self.last_version().checked_add(1)
+    }
+
+    /// Refuses a schedule whose versions skip a number: the first entry must
+    /// be version 2 and each later one the previous plus one (CON-28).
+    ///
+    /// Kept out of [`Self::new`] on purpose. `new` also reads the schedule out
+    /// of committed state on every block, and a reader that refused what an
+    /// older binary had admitted would stop the chain instead of following it.
+    /// Admission (genesis and every on-chain writer) is where the rule binds.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Decode`] naming the first entry that skips.
+    pub fn check_versions_contiguous(&self) -> Result<()> {
+        let mut expected: u32 = 2;
+        for u in &self.upgrades {
+            if u.version != expected {
+                return Err(NodeError::Decode(format!(
+                    "protocol upgrade at height {} is version {}; the next version is {expected}",
+                    u.activation_height, u.version
+                )));
+            }
+            expected = expected.saturating_add(1);
+        }
+        Ok(())
     }
 
     /// The protocol version in force at `height`.
