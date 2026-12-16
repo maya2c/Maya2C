@@ -106,6 +106,11 @@ fn signers() -> (Vec<Arc<SigningKey>>, Arc<[VerifyingKey]>) {
 }
 
 fn open_chain(state_dir: &PathBuf, fund: bool) -> Chain {
+    open_chain_running(state_dir, fund, SUPPORTED_PROTOCOL_VERSION)
+}
+
+/// [`open_chain`] for a node that runs protocol versions up to `version`.
+fn open_chain_running(state_dir: &PathBuf, fund: bool, version: u32) -> Chain {
     let state = Arc::new(StateDB::open(state_dir).unwrap());
     if fund {
         state
@@ -118,19 +123,25 @@ fn open_chain(state_dir: &PathBuf, fund: bool) -> Chain {
             )
             .unwrap();
     }
-    common::open_chain(state, genesis(), ChainConfig::dag_bft()).unwrap()
+    let config = ChainConfig::dag_bft().running_up_to(version);
+    common::open_chain(state, genesis(), config).unwrap()
 }
 
-/// The height a version newer than this binary activates at, for an old member.
+/// The height the scheduled version activates at, which an old member lacks.
 const HALT_AT: u64 = 4;
 
-/// Writes a genesis schedule entry for a version this binary does not
-/// implement, before the chain opens. One binary cannot run as two, so an
-/// "old binary" is a member whose schedule names a version above
-/// `SUPPORTED_PROTOCOL_VERSION`; the halt makes that same comparison. Its state
-/// root therefore differs from the upgraded members', so its blocks below the
-/// halt are its own, which the DAG does not care about.
-fn seed_newer_version(state_dir: &PathBuf) {
+/// The version an old member runs: one below the scheduled one.
+const OLD_VERSION: u32 = SUPPORTED_PROTOCOL_VERSION - 1;
+const _: () = assert!(OLD_VERSION >= 1, "a version below the scheduled one exists");
+
+/// Writes the genesis schedule entry for [`SUPPORTED_PROTOCOL_VERSION`] at
+/// [`HALT_AT`], before the chain opens. Every member holds it, so every member
+/// has one state root, as on a real network; an "old binary" is a member whose
+/// chain runs only up to [`OLD_VERSION`] (`ChainConfig::running_up_to`), and the
+/// halt makes exactly that comparison. A schedule only the old member held
+/// would give its blocks a state root of its own, which models a differing
+/// history (a resync, ADR-184; no tripwire halts on it), not an upgrade.
+fn seed_scheduled_version(state_dir: &PathBuf) {
     let config = GenesisConfig {
         chain_id: "bft-upgrade-halt".to_string(),
         timestamp: 1_000_000,
@@ -141,7 +152,7 @@ fn seed_newer_version(state_dir: &PathBuf) {
         sealed: None,
         treasury: None,
         protocol_upgrades: vec![ProtocolUpgrade {
-            version: SUPPORTED_PROTOCOL_VERSION + 1,
+            version: SUPPORTED_PROTOCOL_VERSION,
             activation_height: HALT_AT,
             features: FeatureSet::default(),
         }],
@@ -187,11 +198,18 @@ impl Mesh {
     /// As [`Mesh::new`], with the validators in `old` running a binary that
     /// does not implement the version scheduled at [`HALT_AT`].
     fn with_old(observers: usize, old: &[usize]) -> Self {
-        Self::with_old_seeded(observers, old, seed_newer_version)
+        Self::with_old_seeded(observers, old, OLD_VERSION, None)
     }
 
-    /// As [`Mesh::with_old`], with `seed` writing what the old members lack.
-    fn with_old_seeded(observers: usize, old: &[usize], seed: fn(&PathBuf)) -> Self {
+    /// As [`Mesh::with_old`], with the old members running up to
+    /// `old_version`. `seed_old`, if given, writes what only the old members'
+    /// schedule holds, in place of the shared [`seed_scheduled_version`].
+    fn with_old_seeded(
+        observers: usize,
+        old: &[usize],
+        old_version: u32,
+        seed_old: Option<fn(&PathBuf)>,
+    ) -> Self {
         let root = TempDir::new().unwrap();
         let (keys, committee) = signers();
         let params = Params {
@@ -216,10 +234,18 @@ impl Mesh {
             };
             let state_dir = root.path().join(format!("state-{i}"));
             let bft_dir = root.path().join(format!("bft-{i}"));
-            if old.contains(&i) {
-                seed(&state_dir);
+            let version = if old.contains(&i) {
+                old_version
+            } else {
+                SUPPORTED_PROTOCOL_VERSION
+            };
+            match seed_old {
+                Some(seed) if old.contains(&i) => seed(&state_dir),
+                Some(_) => {}
+                None if !old.is_empty() => seed_scheduled_version(&state_dir),
+                None => {}
             }
-            let mut chain = open_chain(&state_dir, true);
+            let mut chain = open_chain_running(&state_dir, true, version);
             let (driver, step) = BftDriver::open(&setup, &bft_dir, &mut chain, 0).unwrap();
             members.push(Member {
                 driver: Some(driver),
@@ -535,7 +561,7 @@ fn a_validator_without_the_scheduled_version_goes_silent_at_its_height_and_the_r
 /// `HALT_AT - 1`, names the bit once, and the other three carry on.
 #[test]
 fn a_validator_whose_schedule_names_an_unknown_feature_bit_goes_silent_at_its_height() {
-    let mut mesh = Mesh::with_old_seeded(0, &[3], seed_unknown_bit);
+    let mut mesh = Mesh::with_old_seeded(0, &[3], SUPPORTED_PROTOCOL_VERSION, Some(seed_unknown_bit));
     mesh.run_to_among(&[0, 1, 2], HALT_AT + 3);
 
     assert_eq!(mesh.members[3].chain.height(), HALT_AT - 1);
