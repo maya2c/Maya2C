@@ -116,8 +116,12 @@ one, is ~383 KB. On a block with ten thousand transfers, one per transfer would
 be **gigabytes** every node downloads and verifies, forever, for a check whose
 answer changes rarely.
 
-So the proof is verified once in its own transaction and cached in `r:elg:`; the
-transfer path reads a record and a height. The cache expires — an eligibility
+So the design verifies the proof once in its own transaction and caches the
+result in `r:elg:`; the transfer path reads a record and a height. Today no
+proof is verified: `RecordEligibility` carries none, so a record would be the
+holder's own claim. It is therefore refused at every height below
+`RWA_ELIGIBILITY_ACTIVATION_HEIGHT`, which is `u64::MAX` (ADR-144 §5, spec
+RWA-1), and no record is written until the payload carries the proof. The cache expires — an eligibility
 that never went stale would be a jurisdiction check answered by a proof from
 years ago — and the expiry is in **block height**, never a timestamp
 (invariant 9). A miner may write any `header.timestamp`, so a freshness rule
@@ -160,8 +164,8 @@ in the invariant guard doing its job for the third time this week.
 issuance is byte-identical to one built before the subsystem.
 
 Promoting it means: a decision about who may issue (today anyone can), the
-disclosure-proof verification wired into `RecordEligibility` rather than
-recorded on the issuer's word, and a view on whether `MAX_DISTRIBUTION_PAGES`
+disclosure-proof verification wired into `RecordEligibility` (the change that
+sets `RWA_ELIGIBILITY_ACTIVATION_HEIGHT`), and a view on whether `MAX_DISTRIBUTION_PAGES`
 belongs in the governed parameter table rather than a `const` — invariant 17
 says a governed value is read from state, and 40 is currently neither governed
 nor obviously permanent.

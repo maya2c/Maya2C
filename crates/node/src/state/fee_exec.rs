@@ -1,13 +1,79 @@
 //! Charging fees per transaction and settling them per block (ADR-029).
 //! The rules and the record are in [`crate::state::fees`].
 
+use std::sync::LazyLock;
+
+use maya_crypto_pq::suite as pq_suite;
 use primitive_types::U256;
 
+use crate::core::mining_payload::MiningShare;
+use crate::core::suite_tx::SuiteAuth;
 use crate::core::{Transaction, TxKind};
 use crate::error::{NodeError, Result};
 use crate::state::db::{Overlay, StateDB};
 use crate::state::fees::{FEE_COLLECTOR, FEE_KEY, FeeRecord};
 use crate::state::shielded::FEE_SINK;
+
+/// Whether `tx` is a mining share exempt from the base fee.
+///
+/// Inputs count too: they are carried in the encoding and cost bytes, so a
+/// share that names one is not the zero-value share the exemption describes.
+#[must_use]
+pub fn is_free_share(tx: &Transaction) -> bool {
+    matches!(tx.kind, TxKind::MiningShare(_)) && tx.outputs.is_empty() && tx.inputs.is_empty()
+}
+
+/// The base fee `tx`, `size` bytes encoded, owes at `fees` (spec FEE-8).
+///
+/// A mining share that moves nothing pays no base fee: a new miner holds no
+/// coin, and Bitcoin's first miners paid none either. Its bytes do not count
+/// toward the base-fee step (ADR-191), and the per-block share cap bounds how
+/// many there can be (ADR-044).
+#[must_use]
+pub fn required_fee(fees: &FeeRecord, tx: &Transaction, size: usize) -> U256 {
+    if is_free_share(tx) {
+        U256::zero()
+    } else {
+        maya_stateless_core::amount::to_u256(fees.required(size))
+    }
+}
+
+/// The largest encoded size the mempool admits for a fee-free share: the
+/// largest single-signature frame a share can be (ADR-144 §4).
+///
+/// A free share pays nothing for its bytes, and its authorization is not
+/// bounded by the fee: a v8 share from a 16-of-16 SLH-DSA-SHAKE-256f policy
+/// carries about 800 KB of approvals. One signer's frame is what a miner needs,
+/// so that is the bound.
+///
+/// Measured by encoding an empty share under every suite in the registry
+/// (wire version 7, one key, one signature) and taking the largest, so a
+/// change to the frame layout or the registry moves the bound with it. The
+/// hybrid (v6) frame carries the hybrid suite's key and signature with less
+/// framing than its v7 form, so it is inside the bound. A v8 share counts by
+/// its bytes like any other: a small policy fits, a wide one does not.
+#[must_use]
+pub fn max_free_share_bytes() -> usize {
+    static BOUND: LazyLock<usize> = LazyLock::new(|| {
+        pq_suite::REGISTRY
+            .iter()
+            .map(|info| {
+                let mut tx = Transaction::with_kind(
+                    TxKind::MiningShare(MiningShare { epoch: 0, nonce: 0 }),
+                    0,
+                );
+                tx.suite_auth = Some(Box::new(SuiteAuth {
+                    suite: info.id,
+                    public_key: vec![0; info.public_key_len],
+                    signature: Some(vec![0; info.signature_len]),
+                }));
+                tx.to_bytes().len()
+            })
+            .max()
+            .unwrap_or(0)
+    });
+    *BOUND
+}
 
 impl StateDB {
     /// The fee record through `overlay`, or `None` where fees are off.
@@ -43,15 +109,10 @@ impl StateDB {
             return Ok(());
         };
         let size = tx.to_bytes().len();
-        // A mining share that moves nothing pays no base fee: a new miner
-        // holds no coin, and Bitcoin's first miners paid none either. The
-        // per-block share cap bounds how many there can be (ADR-044).
-        let free = matches!(tx.kind, TxKind::MiningShare(_)) && tx.outputs.is_empty();
-        let required = if free {
-            U256::zero()
-        } else {
-            maya_stateless_core::amount::to_u256(fees.required(size))
-        };
+        // One predicate with the mempool (FEE-8): a share is free only with
+        // no inputs and no outputs.
+        let free = is_free_share(tx);
+        let required = required_fee(&fees, tx, size);
         // Saturating: the outputs already passed the transaction's checked
         // output total, so a sum past 2^256 cannot reach here.
         let offered = tx
@@ -126,5 +187,32 @@ impl StateDB {
         // The whole collector, 256-bit (ADR-046): the staking reward pool is
         // an Amount, so nothing is truncated.
         Ok(pool)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::core::TxInput;
+
+    fn share(inputs: Vec<TxInput>) -> Transaction {
+        let mut tx = Transaction::new(inputs, vec![], 0);
+        tx.kind = TxKind::MiningShare(MiningShare { epoch: 0, nonce: 0 });
+        tx
+    }
+
+    #[test]
+    fn an_empty_share_is_free() {
+        assert!(is_free_share(&share(vec![])));
+    }
+
+    #[test]
+    fn a_share_with_an_input_is_not_free() {
+        let input = TxInput {
+            prev_tx: [1; 32],
+            index: 0,
+        };
+        assert!(!is_free_share(&share(vec![input])));
     }
 }

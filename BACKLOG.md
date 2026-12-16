@@ -188,6 +188,13 @@ Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
   only; on Windows the file inherits its directory's ACL. Apply the same
   owner-only `icacls` step as `bins/l1-wallet/src/keystore.rs`, with a test.
   Found in review of #652 (2026-11-22).
+- **RWA eligibility proof.** Gated (Eric, decision 25): `RecordEligibility` is refused below
+  `RWA_ELIGIBILITY_ACTIVATION_HEIGHT = u64::MAX` (ADR-144 §5, spec RWA-1), so no record is
+  written before the payload carries a disclosure proof. Remaining work: the proof itself,
+  carried in the payload and checked against the chain's roots; that change sets the height.
+- **Fee-free share authorization size.** Eric decided (decision 24): (c) the mempool
+  refuses a free share larger than the largest single-signature frame (done, ADR-144 §4);
+  (b) the same cap as a block validity rule, still to land with #695 (`state/mining_exec.rs`).
 
 ## P1 — mainnet launch gates (docs/mainnet-v1-plan.md)
 
