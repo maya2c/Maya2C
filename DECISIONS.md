@@ -902,6 +902,28 @@ Eric decided the open items from the pre-freeze review. These are decisions only
 - **Watchdog alerts:** sent through ntfy.sh.
 - **BitLocker:** turned on for the validator PC before genesis.
 
+## 2026-11-21 — S-033 committee floor holds at mainnet bonds (Eric 2026-11-14)
+
+Founder-brief audit question 17. Eric 2026-11-14 ("I approve everything, proceed") took the
+recommended option A, "merge the fix before the freeze".
+
+- **The merged floor did not protect a mainnet validator.** #246 (46a97a61, in the freeze
+  bb4e0940) counted the floor after the 1% downtime slash, and mainnet bonds equal
+  `min_self_bond` exactly (`xtask genesis-check`), so a down validator fell below the
+  minimum and was jailed whatever the floor said. The brief assumed a fix only needed
+  merging; it needed a rule change (Standing Order 9: reported in PR #524).
+- **Chosen: option (a)** of the ADR-070 amendment 2026-11-21. The floor is counted before
+  the slash; a kept validator is unpaid but slashed only if it stays at or above
+  `min_self_bond`. Not (b), which removes the downtime slash for everyone at mainnet bonds,
+  and not (c), which reverses the tiny-bond decision. Consensus-visible, so re-freeze work:
+  PR #524 is retitled `[re-freeze]` and waits for Eric's merge with the re-genesis.
+- **Economics note for Eric:** at mainnet bonds a kept validator loses its epoch reward but
+  no bond. This is the one place the change touches economics; say so if you want (b) or
+  (c) instead.
+- **Beyond any fix**: more than f seated validators gone for good leaves no quorum to reseat
+  anyone (the 2f + 1 rule); recovery is the social re-genesis (`docs/audit/KNOWN_ISSUES.md` #18).
+- **Not decided here**: `cargo xtask go-no-go` counts every self-run `high` row that is not
+  `closed` as a NO-GO; S-033 is `fixed`, not `closed`.
 ## 2026-11-14 — The neural fee model is deleted from the launch binary
 
 Eric 2026-11-14 ("I approve everything, proceed"; founder-brief audit Q19,
@@ -1149,6 +1171,20 @@ on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
 
 curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for some points (upstream #934, fixed in 5.1.0 only). 4.1.3, which maya-vrf, maya-mev, maya-custody-mpc, the node, snow 0.10 and ed25519-dalek 2 require and which has no fixed release, picks that backend *at run time* when compiled on nightly, which this tree always is, on any CPU with avx512ifma + avx512vl. For maya-vrf that is a consensus divergence between validators on different hardware, not a red check. Decision: `.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` in a `[target.'cfg(all())']` table (joined with the per-target mold and getrandom flags instead of replaced by them, which a `[build] rustflags` would have been); 5.0.0 → 5.1.0 in every lockfile that had it; `RUSTSEC-2026-0620` ignored in `deny.toml` and `deny.tauri.toml` because 4.1.3 stays. Serial rather than AVX2 because the AVX2 path still lives inside the same `simd` backend that does the runtime AVX-512 selection, and serial is the one value both 4.x and 5.x build scripts accept unconditionally. It fails closed: maya-vrf, maya-mev and maya-custody-mpc `compile_error!` without the cfg, and their shared build script (`crates/build-guard/dalek_backend_build.rs`) refuses any `CARGO_CFG_CURVE25519_DALEK_BACKEND` but exactly `serial`, because dalek ignores the override once a second value is present. What anyone overriding flags must know: an environment `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replaces every config rustflag, so it must carry the cfg itself; cargo-fuzz, OSS-Fuzz, the Dockerfiles and `cargo xtask pgo` now do (docs/build.md). The cost of serial against AVX2 for VRF and ed25519 is not measured.
 
+## 2026-12-01 — Keyless protocol addresses never send (ADR-157)
+
+The mining reserve, the fee collector, the fee sink and a new promise-bond
+reserve address are on one compiled list, and a transaction whose derived
+sender is on it is invalid before every other rule, its signatures included
+(spec/03 STF-11). It was already true that nobody holds a key for them, but
+only as a consequence of how addresses are derived; a future suite or policy
+format could break that silently. Now it is a rule with vectors, checked at
+apply, at mempool admission and preflight, and by the stateless verifier the
+light client uses, so a light client cannot accept a block full nodes refuse. Paying these addresses is unaffected. The
+promise-bond address follows the other reserves' ASCII-tag form; whether
+genesis funds it is a separate decision (owner decision 2026-11-30, hook
+X14).
+
 ## 2026-12-05 — Governance and migration windows are sized for one-second blocks before genesis (Eric)
 
 Eric decided on 2026-12-05 that the block-counted windows are fixed before genesis, not after it. The chain makes about one block a second (`docs/block-time.md`), and these compiled windows were sized at the 15 s proof-of-work spacing, so each lasted a fifteenth of what its comment promised: an 8-minute vote, a 16-minute exit window, a 4.8-hour emergency migration. A short window gives a captured majority less time to be noticed and dissenters less time to leave, which is the risk this closes. The values (consensus constants, a re-freeze change):
@@ -1178,6 +1214,33 @@ The owner confirms the renumbering in spec/11-registry.md: the genesis hooks tak
 - **Nested lockfiles** (`fuzz`, `offsec-sandbox`, `apps/wallet-gui/src-tauri`, `apps/chat-gui/src-tauri`) move with the root in the same PR, so the shipped wallet and chat installers drop the vulnerable snow too. `apps/dashboard`, `apps/hub/src-tauri` and `apps/wallet-gui/ui` take only pin-project-lite 0.2.19 (none of them resolves snow or wasmtime).
 - **Gas evidence:** `crates/vm/tests/gas_golden_tests.rs` (recorded on 48.0.8) passed unchanged on 48.0.11 in CI run 47543636236 at fe748fa7: job `nextest (core)` (ubuntu-26.04; `gas_golden_tests` 2/2 and `compiler_pin_tests` 5/5 PASS) and job `vm gas (aarch64)` (ubuntu-24.04-arm). Local run NOT VERIFIED: the build-slot memory gate held it (commit free 10.9 GB < 12 GB) and heavy tests run on GitHub.
 - **Native code changes, fuel does not:** upstream 48.0.11 turns Cranelift LICM off whenever fuel metering is on (`wasmtime-internal-cranelift` `builder.rs` `set_tunables`: hoisted code in an untaken block was unmetered work, advisory 0638). `crates/vm` sets `consume_fuel(true)`, so fuel counts per instruction are unchanged (the golden vectors above), but the machine code Cranelift emits for loops differs from 48.0.10. The ADR-142 ns-per-fuel calibration was measured on the earlier compiler; on 48.0.11 it is MISSING until re-measured.
+
+## 2026-12-06 — Beacon frame v1 is hash-only, 87 + 52n bytes (ADR-173)
+
+Hooks X8 and X21 are fixed as one off-chain frame (spec/07 BCN-1..BCN-8):
+each validator tags a checkpoint statement with a key from its own
+delayed-disclosure hash chain and discloses the key `lag` slots later, so a
+receiver checks two-thirds finality with BLAKE3 alone. The statement names
+the same fields an X12 attestation signs (epoch, height, block id, rules
+digest). Size is arithmetic, not a radio measurement: 451 bytes for seven
+validators, 347 for a quorum of five, which replaces X8's "few dozen bytes"
+and the beyond list's estimate of about 256. The reference verifier is a
+module of `maya-spec-ref` (no new workspace member), and `cargo xtask
+spec-coverage` now counts every spec/07 rule as networking, not consensus.
+The node emits nothing; the genesis-bond commitment is item L8.7.
+
+Review follow-up, same day: the commitment (BCN-2) is a flat derive over
+`chain_tag ‖ length ‖ lag ‖ start ‖ interval ‖ tip ‖ few_time_root`, which
+replaces the Merkle root X21 sketched: every receiver needs all those fields
+together, so opening one leaf alone buys nothing. `start` and `interval` are
+each validator's slot schedule (TESLA's `T0` and `T_int`), so BCN-6 is a
+test a receiver can run on its own clock instead of an undefined window.
+Every chain step hashes the chain tag, so one secret reused on another
+network gives unrelated keys. `length` is capped at 2^22 slots, keys are
+checked from a cached anchor, and a key the schedule says cannot be public
+yet is ignored unhashed, which bounds receiver work. BCN-8 names an
+equivocator only by a tag that verifies in both frames, so a copied frame
+with a changed block id excludes nobody.
 ## 2026-12-06 — No security council at mainnet (Eric; ADR-050 amendment)
 
 - **Decision:** `maya-mainnet` launches with no `security_council`. The automatic circuit breakers stay; no person's key can pause or resume a module or stage a suite sunset. Replaces the 2026-10-18 "2-of-3 council at mainnet genesis".

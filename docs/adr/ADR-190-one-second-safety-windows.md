@@ -43,9 +43,22 @@ follows an alert: an operator reads it, and a council quorum signs a
 `CouncilKind::Pause` if the anomaly is real. Twenty-five minutes (the old
 intent) is tight for several people on different devices; an hour is not. The
 cost of a false positive is one module read-only for an hour. Transfers are
-never gated (invariant 28), and the shielded drain rule keeps its floor
-(`SHIELDED_DRAIN_FLOOR`), so the longer window does not become a cheaper
-griefing lever: tripping it still needs a pool large enough to matter.
+never gated (invariant 28).
+
+**What the longer window costs.** The griefing cost per trip is unchanged while
+the effect is 36 times longer. Two anomalies trip the breaker: a `Dex` pool
+whose value per share falls (`POOL_VALUE_TOLERANCE_BPS = 0`), and a shielded
+pool that loses more than `SHIELDED_DRAIN_BPS` of its balance in one block.
+The shielded drain floor (`SHIELDED_DRAIN_FLOOR = 1_000_000` base units) does
+not bound who can trip the second: it was sized before the coin's scale was
+fixed, and at `COIN_DECIMALS = 24` it is 10^-18 of a coin. Anyone holding more
+than the pool's balance can shield in one block and unshield in the next, and
+so keep the shielded module halted for two fee-paying transactions every 3,600
+blocks, where before it took two every 100. Two things limit this today: a
+genesis that names no `shielded_activation_height` keeps the pool off
+(`SHIELDED_NEVER = u64::MAX`), and a `Dex` trip needs a real fall in a pool's
+value per share. **The floor must be rescaled to the 24-decimal coin before
+any genesis activates the shielded pool.**
 
 **Why 21 days of unbonding.** The window is the evidence window. It must cover
 detection, collection and inclusion across a weekend and a holiday, with

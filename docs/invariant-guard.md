@@ -183,6 +183,13 @@ largest ordinary amount the tree names: `MAYA_FAUCET_DAILY_CAP` defaults to
 out in a day is not a pool worth halting the network over. Revisit it if the
 coin's scale is ever fixed.
 
+**Open: the scale is now fixed and the floor no longer does this job.** At
+`COIN_DECIMALS = 24` (`crates/amount`), 1,000,000 base units is 10^-18 of a
+coin, so the floor excludes no real pool and anyone holding more than the
+pool's balance can trip the breaker (shield in one block, unshield in the
+next). The pool is off unless genesis names a `shielded_activation_height`;
+the floor must be rescaled before any genesis does (ADR-190).
+
 `a_thin_shielded_pool_can_be_emptied_without_halting_anyone` empties 90% of a
 pool under the floor and asserts no breaker is written and the module still
 works.
