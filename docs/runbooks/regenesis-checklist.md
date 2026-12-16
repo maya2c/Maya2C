@@ -58,8 +58,15 @@ machine that is online while the key exists.
 
 1. One validator key per validator: `maya2c-node --generate-validator-key PATH
    --validator-passphrase-file F` on the offline machine. Sealed from creation;
-   the passphrase file lives off the repo drive. The sealed file is then
-   carried to the host that will run the validator.
+   the passphrase file lives off the repo drive. On Linux or macOS it must be
+   mode 0600 (`umask 077` or `chmod 600`) on a filesystem that keeps Unix
+   permissions, not FAT, exFAT or NTFS removable media: the node and the
+   ceremony tool refuse a passphrase file group or others can read. On Windows
+   its access list must grant only the account that runs the node, SYSTEM and
+   Administrators, on NTFS (`icacls <file> /inheritance:r /grant:r
+   "<account>:F"`); FAT and exFAT hold no access list and are refused
+   (`validator-start-guards.md`, "Passphrase file access (Windows)"). The
+   sealed file is then carried to the host that will run the validator.
 2. No council keys for mainnet (ADR-050 amendment 2026-12-06): mainnet launches
    with no council. A test chain that wants one makes its keys with
    `genesis-ceremony council key --label L --passphrase-file F --dice-entropy -`

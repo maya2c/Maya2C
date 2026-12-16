@@ -116,7 +116,8 @@ pub fn peer_id_at(path: &Path) -> Result<PeerId> {
 ///
 /// Mode is set at `open` rather than chmod-ed afterwards, so the seed is never
 /// readable by other users; `create_new` turns a racing creator into an error.
-/// Windows has no Unix mode bits: owner-only ACLs there are the ADR-049 decision.
+/// Windows: a DACL for this account alone replaces the inherited one before
+/// the first byte (`maya_signer::owner_only::create_new`, audit NEW-01).
 #[cfg(unix)]
 fn write_new_owner_only(path: &Path, seed: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -136,13 +137,11 @@ fn write_new_owner_only(path: &Path, seed: &[u8]) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
 }
 
-/// Non-Unix: no mode bits to set, so only the no-overwrite guarantee applies.
+/// Non-Unix: no mode bits, so the inherited DACL is replaced with one for
+/// this account before the seed is written; never overwrites.
 #[cfg(not(unix))]
 fn write_new_owner_only(path: &Path, seed: &[u8]) -> std::io::Result<()> {
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
+    let file = maya_signer::owner_only::create_new(path)?;
     write_or_remove(file, path, seed)
 }
 
