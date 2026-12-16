@@ -752,7 +752,8 @@ mod tests {
         let rolls: String = (0..120u8).map(|i| char::from(b'1' + i % 6)).collect();
         fs::write(&dice, rolls).unwrap();
         let pass = dir.0.join("pass");
-        fs::write(&pass, "correct horse battery staple\n").unwrap();
+        // Owner-only, as the passphrase reader requires on Unix.
+        crate::write_secret(&pass, b"correct horse battery staple\n").unwrap();
         let keygen = crate::entropy::KeyGenOptions {
             dice: Some(dice.display().to_string()),
             offline_confirmed: true,

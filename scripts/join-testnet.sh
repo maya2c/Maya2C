@@ -170,7 +170,9 @@ install_genesis() {
 # as hex. umask 077 means the file is never readable by anyone else, even for
 # an instant. Kept on reinstall; `uninstall` keeps it with the keys.
 make_passphrase() {
-  if $SUDO test -f "$PASS"; then ok "kept your key's passphrase file"; return; fi
+  # A kept file may be a restored backup at 0755 (FAT/exFAT media); the node
+  # refuses a passphrase file group or others can read, so reset the mode.
+  if $SUDO test -f "$PASS"; then $SUDO chmod 600 "$PASS"; ok "kept your key's passphrase file"; return; fi
   $SUDO sh -c 'umask 077 && od -An -N32 -tx1 /dev/urandom | tr -d " \n" > "$1"' sh "$PASS" \
     || die "could not write the passphrase file" "check the disk has room, then run the installer again"
   $SUDO chmod 600 "$PASS"
