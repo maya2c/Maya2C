@@ -27,7 +27,9 @@ const ADDRESS_HEX: usize = 64;
 /// Fewest validators a value-bearing launch committee may have: the node's
 /// own floor (C5, Eric 2026-11-24), seven seats that survive two faults. The
 /// node refuses a smaller value-bearing genesis whatever tool wrote it; this
-/// check only says so before a ceremony starts.
+/// check only says so before a ceremony starts. The same floor as
+/// `genesis-check`'s `MIN_VALIDATORS`, so the ceremony never writes a genesis
+/// its own check refuses.
 pub const MIN_LAUNCH_VALIDATORS: usize = custom_l1_node::genesis::MIN_VALUE_BEARING_VALIDATORS;
 
 /// The staking rules a value-bearing genesis writes out and hashes into its
@@ -172,8 +174,8 @@ pub fn genesis(members: &[Member], epoch_blocks: u64) -> BftGenesis {
     bft
 }
 
-/// Refuses a value-bearing chain whose committee is too small to survive one
-/// faulty validator (mainnet gate 4).
+/// Refuses a value-bearing chain whose committee is too small to survive two
+/// faulty validators (mainnet gate 4, ADR-047 amendment).
 ///
 /// # Errors
 ///
@@ -181,8 +183,8 @@ pub fn genesis(members: &[Member], epoch_blocks: u64) -> BftGenesis {
 pub fn check_launch_size(value_bearing: bool, members: &[Member]) -> Result<(), Box<dyn Error>> {
     if value_bearing && members.len() < MIN_LAUNCH_VALIDATORS {
         return Err(format!(
-            "a value-bearing chain needs at least {MIN_LAUNCH_VALIDATORS} validators run by \
-             separate operators (gate 4); this committee has {}",
+            "a value-bearing chain needs at least {MIN_LAUNCH_VALIDATORS} validators \
+             (gate 4, ADR-047); this committee has {}",
             members.len()
         )
         .into());
@@ -348,24 +350,21 @@ mod tests {
 
     #[test]
     fn mainnet_needs_seven_validators_a_testnet_does_not() {
-        let six: Vec<Member> = ['a', 'b', 'c', 'd', 'e', 'f']
-            .iter()
-            .map(|c| Member {
-                label: c.to_string(),
-                key: key(*c),
-                bond: None,
-            })
-            .collect();
+        let committee = |n: usize| -> Vec<Member> {
+            ('a'..='z')
+                .take(n)
+                .map(|c| Member {
+                    label: c.to_string(),
+                    key: key(c),
+                    bond: None,
+                })
+                .collect()
+        };
+        // Eric 2026-11-14 MCQ: the floor is 7, the same as genesis-check's.
+        assert!(check_launch_size(true, &committee(6)).is_err());
+        assert!(check_launch_size(false, &committee(6)).is_ok());
+        assert!(check_launch_size(true, &committee(7)).is_ok());
         assert_eq!(MIN_LAUNCH_VALIDATORS, 7);
-        assert!(check_launch_size(true, &six).is_err());
-        assert!(check_launch_size(false, &six).is_ok());
-        let mut seven = six.clone();
-        seven.push(Member {
-            label: "g".into(),
-            key: key('0'),
-            bond: None,
-        });
-        assert!(check_launch_size(true, &seven).is_ok());
     }
 
     #[test]
