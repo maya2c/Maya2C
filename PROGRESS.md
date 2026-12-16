@@ -238,6 +238,7 @@ Rules in CLAUDE.md, "Operating Protocol"; state in [STATE.md](STATE.md).
 - [x] Freeze gates at 8e764b6f (2026-11-09): coverage --verify-targets, spec-coverage, claims-check, release-check, cargo deny, nextest 4016/4016 passed (14 skipped)
 - [x] Wallet-v2 P0+P1 (ADR-086, wallet-only): Bech32m confirm screens with clear-sign review, 256-bit drain check, encrypted address book, poisoning defenses, payment request v2 (branch feat/wallet-v2-clear-sign)
 - [x] RUSTSEC-2026-0620 (2026-11-30): curve25519-dalek pinned to its serial backend by `.cargo/config.toml`, fail-closed `compile_error!` in maya-vrf/mev/custody-mpc, 5.0.0 → 5.1.0 in every lockfile; `crates/vrf/tests/dalek_backend_tests.rs` (DECISIONS.md 2026-11-30, docs/build.md)
+- [x] Successor claim format (2026-12-06, ADR-161, hook X17a): spec/11 R15 SCL-1..3, `spec/tests/successor_claims.json` written by `crates/crypto-pq/tests/successor_claim_tests.rs`, recomputed by `crates/spec-ref` and the TS verifier, node decoders refuse claims (`crates/node/tests/signing_domain_tests.rs`). No wallet signs claims yet.
 
 ## How to resume
 

@@ -19,6 +19,7 @@ use custom_l1_node::core::{Block, BlockHeader, ChainTag, Transaction, TxOutput};
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, signing_key_from_seed};
 use custom_l1_node::crypto::pow::target_from_leading_zero_bits;
 use custom_l1_node::error::NodeError;
+use custom_l1_node::state::keyless;
 use custom_l1_node::state::mining::{DagProfile, MiningRecord, share_header};
 use custom_l1_node::state::{Account, Address, BlockContext, StateDB};
 use serde_json::{Value, json};
@@ -128,6 +129,7 @@ fn kind(e: &NodeError) -> &'static str {
     match e {
         NodeError::InvalidNonce { .. } => "InvalidNonce",
         NodeError::InsufficientBalance { .. } => "InsufficientBalance",
+        NodeError::KeylessSender { .. } => "KeylessSender",
         NodeError::BalanceOverflow => "BalanceOverflow",
         NodeError::MissingSignature
         | NodeError::SignatureVerification
@@ -169,13 +171,29 @@ fn run_stf_case(keys: &BTreeMap<String, HybridSigningKey>, case: &Value) {
         case["pre_root"].as_str().unwrap(),
         "{id}: pre_root"
     );
-    let txs = case["block"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| signed(keys, t))
-        .collect();
     let expect = &case["expect"];
+    // STF-11: a sender that is not a key name is a keyless protocol address,
+    // and no key exists to sign for it. The node's refusal of that address
+    // is checked instead; `keyless_sender_tests` pins that both entry points
+    // apply it before any other rule.
+    let block = case["block"].as_array().unwrap();
+    if let Some(at) = block
+        .iter()
+        .position(|t| !keys.contains_key(t["from"].as_str().unwrap()))
+    {
+        let sender = address(keys, block[at]["from"].as_str().unwrap());
+        let refused = keyless::check_sender(&sender)
+            .err()
+            .unwrap_or_else(|| panic!("{id}: the node accepts an unsignable sender"));
+        assert_eq!(kind(&refused), expect["error"].as_str().unwrap(), "{id}");
+        assert_eq!(
+            expect["tx_index"].as_u64(),
+            Some(u64::try_from(at).unwrap()),
+            "{id}: index"
+        );
+        return;
+    }
+    let txs = block.iter().map(|t| signed(keys, t)).collect();
     // CON-4: a case declaring a state root goes through the path that checks it.
     let applied = match case["declared_state_root"].as_str() {
         Some(declared) => {
