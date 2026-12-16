@@ -31,9 +31,11 @@ use crate::core::sealed_payload::{
     MAX_SEALED_CIPHERTEXT, RevealShare, derive_envelope_id, envelope_aad,
 };
 use crate::core::staking_payload::StakingAction;
-use crate::core::{SealedEnvelope, TxKind};
+use crate::core::{Block, ChainTag, SealedEnvelope, Transaction, TxKind};
+use crate::crypto::hybrid::{HybridSigningKey, signing_key_from_seed};
+use crate::crypto::pow::target_from_leading_zero_bits;
 use crate::error::NodeError;
-use crate::sealed::{CommitteeRecord, EnvelopeRecord, MAX_SEALED_PER_REVEAL_HEIGHT, envelope_key};
+use crate::sealed::{CommitteeRecord, MAX_SEALED_PER_REVEAL_HEIGHT, MIN_REVEAL_DELAY};
 use crate::state::Direction;
 use crate::state::account::Account;
 use crate::state::asset::encode_balance;
@@ -109,11 +111,61 @@ fn state_root_cost_against_stored_state() {
 
 // ----------------------------------------------------------------- sealed
 
-fn sealed_db(at_height: u64, envelopes: u64) -> (StateDB, TempDir) {
-    sealed_db_sized(at_height, envelopes, 256)
+// Envelopes reach state here only as signed sealed-submit transactions
+// through `apply_block`, the route STF-11 checks: `keyless_sender_tests`
+// refuses any other caller of `stage_envelope` or writer of an envelope's
+// sender, test modules included.
+
+const CHAIN: ChainTag = ChainTag::from_genesis([0x5b; 32]);
+
+/// The hybrid key for `seed`, with `db` bound to the chain it signs for.
+fn sealer(db: &StateDB, seed: u8) -> HybridSigningKey {
+    db.bind_chain(CHAIN).unwrap();
+    signing_key_from_seed(&[seed; 32]).unwrap()
 }
 
-fn sealed_db_sized(at_height: u64, envelopes: u64, ciphertext: usize) -> (StateDB, TempDir) {
+fn seal_tx(
+    key: &HybridSigningKey,
+    nonce: u64,
+    reveal_height: u64,
+    ciphertext: Vec<u8>,
+) -> Transaction {
+    let envelope = SealedEnvelope {
+        reveal_height,
+        ciphertext,
+    };
+    let mut tx = Transaction::with_kind(TxKind::Seal(Box::new(envelope)), nonce);
+    tx.sign(key, &CHAIN).unwrap();
+    tx
+}
+
+fn block_of(transactions: Vec<Transaction>) -> Block {
+    let header = BlockHeader {
+        version: 0,
+        prev_hash: [0; 32],
+        state_root: [0; 32],
+        timestamp: 1_756_252_800,
+        nonce: 0,
+        difficulty_target: target_from_leading_zero_bits(0),
+        tx_root: [0; 32],
+    };
+    Block::new(header, transactions)
+}
+
+/// Applies `tx` alone in a block at `height`, committing it on success.
+fn apply_at(db: &StateDB, tx: Transaction, height: u64) -> crate::error::Result<()> {
+    db.apply_block(&block_of(vec![tx]), BlockContext::at_height(height))
+        .map(|_| ())
+}
+
+/// A chain with a committee and `envelopes` envelopes of `ciphertext` bytes
+/// due at `reveal`, each committed by a block of its own from one sender
+/// (nonces `0..envelopes`).
+fn sealed_db(
+    reveal: u64,
+    envelopes: u64,
+    ciphertext: usize,
+) -> (StateDB, TempDir, HybridSigningKey) {
     let (db, dir) = open();
     db.seed_sealed_committee(&CommitteeRecord {
         encryption_key: [0; 32],
@@ -121,25 +173,24 @@ fn sealed_db_sized(at_height: u64, envelopes: u64, ciphertext: usize) -> (StateD
         members: vec![(1, [0; 32])],
     })
     .unwrap();
-    for i in 0..envelopes {
-        let record = EnvelopeRecord {
-            sender: id_of(i),
-            ciphertext: vec![0; ciphertext],
-        };
-        db.raw_put(&envelope_key(at_height, &id_of(i)), &record.encode())
-            .unwrap();
+    let key = sealer(&db, 1);
+    for nonce in 0..envelopes {
+        let tx = seal_tx(&key, nonce, reveal, vec![0; ciphertext]);
+        apply_at(&db, tx, reveal - MIN_REVEAL_DELAY).expect("below the cap");
     }
-    (db, dir)
+    (db, dir, key)
 }
 
-/// `settle_sealed` visits every envelope due at the height. With 128 a block
-/// and a reveal delay of up to 256, 255 blocks can aim 32,640 at one height.
+/// `settle_sealed` visits every envelope due at the height, which
+/// `MAX_SEALED_PER_REVEAL_HEIGHT` bounds: without it, 255 blocks of 128 could
+/// aim 32,640 at one height. Measured up to the cap, the most a signed
+/// transaction can reach.
 #[test]
 #[ignore = "timing; run with --ignored --nocapture"]
 fn sealed_settle_cost_against_one_reveal_height() {
     let height = 1_000;
-    for n in [128_u64, 1_000, 10_000, 32_640] {
-        let (db, _dir) = sealed_db(height, n);
+    for n in [16_u64, MAX_SEALED_PER_REVEAL_HEIGHT as u64] {
+        let (db, _dir, _) = sealed_db(height, n, 256);
         let t = median(|| {
             let mut overlay = Overlay::default();
             timed(|| {
@@ -159,52 +210,36 @@ fn sealed_settle_cost_against_one_reveal_height() {
 fn a_reveal_height_holds_at_most_its_cap() {
     let reveal = 1_000;
     let cap = MAX_SEALED_PER_REVEAL_HEIGHT as u64;
-    let (db, _dir) = sealed_db(reveal, cap - 1);
-    let context = BlockContext::at_height(900);
-    let at = |reveal_height| SealedEnvelope {
-        reveal_height,
-        ciphertext: vec![0; 64],
-    };
-    let mut overlay = Overlay::default();
+    let (db, _dir, key) = sealed_db(reveal, cap - 1, 64);
+    let height = reveal - MIN_REVEAL_DELAY;
+    let at = |nonce, reveal_height| seal_tx(&key, nonce, reveal_height, vec![0; 64]);
 
-    db.stage_envelope(&mut overlay, &[1; 32], 0, &at(reveal), context)
-        .expect("the height's last slot");
-    let refused = db
-        .stage_envelope(&mut overlay, &[1; 32], 1, &at(reveal), context)
-        .expect_err("the height is full");
+    apply_at(&db, at(cap - 1, reveal), height).expect("the height's last slot");
+    let refused = apply_at(&db, at(cap, reveal), height).expect_err("the height is full");
     assert!(
         matches!(refused, NodeError::SealedBlockLimit { .. }),
         "{refused:?}"
     );
-    db.stage_envelope(&mut overlay, &[1; 32], 2, &at(reveal + 1), context)
-        .expect("another height is unaffected");
+    apply_at(&db, at(cap, reveal + 1), height).expect("another height is unaffected");
 }
 
 /// The refusal at a full reveal height reads keys, never the envelopes, so its
 /// cost does not grow with ciphertext size. A refused envelope pays no fee and
-/// is retried every block, so this is unpaid work.
+/// is retried every block, so this is unpaid work. Timed through
+/// `apply_block`, so each figure also carries the transaction's signature
+/// check and the block's fixed costs, which do not depend on the size.
 #[test]
 #[ignore = "timing; run with --ignored --nocapture"]
 fn sealed_refusal_cost_at_a_full_height() {
     let reveal = 1_000;
     let cap = MAX_SEALED_PER_REVEAL_HEIGHT as u64;
     for size in [256, MAX_SEALED_CIPHERTEXT] {
-        let (db, _dir) = sealed_db_sized(reveal, cap, size);
-        let envelope = SealedEnvelope {
-            reveal_height: reveal,
-            ciphertext: vec![0; 64],
-        };
+        let (db, _dir, key) = sealed_db(reveal, cap, size);
+        let block = block_of(vec![seal_tx(&key, cap, reveal, vec![0; 64])]);
         let t = median(|| {
-            let mut overlay = Overlay::default();
             timed(|| {
-                db.stage_envelope(
-                    &mut overlay,
-                    &[1; 32],
-                    0,
-                    &envelope,
-                    BlockContext::at_height(900),
-                )
-                .expect_err("the height is full");
+                db.apply_block(&block, BlockContext::at_height(reveal - MIN_REVEAL_DELAY))
+                    .expect_err("the height is full");
             })
         });
         println!("sealed-refuse queued={cap} ciphertext={size:>6} B: median={t:?}");
@@ -547,13 +582,14 @@ fn real_committee(db: &StateDB) -> Vec<maya_mev::MemberSecret> {
     secrets
 }
 
-/// Commits an envelope holding `kind` from `sender`, due at `reveal`, and
-/// stages enough decryption shares for it into `overlay`.
+/// Commits an envelope holding `kind` from `sender` (nonce 0), due at
+/// `reveal`, through a signed transaction, and stages enough decryption
+/// shares for it into `overlay`.
 fn due_envelope(
     db: &StateDB,
     overlay: &mut Overlay,
     secrets: &[maya_mev::MemberSecret],
-    sender: &[u8; 32],
+    sender: &HybridSigningKey,
     kind: &TxKind,
     reveal: u64,
 ) {
@@ -562,16 +598,12 @@ fn due_envelope(
         .unwrap()
         .unwrap()
         .to_committee();
-    let id = derive_envelope_id(sender, 7);
+    let id = derive_envelope_id(&sender.address(), 0);
     let mut plaintext = Vec::new();
     kind.encode_into(&mut plaintext);
     let payload = maya_mev::seal(&committee, &plaintext, &envelope_aad(&id, reveal)).unwrap();
-    let record = EnvelopeRecord {
-        sender: *sender,
-        ciphertext: payload.encode(),
-    };
-    db.raw_put(&envelope_key(reveal, &id), &record.encode())
-        .unwrap();
+    let tx = seal_tx(sender, 0, reveal, payload.encode());
+    apply_at(db, tx, reveal - MIN_REVEAL_DELAY).expect("the envelope is committed");
     for secret in secrets.iter().take(3) {
         let share = secret.decryption_share(&payload).unwrap();
         let share = RevealShare {
@@ -603,7 +635,8 @@ fn plaintext_at_the_book_budget_does_not_fail_a_revealed_swap() {
     seed_book(&db, &target, 1);
     db.raw_put(&order_count_key(&target), &1_u64.to_le_bytes())
         .unwrap();
-    let trader = id_of(3_000_000);
+    let trader_key = sealer(&db, 3);
+    let trader = trader_key.address();
     db.raw_put(
         &balance_key(&[1; 32], &trader),
         &encode_balance(U256::from(1_000_u64)),
@@ -618,7 +651,7 @@ fn plaintext_at_the_book_budget_does_not_fail_a_revealed_swap() {
         min_out: U256::zero(),
         deadline: reveal + 10,
     });
-    due_envelope(&db, &mut overlay, &secrets, &trader, &swap, reveal);
+    due_envelope(&db, &mut overlay, &secrets, &trader_key, &swap, reveal);
     // What four plaintext swaps on four full books leave behind.
     for p in 0..4 {
         db.touch_pair(&mut overlay, &pair_of(p)).unwrap();
@@ -655,7 +688,8 @@ fn a_plaintext_touch_does_not_cost_the_reveal_pass_its_first_book() {
         &(MAX_BOOK_ORDERS_PER_BLOCK + 1).to_le_bytes(),
     )
     .unwrap();
-    let trader = id_of(3_000_000);
+    let trader_key = sealer(&db, 3);
+    let trader = trader_key.address();
     db.raw_put(
         &balance_key(&[1; 32], &trader),
         &encode_balance(U256::from(1_000_u64)),
@@ -670,7 +704,7 @@ fn a_plaintext_touch_does_not_cost_the_reveal_pass_its_first_book() {
         min_out: U256::zero(),
         deadline: reveal + 10,
     });
-    due_envelope(&db, &mut overlay, &secrets, &trader, &swap, reveal);
+    due_envelope(&db, &mut overlay, &secrets, &trader_key, &swap, reveal);
     db.touch_pair(&mut overlay, &pair_of(0)).unwrap();
 
     db.settle_sealed(&mut overlay, BlockContext::at_height(reveal))
@@ -694,7 +728,8 @@ fn plaintext_at_the_staking_count_does_not_fail_a_revealed_delegation() {
     let secrets = real_committee(&db);
     let reveal = 50;
     let mut overlay = Overlay::default();
-    let sealer = id_of(4_000_000);
+    let sealer_key = sealer(&db, 4);
+    let sealer = sealer_key.address();
     db.put_account(
         &sealer,
         &Account {
@@ -707,7 +742,14 @@ fn plaintext_at_the_staking_count_does_not_fail_a_revealed_delegation() {
         validator: [9; 32],
         amount: U256::from(10_u64),
     }));
-    due_envelope(&db, &mut overlay, &secrets, &sealer, &delegation, reveal);
+    due_envelope(
+        &db,
+        &mut overlay,
+        &secrets,
+        &sealer_key,
+        &delegation,
+        reveal,
+    );
     for sender in 0..MAX_STAKING_TX_PER_BLOCK as u64 {
         delegate(&db, &mut overlay, sender).expect("within the count");
     }
