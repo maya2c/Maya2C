@@ -72,8 +72,10 @@ another (ADR-050). Still, give each chain its own keys.
 ## Coordinator
 
 4. Collect every `*.public` into one directory. Write `validators.txt`, one
-   `label key operator bond` line per validator; at least 4 lines for a
-   value-bearing chain id.
+   `label key operator bond` line per validator; at least 7 lines for a
+   value-bearing chain id (ADR-047 amendment 2026-11-16). A value-bearing
+   assemble refuses to run without `--validators`, and on mainnet `--supply`
+   must be 0 (ADR-044).
 5. ```
    genesis-ceremony assemble --chain-id <id> --supply <units> \
        --contributions <dir> --validators validators.txt \
