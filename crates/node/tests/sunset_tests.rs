@@ -44,6 +44,7 @@ fn config(
         suite_deprecations,
         security_council: None,
         shielded_activation_height: None,
+        vm_activation_height: None,
         bft: None,
     }
 }

@@ -67,6 +67,7 @@ fn genesis_config() -> GenesisConfig {
         suite_deprecations: Vec::new(),
         security_council: None,
         shielded_activation_height: None,
+        vm_activation_height: None,
         bft: Some(BftGenesis {
             validators,
             anchor_timeout_ms: 1_000,

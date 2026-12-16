@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! maya2c-signer init    --keystore K --passphrase-file P
+//! maya2c-signer identity --identity-keystore I --passphrase-file P
 //! maya2c-signer serve   --keystore K --passphrase-file P --protection DB
 //!                       --identity-keystore I --allow-node <hex ML-DSA-65 pk> --listen 127.0.0.1:9701
 //! maya2c-signer export  --keystore K --passphrase-file P --protection DB > interchange.json
@@ -131,9 +132,9 @@ impl Write for Deadline {
 
 fn args() -> Result<(String, BTreeMap<String, String>), String> {
     let mut it = std::env::args().skip(1);
-    let cmd = it
-        .next()
-        .ok_or("usage: maya2c-signer <init|serve|export|import|open-epoch> [--flag value]…")?;
+    let cmd = it.next().ok_or(
+        "usage: maya2c-signer <init|identity|serve|export|import|open-epoch> [--flag value]…",
+    )?;
     let mut flags = BTreeMap::new();
     while let Some(k) = it.next() {
         let v = it.next().ok_or(format!("{k} needs a value"))?;
@@ -168,6 +169,14 @@ fn unhex(s: &str) -> Result<Vec<u8>, String> {
                 .ok_or("bad hex".to_string())
         })
         .collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
 }
 
 fn open_seed(f: &BTreeMap<String, String>, which: &str) -> Result<MasterSeed, String> {
@@ -282,12 +291,16 @@ fn main() -> Result<(), String> {
                 &passphrase(&f)?,
             )
             .map_err(|e| e.to_string())?;
-            let hex = pk.iter().fold(String::new(), |mut s, b| {
-                use std::fmt::Write;
-                let _ = write!(s, "{b:02x}");
-                s
-            });
-            println!("{hex}");
+            println!("{}", hex(&pk));
+            Ok(())
+        }
+        "identity" => {
+            // The key a node pins with `--signer-pin` is the channel
+            // identity's ML-DSA-65 key, not the ML-DSA-87 validator-type key
+            // `init` prints for the same keystore. Without this command an
+            // operator had no way to read it (ADR-181).
+            let identity = Identity::from_seed(&open_seed(&f, "identity-keystore")?);
+            println!("{}", hex(identity.public_key()));
             Ok(())
         }
         "serve" => serve(&f),

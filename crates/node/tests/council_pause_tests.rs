@@ -57,6 +57,7 @@ fn chain(dir: &TempDir) -> Chain {
         }),
         bft: None,
         shielded_activation_height: None,
+        vm_activation_height: None,
     };
     let state = Arc::new(StateDB::open(dir.path()).unwrap());
     config.seed_state(&state).unwrap();

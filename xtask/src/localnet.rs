@@ -115,7 +115,18 @@ fn start_signer(work: &Path, procs: &mut Procs) -> Result<Remote> {
         .map(|pk| pk.trim().to_owned())
     };
     let validator_pubkey = init("validator.json")?;
-    let pin = init("identity.json")?;
+    // `init` prints the identity keystore's ML-DSA-87 validator-type key; the
+    // channel presents its ML-DSA-65 key, which only `identity` prints.
+    init("identity.json")?;
+    let pin = devnet::output(
+        Command::new(devnet::bin("maya2c-signer"))
+            .args(["identity", "--identity-keystore"])
+            .arg(dir.join("identity.json"))
+            .arg("--passphrase-file")
+            .arg(&pass),
+    )?
+    .trim()
+    .to_owned();
     let last = work.join(format!("v{}", VALIDATORS - 1));
     let node_pk = devnet::output(
         Command::new(devnet::bin("maya2c-node"))

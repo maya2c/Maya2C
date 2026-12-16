@@ -33,6 +33,8 @@ fn path(p: &Path) -> &str {
 /// identity keystore, both made by `init`.
 struct Setup {
     dir: TempDir,
+    /// What `init` printed for the identity keystore.
+    identity_init_out: String,
 }
 
 impl Setup {
@@ -40,7 +42,10 @@ impl Setup {
         let dir = TempDir::new().unwrap();
         std::fs::write(dir.path().join("pass"), format!("{PASSPHRASE}\n")).unwrap();
         std::fs::write(dir.path().join("wrong"), "not the passphrase\n").unwrap();
-        let s = Self { dir };
+        let mut s = Self {
+            dir,
+            identity_init_out: String::new(),
+        };
         for ks in ["validator.ks", "identity.ks"] {
             let out = run(&[
                 "init",
@@ -54,6 +59,9 @@ impl Setup {
                 "init: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
+            if ks == "identity.ks" {
+                s.identity_init_out = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+            }
         }
         s
     }
@@ -228,6 +236,72 @@ fn serve_refuses_an_unpinned_node_and_signs_for_the_pinned_one() {
 
     let mut ch = channel::client(connect(server.addr), &node, &signer_pk).unwrap();
     assert!(matches!(ask(&mut ch, &vote(1)), Response::Signed(_)));
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// The pin an operator passes to `maya2c-node --signer-pin` must come from
+/// `identity`, not from what `init` printed for the identity keystore: `init`
+/// prints the ML-DSA-87 validator-type key, the channel presents ML-DSA-65.
+/// A node pinned to the `init` output is refused at its startup handshake,
+/// which is how the ceremony rehearsal and `localnet --remote-signer` failed.
+#[test]
+fn the_identity_command_prints_the_key_a_node_must_pin() {
+    let s = Setup::new();
+    let out = run(&[
+        "identity",
+        "--identity-keystore",
+        path(&s.p("identity.ks")),
+        "--passphrase-file",
+        path(&s.p("pass")),
+    ]);
+    assert!(
+        out.status.success(),
+        "identity: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    assert_eq!(
+        unhex(&printed),
+        s.signer_pk(),
+        "identity printed another key"
+    );
+    assert_ne!(
+        printed, s.identity_init_out,
+        "init and identity print the same key, so the pin question is moot"
+    );
+
+    let node = node_identity(1);
+    let server = serve(&s, &node);
+
+    let wrong = channel::client(connect(server.addr), &node, &unhex(&s.identity_init_out));
+    assert!(
+        matches!(wrong, Err(channel::ChannelError::Unpinned)),
+        "a node pinned to init's output was not refused as Unpinned"
+    );
+
+    let mut ch = channel::client(connect(server.addr), &node, &unhex(&printed))
+        .expect("a node pinned to the identity output could not connect");
+    assert!(matches!(ask(&mut ch, &vote(1)), Response::Signed(_)));
+}
+
+#[test]
+fn identity_with_a_wrong_passphrase_prints_nothing() {
+    let s = Setup::new();
+    let out = run(&[
+        "identity",
+        "--identity-keystore",
+        path(&s.p("identity.ks")),
+        "--passphrase-file",
+        path(&s.p("wrong")),
+    ]);
+    not_a_panic(&out);
+    assert!(out.stdout.is_empty(), "printed on a wrong passphrase");
 }
 
 #[test]
