@@ -1072,11 +1072,17 @@ mod tests {
 
     #[test]
     fn a_timestamp_is_judged_against_the_clock_passed_in() {
+        // The opening time moves with the timestamp, so only the clock is judged.
         let at = |ts: u64| {
-            genesis(20, true, &EVEN).replace(
-                &format!("\"timestamp\":{NOW}"),
-                &format!("\"timestamp\":{ts}"),
-            )
+            genesis(20, true, &EVEN)
+                .replace(
+                    &format!("\"timestamp\":{NOW}"),
+                    &format!("\"timestamp\":{ts}"),
+                )
+                .replace(
+                    &format!("\"opening_time\":{OPENING}"),
+                    &format!("\"opening_time\":{}", ts + MIN_CONTROL_NOTICE_SECS),
+                )
         };
         assert!(problems(&at(NOW), NOW).unwrap().is_empty());
         // Launching at its own timestamp, a genesis checked 364 days later passes.

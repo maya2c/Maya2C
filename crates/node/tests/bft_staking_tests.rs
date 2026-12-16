@@ -596,9 +596,11 @@ fn absent_cheap_seats_halt_a_one_seat_one_vote_chain() {
 #[test]
 fn absent_cheap_seats_cannot_halt_a_stake_weighted_chain() {
     // ADR-040 part 2: the same attack against a genesis with stake_weighted.
-    // The four online validators hold 40,000 of 43,000 stake, a quorum by
-    // weight, so the chain goes on; the cheap seats only cost anchor
-    // timeouts until the epoch boundary jails them.
+    // The four online validators hold 40,000 of 43,000 stake. The per-seat
+    // cap (ADR-185, STK-16) cuts each to 3,000, a fifth of the 15,000 left,
+    // so they hold 12,000 of 15,000 weight, still a quorum: the chain goes on
+    // and the cheap seats only cost anchor timeouts until the boundary jails
+    // them.
     let mut mesh = Mesh::with(true);
     register_absent_seats(&mut mesh);
     mesh.run_until(|m| m.all_in_epoch(1));
@@ -612,10 +614,7 @@ fn absent_cheap_seats_cannot_halt_a_stake_weighted_chain() {
         .expect("a stake-weighted chain records each epoch's weights");
     let mut sorted = weights.clone();
     sorted.sort_unstable();
-    assert_eq!(
-        sorted,
-        [1_000, 1_000, 1_000, 10_000, 10_000, 10_000, 10_000]
-    );
+    assert_eq!(sorted, [1_000, 1_000, 1_000, 3_000, 3_000, 3_000, 3_000]);
     let h = mesh.members[0].chain.height();
     mesh.run_until(|m| m.members.iter().all(|x| x.chain.height() >= h + 3));
     assert!(
