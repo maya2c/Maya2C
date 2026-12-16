@@ -218,6 +218,11 @@ struct Args {
     /// Start a validator with no BFT safety log on a recent chain (audit L-2).
     /// The operator's statement that this key never signed in this epoch.
     never_signed: bool,
+    /// `--sole-instance <key id>`: the operator's statement, for this one key,
+    /// that no other copy of it runs anywhere (no-second-restore rule,
+    /// ADR-182). Checked against the key, so a copied script cannot vouch for
+    /// another seat.
+    sole_instance: Option<String>,
     /// How long a validator listens for another instance of its key before
     /// it signs (ADR-182).
     doppelganger: Listen,
@@ -303,6 +308,7 @@ impl Default for Args {
             trusted_block: None,
             allow_unconfirmed_start: false,
             never_signed: false,
+            sole_instance: None,
             doppelganger: Listen::DEFAULT,
             catch_up_from: Vec::new(),
             allow_private_peers: false,
@@ -371,9 +377,13 @@ fn print_usage() {
          halted network (longer than the window) or a genesis signed long before launch. It is\n                           \
          refused otherwise, because an eclipsed node looks the same. Prefer --trusted-block.\n                           \
          Not in production builds (CON-08): a mainnet node always starts from --trusted-block\n  \
-         --i-know-this-validator-never-signed  start a committee validator whose <data-dir>/bft is missing\n                           \
-         on a recent chain. Only for a key that signed nothing this epoch: otherwise it can sign\n                           \
-         a round twice, which is equivocation and is slashed\n  \
+         --i-know-this-validator-never-signed  start a committee validator whose <data-dir>/bft is missing.\n                           \
+         Only for a key that signed nothing this epoch: otherwise it can sign a round twice,\n                           \
+         which is equivocation and is slashed. After a long halt it also needs --sole-instance\n  \
+         --sole-instance <KEY-ID>  state that no other copy of this validator key runs anywhere.\n                           \
+         KEY-ID is the id the node prints for its key. Without it, a validator starting after a\n                           \
+         long halt (or from an old backup) signs only once new certified rounds show no other\n                           \
+         instance of its key, never on the window alone (no-second-restore rule, ADR-182)\n  \
          --doppelganger-rounds <N>  a validator listens for N new certified rounds (default 8),\n                           \
          and at least 5 s plus up to 5 s at random, before it signs; it refuses to sign if it\n                           \
          sees its own key signing elsewhere, then or later (ADR-182). 0 turns the listen off\n  \
@@ -491,6 +501,7 @@ fn parse_args_from(arguments: impl Iterator<Item = String>) -> Result<Args, Box<
                 args.allow_unconfirmed_start = true;
             }
             "--i-know-this-validator-never-signed" => args.never_signed = true,
+            "--sole-instance" => args.sole_instance = Some(value()?),
             "--doppelganger-rounds" => args.doppelganger.rounds = value()?.parse()?,
             "--doppelganger-window-ms" => args.doppelganger.window_ms = value()?.parse()?,
             "--catch-up-from" => args.catch_up_from.push(value()?),
@@ -1150,7 +1161,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         };
         let setup = bft::setup(committee, signer)?;
         // Before certificate sync or the engine creates a fresh, empty `bft/`.
-        safety_guard::check(&setup, &args.data_dir, &chain, args.never_signed)?;
+        let proof = safety_guard::check(
+            &setup,
+            &args.data_dir,
+            &chain,
+            args.never_signed,
+            args.sole_instance.as_deref(),
+        )?;
+        // No-second-restore rule (ADR-182): after a long halt the listen ends
+        // only on certified rounds, and cannot be turned off.
+        let listen = match proof {
+            safety_guard::Proof::Listen => args.doppelganger,
+            safety_guard::Proof::Rounds => args.doppelganger.proving_sole(),
+        };
         // A snapshot lands outside the engine's window, so without catch-up
         // the node sits at the snapshot height and says nothing (found in the
         // 2026-10-19 recovery drill).
@@ -1171,7 +1194,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await?;
         // ADR-182: a validator starts as an observer and takes its key back only
         // after a listen that saw no other instance of that key signing.
-        let listen_key = setup.signer.clone().filter(|_| args.doppelganger.enabled());
+        let listen_key = setup.signer.clone().filter(|_| listen.enabled());
         let start_setup = match listen_key {
             Some(_) => custom_l1_node::consensus::bft::BftSetup {
                 signer: None,
@@ -1252,11 +1275,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
         // sign above, and its window is spent on the live network.
         match listen_key {
             Some(key) => {
-                driver.begin_listen(key, args.doppelganger, &lock_chain(&chain), bft::now_ms())?;
-                println!(
-                    "doppelganger: listening for {} rounds or {} ms before signing (ADR-182)",
-                    args.doppelganger.rounds, args.doppelganger.window_ms
-                );
+                let id = safety_guard::key_id(&key.verifying_key());
+                driver.begin_listen(key, listen, &lock_chain(&chain), bft::now_ms())?;
+                if listen.proves_sole() {
+                    println!(
+                        "doppelganger: key {id}: this chain stopped longer ago than the \
+                         unbonding window, so this may be a restored copy. It signs only after \
+                         {} new certified rounds without this key, however long that takes. If \
+                         no other copy of the key runs anywhere and the committee cannot certify \
+                         without this seat, restart with --sole-instance {id} (ADR-182)",
+                        listen.rounds
+                    );
+                } else {
+                    println!(
+                        "doppelganger: key {id}: listening for {} rounds or {} ms before \
+                         signing (ADR-182)",
+                        listen.rounds, listen.window_ms
+                    );
+                }
             }
             None if setup.signer.is_some() => eprintln!(
                 "warning: doppelganger listen off: this validator signs at once, and a second \

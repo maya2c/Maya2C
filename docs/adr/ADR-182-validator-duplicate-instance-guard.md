@@ -141,6 +141,38 @@ rule, a message format, a state root or what any other node accepts.
    its attestation threshold is the tip this node will sign above. A certificate
    replay rescue is not run while listening, because a replay opens a signing engine.
 
+5. **After a long halt: the log is required, and a restored copy proves it is
+   alone.** "Long halt" means a chain past genesis whose tip is older than the
+   unbonding window (`rejoin::time_old`, node-local time, the test the safety guard
+   already used). That is a validator that was away while the network moved on,
+   but it is also what every seat sees after the host was lost and the network
+   stopped with it, and what a backup old enough looks like. Node policy only
+   (`bins/maya2c-node/src/safety_guard.rs`); nothing any other node accepts
+   changes.
+   - **The safety log is required.** The guard used to exempt this case, which is
+     exactly the host-loss restart: the network resumes at the rounds the key
+     already signed. A local key in the committee with no log for its epoch is now
+     refused there too. `--i-know-this-validator-never-signed` alone no longer
+     passes; it needs `--sole-instance <key id>` beside it.
+   - **`--sole-instance <key id>` is per key.** The id is the hex of the first
+     eight bytes of the validator's public key (the bytes its `Debug` shows); the
+     node prints it, and a value naming another key is refused at start. A start
+     script copied between seats therefore cannot vouch for all of them.
+   - **No-second-restore rule.** A validator starting after a long halt, local key
+     or remote signer, without `--sole-instance` naming its key, runs its listen
+     under `Listen::proving_sole`: the listen ends only on new certified rounds in
+     which this key signed nothing (eight by default, after the floor and the
+     jitter), never on the window, and `--doppelganger-rounds 0` does not turn it
+     off. A window that ran out proves nothing about an original still running
+     elsewhere; certified rounds without this key show a committee moving on
+     without any other instance of it. Where nothing can be certified without this
+     seat (every seat restored together), nothing ends the listen, and the operator
+     ends it by restarting with `--sole-instance <key id>` after checking that no
+     other copy runs anywhere (`docs/runbooks/chain-halt.md`). That restart runs the
+     ordinary listen. The written rule beside the code: a backup is restored once,
+     onto one host, and only after the original host is known to be off; never
+     keep a restored copy and the original able to start at the same time.
+
 ## Consequences
 
 - A restart of a validator costs a delay before it signs again: at least five
@@ -169,6 +201,24 @@ rule, a message format, a state root or what any other node accepts.
   send, a backup format that seals the key with its safety log, a correlated-slash
   cap, and runbook text telling operators to keep `bft/` across re-syncs. Also open:
   the overlap case above, and a drill across two machines; neither is closed here.
+- Decision 5 costs a restart after a long halt its automatic end. A single seat
+  restored while the rest of the committee runs signs after eight certified rounds,
+  as before. A committee restored all at once (every seat on one lost host) waits
+  until an operator restarts each seat with `--sole-instance <its key id>`: one
+  explicit statement per key, on purpose. Decision 5 covers only a long halt (tip
+  older than the unbonding window). A copy restored while its chain is still inside
+  the unbonding window runs the ordinary listen and signs after at most about 20 s
+  unheard; only rule 1 of the runbook (restore once, onto one host, after the
+  original is known to be off) protects that case. A validator away longer than the
+  unbonding window whose `bft/` was lost needs both flags. What decision 5 does not
+  do: tell a restored copy from the original by local evidence (a VM snapshot is
+  bit-identical), or catch an original that is running but partitioned from the
+  copy. Both stay with the written rule and the drill.
+  Tests: `safety_guard.rs`
+  `duplicate_instance_equivocation_self_slash_a_long_halt_requires_the_log_or_a_per_key_statement`,
+  `duplicate_instance_equivocation_self_slash_a_restored_copy_owes_certified_rounds`,
+  `a_key_id_is_the_hex_of_the_keys_leading_bytes`; `doppelganger/tests.rs`
+  `duplicate_instance_equivocation_self_slash_a_restored_copy_signs_only_after_rounds_prove_it_alone`.
 - A live watch keeps every slot this process signed in the current epoch in memory
   (a proposal and at most one vote per member per round, plus one attestation per
   height) and drops it at the epoch switch. It also decodes every gossiped DAG frame

@@ -53,6 +53,53 @@ start.
 the seed moves to an always-on server, the owner pauses Windows Update or
 sets active hours on that PC. Claude does not change OS update settings.
 
+## Restarting after a long halt, or from a backup (ADR-182 decision 5)
+
+**Symptom.** At start a validator prints `doppelganger: key <id>: this chain
+stopped longer ago than the unbonding window, so this may be a restored copy`
+and stays an observer. Or it refuses to start: its safety log is missing and
+its chain stopped longer ago than the unbonding window.
+
+**Why.** After a long halt the network resumes at the rounds each key already
+signed. A copy of a validator (a restored backup, a VM snapshot, a standby
+host) that signs them while the original also runs, or that signs them again
+from an empty safety log, equivocates and is slashed; with every seat on one
+host, every seat at once. So after a long halt (tip older than the unbonding
+window) the node signs only after new certified rounds show no other instance
+of its key, and never on a timer alone. A copy restored while its chain is
+still inside the unbonding window runs the ordinary listen and signs after at
+most about 20 s unheard; only rule 1 protects that case.
+
+**The no-second-restore rule.**
+1. Restore a backup once, onto one host, and only after the original host is
+   known to be off (powered down, disk removed, or its key directory gone).
+   Never keep a restored copy and the original able to start at the same time.
+2. Restore `bft/` together with the key and the state, never without it.
+3. After a long halt (tip older than the unbonding window), a restored
+   validator does not sign until it proves it is the only instance: either
+   the rest of the committee certifies new rounds without it (it then signs
+   by itself), or you state it per key, as below. A copy restored while its
+   chain is still inside the unbonding window runs the ordinary listen and
+   signs after at most about 20 s unheard; only rule 1 protects that case.
+
+**Fix.**
+- **One seat restored, the rest of the committee running.** Do nothing: once
+  eight new certified rounds pass without its key, it signs. If it never
+  does, check that it is connected (`get_bft_status`, peers).
+- **The whole committee restored together** (one lost host). Nothing can be
+  certified until seats sign, so nobody's listen ends. For each seat, check
+  that no other copy of its key exists that can start (rule 1), then restart
+  it with `--sole-instance <its key id>`. The id is printed at start and is
+  different for every seat; a value naming another key is refused. Never copy
+  one seat's command line to the next.
+- **Safety log missing after a long halt.** Restore the old `bft/` if any copy
+  exists. Only when the network moved on without this key (two live peers you
+  do not control report an epoch at least 2 above this chain's, as in the
+  section below) and no other copy runs, restart with
+  `--i-know-this-validator-never-signed --sole-instance <its key id>`. If the
+  whole network halted with this host and the logs are gone, do not override:
+  that is a re-genesis decision (`regenesis-checklist.md`).
+
 ## A validator far behind, or with its data gone (ADR-043)
 
 **Symptom.** At restart: `the peer holds no checkpoint of epoch N, which it
@@ -75,7 +122,10 @@ keeps for 8 epochs`. Or the data directory is lost.
    --prune-depth 3600`. Pass `--catch-up-from` once per live peer; the node
    picks the one with the highest tip. Only after step 3 passed, add
    `--i-know-this-validator-never-signed`: a committee validator with no
-   `bft/` on a recent chain is otherwise refused (audit L-2).
+   `bft/` on a chain past genesis is otherwise refused (audit L-2). If its
+   chain stopped longer ago than the unbonding window, the node also wants
+   `--sole-instance <key id>` (the id is in the refusal; see "Restarting after
+   a long halt" above).
 
 Never delete `bft/`: it is the safety log that stops a restarted validator
 signing a round twice. Every `--catch-up-from` list should include at least
