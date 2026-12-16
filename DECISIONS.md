@@ -444,7 +444,7 @@ deliberately left at 64 bits, and why, are tabled in ADR-048.
   and is not claimed to be better than any chain's.
 ## 2026-10-28 — Supply, capacity and the governance deposit (Claude decided, Eric delegated)
 
-- **Supply stays 21M coins at 18 decimals (2026-10-26 stands).** Capacity is already the
+- **Supply stays 21M coins at 18 decimals (2026-10-26 stands).** *[Superseded 2026-11-16, Eric 2026-11-14 MCQ: the headline is the 19,687,500 coins the four halving eras issue, as coded; the tail and the 7,000 bond coins are shown separately; 24 decimals since ADR-068.]* Capacity is already the
   maximum (U256, 2^256 base units, the EVM width), and 18 decimals is Ethereum's divisibility
   and 10^10 times Bitcoin's. A supply at the ceiling would make each coin worthless and
   overflow on the first reward. Eric's aim, "no numberwise disadvantage, and value", is met
@@ -511,7 +511,7 @@ refuses or clamps. Bare `*` on amounts appears only on constants (`10 * COIN`) a
   change, pre-genesis.
 - LOW-7: protocol floor unchanged (1 unit); mainnet genesis sets min_base_fee ≥ 10^6 (runbook).
 - INFO-8: no protocol supply cap; genesis is the cap; with the tail, total > 21M by design
-  (runbook).
+  (runbook). *[Superseded 2026-11-16, Eric 2026-11-14 MCQ: the headline is the 19,687,500 coins the four halving eras issue, as coded; the tail and the 7,000 bond coins are shown separately; 24 decimals since ADR-068.]*
 ## 2026-10-28 — No second public soak; the next public genesis is mainnet (Eric)
 
 Relayed through session maya2c-9a, Eric's words: "we validate for 7 days and we continue, no
@@ -524,7 +524,7 @@ network before mainnet.
 ## 2026-10-29 — Supply, miner pay, freeze rule (Eric delegated: "you decide the best for me")
 
 - **No 512-bit amounts, no new minting.** Eric: "I don't wanna involve 512 bits". Supply
-  stays ADR-068: about 21M coins over the halving phase, then a tail paid forever from the
+  stays ADR-068: about 21M coins over the halving phase, *[Superseded 2026-11-16, Eric 2026-11-14 MCQ: the headline is the 19,687,500 coins the four halving eras issue, as coded; the tail and the 7,000 bond coins are shown separately; 24 decimals since ADR-068.]* then a tail paid forever from the
   keyless genesis reserve sized to the last `u64` height. Nothing is ever minted, so the end
   of the halving phase changes nothing for miners: the tail simply continues. The 2^256
   base-unit total discussed on 10-29 is not built.
@@ -846,13 +846,13 @@ Owner approved the recommended option for each item below. Docs only; no consens
 - **A5 and B43, supply wording (ADR-044):** the text now matches the code.
   - One coin is 10^24 base units (`maya_amount::COIN_DECIMALS = 24`, `ONE_COIN = 10^24`, `crates/amount/src/lib.rs`).
   - `fee_market::supply::MAX_SUPPLY` = `Amount::MAX` = 2^256 − 1 base units (`crates/fee-market/src/supply.rs`).
-  - 21,000,000 coins is the halving-phase emission budget (ADR-068), not the cap. The old "21M × 10^8" wording is removed from ADR-044 and `docs/fee-market.md`.
+  - 21,000,000 coins is the halving-phase emission budget (ADR-068), not the cap. *[Superseded 2026-11-16, Eric 2026-11-14 MCQ: the headline is the 19,687,500 coins the four halving eras issue, as coded; the tail and the 7,000 bond coins are shown separately; 24 decimals since ADR-068.]* The old "21M × 10^8" wording is removed from ADR-044 and `docs/fee-market.md`.
   - The reserve is an explicit allocation to the keyless `MINING_RESERVE`, not `MAX_SUPPLY − Σ allocations`. With a tail, genesis refuses a reserve below `lifetime_emission()` (`crates/node/src/genesis.rs`).
 - **B-16, fee treasury (code check):** the 20% share is burned today, as decided.
   - The node sets `treasury_bps: 0` (`crates/node/src/genesis.rs`). The base fee moves wholly to `FEE_SINK` (`crates/node/src/state/fee_exec.rs`, `settle_fees`).
   - The 80/20 split in `crates/fee-market/src/execute.rs` has no caller outside the crate.
   - `docs/fee-market.md` and `docs/site/authored/transactions.mdx` now say so.
-  - Still differs: `spec/04-fees.md` FEE-1 defines the treasury split as live, and the crate default `FeeConfig::TESTING` uses 2000 bps. Not changed here (consensus spec). Open item.
+  - Still differs: `spec/04-fees.md` FEE-1 defines the treasury split as live, and the crate default `FeeConfig::TESTING` uses 2000 bps. Not changed here (consensus spec). Open item. *[Closed by #692 (spec 4 v0.2.0): FEE-1 states the 100% base-fee burn. Eric 2026-11-14 MCQ: the econ model runs at `treasury_bps = 0` since the genesis-records PR.]*
 - **B30, council (ADR-050):** `max_pause_blocks` = 6 hours of blocks, the value ADR-050 already records (2026-10-19 settings). The block count is computed at the ceremony. The offline council key is held in owner-held offline hardware; the location is not published. ADR-050 now carries this decision.
 - **B45:** the `release/*` ruleset is applied by the lead session, not by this PR.
 - **C15, doc drift:**
@@ -912,6 +912,16 @@ A sweep of the apply path after PR #500's governance index measured every end-of
 - `merged_records` and two sibling loops read the overlay by range instead of filtering every staged record; an equivalence test pins the output.
 - **Not fixed, for Eric:** the state root is O(all state) per block, and accounts cost fees alone to create (ADR-062a or a state-creation price); dust delegations at the default `min_delegation` (10 base units) can fill the staking record. (The contract gas cap and the storage-write charge this bullet once listed were closed by ADR-142, GAS-1/GAS-2.)
 - **Reveal pass budgets (PR #522 review):** the sealed reveal pass gets its own book budget and staking count, as it already gets its own contract gas, so plaintext transactions at a cap cannot make sealed actions fail and be consumed. Per-block work is at most twice each cap.
+## 2026-11-16 — Genesis records and public wording made consistent (Eric 2026-11-14 MCQ)
+
+Eric 2026-11-14 MCQ, answers (2), (3) and (4). PR "[re-freeze] genesis records and public wording".
+
+- **Validator floor 7:** `genesis-ceremony` refused fewer than 4 validators on a value-bearing chain while `genesis-check` refused fewer than 7, so the ceremony could write a genesis its own check rejected. `MIN_LAUNCH_VALIDATORS` is now 7 (`bins/genesis-ceremony/src/committee.rs`), pinned by `mainnet_needs_seven_validators_a_testnet_does_not`. ADR-047 amendment 2026-11-16. The node accepts any committee size, as before.
+- **Supply headline 19,687,500:** the coins the four halving eras issue, as coded (`the_mainnet_halving_era_pays_19_687_500_coins_then_the_tail_from_epoch_140256`). The tail after those eras and the 7,000 coins of genesis bonds are shown as separate figures. Older records that say 21M are marked superseded above, not deleted.
+- **Burn:** the econ SIM now states the recorded 100% base-fee burn (ADR-029; B-16 above), as FEE-1 already does since spec 4 v0.2.0, #692. An earlier draft of this PR edited FEE-1 as well; that edit was dropped in favour of master's text, and `spec/04-fees.md` is unchanged here. The split function is **not** deleted: it is called by the econ SIM, `spec-ref`, a Kani harness, the Lean and Z3 proofs and the FEE-1 vectors, so it is not dead code, and deleting it would lower `cargo xtask proof-ratchet`. The node never calls it (`FeesGenesis::record` fixes `treasury_bps: 0`). B-16 was closed by #692, not by this PR.
+- **Public sentence:** "Pre-audit: no external audit yet; validators run by one operator at launch; external audit planned after funding." On the site (FAQ, launch ladder), README, SECURITY.md, MISSION.md, EMPIRE.md, ADR-042, LAUNCH.md, the announcement draft, the exchange notes and the OSTIF application. It replaces "external audit pending".
+- **Review follow-up (same PR):** a value-bearing ceremony without `--validators` is now refused, since it would skip the floor and write a proof-of-work genesis (`a_mainnet_without_a_committee_is_refused_and_a_testnet_may_omit_one`); the node still has no runtime floor. `spec/tests/units.json` no longer publishes a 21M cap: it carries `halving_era_issuance_coins` 19,687,500 and the exact schedule sum in base units (pinned by `coin_constants_match_the_spec_vector`). The site's `/v1/supply` example now shows the real genesis shape (reserve plus bonds, about 1.23 × 10^17 coins) and says the reserve is counted as circulating until a later node release. Testnet copy says it is paused. The headline is worded as a schedule total that is at most paid. Follow-up: `harden-host.ps1` still checks only v2..v4 until the mainnet start script fixes v5..v7's ports.
+- **Review round 2 (same answers):** a value-bearing run without `--validators` is refused in `parse_args` (`check_launch_args`), before any directory or key is written, and both `run()` and `assemble` read the committee and council before creating the out dir. The ceremony and foundation-validator runbooks, the explorer HUD (seven validators drawn) and the econ SIM's validator floor (7) follow the floor. The Hub's testnet chip reads "Built (testnet paused)". The spec README now records the spec 9 in-place correction as a dated note only; the earlier general rule (pre-genesis spec corrections without a MIP) is withdrawn, because no decision of Eric's covers it.
 ## 2026-11-21 — S-033 committee floor holds at mainnet bonds (Eric 2026-11-14)
 
 Founder-brief audit question 17. Eric 2026-11-14 ("I approve everything, proceed") took the
@@ -1180,6 +1190,20 @@ on every call. Spec GAS-10, ADR-142 amendment 8 (revised), vectors at 1,089,
 ## 2026-11-30 — curve25519-dalek is built with its serial backend, everywhere (RUSTSEC-2026-0620)
 
 curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for some points (upstream #934, fixed in 5.1.0 only). 4.1.3, which maya-vrf, maya-mev, maya-custody-mpc, the node, snow 0.10 and ed25519-dalek 2 require and which has no fixed release, picks that backend *at run time* when compiled on nightly, which this tree always is, on any CPU with avx512ifma + avx512vl. For maya-vrf that is a consensus divergence between validators on different hardware, not a red check. Decision: `.cargo/config.toml` passes `--cfg curve25519_dalek_backend="serial"` in a `[target.'cfg(all())']` table (joined with the per-target mold and getrandom flags instead of replaced by them, which a `[build] rustflags` would have been); 5.0.0 → 5.1.0 in every lockfile that had it; `RUSTSEC-2026-0620` ignored in `deny.toml` and `deny.tauri.toml` because 4.1.3 stays. Serial rather than AVX2 because the AVX2 path still lives inside the same `simd` backend that does the runtime AVX-512 selection, and serial is the one value both 4.x and 5.x build scripts accept unconditionally. It fails closed: maya-vrf, maya-mev and maya-custody-mpc `compile_error!` without the cfg, and their shared build script (`crates/build-guard/dalek_backend_build.rs`) refuses any `CARGO_CFG_CURVE25519_DALEK_BACKEND` but exactly `serial`, because dalek ignores the override once a second value is present. What anyone overriding flags must know: an environment `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replaces every config rustflag, so it must carry the cfg itself; cargo-fuzz, OSS-Fuzz, the Dockerfiles and `cargo xtask pgo` now do (docs/build.md). The cost of serial against AVX2 for VRF and ed25519 is not measured.
+
+## 2026-12-01 — Keyless protocol addresses never send (ADR-157)
+
+The mining reserve, the fee collector, the fee sink and a new promise-bond
+reserve address are on one compiled list, and a transaction whose derived
+sender is on it is invalid before every other rule, its signatures included
+(spec/03 STF-11). It was already true that nobody holds a key for them, but
+only as a consequence of how addresses are derived; a future suite or policy
+format could break that silently. Now it is a rule with vectors, checked at
+apply, at mempool admission and preflight, and by the stateless verifier the
+light client uses, so a light client cannot accept a block full nodes refuse. Paying these addresses is unaffected. The
+promise-bond address follows the other reserves' ASCII-tag form; whether
+genesis funds it is a separate decision (owner decision 2026-11-30, hook
+X14).
 
 ## 2026-12-05 — Governance and migration windows are sized for one-second blocks before genesis (Eric)
 

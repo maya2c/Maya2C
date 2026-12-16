@@ -1,7 +1,7 @@
 //! The production node against `spec/tests/consensus.json`: retargeting
 //! (CON-5), the work check (CON-6), fork choice by cumulative work (CON-7),
-//! the prune horizon (CON-8) and the verification path for v7/v8 frames
-//! (TX-4). The vectors come from `crates/spec-ref`, which shares no code with
+//! the prune horizon (CON-8), the verification path for v7/v8 frames
+//! (TX-4), and upgrade-schedule admission (CON-28, CON-29). The vectors come from `crates/spec-ref`, which shares no code with
 //! the node; any disagreement fails with the case id.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -405,7 +405,60 @@ fn check(case: &Value) {
                 "{id}"
             );
         }
+        "schedule_entry" => {
+            let (ok, why) = schedule_entry(case);
+            assert_eq!(outcome(ok), want, "{id}: {why}");
+        }
         other => panic!("{id}: unknown fn {other}"),
+    }
+}
+
+/// CON-28 and CON-29 through the node's own admission
+/// (`EffectiveSchedule::admit_between`), on a schedule holding every version
+/// from 2 to `last_version`, the last at `last_height`.
+fn schedule_entry(case: &Value) -> (bool, String) {
+    use custom_l1_node::crypto::suites::SuiteSunsets;
+    use custom_l1_node::state::upgrades::{EffectiveSchedule, ScheduleRequest};
+    use custom_l1_node::upgrade::{FeatureSet, ProtocolUpgrade, UpgradeSchedule};
+    use maya_governance::limits::{MAX_SCHEDULE_HORIZON_BLOCKS, MIN_UPGRADE_LEAD_BLOCKS};
+
+    let id = case["id"].as_str().unwrap();
+    assert_eq!(num(&case["lead"]), MIN_UPGRADE_LEAD_BLOCKS, "{id}: lead");
+    assert_eq!(
+        num(&case["horizon"]),
+        MAX_SCHEDULE_HORIZON_BLOCKS,
+        "{id}: horizon"
+    );
+    let small = |k: &str| u32::try_from(case[k].as_u64().unwrap()).unwrap();
+    let (last_version, last_height) = (small("last_version"), num(&case["last_height"]));
+    let versions = (2..=last_version)
+        .map(|version| ProtocolUpgrade {
+            version,
+            activation_height: last_height - u64::from(last_version - version),
+            features: FeatureSet::default(),
+        })
+        .collect();
+    let schedule = EffectiveSchedule {
+        upgrades: UpgradeSchedule::new(versions).unwrap(),
+        sunsets: SuiteSunsets::EMPTY,
+        last_version_height: last_height,
+        last_sunset_height: 0,
+    };
+    let request = ScheduleRequest {
+        activation: num(&case["activation"]),
+        version: Some(small("version")),
+        features: FeatureSet::default(),
+        sunsets: Vec::new(),
+    };
+    match schedule.admit_between(
+        &request,
+        num(&case["earliest"]),
+        num(&case["latest"]),
+        MIN_UPGRADE_LEAD_BLOCKS,
+        SuiteId::MlDsa87,
+    ) {
+        Ok(()) => (true, String::new()),
+        Err(e) => (false, e.to_string()),
     }
 }
 
