@@ -29,6 +29,14 @@ version = 2
 # An advisory that has to be accepted is accepted in a commit that says why,
 # never carried silently — which is what makes an entry here a reviewable event.
 ignore = [
+    # INTERIM, remove with the fips204 0.5.1 upgrade PR: RUSTSEC-2026-0682,
+    # `fips204` < 0.5.1, inverse NTT may overflow on an attacker-chosen public
+    # key and signature (no triggering input known; panic with overflow checks,
+    # otherwise a possibly non-FIPS result). Only 0.5.1 is patched, a breaking
+    # 0.4 -> 0.5 bump of the ML-DSA half of suite 0x30, which needs its own
+    # review and KAT run. Held for that PR only because no network is live
+    # (testnet stopped, pre-genesis); genesis must not ship with this line.
+    { id = "RUSTSEC-2026-0682", reason = "interim until the fips204 0.5.1 upgrade PR; pre-genesis, no live network; must be gone before genesis" },
     # `ringbuf` 0.3.3, reached only through `futures_ringbuf` 0.4.0. Two reasons
     # this one cannot bite, and both have to hold for the entry to stay:
     #

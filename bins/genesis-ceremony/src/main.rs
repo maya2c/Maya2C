@@ -15,6 +15,13 @@
 //!                  --out-dir ./ceremony
 //! ```
 //!
+//! That is the 2026 rc1 test-chain run, kept as an example of the flags; its
+//! genesis allocation is superseded. A value-bearing chain is refused any `--supply` but 0
+//! (ADR-044), refused any council flag (ADR-050 amendment 2026-12-06), and
+//! needs `--validators`, `--mining`, `--mining-reserve` and the bond floors;
+//! the mainnet command is in
+//! `deploy/genesis/mainnet/README.md`.
+//!
 //! # A mainnet genesis has the shielded pool off
 //!
 //! `docs/mainnet-readiness.md §1`: the shielded pool's circuit has had no
@@ -172,7 +179,7 @@ fn print_usage() {
          required when --treasury-share-bps is non-zero\n
          OPTIONS:\n  \
          --chain-id <ID>              network identifier; a value-bearing id keeps the\n                               \
-         shielded pool off (ADR-037) and needs 4+ validators\n  \
+         shielded pool off (ADR-037) and needs 7+ validators\n  \
          --validators <FILE>          DAG-BFT committee, `label key [operator bond]` per\n                               \
          line; keys from `maya2c-node --generate-validator-key`\n  \
          --epoch-blocks <N>           staking epoch when bonds are given (default 3600)\n  \
@@ -283,6 +290,13 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
     if args.chain_id.is_empty() {
         return Err("--chain-id is required".into());
     }
+    check_launch_args(&args)?;
+    Ok(args)
+}
+
+/// The launch policy a genesis run's flags must meet, checked at parse time
+/// so a refused run writes no directory and no key.
+fn check_launch_args(args: &Args) -> Result<(), Box<dyn Error>> {
     check_supply_policy(&args.chain_id, args.supply)?;
     check_council_policy(
         &args.chain_id,
@@ -290,24 +304,29 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             || args.council_threshold.is_some()
             || args.council_max_pause_blocks.is_some(),
     )?;
+    if !is_value_bearing(&args.chain_id) {
+        return Ok(());
+    }
+    // Without a committee the seven-validator floor is never checked and
+    // the genesis is proof of work (ADR-047 amendment 2026-11-16).
+    if args.validators.is_none() {
+        return Err("a value-bearing chain needs --validators <FILE> (ADR-047)".into());
+    }
     // The devnet floors are 10^-21 and 10^-23 of a coin: a validator seat or a
     // delegation for dust. A value-bearing chain states its own.
-    if is_value_bearing(&args.chain_id)
-        && args.validators.is_some()
-        && (args.min_self_bond.is_none() || args.min_delegation.is_none())
-    {
+    if args.min_self_bond.is_none() || args.min_delegation.is_none() {
         return Err("a value-bearing chain needs --min-self-bond and --min-delegation".into());
     }
-    Ok(args)
+    Ok(())
 }
 
-/// Zero premine (ADR-044, Eric 2026-11-07): a value-bearing chain mints no root
+/// No genesis allocation (ADR-044, 2026-11-07): a value-bearing chain mints no root
 /// or treasury allocation, so its money is the mining reserve and the bonds.
 /// Any other chain may still be given a supply for its own tests.
 fn check_supply_policy(chain_id: &str, supply: primitive_types::U256) -> Result<(), String> {
     if is_value_bearing(chain_id) && !supply.is_zero() {
         return Err(format!(
-            "{chain_id} launches with --supply 0: a premine to root keys or a treasury is refused (ADR-044)"
+            "{chain_id} launches with --supply 0: a genesis allocation to root keys or a treasury is refused (ADR-044)"
         ));
     }
     Ok(())
@@ -355,7 +374,7 @@ fn shielded_activation_for(chain_id: &str, circuit_audited: bool) -> u64 {
 /// Whether `chain_id` names a value-bearing network (case and spaces ignored).
 ///
 /// Any name containing "mainnet" counts, so `maya2c-mainnet` or `maya-mainnet-1`
-/// cannot skip the premine, council and shielded guards by spelling. The node's
+/// cannot skip the genesis-allocation, council and shielded guards by spelling. The node's
 /// startup guard still matches only the exact names it lists (not changed here).
 fn is_value_bearing(chain_id: &str) -> bool {
     chain_id.trim().to_ascii_lowercase().contains("mainnet")
@@ -364,6 +383,7 @@ fn is_value_bearing(chain_id: &str) -> bool {
 /// The committee named by `--validators`, checked for a launch's size.
 fn read_committee(args: &Args) -> Result<Option<Vec<committee::Member>>, Box<dyn Error>> {
     let Some(path) = &args.validators else {
+        // check_launch_args has already refused this on a value-bearing chain.
         return Ok(None);
     };
     let members = committee::read(path)?;
@@ -533,7 +553,7 @@ fn split_supply(
     share_bps: u16,
 ) -> Result<(primitive_types::U256, primitive_types::U256), Box<dyn Error>> {
     use primitive_types::U256;
-    // Zero premine: nothing to split. A treasury share against no supply would
+    // No genesis allocation: nothing to split. A treasury share against no supply would
     // divide by zero below, and would be a treasury with no money behind it.
     if supply.is_zero() {
         return if share_bps == 0 {
@@ -669,8 +689,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
-    // Zero premine: with no supply there is nothing to allocate, so no root key
-    // is minted either (the reserve and the bonds are the whole of the money).
+    // Read before anything is written, so a refused committee or council
+    // leaves no partial ceremony directory.
+    let committee = read_committee(&args)?;
+    let council = read_council(&args)?;
+
+    // No genesis allocation: with no supply there is nothing to allocate, so no
+    // root key is minted either (the reserve and the bonds are the whole of
+    // the money).
     let root_count = if args.supply.is_zero() { 0 } else { args.roots };
 
     // ADR-183: the offline check and the dice come before any directory or
@@ -756,9 +782,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
 
     // --- genesis -----------------------------------------------------------
-    let committee = read_committee(&args)?;
     let mut config = launch_config(&args, allocations, treasury, committee.as_deref());
-    let council = read_council(&args)?;
     config.security_council = council.as_ref().map(|(c, _)| c.clone());
 
     config.validate()?;
@@ -1088,6 +1112,9 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
+    // Read before anything is written, as in run().
+    let committee = read_committee(args)?;
+    let council = read_council(args)?;
     fs::create_dir_all(&args.out_dir)?;
 
     let (treasury_balance, distributable) = split_supply(args.supply, args.treasury_share_bps)?;
@@ -1095,7 +1122,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
     // Equal shares, as in the single-party path: an unequal split is a
     // governance decision and a ceremony binary is the wrong place to encode
     // one silently.
-    // Zero premine: with no supply no contributor is allocated to.
+    // No genesis allocation: with no supply no contributor is allocated to.
     let funded = if args.supply.is_zero() {
         0
     } else {
@@ -1166,9 +1193,7 @@ fn assemble(args: &Args) -> Result<(), Box<dyn Error>> {
         None
     };
 
-    let committee = read_committee(args)?;
     let mut config = launch_config(args, allocations, treasury, committee.as_deref());
-    let council = read_council(args)?;
     config.security_council = council.as_ref().map(|(c, _)| c.clone());
 
     config.validate()?;
@@ -1298,12 +1323,13 @@ mod mining_tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::{
-        Args, check_mining_profile, check_supply_policy, committee, launch_config, split_supply,
+        Args, check_launch_args, check_mining_profile, check_supply_policy, committee,
+        launch_config, read_committee, split_supply,
     };
     use custom_l1_node::crypto::validator_keys as keys;
     use custom_l1_node::state::mining::{DagProfile, MINING_RESERVE, MiningGenesis};
 
-    /// A mainnet launch: zero premine, every bond the minimum self-bond.
+    /// A mainnet launch: no genesis allocation, every bond the minimum self-bond.
     fn mainnet_args(supply: u64) -> Args {
         Args {
             chain_id: "maya-mainnet".into(),
@@ -1318,7 +1344,8 @@ mod mining_tests {
 
     #[test]
     fn zero_supply_mints_only_the_reserve_and_the_bonds() {
-        // The genesis money must be exactly the reserve plus the four bonds.
+        // The genesis money must be exactly the reserve plus the bonds (a
+        // four-member fixture: launch_config does not apply the size floor).
         let config = launch_config(&mainnet_args(0), Vec::new(), None, Some(&members()));
         let addresses: Vec<String> = config
             .allocations
@@ -1335,7 +1362,7 @@ mod mining_tests {
     }
 
     #[test]
-    fn a_premine_on_mainnet_is_refused_and_a_testnet_may_keep_one() {
+    fn a_genesis_allocation_on_mainnet_is_refused_and_a_testnet_may_keep_one() {
         let zero = primitive_types::U256::zero();
         let some = primitive_types::U256::from(1_000);
         assert!(check_supply_policy("maya-mainnet", zero).is_ok());
@@ -1380,6 +1407,22 @@ mod mining_tests {
         let mut unbonded = members();
         unbonded[1].bond = None;
         assert!(committee::check_tiny_bonds(&unbonded, floor).is_err());
+    }
+
+    #[test]
+    fn a_mainnet_without_a_committee_is_refused_and_a_testnet_may_omit_one() {
+        // Without --validators the seven-validator floor (ADR-047 amendment
+        // 2026-11-16) would never be checked: a proof-of-work mainnet genesis.
+        // Refused at parse time, before run() creates the out dir or a key.
+        let mainnet = mainnet_args(0);
+        let err = check_launch_args(&mainnet).unwrap_err().to_string();
+        assert!(err.contains("--validators"), "{err}");
+        let testnet = Args {
+            chain_id: "maya-testnet-2".into(),
+            ..Args::default()
+        };
+        assert!(check_launch_args(&testnet).is_ok());
+        assert!(read_committee(&testnet).unwrap().is_none());
     }
 
     #[test]
