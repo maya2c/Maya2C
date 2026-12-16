@@ -561,7 +561,8 @@ fn a_validator_without_the_scheduled_version_goes_silent_at_its_height_and_the_r
 /// `HALT_AT - 1`, names the bit once, and the other three carry on.
 #[test]
 fn a_validator_whose_schedule_names_an_unknown_feature_bit_goes_silent_at_its_height() {
-    let mut mesh = Mesh::with_old_seeded(0, &[3], SUPPORTED_PROTOCOL_VERSION, Some(seed_unknown_bit));
+    let mut mesh =
+        Mesh::with_old_seeded(0, &[3], SUPPORTED_PROTOCOL_VERSION, Some(seed_unknown_bit));
     mesh.run_to_among(&[0, 1, 2], HALT_AT + 3);
 
     assert_eq!(mesh.members[3].chain.height(), HALT_AT - 1);
