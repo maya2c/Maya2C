@@ -4,7 +4,10 @@ One table for every number space that a frame, a record or a state key draws
 from. Before genesis a reserved value is free; after genesis, adding one costs
 a fork. So every value a planned feature will need is fixed here, once, and
 every decoder refuses it until the activation that defines it
-([ADR-156](../docs/adr/ADR-156-genesis-reservations.md)).
+([ADR-156](../docs/adr/ADR-156-genesis-reservations.md)). Feature bits (R4)
+are the one exception: a non-live bit is never executed, but an upgrade-schedule
+entry that names it is admitted, and a node that does not implement the bit
+halts at the entry's activation height (REG-1).
 
 `crates/node/tests/reservation_table_tests.rs` parses the tables below. Each
 table is introduced by a `registry:` comment that names it to the parser, and
@@ -31,9 +34,14 @@ ADRs collide silently.
 | `never` | Never assigned, by design. | Refuse it. |
 | `unassigned` | Free. | Refuse it. |
 
+For a feature bit (R4), "refuse it" means the bit is never executed and
+`FeatureSet::is_known` reports it unknown. It does not make the schedule entry
+naming it invalid: that entry is admitted and stored (CON-14), and the node
+halts at its activation height (CON-15).
+
 ## Rules
 
-- **REG-1** Every value in these tables whose status is not `live` is refused by the decoder that reads it: an unknown payload tag, state-layer tag, feature bit, wire version or upgrade-record kind is an error, never a default or a skip. A PR that makes a value `live` changes its row in the same commit, and the test then requires the decoder to accept it. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
+- **REG-1** Every value in these tables whose status is not `live` is refused by the decoder that reads it: an unknown payload tag, state-layer tag, wire version or upgrade-record kind is an error, never a default or a skip. Feature bits (R4) are carved out: a bit that is not `live` is never executed and `FeatureSet::is_known` reports only `live` bits, but an upgrade-schedule entry naming a non-live bit is unsupported, not invalid. It is admitted and stored (CON-14), and a binary that does not implement the bit halts at the entry's activation height (CON-15; ADR-082, amendment 2026-11-12). Refusing that entry would fork the binary at the governance vote instead of at the activation. A PR that makes a value `live` changes its row in the same commit, and the test then requires the decoder to accept it. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
 - **REG-2** A number in these tables is held by one row only. A new feature takes a number by adding or changing a row here before its code uses the number; two branches that need the same space resolve it here, not in the decoder. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
 - **REG-3** Every domain string named in this file (state-layer fold domains, signing and derivation domains) is distinct from every other, and none is a byte prefix of another. The domain table matches the domain literals in the node, crypto-pq, signer and dag-bft sources (R11). *(external vectors: crates/node/tests/reservation_table_tests.rs)*
 - **REG-4** A reserved state-key prefix is neither a prefix of, nor prefixed by, any live or claimed prefix. *(external vectors: crates/node/tests/reservation_table_tests.rs)*
@@ -130,6 +138,10 @@ and is not listed. ADR-131 to ADR-134 are options on PR #472, not on master.
 | `pb:` | promise bond | reserved | hook X14 |
 
 ## R4. Feature bits (`FeatureSet`)
+
+A non-live bit is never executed, but an upgrade-schedule entry naming it is
+admitted, not refused: the node halts at that entry's activation height
+(REG-1 carve-out, CON-14, CON-15).
 
 Bit positions in an upgrade entry's feature set (`upgrade.rs`). The set is
 64 bits on master and 128 bits once the versioned upgrade record lands, so the
