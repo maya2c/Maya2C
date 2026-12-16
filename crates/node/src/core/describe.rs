@@ -21,6 +21,7 @@ use primitive_types::U256;
 
 use crate::core::council_payload::CouncilKind;
 use crate::core::payload::TxKind;
+use crate::core::retirement_payload::RetirementAction;
 use crate::core::staking_payload::StakingAction;
 use crate::core::transaction::Transaction;
 use crate::core::transaction::TxOutput;
@@ -476,6 +477,7 @@ pub fn describe_kind(kind: &TxKind) -> Description {
             format!("Submit a mining share for epoch {}.", m.epoch),
             Routine,
         ),
+        TxKind::Retirement(action) => describe_retirement(action),
     }
 }
 
@@ -534,6 +536,34 @@ fn describe_staking(action: &StakingAction) -> Description {
             "Report a validator that signed two conflicting messages.",
             Routine,
         ),
+    }
+}
+
+fn describe_retirement(action: &RetirementAction) -> Description {
+    use Review::Careful;
+    match action {
+        RetirementAction::CommitRecovery(key) => Description::new(
+            format!(
+                "Register a {:?} recovery key for this account, in case its signature suite is retired.",
+                key.suite
+            ),
+            Careful,
+        )
+        .with("recovery key address", full(&key.commitment)),
+        RetirementAction::Rotate(key) => Description::new(
+            format!(
+                "Move this account's whole balance to a new {:?} key at {}.",
+                key.suite,
+                short(&key.commitment)
+            ),
+            Careful,
+        )
+        .with("new key address", full(&key.commitment)),
+        RetirementAction::Claim { owner } => Description::new(
+            format!("Open the retired account {}'s vault with this key.", short(owner)),
+            Careful,
+        )
+        .with("retired account", full(owner)),
     }
 }
 

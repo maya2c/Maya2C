@@ -64,6 +64,10 @@ pub(crate) const RECORD_LAYERS: &[(&[u8], StateLayer)] = &[
         crate::state::upgrades::UPGRADE_PREFIX,
         StateLayer::UpgradeSchedule,
     ),
+    (
+        crate::state::retirement::RETIREMENT_PREFIX,
+        StateLayer::SuiteRetirement,
+    ),
 ];
 
 /// Committed prefixes that are not generic records: each has its own typed

@@ -107,6 +107,13 @@ impl StateDB {
         // than the key itself, so this is a computation and not a field read.
         let sender = tx.sender();
 
+        // Retirement needs the suite the transaction was signed in, which a
+        // `(sender, nonce, kind)` triple does not carry; so it runs here, on
+        // the transaction, and never through a sealed envelope (ADR-199).
+        if let TxKind::Retirement(action) = &tx.kind {
+            return self.apply_retirement(overlay, tx, action, context);
+        }
+
         self.apply_kind_for(overlay, &sender, tx.nonce, &tx.kind, context)
     }
 
@@ -323,6 +330,9 @@ impl StateDB {
             TxKind::Council(action) => self.apply_council(overlay, action, context),
             TxKind::Vault(action) => self.apply_vault(overlay, &sender, action, context),
             TxKind::MiningShare(share) => self.apply_mining_share(overlay, &sender, share),
+            TxKind::Retirement(_) => Err(NodeError::SignatureSuite(
+                "a retirement action is applied only from its own signed transaction".into(),
+            )),
             TxKind::AttestLegal(payload) => self.attest_legal(
                 overlay,
                 &sender,

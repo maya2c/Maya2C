@@ -179,6 +179,8 @@ const TAG_COUNCIL: u8 = 51;
 const TAG_VAULT: u8 = 52;
 // Mining shares (ADR-044).
 const TAG_MINING_SHARE: u8 = 53;
+// Suite retirement (ADR-199): recovery commitment, rotation, vault claim.
+const TAG_RETIREMENT: u8 = 75;
 
 /// Largest joinsplit proof accepted on the wire.
 ///
@@ -565,6 +567,9 @@ pub enum TxKind {
     /// A proof-of-work share paid from the mining reserve — see
     /// [`crate::core::mining_payload`] and ADR-044.
     MiningShare(crate::core::mining_payload::MiningShare),
+    /// A suite retirement action — see
+    /// [`crate::core::retirement_payload`] and ADR-199.
+    Retirement(Box<crate::core::retirement_payload::RetirementAction>),
 }
 
 impl TxKind {
@@ -632,6 +637,7 @@ impl TxKind {
             Self::Council(_) => "council",
             Self::Vault(_) => "vault",
             Self::MiningShare(_) => "mining_share",
+            Self::Retirement(_) => "retirement",
         }
     }
 
@@ -861,6 +867,10 @@ impl TxKind {
                 buf.push(TAG_MINING_SHARE);
                 share.encode_into(buf);
             }
+            Self::Retirement(action) => {
+                buf.push(TAG_RETIREMENT);
+                action.encode_into(buf);
+            }
             Self::RevealShare(share) => {
                 buf.push(TAG_REVEAL_SHARE);
                 share.encode_into(buf);
@@ -992,6 +1002,9 @@ impl TxKind {
             TAG_MINING_SHARE => Ok(Self::MiningShare(
                 crate::core::mining_payload::MiningShare::decode(reader)?,
             )),
+            TAG_RETIREMENT => Ok(Self::Retirement(Box::new(
+                crate::core::retirement_payload::RetirementAction::decode(reader)?,
+            ))),
             other => Err(NodeError::Decode(format!(
                 "unknown transaction payload tag {other}"
             ))),

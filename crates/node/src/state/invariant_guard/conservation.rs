@@ -239,6 +239,8 @@ impl StateDB {
                 fold_htlc_lock(staged, previous, ledger)?;
             } else if key.starts_with(crate::state::vault::WITHDRAWAL_PREFIX) {
                 fold_vault_withdrawal(staged, previous, ledger)?;
+            } else if key.starts_with(crate::state::retirement::ENTRY_PREFIX) {
+                fold_retirement_entry(staged, previous, ledger)?;
             } else if key.as_slice() == crate::state::staking::STATE_KEY {
                 fold_staking(staged, previous, ledger)?;
             }
@@ -437,6 +439,21 @@ fn fold_vault_withdrawal(
         })
     };
     moved(ledger, NATIVE_ASSET, escrowed(staged)?, escrowed(previous)?)
+}
+
+/// `sr:v:<address>`: a balance swept out of a retired account (ADR-199).
+fn fold_retirement_entry(
+    staged: Option<&[u8]>,
+    previous: Option<&[u8]>,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let held = |bytes: Option<&[u8]>| -> Result<U256> {
+        Ok(match bytes {
+            Some(bytes) => crate::state::retirement::VaultEntry::decode(bytes)?.balance,
+            None => U256::zero(),
+        })
+    };
+    moved(ledger, NATIVE_ASSET, held(staged)?, held(previous)?)
 }
 
 /// `k:state`: native coin held by staking — bonds, delegations and funds

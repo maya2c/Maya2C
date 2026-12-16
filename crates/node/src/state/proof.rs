@@ -98,6 +98,10 @@ pub enum StateLayer {
     /// balance. See `ShieldedPool::commitment`; it was the bare Poseidon root
     /// until 2026-09-11.
     Shielded,
+    /// Suite retirement registrations, vault entries and the sweep cursor,
+    /// under the `sr:` prefix (ADR-199). Never present on a chain where no
+    /// account registered a recovery key, so it moves no existing root.
+    SuiteRetirement,
     /// Contract code (`code:`) and contract storage (`cstate:`).
     ///
     /// Outside the root until 2026-09-11. Two nodes could disagree about a
@@ -132,6 +136,7 @@ pub const LAYER_ORDER: &[StateLayer] = &[
     // no genesis seeds `sl:`, so no genesis root moved.
     StateLayer::Stateless,
     StateLayer::UpgradeSchedule,
+    StateLayer::SuiteRetirement,
     StateLayer::Shielded,
     StateLayer::Contracts,
     StateLayer::Nullifiers,
@@ -163,6 +168,7 @@ impl StateLayer {
             Self::Stateless => "maya stateless state root v1",
             Self::Vault => "maya vault state root v1",
             Self::UpgradeSchedule => "maya upgrade-schedule state root v1",
+            Self::SuiteRetirement => "maya suite-retirement state root v1",
         }
     }
 
@@ -187,6 +193,7 @@ impl StateLayer {
             Self::Staking => 15,
             Self::Vault => 16,
             Self::UpgradeSchedule => 17,
+            Self::SuiteRetirement => 27,
         }
     }
 
@@ -211,6 +218,7 @@ impl StateLayer {
             15 => Some(Self::Staking),
             16 => Some(Self::Vault),
             17 => Some(Self::UpgradeSchedule),
+            27 => Some(Self::SuiteRetirement),
             _ => None,
         }
     }
@@ -245,6 +253,7 @@ impl StateLayer {
             Self::Staking => "staking",
             Self::Vault => "vault",
             Self::UpgradeSchedule => "upgrade-schedule",
+            Self::SuiteRetirement => "suite-retirement",
         }
     }
 }

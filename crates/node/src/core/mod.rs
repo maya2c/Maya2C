@@ -14,6 +14,7 @@ pub mod mining_payload;
 pub mod multisig_tx;
 pub mod oracle_payload;
 pub mod payload;
+pub mod retirement_payload;
 pub mod rwa_payload;
 pub mod sealed_payload;
 pub mod staking_payload;
