@@ -205,7 +205,8 @@ fn sealed_settle_cost_against_one_reveal_height() {
 /// One reveal height takes at most `MAX_SEALED_PER_REVEAL_HEIGHT` envelopes,
 /// counting those committed by earlier blocks, and a full height leaves the
 /// others open. Fails on the per-block cap alone, which accepted the
-/// envelope past the height's cap.
+/// envelope past the height's cap, or on the stored count alone, which
+/// missed envelopes staged earlier in the same block.
 #[test]
 fn a_reveal_height_holds_at_most_its_cap() {
     let reveal = 1_000;
@@ -213,6 +214,17 @@ fn a_reveal_height_holds_at_most_its_cap() {
     let (db, _dir, key) = sealed_db(reveal, cap - 1, 64);
     let height = reveal - MIN_REVEAL_DELAY;
     let at = |nonce, reveal_height| seal_tx(&key, nonce, reveal_height, vec![0; 64]);
+
+    // Two envelopes in one block, far under the per-block cap: only the
+    // in-block (overlay) half of the height's count can refuse the second.
+    let both = block_of(vec![at(cap - 1, reveal), at(cap, reveal)]);
+    let refused = db
+        .apply_block(&both, BlockContext::at_height(height))
+        .expect_err("the block's second envelope overfills the height");
+    assert!(
+        matches!(refused, NodeError::SealedBlockLimit { .. }),
+        "{refused:?}"
+    );
 
     apply_at(&db, at(cap - 1, reveal), height).expect("the height's last slot");
     let refused = apply_at(&db, at(cap, reveal), height).expect_err("the height is full");
