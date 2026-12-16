@@ -1,4 +1,5 @@
-//! `spec/08-crypto.md` CRY-10..12: the hash steps of key derivation.
+//! `spec/08-crypto.md` CRY-10..13: the hash steps of key derivation, and of
+//! a 0x30 key split between two holders (CRY-13, `split_keys.json`).
 //!
 //! Written from the spec text. Key generation itself (FIPS 204 and 205) is
 //! not re-implemented, as everywhere in this crate: what is recomputed here is
@@ -30,6 +31,10 @@ const SLH_128_N: usize = 16;
 const SLH_256_N: usize = 32;
 /// ML-DSA-65's public key length: where the 0x30 key's hash half starts.
 const ML_DSA_65_PK_LEN: usize = 1952;
+/// ML-DSA-65's signature length: the lattice half of a 0x30 signature.
+const ML_DSA_65_SIG_LEN: usize = 3309;
+/// SLH-DSA-SHA2-128s's signature length: the hash half.
+const SLH_128_SIG_LEN: usize = 7856;
 
 /// CRY-10: a single-key suite's derive-key context and output length, for
 /// the four suites other than the hybrid.
@@ -218,6 +223,108 @@ pub fn check(derivation: &Value) -> Result<usize, String> {
     Ok(accounts.len() + validators.len())
 }
 
+/// The 0x30 key of the `keys.json` derivation account `name`.
+fn holder_key(derivation: &Value, name: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let account = derivation["accounts"]
+        .as_array()
+        .and_then(|a| a.iter().find(|a| a["name"] == name))
+        .ok_or_else(|| format!("no derivation account {name}"))?;
+    Ok((
+        field(account, "chain_key", name)?,
+        field(&account["suites"]["30"], "public_key", name)?,
+    ))
+}
+
+/// Recomputes every hash step of `split_keys.json` (CRY-13): each half's
+/// seed from its own holder's chain key, the holders' links to `keys.json`
+/// §`derivation`, the joined key's addresses and the signature hash. The two
+/// half-signatures are not verified here; this crate has no ML-DSA or
+/// SLH-DSA, and the crypto-pq test that writes the file does verify them.
+///
+/// # Errors
+///
+/// A message naming the case and the step that disagrees.
+pub fn check_split(split: &Value, derivation: &Value) -> Result<usize, String> {
+    let cases = split["cases"].as_array().ok_or("split: no cases")?;
+    expect(!cases.is_empty(), "split: cases is empty")?;
+    for c in cases {
+        let name = c["name"].as_str().unwrap_or("?");
+        let holder = |key: &str| c[key].as_str().ok_or_else(|| format!("{name}: no {key}"));
+        let (k_a, lattice_holder_pk) = holder_key(derivation, holder("lattice_holder")?)?;
+        let (k_b, hash_holder_pk) = holder_key(derivation, holder("hash_holder")?)?;
+        expect(
+            field(c, "lattice_chain_key", name)? == k_a,
+            &format!("CRY-13 {name}: lattice chain key is not its holder's"),
+        )?;
+        expect(
+            field(c, "hash_chain_key", name)? == k_b,
+            &format!("CRY-13 {name}: hash chain key is not its holder's"),
+        )?;
+        expect(
+            k_a != k_b,
+            &format!("CRY-13 {name}: one chain key, not a split"),
+        )?;
+        let to32 = |v: Vec<u8>| -> Result<[u8; 32], String> {
+            v.try_into()
+                .map_err(|_| format!("{name}: chain key is not 32 bytes"))
+        };
+        let (lattice, _) = hybrid_seeds(&to32(k_a)?);
+        let (_, hash) = hybrid_seeds(&to32(k_b)?);
+        expect(
+            field(c, "lattice_seed", name)? == lattice,
+            &format!("CRY-13 {name}: lattice seed"),
+        )?;
+        expect(
+            field(c, "hash_seed", name)? == hash,
+            &format!("CRY-13 {name}: hash seed"),
+        )?;
+        let seeds = hash_half_seeds(&hash);
+        expect(
+            field(c, "hash_material", name)? == seeds,
+            &format!("CRY-13 {name}: hash-half seeds"),
+        )?;
+        let lattice_pk = field(c, "lattice_public_key", name)?;
+        let hash_pk = field(c, "hash_public_key", name)?;
+        // Each half is the matching half of its holder's own CRY-10 key.
+        expect(
+            lattice_holder_pk.len() > ML_DSA_65_PK_LEN
+                && lattice_pk == lattice_holder_pk[..ML_DSA_65_PK_LEN],
+            &format!("CRY-13 {name}: lattice half is not its holder's"),
+        )?;
+        expect(
+            hash_holder_pk.len() > ML_DSA_65_PK_LEN
+                && hash_pk == hash_holder_pk[ML_DSA_65_PK_LEN..],
+            &format!("CRY-13 {name}: hash half is not its holder's"),
+        )?;
+        expect(
+            pk_seed_matches(&hash_pk, &seeds),
+            &format!("CRY-13 {name}: PK.seed"),
+        )?;
+        let mut public_key = lattice_pk;
+        public_key.extend_from_slice(&hash_pk);
+        expect(
+            field(c, "address", name)? == address_of(&public_key),
+            &format!("CRY-13 {name}: untagged address (TX-2)"),
+        )?;
+        expect(
+            field(c, "tagged_address", name)? == tagged_address(0x30, &public_key),
+            &format!("CRY-13 {name}: tagged address"),
+        )?;
+        let mut signature = field(c, "lattice_signature", name)?;
+        let hash_sig = field(c, "hash_signature", name)?;
+        expect(
+            signature.len() == ML_DSA_65_SIG_LEN && hash_sig.len() == SLH_128_SIG_LEN,
+            &format!("CRY-13 {name}: half-signature lengths"),
+        )?;
+        signature.extend_from_slice(&hash_sig);
+        expect(
+            field(c, "signature_blake3", name)? == blake3::hash(&signature).as_bytes(),
+            &format!("CRY-13 {name}: signature hash"),
+        )?;
+    }
+    Ok(cases.len())
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -305,5 +412,62 @@ mod tests {
         let flipped = format!("{}{}", if &key[..1] == "0" { "1" } else { "0" }, &key[1..]);
         d["accounts"][0]["chain_key"] = Value::String(flipped);
         assert!(check(&d).unwrap_err().contains("d0: 0x30 lattice seed"));
+    }
+
+    fn pinned_split() -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../spec/tests/split_keys.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_pinned_split_key_checks() {
+        assert_eq!(check_split(&pinned_split(), &pinned()), Ok(1));
+    }
+
+    #[test]
+    fn a_split_half_from_another_chain_key_is_refused() {
+        let d = pinned();
+        let mut s = pinned_split();
+        // The hash half claimed from the lattice holder's own chain key.
+        s["cases"][0]["hash_chain_key"] = s["cases"][0]["lattice_chain_key"].clone();
+        assert!(
+            check_split(&s, &d)
+                .unwrap_err()
+                .contains("hash chain key is not its holder's")
+        );
+        // Both holders named as one account: not a split.
+        let mut s = pinned_split();
+        s["cases"][0]["hash_holder"] = s["cases"][0]["lattice_holder"].clone();
+        s["cases"][0]["hash_chain_key"] = s["cases"][0]["lattice_chain_key"].clone();
+        assert!(
+            check_split(&s, &d)
+                .unwrap_err()
+                .contains("one chain key, not a split")
+        );
+    }
+
+    #[test]
+    fn a_split_key_half_not_from_its_holder_is_refused() {
+        let d = pinned();
+        let mut s = pinned_split();
+        let pk = d["accounts"][1]["suites"]["30"]["public_key"]
+            .as_str()
+            .unwrap();
+        // d1's lattice half in place of d0's.
+        s["cases"][0]["lattice_public_key"] = Value::String(pk[..2 * ML_DSA_65_PK_LEN].into());
+        assert!(
+            check_split(&s, &d)
+                .unwrap_err()
+                .contains("lattice half is not its holder's")
+        );
+        let mut s = pinned_split();
+        s["cases"] = Value::Array(Vec::new());
+        assert_eq!(check_split(&s, &d), Err("split: cases is empty".into()));
     }
 }
