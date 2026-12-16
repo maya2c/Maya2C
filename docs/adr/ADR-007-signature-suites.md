@@ -98,3 +98,20 @@ drafts — ML-DSA-65 is 3,309 bytes, not the 3,293 of the draft):
 - `ml-dsa 0.1.1` and `slh-dsa 0.2.0-rc.5` are pre-1.0 and pinned exactly; a
   bump is a consensus review, gated by the ACVP tests in
   `crates/crypto-pq/tests/acvp_tests.rs`.
+
+## Note, 2026-12-16: `fips204` 0.4.6 -> 0.5.1
+
+RUSTSEC-2026-0682: in `fips204` < 0.5.1 the inverse NTT could overflow a
+32-bit sum on a crafted public key and signature — a panic where overflow
+checks are on, otherwise a verdict that may differ from FIPS 204. No such
+input is known; 0.5.1 is the only patched release. The workspace pin moves to
+`=0.5.1`. Upstream states no API change from 0.5.0 and identical results
+except on inputs that overflowed. The 0.5.0 breaking changes (`Ph` and the
+`_internal_*` hooks removed, pre-hash signing by digest and OID, `KG` no longer
+`Zeroize`) touch no call site here: the node, `custody-mpc`, `personhood`,
+`iot-anchor` and `sdk-wasm` use only `KG`, `SerDes`, `Signer` and `Verifier`
+on `ml_dsa_65`. Behaviour is held by the same gates as any bump: the ACVP
+vectors, `suite_parity_tests` (node and suite `0x30` sign byte for byte
+alike) and `verify_differential_tests`, which gained a worst-magnitude
+key-and-signature case that both verifiers must reject without a panic.
+Invariants 4, 29 and 30 are unchanged.

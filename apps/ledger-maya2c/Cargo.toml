@@ -104,7 +104,7 @@ icon = "icons/maya2c_40x40.gif"
 [dev-dependencies]
 # The reference the low-memory signer is checked against byte for byte. Not
 # on the device: it needs 140-160 KiB of stack (`tests/memory_tests.rs`).
-fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-65", "default-rng"] }
+fips204 = { version = "0.5.1", default-features = false, features = ["ml-dsa-65", "default-rng"] }
 hex = "0.4"
 # Reads the NIST ACVP ML-DSA vectors vendored in `crates/crypto-pq`.
 serde_json = "1"

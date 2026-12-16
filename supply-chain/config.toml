@@ -1082,7 +1082,7 @@ version = "0.1.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.fips204]]
-version = "0.4.6"
+version = "0.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.fixed-cache]]

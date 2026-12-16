@@ -462,7 +462,10 @@ curve25519-dalek = "4"
 # Pinned exactly, like `slh-dsa` and `ml-dsa` in crates/crypto-pq: pre-1.0 and
 # in the consensus path, so a version change must be a reviewed edit here,
 # never a `cargo update` that two nodes resolve differently.
-fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
+# 0.5.1 (not 0.4.6) for RUSTSEC-2026-0682: the inverse NTT reduces its inputs,
+# so a crafted key and signature can no longer overflow it. Same results on
+# every other input; the parity and differential tests pin that.
+fips204 = { version = "=0.5.1", default-features = false, features = ["ml-dsa-65"] }
 futures = "0.3"
 futures-util = "0.3"
 # In-memory duplex streams for driving both halves of a handshake without a
