@@ -106,7 +106,7 @@ jobs:
       #
       # Bump deliberately, and only after running the targets against the
       # existing corpus on the new nightly.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-07-15
           components: rust-src
@@ -184,7 +184,7 @@ jobs:
       # the requested version with a parse that no longer matches, and fails
       # the job, pinned or not. This is the same `cargo install` and
       # `cargo kani setup` it runs, minus that check.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           # The rust-toolchain.toml pin, never stable (owner directive
           # 2026-11-29). `cargo xtask toolchain-check` fails if this drifts.
@@ -242,7 +242,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev llvm-dev libssl-dev pkg-config
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           # The rust-toolchain.toml pin, never stable (owner directive
           # 2026-11-29). `cargo xtask toolchain-check` fails if this drifts.
@@ -324,7 +324,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev llvm-dev libssl-dev pkg-config
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           # The rust-toolchain.toml pin, never stable (owner directive
           # 2026-11-29). `cargo xtask toolchain-check` fails if this drifts.
@@ -373,7 +373,7 @@ jobs:
       # 'nightly-2026-07-15-x86_64-unknown-linux-musl' is not installed" before
       # fetching that too. The same binary and arguments the action ran
       # (`--all-features` was its default); scripts/install_cargo_deny.sh.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-07-15
       - name: Install cargo-deny (pinned binary, SHA-256 checked)
@@ -458,7 +458,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The `deny` job above says why this is not cargo-deny-action.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-07-15
       - name: Install cargo-deny (pinned binary, SHA-256 checked)
@@ -488,7 +488,7 @@ jobs:
       RUSTUP_TOOLCHAIN: nightly-2026-07-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-07-15
       - name: cargo metadata --locked in each nested workspace
