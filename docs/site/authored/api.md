@@ -87,11 +87,17 @@ wider than a JSON number can carry exactly. The values above show the shape,
 not real chain figures.
 
 `total` counts every unit that exists, including units that can never move;
-`circulating` counts the units that can. For the breakdown, ask the node's
-`get_supply` JSON-RPC method: it also reports `shielded` (units inside the
-shielded pool, already included in `circulating`) and `burned` (units at
-addresses that can never spend them). The gateway's `/v1/supply` returns only
-the two headline figures.
+`circulating` counts the units that can: `total − burned − reserve`. For the
+breakdown, ask the node's `get_supply` JSON-RPC method: it also reports
+`shielded` (units inside the shielded pool, already included in
+`circulating`), `burned` (units at addresses that can never spend them) and
+`reserve` (units still in the keyless mining reserve, which mining rewards are
+paid from; issued at genesis but not yet paid out). On a chain whose genesis
+funds only the reserve and the validator bonds, `circulating` is the bonded
+stake plus everything the reserve has paid out, less what was burned since.
+How fast the reserve may pay out is a block validity rule (MINE-14 in
+`spec/09-mining.md`). The gateway's `/v1/supply` returns only the two headline
+figures.
 
 ## Submitting
 

@@ -83,7 +83,7 @@ can check them (invariants 1 and 6); `governance` carries invariant 12.
 tree over the account set (`merkle.rs`), the block store (`blocks.rs`) in the
 same database. Each subsystem keeps its records under its own key prefix,
 every prefix committed by the state root (invariant 25): accounts, staking,
-fees and mining under `k:` (`k:cmt:`, `k:fee`, `k:mine`, `k:mseen:`), DEX,
+fees and mining under `k:` (`k:cmt:`, `k:fee`, `k:mine`, `k:mseen:`, `k:mfund`), DEX,
 identity, RWA, IoT anchors, threat intelligence, vaults (`q:`, invariant 32),
 council and upgrade schedule (invariant 34). Most subsystems have an
 `*_exec.rs` with their transition rules (`staking_exec.rs`, `dex_exec.rs`,

@@ -17,6 +17,7 @@
 //! | Kind | Example | Outcome |
 //! |---|---|---|
 //! | [Conservation](conservation) | a block creates a unit of an asset from nothing | the block is **invalid**; nothing commits |
+//! | [Reserve floor](reserve) | the mining reserve pays out faster than its schedule (MINE-14) | the block is **invalid**; nothing commits |
 //! | [Anomaly](anomaly) | a pool is suddenly worth less per share | the block commits and the module is **halted** for [`BREAKER_BLOCKS`](limits::BREAKER_BLOCKS) blocks |
 //!
 //! A conservation failure has no innocent reading, so it is refused exactly as
@@ -63,6 +64,7 @@ pub mod anomaly;
 pub mod breaker;
 pub mod conservation;
 pub mod limits;
+pub mod reserve;
 
 use crate::core::TxKind;
 use crate::error::Result;
@@ -319,6 +321,9 @@ impl StateDB {
         context: BlockContext,
     ) -> Result<()> {
         self.check_value_conservation(overlay)?;
+        // After conservation, which proves no coin was made: this one bounds
+        // how fast coins already in the reserve may leave it (MINE-14).
+        self.check_reserve_floor(overlay, context.height)?;
         self.check_anomalies(overlay, context.height)
     }
 }

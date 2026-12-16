@@ -194,3 +194,35 @@ is not true as built. The decision above (the lane is meant to carry other
 work, activated at a written height after its own ADR) is unchanged. ADR-129
 (branch `docs/adr-125-130-gaps`, PR #470) proposes `TxKind::ClaimCompute` as the
 carrier instead of a `kind` byte on `WorkClaim`.
+
+
+## Amendment 2026-12-07: the reserve's outflow is a block validity rule (MINE-14)
+
+`pay_from_reserve` pays `min(balance, amount)`. The amount comes from the
+schedule, but nothing outside the payout code checked it, and the mainnet
+reserve holds the whole lifetime emission (about 1.23 × 10^17 coins), so a
+payout bug's only cap was that balance.
+
+Decision: genesis commits the reserve's funding under `k:mfund`, and the
+invariant guard refuses any block after which the reserve holds less than
+`funding − scheduled_outflow(height)` (`spec/09-mining.md` MINE-14). The
+outflow is read from the schedule's genesis parameters and the block height
+only, never from the per-epoch counters the payout code keeps. A block may
+not write `k:mfund` or change those parameters. The check lives in
+`crates/node/src/state/invariant_guard/reserve.rs`.
+
+Consequences:
+
+- A block that pays out faster than the schedule is invalid on every node, as
+  a conservation failure is. The chain halts rather than over-issues.
+- The bound is loose by what the schedule allowed and nobody claimed: epoch
+  0's miners' budget (no share is paid in epoch 0) and any budget an epoch
+  left in the reserve. Those coins stay in the reserve, and the floor never
+  forces a payout.
+- Coins sent into the reserve raise its balance above the floor; the
+  schedule may later pay them out, as before.
+- Genesis state for a mining chain gains one record, so its state root
+  changes. A data directory seeded before this change has no `k:mfund` and
+  refuses its next block; it needs a fresh genesis.
+- `get_supply` now reports the reserve on its own (`reserve`) and leaves it
+  out of `circulating`, since it is issued but not yet paid.

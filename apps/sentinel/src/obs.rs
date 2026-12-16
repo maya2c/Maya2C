@@ -52,6 +52,9 @@ pub struct Supply {
     pub circulating: U256,
     /// Units at addresses that can never spend them.
     pub burned: U256,
+    /// Units still in the keyless mining reserve: in `total`, not in
+    /// `circulating`. Zero from a node that predates the field.
+    pub reserve: U256,
 }
 
 /// The part of `get_bft_status` the liveness detector reads. The node answers
@@ -208,6 +211,12 @@ async fn fetch_supply<T: Transport>(t: &T) -> Option<Supply> {
         total: amount("total")?,
         circulating: amount("circulating")?,
         burned: amount("burned")?,
+        // Absent from an older node, which counted the reserve as circulating.
+        reserve: if v.get("reserve").is_some() {
+            amount("reserve")?
+        } else {
+            U256::zero()
+        },
     })
 }
 

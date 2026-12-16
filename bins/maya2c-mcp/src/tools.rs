@@ -38,7 +38,7 @@ pub fn list() -> Value {
          "inputSchema": {"type": "object", "properties": {"address": {"type": "string", "description": "maya1... text or 64 hex characters"}}, "required": ["address"]}},
         {"name": "get_validators", "description": "The current validator set and staking record.",
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "get_supply", "description": "Total, circulating and burned supply, in base units.",
+        {"name": "get_supply", "description": "Total, circulating, burned and mining-reserve supply, in base units.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "estimate_fee", "description": "Minimum fee for a standard one-output transfer, in base units, from the node's current base fee.",
          "inputSchema": {"type": "object", "properties": {}}},
