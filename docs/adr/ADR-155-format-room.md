@@ -25,10 +25,10 @@ once afterwards.
 Each item below is a guarantee the chain makes from its genesis block. They
 ship as separate pull requests, stacked where an open PR already owns the
 code; the rule IDs are in `spec/`. Items 1, 2 and 6 (auth kind, proof
-version) land with #696. Items 3, 4 and 5 and the transaction version 14
-bullet are **pending**: #702, #705 and #700 carry the code and tests, and
-each flips its own line when it lands. Until then they are the decision, not
-a guarantee of this tree.
+version) land with #696. Item 4 and the transaction version 14 and 15
+bullets land with #705. Items 3 and 5 are **pending**: #702 and #700 carry
+the code and tests, and each flips its own line when it lands. Until then
+they are the decision, not a guarantee of this tree.
 
 ### 1. Double-signing is provable at any block size (NEW-1, CON-18)
 
@@ -73,7 +73,7 @@ evidence format CON-05 adds for them (open PRs #680 and #686) should use four.
 
 ### 3. Block bytes and transaction count move by vote, inside compiled ceilings (B1, NEW-4)
 
-*Pending #702 / #705.*
+*Pending #702.*
 
 `BlockMaxBytes` and `BlockMaxTransactions` become `ParameterKey`s (tags 21
 and 22) with the block-validity lead of ADR-082 amendment b. Their ranges end at
@@ -91,8 +91,6 @@ set a module size every decoder refuses.
 
 ### 4. The header has a slot for roots it does not compute yet (C12, B5, B6)
 
-*Pending #705.*
-
 One 32-byte extension root is reserved in the header, inside the bytes the
 block id and the proof of work cover. It is all zeros, and a header with any
 other value is refused, until an activation height defines it as the root of
@@ -100,6 +98,28 @@ a versioned extension record: the ADR-053 ordered-set root, the body chunk
 root, the certificate root. The header is 177 bytes; it stays inside three
 BLAKE3 blocks, so the GPU kernels' block count does not change, and no earlier
 byte range moved (the root follows the version byte).
+
+What the reservation fixes from genesis is the header's width, its id and its
+proof-of-work input: the GPU kernels and the block store keep their layout
+when a root is defined. It does not spare every tool a release. The node's
+header decoder refuses any non-zero root, so the light client, the pool and
+the bootstrap client, which decode through it, must learn the defining rule;
+and Stratum V2's `NewMiningJob` carries neither the extension root nor the
+version byte, so an SV2 miner builds both as zero until the messages gain the
+fields. The version byte is judged before the root (CON-10), so an old build
+meeting a later layout reports the layout, not the root.
+
+The extension record's entries are named before genesis, so no two features
+can claim the same one (`spec/11-registry.md` R12a, amended 2026-12-06). The
+first three are the roots the genesis hooks need: entry 1 the snapshot root
+(hook X12), so a state snapshot a node serves can be checked against a header
+it already trusts; entry 2 the witness-proof root (hook X11), over the
+signature parts of the transaction leaves; entry 3 the history shard root
+(hook X22). Entries 4 to 6 are the roots named above: the ADR-053 ordered-set
+root, the body chunk root and the certificate root. Naming an entry defines
+neither the record's layout nor the root's contents; the activation that
+turns the root on does both, and until then every entry is absent because
+the root must be zero.
 
 Chunked gossip and sync framing is not part of this set. Framing is
 node-local, not consensus, and item 3 asserts that a block at the highest cap
@@ -130,13 +150,18 @@ the whole demand in sight, and the layout byte covers the rest.
   state leaf (ROOT-1). A smart-account policy or another key scheme is a new
   kind a scheduled upgrade defines, not a new record layout. A record naming
   an unknown kind is refused.
-- *(Pending #702 / #705.)* Transaction wire version 14 is reserved for a transaction carrying an
+- Transaction wire version 14 is reserved for a transaction carrying an
   access list, its declared read and write set (B17, pre-genesis half; the
   next number after the v4 umbrella's claims). It is refused at decode by name
   until the rule that defines its layout activates, so the number can never
   mean anything else. A field in versions 5 to 8 was the alternative: it would
   have changed every wallet, SDK and hardware-wallet encoder for a list that
   is empty until then.
+- Transaction wire version 15 is reserved for the two-part annex frame
+  (hook X20, amended 2026-12-06): a part consensus reads, of typed items
+  (`spec/11-registry.md` R12), and a part nodes may later drop. It is refused
+  at decode by name, as 14 is, and has no layout yet. It was first proposed
+  as 9, which ADR-086's account-authority frame already claims.
 - A STARK proof starts with a version byte (1). A later circuit, field or hash
   is a new version a verifier can tell apart from the bytes alone; an unknown
   one is refused before decoding.
@@ -183,8 +208,7 @@ added (it hashes on the apply path and is unmeasured).
 - Validators widen nothing in memory today; the four-byte ids cost two bytes
   per id on the wire.
 - Each refused value (an unknown certificate version, an id over 65,535, an
-  unknown auth kind, an unknown proof version, and with #705 a non-zero
-  extension root) is a
+  unknown auth kind, an unknown proof version, a non-zero extension root) is a
   decode error, so an old binary meeting a new encoding stops instead of
   reading it as something else.
 
@@ -204,10 +228,11 @@ added (it hashes on the apply path and is unmeasured).
 
 - 24 (execution reproduces the declared root): roots change, the rule does not.
 - 25 (state under the root): the auth kind is inside the account leaf.
+- 31 (transaction wire): versions 14 and 15 are reserved; versions 5 to 8 are unchanged.
 
-Pending with items 3 to 5 (each later PR adds its line when it lands): 31
-(version 14 reserved), 33 (the block byte cap under a compiled ceiling) and 34
-(the upgrade record layout).
+Pending with items 3 and 5 (each later PR adds its line when it lands): 33
+(the block byte cap under a compiled ceiling) and 34 (the upgrade record
+layout).
 
 ## Verification
 
@@ -215,7 +240,9 @@ Red runs before each change and green runs after are in the pull requests and
 `reports/sessions/2026-11-24-format-room.md`. Item 7: `format_room_tests` (evidence
 kinds 0, 1, 2 and unknown; the attestation index), `evidence_action` vectors
 in `consensus.json` and STF-10's `untouched-record-does-not-change-the-outcome`
-in `state_transitions.json`. Vectors: CON-18, CON-19 in
+in `state_transitions.json`. Item 4 and wire versions 14 and 15:
+`header_slot_tests` (a non-zero extension root refused on every decode path,
+the layout judged first; 14 and 15 refused by name). Vectors: CON-18, CON-19 in
 `spec/tests/consensus.json` (the vertex digest, the certificate record and the
 signed header with its refusals, and ROOT-1's account record with an unknown
 auth kind); ROOT-1's leaf in `spec/tests/state_transitions.json`,

@@ -3,6 +3,9 @@
 **Status:** Accepted (2026-11-15). Eric 2026-11-14 MCQ, "all format fixes".
 A transaction-validity and header-validity rule, taken before genesis.
 **Date:** 2026-11-15
+**Amended by ADR-155 (2026-11-24):** the header grew to 177 bytes, a 32-byte
+reserved extension root after the version byte. The hash-id nibble of this ADR
+is unchanged; "no header byte changes" below held for this ADR's field alone.
 
 ## Context
 
@@ -98,7 +101,8 @@ scheduled upgrade (ADR-082) already changes what execution does at a height.
   with it (the id hashes the signatures). Re-genesis is planned, so no
   persisted signature is lost. The Ledger parity fixture is regenerated and the
   device's review parses the header (`apps/ledger-maya2c/src/review.rs`).
-- No header byte changes: every header valid before is valid now, and every
+- No header byte changes from this ADR (ADR-155 later added the extension
+  root): every header valid before is valid now, and every
   one refused before is refused now; only the error for a high nibble changed.
 - A hash migration remains RESEARCH (CRYPTO_WATCH §4). This ADR reserves the
   field; it implements no second hash.

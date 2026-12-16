@@ -502,10 +502,11 @@ fn a_genesis_names_only_implemented_feature_bits() {
 
 /// Genesis id of a DAG-BFT genesis with no upgrade levers (ADR-082). A golden
 /// value: a change here means every existing BFT genesis changed identity.
-/// Re-pinned for ADR-155: the auth-kind byte is in every account leaf, so the
-/// allocations' state root, and with it the id, moved.
+/// Re-pinned for ADR-155 twice over: the header is 177 bytes (a reserved
+/// extension root, #705) and the id hashes the header; and the auth-kind byte
+/// is in every account leaf (#696), so the allocations' state root moved too.
 const PINNED_BFT_EMPTY_LEVERS_ID: &str =
-    "742cb6df386d6a578982e2ac4fe2e0804cecbe69135a26fc5c1b13077a78f704";
+    "c5484505862a830506657003e41078598b91db8d32d70f2b6bc1ccc9cec4d5c8";
 
 #[test]
 fn a_bft_genesis_with_empty_levers_has_its_pinned_id() {

@@ -8,6 +8,7 @@ pub mod describe;
 pub mod dex_payload;
 pub mod expiry;
 pub mod governance_payload;
+pub mod hash_id;
 pub mod htlc_payload;
 pub mod identity_payload;
 pub mod iot_payload;
