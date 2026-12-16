@@ -879,6 +879,11 @@ impl StateDB {
         // matches, its signatures verify and its fee and vault checks pass. Only
         // the error returned by a transaction that fails several checks changes.
         let sender_address = tx.sender();
+        // STF-11 before every other rule, signatures included: a keyless
+        // protocol address (mining reserve, fee collector, fee sink, promise
+        // bond) never sends, even if a valid signature for one were ever
+        // found. Accept set unchanged for every other sender (ADR-157).
+        crate::state::keyless::check_sender(&sender_address)?;
         let expected = self.load(overlay, &sender_address)?.nonce;
         if tx.nonce != expected {
             return Err(NodeError::InvalidNonce {

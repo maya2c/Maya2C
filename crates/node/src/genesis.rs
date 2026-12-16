@@ -755,8 +755,12 @@ impl GenesisConfig {
             }
             staking_rules::check_committee(&self.chain_id, bft, self.format_freeze_height)?;
         }
-        self.upgrade_schedule()?;
-        self.suite_sunsets()?;
+        // Genesis writes the schedule's first entries, under the rules every
+        // later write obeys (CON-28, CON-29).
+        crate::state::upgrades::EffectiveSchedule::check_genesis(
+            &self.upgrade_schedule()?,
+            &self.suite_sunsets()?,
+        )?;
 
         if self.pow_limit_bits > self.difficulty_bits {
             return Err(NodeError::Decode(format!(
