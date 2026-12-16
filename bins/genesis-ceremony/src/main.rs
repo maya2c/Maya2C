@@ -120,6 +120,9 @@ struct Args {
     /// `--single-operator`: the one operator that bonds every seat, named in
     /// the genesis so the file discloses it (STK-25). Only before the freeze.
     single_operator: Option<String>,
+    /// `--staking-opening-time`: certified time registration opens (ADR-185).
+    /// Absent on a value-bearing chain: 72 hours after the genesis timestamp.
+    staking_opening_time: Option<u64>,
     /// `--dice-entropy` and `--i-am-offline-confirmed` (ADR-183).
     keygen: entropy::KeyGenOptions,
 }
@@ -153,6 +156,7 @@ impl Default for Args {
             min_delegation: None,
             format_freeze_height: 0,
             single_operator: None,
+            staking_opening_time: None,
             keygen: entropy::KeyGenOptions::default(),
         }
     }
@@ -202,6 +206,8 @@ fn print_usage() {
          on a value-bearing chain\n  \
          --single-operator <ADDR>     the one operator bonding every seat, named in\n                               \
          the genesis; allowed only before the freeze (STK-25)\n  \
+         --staking-opening-time <UNIX>  when registration opens (ADR-185); default on\n                               \
+         a value-bearing chain: 72 hours after the timestamp\n  \
          --supply <UNITS>             total genesis supply, treasury included\n  \
          --timestamp <UNIX>           genesis timestamp; pin it for a real launch\n  \
          --difficulty-bits <N>        starting difficulty (default 22)\n  \
@@ -271,6 +277,7 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             }
             "--format-freeze-height" => args.format_freeze_height = value()?.parse()?,
             "--single-operator" => args.single_operator = Some(value()?),
+            "--staking-opening-time" => args.staking_opening_time = Some(value()?.parse()?),
             "--council-max-pause-blocks" => {
                 args.council_max_pause_blocks = Some(value()?.parse()?);
             }
@@ -489,8 +496,21 @@ fn launch_config(
     }
     // A one-operator launch names its operator (STK-25); the node checks the
     // name against the bonds and the freeze height.
+    let timestamp = args.timestamp.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock is before 1970")
+            .as_secs()
+    });
     if let Some(staking) = bft.as_mut().and_then(|b| b.staking.as_mut()) {
         staking.single_operator.clone_from(&args.single_operator);
+        // ADR-185: a value-bearing chain opens registration no sooner than
+        // 72 hours after genesis; the earliest the node accepts is the
+        // default, and the commitment sheet states it.
+        staking.opening_time = args.staking_opening_time.or_else(|| {
+            is_value_bearing(&args.chain_id)
+                .then(|| timestamp.saturating_add(custom_l1_node::genesis::MIN_CONTROL_NOTICE_SECS))
+        });
     }
     let difficulty_bits = if bft.is_some() {
         0
@@ -499,12 +519,7 @@ fn launch_config(
     };
     GenesisConfig {
         chain_id: args.chain_id.clone(),
-        timestamp: args.timestamp.unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock is before 1970")
-                .as_secs()
-        }),
+        timestamp,
         difficulty_bits,
         pow_limit_bits: if bft.is_some() {
             0
@@ -544,17 +559,20 @@ fn consensus_section(committee: Option<&[committee::Member]>) -> String {
 }
 
 /// How the commitment sheet states the launch phase (CON-22, STK-25): where
-/// it ends and, for a one-operator launch, who that operator is.
+/// it ends, for a one-operator launch who that operator is, and when
+/// registration opens to anyone else (ADR-185).
 fn launch_line(config: &GenesisConfig) -> String {
+    let staking = config.bft.as_ref().and_then(|b| b.staking.as_ref());
+    let opening = staking
+        .and_then(|s| s.opening_time)
+        .map_or_else(String::new, |t| {
+            format!("; registration opens at certified time {t}")
+        });
     if config.format_freeze_height == 0 {
-        return "none: every rule binds from block zero".to_owned();
+        return format!("none: every rule binds from block zero{opening}");
     }
-    let operator = config
-        .bft
-        .as_ref()
-        .and_then(|b| b.staking.as_ref())
-        .and_then(|s| s.single_operator.as_deref());
-    match operator {
+    let operator = staking.and_then(|s| s.single_operator.as_deref());
+    let phase = match operator {
         Some(op) => format!(
             "ends at format-freeze height {}; until then one operator, {op}, runs every seat",
             config.format_freeze_height
@@ -563,7 +581,8 @@ fn launch_line(config: &GenesisConfig) -> String {
             "ends at format-freeze height {}",
             config.format_freeze_height
         ),
-    }
+    };
+    phase + &opening
 }
 
 /// How the commitment sheet states the pool's setting.

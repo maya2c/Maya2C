@@ -37,7 +37,8 @@ use crate::upgrade::{ProtocolUpgrade, UpgradeSchedule};
 pub mod launch_phase;
 mod staking_rules;
 pub use staking_rules::{
-    MIN_VALUE_BEARING_OPERATORS, MIN_VALUE_BEARING_VALIDATORS, StakingRules, is_value_bearing,
+    MIN_CONTROL_NOTICE_SECS, MIN_VALUE_BEARING_OPERATORS, MIN_VALUE_BEARING_VALIDATORS,
+    StakingRules, is_value_bearing,
 };
 
 /// A 256-bit amount as the 32 little-endian bytes the genesis id hashes.
@@ -348,6 +349,15 @@ pub struct StakingGenesis {
     /// the genesis id when named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub single_operator: Option<String>,
+    /// Certified time (Unix seconds) at which registration opens (ADR-185
+    /// amendment 2026-12-16). Until then the genesis committee is the
+    /// bootstrap committee: `Register` is refused, and the churn cap and the
+    /// minimum stake age pace its own top-ups and exits. A value-bearing
+    /// genesis must name one at least 72 hours after its timestamp; absent,
+    /// as on a devnet, there is no bootstrap phase and no churn cap. Folded
+    /// into the genesis id when named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_time: Option<u64>,
 }
 
 /// One genesis validator's bond.
@@ -378,6 +388,7 @@ impl StakingGenesis {
             stake_weighted: false,
             rules: None,
             single_operator: None,
+            opening_time: None,
         }
     }
 
@@ -404,6 +415,7 @@ impl StakingGenesis {
             min_self_bond: to_amount(self.min_self_bond),
             min_delegation: to_amount(self.min_delegation),
             max_validators: self.max_validators,
+            opening_time: self.opening_time.unwrap_or(0),
             ..maya_staking::Params::DEVNET
         };
         self.rules
@@ -753,7 +765,12 @@ impl GenesisConfig {
                     "bft.anchor_timeout_ms must be at least {MIN_ANCHOR_TIMEOUT_MS}"
                 )));
             }
-            staking_rules::check_committee(&self.chain_id, bft, self.format_freeze_height)?;
+            staking_rules::check_committee(
+                &self.chain_id,
+                bft,
+                self.format_freeze_height,
+                self.timestamp,
+            )?;
         }
         self.upgrade_schedule()?;
         self.suite_sunsets()?;
@@ -1065,8 +1082,15 @@ impl GenesisConfig {
                 "bft.staking.epoch_blocks must be positive".into(),
             ));
         }
-        let mut state = maya_staking::Staking::new(staking.params())
-            .map_err(|e| NodeError::Decode(format!("bft.staking params: {e:?}")))?;
+        // Seated with registration open: the genesis bonds are the bootstrap
+        // committee that the opening time (ADR-185), set right after, keeps
+        // closed to anyone else.
+        let params = staking.params();
+        let mut state = maya_staking::Staking::new(maya_staking::Params {
+            opening_time: 0,
+            ..params
+        })
+        .map_err(|e| NodeError::Decode(format!("bft.staking params: {e:?}")))?;
         let mut active = Vec::new();
         for (key, bond) in bft.verifying_keys()?.iter().zip(&staking.bonds) {
             let encoded = key.to_bytes();
@@ -1082,11 +1106,12 @@ impl GenesisConfig {
             active.push(id);
         }
         state.active.clone_from(&active);
+        state.params.opening_time = params.opening_time;
         // Genesis bonds are eligible for epoch 0's rewards, not pending.
         state.pending_self.clear();
         state.pending_delegations.clear();
-        // And they are the committee at once: the churn cap and the
-        // activation delay (ADR-185) pace stake entering a running chain,
+        // And they are the committee at once: the churn cap and the minimum
+        // stake age (ADR-185) pace stake entering a running chain,
         // and genesis is where the first committee is written down.
         state.entering.clear();
         let weights = crate::state::staking::stake_weights(&state, &active);
@@ -1238,7 +1263,7 @@ impl GenesisConfig {
         } else {
             base
         };
-        self.rules_commitment(self.delegation_commitment(base))
+        self.opening_commitment(self.rules_commitment(self.delegation_commitment(base)))
     }
 
     /// Folds written staking rules into the id, so operators who disagree
@@ -1250,6 +1275,24 @@ impl GenesisConfig {
             .and_then(|b| b.staking.as_ref())
             .and_then(|s| s.rules.as_ref())
             .map_or(base, |rules| rules.commitment(base))
+    }
+
+    /// Folds a named opening time into the id (ADR-185), so operators who
+    /// disagree about when registration opens disagree about block zero; a
+    /// genesis without one keeps the id it had.
+    fn opening_commitment(&self, base: [u8; 32]) -> [u8; 32] {
+        let Some(opening) = self
+            .bft
+            .as_ref()
+            .and_then(|b| b.staking.as_ref())
+            .and_then(|s| s.opening_time)
+        else {
+            return base;
+        };
+        let mut h = blake3::Hasher::new_derive_key("maya2c genesis staking opening v1");
+        h.update(&base);
+        h.update(&opening.to_le_bytes());
+        *h.finalize().as_bytes()
     }
 
     /// Folds a non-default `min_delegation` into the id, so operators who

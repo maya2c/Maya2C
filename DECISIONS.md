@@ -1256,3 +1256,10 @@ with a changed block id excludes nobody.
 - **Enforced by:** `genesis-ceremony` refuses every council flag on a value-bearing chain id (it used to refuse to run *without* `--council`), and `cargo xtask genesis-check` refuses a genesis with a `security_council` section. `ceremony-rehearsal` and `proving` drop their council keys so they keep mainnet's shape.
 - **Not changed:** node consensus code. A genesis without a council already refuses every council action. Test chains may still carry one. A council after launch needs its own ADR and an activation height.
 - **Recorded in:** ADR-050 (amendment), `deploy/genesis/mainnet/README.md`, `docs/runbooks/genesis-ceremony.md`, `docs/runbooks/regenesis-checklist.md`, `infra/README.md`.
+
+## 2026-12-16 — The churn cap becomes a bootstrap committee with windows in certified time (ADR-185 amendment)
+
+- **Decision:** the 1/8-per-epoch cap and the activation delay in epochs are replaced by the pre-genesis review's design: a genesis `opening_time` before which `Register` is refused (the genesis validators are the bootstrap committee), then 1/833 of committee stake per hour of certified time in and, separately, out; a minimum stake age in seconds; and a 20% per-seat weight cap beside the per-operator one. Every window is certified time (the header's median vertex time), never a block count.
+- **Values:** the recommended defaults of the open staking-window decision: certified time, and 72 hours as the least notice before control can change (minimum stake age at least 72 h; opening time at least 72 h after the genesis timestamp). They are consensus constants and genesis rules, so the owner confirms them before genesis; changing them is a value change, not a redesign.
+- **Enforced by:** the node on genesis load (`staking_rules::check_committee`), `cargo xtask genesis-check`, and the ceremony's defaults. Spec 06 v0.0.3 (STK-16, 18, 21, 22, 26).
+- **Not changed:** the committee floor and exit deferral (ADR-070) and the operator cap (ADR-040) run as before; below five operators the operator cap was already inert, so before the opening only the seat cap and the floor bind on the bootstrap committee.

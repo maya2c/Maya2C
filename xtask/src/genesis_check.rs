@@ -160,6 +160,10 @@ struct Staking {
     /// operator before the format-freeze height (STK-25).
     #[serde(default)]
     single_operator: Option<String>,
+    /// Certified time registration opens (ADR-185): until then the genesis
+    /// committee is the bootstrap committee.
+    #[serde(default)]
+    opening_time: Option<u64>,
 }
 
 /// `bft.staking.rules`, the seven values the genesis id hashes (STK-18).
@@ -171,7 +175,7 @@ struct StakingRules {
     downtime_threshold_bps: u16,
     jail_epochs: u64,
     max_commission_bps: u16,
-    activation_delay_epochs: u64,
+    min_stake_age_secs: u64,
 }
 
 /// The rules a mainnet launches with: `genesis-ceremony`'s
@@ -179,6 +183,10 @@ struct StakingRules {
 /// the ceremony test `the_launch_rules_are_the_values_the_node_has_always_run`
 /// pins its side). A hand-written genesis with a zero slash, a one-epoch
 /// evidence window or a 100% commission would otherwise pass this gate.
+/// The least notice before control of the committee can change (ADR-185,
+/// `maya_staking::MIN_CONTROL_NOTICE_SECS`): 72 hours of certified time.
+const MIN_CONTROL_NOTICE_SECS: u64 = 72 * 3_600;
+
 const LAUNCH_STAKING_RULES: StakingRules = StakingRules {
     unbonding_epochs: 7,
     double_sign_slash_bps: 5_000,
@@ -186,7 +194,7 @@ const LAUNCH_STAKING_RULES: StakingRules = StakingRules {
     downtime_threshold_bps: 5_000,
     jail_epochs: 2,
     max_commission_bps: 2_000,
-    activation_delay_epochs: 7,
+    min_stake_age_secs: MIN_CONTROL_NOTICE_SECS,
 };
 
 fn units_opt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u128>, D::Error> {
@@ -462,6 +470,19 @@ fn problems_at(text: &str, now: u64, launch: u64) -> Result<Vec<String>, String>
         )),
         Some(_) => {}
     }
+    // ADR-185: the genesis committee is the bootstrap committee until a
+    // written opening time, announced at least 72 hours ahead.
+    match g.bft.staking.opening_time {
+        None => out.push(
+            "staking.opening_time is unset: registration would be open from block zero, with no bootstrap committee and no churn cap (ADR-185)"
+                .to_string(),
+        ),
+        Some(t) if t < g.timestamp.saturating_add(MIN_CONTROL_NOTICE_SECS) => out.push(format!(
+            "staking.opening_time {t} is less than {MIN_CONTROL_NOTICE_SECS} s after the genesis timestamp {}",
+            g.timestamp
+        )),
+        Some(_) => {}
+    }
     if g.difficulty_bits == 0 && g.bft.mining.is_none() {
         out.push("difficulty_bits is 0 and no bft.mining: proof of work is free".to_string());
     }
@@ -577,6 +598,8 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_794_000_000;
+    /// The earliest opening time a genesis at [`NOW`] may name (ADR-185).
+    const OPENING: u64 = NOW + MIN_CONTROL_NOTICE_SECS;
     const DAY: u64 = 86_400;
     const TAIL: &str = "23956194387405886379192334";
     const INITIAL: &str = "299452429842573579739904175";
@@ -625,14 +648,44 @@ mod tests {
             "{{\"difficulty_bits\":{difficulty},\"format_freeze_height\":1000,\"shielded_activation_height\":18446744073709551615,\"timestamp\":{NOW},\"allocations\":[{reserve}],\"bft\":{{\"validators\":[{validators}],\
              {mining}\
              \"fees\":{{\"min_base_fee\":\"1000000\"}},\
-             \"staking\":{{\"stake_weighted\":{weighted},\"epoch_blocks\":3600,\
+             \"staking\":{{\"stake_weighted\":{weighted},\"epoch_blocks\":3600,\"opening_time\":{OPENING},\
              \"min_self_bond\":\"{FLOOR}\",\
              \"min_delegation\":\"1000000000000000000000000\",\"bonds\":[{bonds}],{RULES}}}}}}}"
         )
     }
 
     /// The staking rules every passing fixture writes out.
-    const RULES: &str = "\"rules\":{\"unbonding_epochs\":7,\"double_sign_slash_bps\":5000,\"downtime_slash_bps\":100,\"downtime_threshold_bps\":5000,\"jail_epochs\":2,\"max_commission_bps\":2000,\"activation_delay_epochs\":7}";
+    const RULES: &str = "\"rules\":{\"unbonding_epochs\":7,\"double_sign_slash_bps\":5000,\"downtime_slash_bps\":100,\"downtime_threshold_bps\":5000,\"jail_epochs\":2,\"max_commission_bps\":2000,\"min_stake_age_secs\":259200}";
+
+    /// ADR-185: a mainnet genesis names when registration opens, and gives at
+    /// least 72 hours of notice.
+    #[test]
+    fn an_opening_time_missing_or_too_soon_fails() {
+        let passing = genesis(20, true, &EVEN);
+        assert!(
+            !check(&passing)
+                .unwrap()
+                .iter()
+                .any(|p| p.contains("opening_time")),
+            "the earliest allowed opening passes"
+        );
+        let unset = passing.replace(&format!("\"opening_time\":{OPENING},"), "");
+        assert_ne!(unset, passing);
+        let found = check(&unset).unwrap();
+        assert!(
+            found.iter().any(|p| p.contains("opening_time is unset")),
+            "{found:?}"
+        );
+        let early = passing.replace(
+            &format!("\"opening_time\":{OPENING}"),
+            &format!("\"opening_time\":{}", OPENING - 1),
+        );
+        let found = check(&early).unwrap();
+        assert!(
+            found.iter().any(|p| p.contains("less than 259200 s")),
+            "{found:?}"
+        );
+    }
 
     #[test]
     fn unwritten_staking_rules_fail() {
@@ -659,7 +712,7 @@ mod tests {
             ("jail_epochs\":2", "jail_epochs\":0"),
             ("unbonding_epochs\":7", "unbonding_epochs\":1"),
             ("max_commission_bps\":2000", "max_commission_bps\":10000"),
-            ("activation_delay_epochs\":7", "activation_delay_epochs\":0"),
+            ("min_stake_age_secs\":259200", "min_stake_age_secs\":0"),
         ] {
             let changed = genesis(20, true, &EVEN).replace(field, value);
             assert_ne!(

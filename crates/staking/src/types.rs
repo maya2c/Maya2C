@@ -97,6 +97,9 @@ pub enum StakeError {
     Tombstoned,
     /// The validator's whole bond is already waiting to leave (CON-07).
     Leaving,
+    /// Registration has not opened: the genesis committee is still the
+    /// bootstrap committee (ADR-185 amendment 2026-12-16).
+    NotOpen,
     /// Arithmetic would overflow.
     Overflow,
 }
@@ -137,6 +140,13 @@ pub struct Staking {
     pub leaving: Vec<Leave>,
     /// Committee stake withdrawn this epoch, against the leave cap.
     pub left: Amount,
+    /// Certified time (Unix seconds) of the newest block this state has
+    /// seen ([`Self::observe_time`]): what the opening time, the minimum
+    /// stake age and the churn budget are measured against. Never falls.
+    pub clock: u64,
+    /// Certified time of the last epoch boundary: the start of the span the
+    /// churn budget is a rate over. Zero until the first time is observed.
+    pub epoch_start: u64,
 }
 
 /// Stake waiting to count toward the committee (ADR-185).
@@ -148,9 +158,9 @@ pub struct Entry {
     pub validator: ValidatorId,
     /// How much still waits.
     pub amount: Amount,
-    /// First epoch it may count: the epoch it was bonded in plus
-    /// `activation_delay_epochs`.
-    pub ready_epoch: u64,
+    /// First certified time it may count at: the clock when it was bonded
+    /// plus `min_stake_age_secs`.
+    pub ready_time: u64,
     /// A delegation, not the operator's self bond.
     pub delegation: bool,
 }
@@ -201,6 +211,8 @@ impl Staking {
             entering: Vec::new(),
             leaving: Vec::new(),
             left: Amount::ZERO,
+            clock: 0,
+            epoch_start: 0,
         })
     }
 

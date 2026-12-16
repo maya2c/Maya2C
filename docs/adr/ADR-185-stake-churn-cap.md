@@ -4,7 +4,10 @@
   authorisation of the pre-genesis security fixes). It slows the cheap-stake takeover and
   does not close it; see "What this does not close". The rate it fixes at genesis is an
   owner security decision, still open (DECISIONS.md, 2026-12-06). Needs the two human
-  reviews consensus changes ask for.
+  reviews consensus changes ask for. **Amended 2026-12-16** to the review's design (see the
+  last section): a bootstrap committee with a genesis opening time, a rate in certified time,
+  a minimum stake age and a per-seat cap. The 72-hour notice and certified-time windows are
+  the recommended defaults of the open staking-window decision, pending owner confirmation.
 - Scope: consensus (staking operations, the epoch boundary, the staking record, the
   genesis staking rules), pre-genesis. Stacks on the re-freeze staking branch (PR #704)
   and takes effect at the re-genesis.
@@ -166,3 +169,62 @@ rate that ships at genesis is an owner security decision, not an engineering def
 - **A cap per validator or per operator.** Bypassed by registering more of them.
 - **A cap as a governance parameter.** Raisable by whoever holds the committee: the cap is
   for the case where that is the attacker.
+
+## Amendment 2026-12-16: a bootstrap committee, a rate in certified time, a minimum stake age, a seat cap
+
+The review's recommended design (items 1 to 4 under "What this does not close") replaces the
+1/8-per-epoch cap. The queue machinery above is kept; what it is measured against changes.
+
+1. **Bootstrap committee.** A genesis may name `bft.staking.opening_time`, Unix seconds of
+   certified time, folded into the genesis id. While the staking clock is below it, `Register`
+   is refused (`StakeError::NotOpen`): the genesis validators are the only committee. Their
+   own top-ups, delegations to them and withdrawals still work, under the cap below. Mining is
+   unaffected. A value-bearing genesis must name an opening time at least 72 hours after its
+   own timestamp; the node refuses it on load and `cargo xtask genesis-check` refuses the file.
+   `genesis-ceremony` writes the earliest allowed value unless `--staking-opening-time` says
+   otherwise, and states it on the commitment sheet. A genesis without one (a devnet) has no
+   bootstrap phase and no cap.
+2. **The rate is certified time, not epochs.** The budget is
+   `committee_stake × min(clock − epoch_start, 86,400) ÷ (833 × 3,600)`, at least one unit:
+   1/833 (about 0.12%) of the committee per hour. The clock is the block header's timestamp,
+   the median of the sub-DAG's certified vertex times, so it is consensus data; a faster block
+   rate or shorter epochs no longer shorten anything. A stall, or a clock pushed forward,
+   counts at most one day. Compounding on a committee the entrant is joining, an entrant
+   starting from nothing needs about 338 hours (14 days) to hold a third and about 916 hours
+   (38 days) to hold two thirds, longer than the 30-day upgrade lead, so the upgrade that
+   answers a visible flood can bind first. `CHURN_DIVISOR = 833`, `CHURN_PERIOD_SECS = 3,600`
+   and `MAX_CHURN_ELAPSED_SECS = 86,400` are compiled for the reason item 4 of the decision
+   gives.
+3. **Minimum stake age.** `activation_delay_epochs` becomes `min_stake_age_secs`, a written
+   staking rule: new stake counts once the clock reaches its bond time plus the age, rounded
+   up to a whole hour (the rounding keeps the queue bounded by positions times the age in
+   hours; without it a position could add an entry per block). A value-bearing genesis sets
+   at least 72 hours. 72 hours is the notice floor for any change of control: nobody can bond
+   in the first hours after an announcement and vote before the rest of the network has seen it.
+4. **Per-seat cap.** The 20% water-filling of the operator cap runs a second time with each
+   seat as its own group. Where the operator cap holds, every seat is already within it; the
+   seat pass binds where the operator cap cannot, five or more seats under fewer than five
+   operators, which is the one-operator launch. A seat cannot be split off for free the way a
+   payout address can: each is a bonded validator that entered under the cap.
+
+Pinned by `crates/staking/tests/stake_churn.rs` (seven honest seats, a flood of fourteen
+times their stake at the opening, hourly boundaries), which asserts that a third takes at least
+336 hours and at most 345, and two thirds more than 720 and at most 925; the 72-hour age moves both by 71 hours (the first hour's share
+enters at hour 72 instead of hour 1). A thousand boundaries with no certified time between them
+seat nothing.
+
+The staking record keeps version 5 with the churn section now carrying `min_stake_age_secs`,
+`opening_time`, `clock` and `epoch_start` before the queues. The clock moves every block, so
+every staking chain writes version 5 after its first block; state roots move, as the
+re-genesis already requires.
+
+What it does not do: the clock is only as good as the header timestamp's rule (a median of
+certified vertex times, with no lower bound on the gap between blocks); `MIN_CONTROL_NOTICE_SECS`
+is a floor a genesis may exceed, not a value it must take; and before the opening the
+bootstrap committee's operator holds the whole vote, as the launch discloses (STK-25). The
+operator cap and the committee-floor exit rules of ADR-070 and ADR-040 run unchanged before and
+after the opening; below five operators the operator cap was already inert, so before the
+opening only the seat cap and the floor apply to the bootstrap committee.
+
+Spec: STK-16 (seat pass), STK-18 (`min_stake_age_secs`), STK-21 and STK-22 (budget and record),
+STK-26 (clock and opening time).

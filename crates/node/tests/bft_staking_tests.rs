@@ -30,8 +30,8 @@ use custom_l1_node::core::transaction::Transaction;
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, signing_key_from_seed};
 use custom_l1_node::crypto::validator_keys::{self as keys, SigningKey, VerifyingKey};
 use custom_l1_node::genesis::{
-    Allocation, BftGenesis, GenesisBond, GenesisConfig, MIN_VALUE_BEARING_VALIDATORS,
-    StakingGenesis, StakingRules,
+    Allocation, BftGenesis, GenesisBond, GenesisConfig, MIN_CONTROL_NOTICE_SECS,
+    MIN_VALUE_BEARING_VALIDATORS, StakingGenesis, StakingRules,
 };
 use custom_l1_node::state::db::StateDB;
 use custom_l1_node::state::staking::validator_id;
@@ -87,6 +87,7 @@ fn genesis_with(stake_weighted: bool) -> GenesisConfig {
             mining: None,
             staking: Some(StakingGenesis {
                 single_operator: None,
+                opening_time: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: (0..GENESIS_VALIDATORS)
                     .map(|_| GenesisBond {
@@ -660,6 +661,11 @@ fn the_staking_rules_are_part_of_the_genesis_id_and_are_the_rules_run() {
     );
 }
 
+/// The staking section of a genesis that has one.
+fn staking_of(g: &mut GenesisConfig) -> &mut StakingGenesis {
+    g.bft.as_mut().unwrap().staking.as_mut().unwrap()
+}
+
 /// C4 and C5 (Eric 2026-11-24): the node refuses a genesis with more
 /// validators than `max_validators`, and a value-bearing one with fewer than
 /// seven, without written staking rules, or bonded by fewer than five
@@ -708,21 +714,28 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
         .as_mut()
         .unwrap()
         .rules = Some(StakingRules::DEVNET);
-    // ADR-185: the devnet's zero activation delay lets bought stake vote at
-    // the next boundary; a value-bearing chain delays it one unbonding period.
+    // ADR-185: the devnet's zero minimum stake age lets bought stake vote at
+    // the next boundary; a value-bearing chain makes it wait 72 hours.
     let err = mainnet.validate().unwrap_err().to_string();
-    assert!(err.contains("activation_delay_epochs 0"), "{err}");
-    mainnet
-        .bft
-        .as_mut()
-        .unwrap()
-        .staking
-        .as_mut()
-        .unwrap()
-        .rules = Some(StakingRules {
-        activation_delay_epochs: StakingRules::DEVNET.unbonding_epochs,
+    assert!(err.contains("min_stake_age_secs is 0"), "{err}");
+    staking_of(&mut mainnet).rules = Some(StakingRules {
+        min_stake_age_secs: MIN_CONTROL_NOTICE_SECS,
         ..StakingRules::DEVNET
     });
+    // And it names when registration opens, at least 72 hours out.
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("bft.staking.opening_time"), "{err}");
+    let earliest = mainnet.timestamp + MIN_CONTROL_NOTICE_SECS;
+    staking_of(&mut mainnet).opening_time = Some(earliest - 1);
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("less than 259200 s"), "{err}");
+    let before = mainnet.chain_id_commitment();
+    staking_of(&mut mainnet).opening_time = Some(earliest);
+    assert_ne!(
+        mainnet.chain_id_commitment(),
+        before,
+        "the opening time is part of the genesis id"
+    );
     // Seven seats under one operator: the CON-06 cap returns weights
     // unchanged below five operators, so the genesis must name five, or name
     // the one operator before the freeze height (STK-25).

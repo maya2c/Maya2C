@@ -155,8 +155,10 @@ fn setup(work: &Path, root: &Path) -> Result<PathBuf> {
         "downtime_threshold_bps": 5_000,
         "jail_epochs": 2,
         "max_commission_bps": 2_000,
-        "activation_delay_epochs": 7,
+        "min_stake_age_secs": 72 * 3_600,
     });
+    // Registration opens no sooner than genesis-check allows (ADR-185).
+    genesis["bft"]["staking"]["opening_time"] = json!(now + 72 * 3_600);
     std::fs::write(&path, genesis.to_string()).map_err(|e| e.to_string())?;
     crate::genesis_check::run(&[path.to_string_lossy().into_owned()])?;
     Ok(path)

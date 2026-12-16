@@ -31,6 +31,11 @@ pub const MIN_VALUE_BEARING_VALIDATORS: usize = 7;
 /// genesis only: no in-run check at the freeze height is built yet.
 pub const MIN_VALUE_BEARING_OPERATORS: usize = 5;
 
+/// The least notice before control of the committee can change (ADR-185
+/// amendment 2026-12-16): 72 hours of certified time, bounding the minimum
+/// stake age and how soon after genesis registration may open.
+pub const MIN_CONTROL_NOTICE_SECS: u64 = maya_staking::MIN_CONTROL_NOTICE_SECS;
+
 // The floor is the cap's own arithmetic: moving the cap without it fails here.
 const _: () = assert!(10_000 / crate::state::weight_cap::MAX_OPERATOR_WEIGHT_BPS == 5);
 
@@ -54,9 +59,10 @@ pub struct StakingRules {
     pub jail_epochs: u64,
     /// Highest commission a validator may set, basis points.
     pub max_commission_bps: u16,
-    /// Epochs new stake waits before it may count toward the committee
-    /// (ADR-185). A value-bearing chain sets at least `unbonding_epochs`.
-    pub activation_delay_epochs: u64,
+    /// Seconds of certified time new stake waits before it may count toward
+    /// the committee: the minimum stake age (ADR-185). A value-bearing chain
+    /// sets at least `MIN_CONTROL_NOTICE_SECS`, 72 hours.
+    pub min_stake_age_secs: u64,
 }
 
 impl StakingRules {
@@ -68,7 +74,7 @@ impl StakingRules {
         downtime_threshold_bps: maya_staking::Params::DEVNET.downtime_threshold_bps,
         jail_epochs: maya_staking::Params::DEVNET.jail_epochs,
         max_commission_bps: maya_staking::Params::DEVNET.max_commission_bps,
-        activation_delay_epochs: maya_staking::Params::DEVNET.activation_delay_epochs,
+        min_stake_age_secs: maya_staking::Params::DEVNET.min_stake_age_secs,
     };
 
     /// `params` with these rules in place of its own.
@@ -81,7 +87,7 @@ impl StakingRules {
             downtime_threshold_bps: self.downtime_threshold_bps,
             jail_epochs: self.jail_epochs,
             max_commission_bps: self.max_commission_bps,
-            activation_delay_epochs: self.activation_delay_epochs,
+            min_stake_age_secs: self.min_stake_age_secs,
             ..params
         }
     }
@@ -97,7 +103,7 @@ impl StakingRules {
         h.update(&self.downtime_threshold_bps.to_le_bytes());
         h.update(&self.jail_epochs.to_le_bytes());
         h.update(&self.max_commission_bps.to_le_bytes());
-        h.update(&self.activation_delay_epochs.to_le_bytes());
+        h.update(&self.min_stake_age_secs.to_le_bytes());
         *h.finalize().as_bytes()
     }
 }
@@ -114,12 +120,18 @@ pub fn is_value_bearing(chain_id: &str) -> bool {
 /// The committee bounds every DAG-BFT genesis must meet (the certificate
 /// log's `MAX_COMMITTEE`, and C4), and the ones a value-bearing genesis must
 /// also meet (C5, the written rules, and the operator floor as it stands at
-/// height zero under `format_freeze_height`, STK-25).
+/// height zero under `format_freeze_height`, STK-25; the minimum stake age
+/// and the opening time against `genesis_time`, ADR-185).
 ///
 /// # Errors
 ///
 /// [`NodeError::Decode`] naming the bound that failed.
-pub fn check_committee(chain_id: &str, bft: &BftGenesis, format_freeze_height: u64) -> Result<()> {
+pub fn check_committee(
+    chain_id: &str,
+    bft: &BftGenesis,
+    format_freeze_height: u64,
+    genesis_time: u64,
+) -> Result<()> {
     let seats = bft.validators.len();
     if bft.staking.as_ref().is_some_and(|staking| {
         usize::from(staking.max_validators) > crate::consensus::bft::store::MAX_COMMITTEE
@@ -182,13 +194,34 @@ pub fn check_committee(chain_id: &str, bft: &BftGenesis, format_freeze_height: u
             ));
         }
     };
-    // ADR-185: stake bought for an attack waits at least as long as stake
-    // leaving after one, so neither side of the window is the short one.
-    if rules.activation_delay_epochs < rules.unbonding_epochs {
+    // ADR-185 amendment 2026-12-16 (D6): control of the committee cannot
+    // change hands on less than 72 hours of certified-time notice. Stake
+    // bonded now waits at least that long before it votes, and the genesis
+    // committee is the only one until an opening time at least that far
+    // after genesis, so the opening itself is announced in block zero.
+    let notice = MIN_CONTROL_NOTICE_SECS;
+    if rules.min_stake_age_secs < notice {
         return Err(NodeError::Decode(format!(
-            "a value-bearing chain delays new stake at least one unbonding period:              activation_delay_epochs {} is below unbonding_epochs {}",
-            rules.activation_delay_epochs, rules.unbonding_epochs
+            "a value-bearing chain makes new stake wait at least {notice} s of certified time: \
+             min_stake_age_secs is {}",
+            rules.min_stake_age_secs
         )));
+    }
+    match staking.opening_time {
+        Some(opening) if opening >= genesis_time.saturating_add(notice) => {}
+        Some(opening) => {
+            return Err(NodeError::Decode(format!(
+                "bft.staking.opening_time {opening} is less than {notice} s after the genesis \
+                 timestamp {genesis_time}"
+            )));
+        }
+        None => {
+            return Err(NodeError::Decode(
+                "a value-bearing chain must name bft.staking.opening_time: until then the \
+                 genesis committee is the bootstrap committee and registration is closed"
+                    .to_string(),
+            ));
+        }
     }
     // Decoded, as `xtask genesis-check` compares them: `0xAB…` and `ab…` are
     // one address and so one operator.

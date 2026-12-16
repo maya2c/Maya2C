@@ -12,7 +12,7 @@
 //! | minimum self bond, commission cap | [`Staking::register`] |
 //! | delegation, unbonding delay | [`Staking::delegate`], [`Staking::undelegate`] |
 //! | active set: top `max_validators` by voting stake, ties by id | [`Staking::end_epoch`] |
-//! | activation delay, churn cap: 1/8 of committee stake in, 1/8 out, per epoch | [`Staking::end_epoch`], [`Staking::churn_budget`] |
+//! | bootstrap committee until the opening time; minimum stake age; churn cap: 1/833 of committee stake in, and out, per hour of certified time | [`Staking::register`], [`Staking::end_epoch`], [`Staking::churn_budget`] |
 //! | double-sign: slash, tombstone forever | [`Staking::slash_double_sign`] |
 //! | downtime: slash, jail | [`Staking::end_epoch`] with [`Participation`] |
 //! | committee floor: exits and tombstones wait for a replacement | [`Staking::unbond`], [`Staking::end_epoch`] |
@@ -48,9 +48,9 @@ pub use maya_amount::Amount;
 pub use concentration::{Concentration, concentration};
 pub use epoch::{EpochOutcome, MAX_HELD_TOMBSTONES, MIN_COMMITTEE, Participation};
 pub use params::{
-    CHURN_DIVISOR, MAINNET_BLOCKS_PER_DAY, MAINNET_EPOCH_BLOCKS, MAINNET_JAIL_BLOCKS,
-    MAINNET_UNBONDING_BLOCKS, MAX_ACTIVATION_DELAY_EPOCHS, MAX_JAIL_EPOCHS, MAX_UNBONDING_EPOCHS,
-    Params, epochs_covering,
+    CHURN_DIVISOR, CHURN_PERIOD_SECS, MAINNET_BLOCKS_PER_DAY, MAINNET_EPOCH_BLOCKS,
+    MAINNET_JAIL_BLOCKS, MAINNET_UNBONDING_BLOCKS, MAX_CHURN_ELAPSED_SECS, MAX_JAIL_EPOCHS,
+    MAX_STAKE_AGE_SECS, MAX_UNBONDING_EPOCHS, MIN_CONTROL_NOTICE_SECS, Params, epochs_covering,
 };
 pub use types::{
     Address, Effect, Entry, Leave, Stake, StakeError, Staking, Status, Unbonding, ValidatorId,

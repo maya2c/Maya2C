@@ -17,7 +17,8 @@ impl Staking {
     ///
     /// # Errors
     ///
-    /// Below the minimum, commission over the cap, or an id already used —
+    /// Before the opening time, below the minimum, commission over the cap,
+    /// or an id already used —
     /// including one retired by a tombstone.
     pub fn register(
         &mut self,
@@ -26,6 +27,12 @@ impl Staking {
         bond: Amount,
         commission_bps: u16,
     ) -> Result<Vec<Effect>, StakeError> {
+        // Until the genesis opening time the committee is the bootstrap
+        // committee: no new seat, whatever the bond (ADR-185 amendment
+        // 2026-12-16). Genesis seats its bonds before it sets the time.
+        if self.clock < self.params.opening_time {
+            return Err(StakeError::NotOpen);
+        }
         if bond < self.params.min_self_bond {
             return Err(StakeError::BelowMinimum);
         }

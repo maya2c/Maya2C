@@ -30,8 +30,14 @@ fn account(n: u8) -> [u8; 32] {
     out
 }
 
+/// One hour of certified time: every boundary here closes a one-hour epoch.
+const HOUR: u64 = 3_600;
+
+/// Registration open from certified time 1 (so the churn cap is on), and a
+/// minimum stake age of seven hours.
 const LAUNCH: Params = Params {
-    activation_delay_epochs: 7,
+    min_stake_age_secs: 7 * HOUR,
+    opening_time: 1,
     ..Params::DEVNET
 };
 
@@ -47,8 +53,8 @@ fn assert_decodable(s: &Staking, at: &str) {
             s.validators.contains_key(&e.validator),
             "{at}: entry for a validator that is gone"
         );
-        assert!(e.ready_epoch >= ready, "{at}: ready epochs fall");
-        ready = e.ready_epoch;
+        assert!(e.ready_time >= ready, "{at}: ready times fall");
+        ready = e.ready_time;
         let sum = claimed
             .entry((e.owner, e.validator, e.delegation))
             .or_insert(Amount::ZERO);
@@ -102,6 +108,8 @@ fn everyone_but(s: &Staking, down: &[[u8; 32]]) -> Participation {
 }
 
 fn boundary(s: &mut Staking, down: &[[u8; 32]], at: &str) {
+    let t = s.clock + HOUR;
+    s.observe_time(t);
     let p = everyone_but(s, down);
     s.end_epoch(&p, Amount::ZERO).unwrap();
     assert_decodable(s, at);
@@ -115,10 +123,11 @@ fn boundary(s: &mut Staking, down: &[[u8; 32]], at: &str) {
 #[test]
 fn cheap_stake_takeover_a_queue_item_never_outlives_its_validator() {
     let mut s = Staking::new(LAUNCH).unwrap();
+    s.observe_time(LAUNCH.opening_time);
     for i in 1..=7 {
         s.register(account(i), id(i), a(1_000), 0).unwrap();
     }
-    for _ in 0..=LAUNCH.activation_delay_epochs {
+    for _ in 0..=7 {
         boundary(&mut s, &[], "seating");
     }
     assert!(s.entering.is_empty());
@@ -218,6 +227,8 @@ fn step(s: &mut Staking, rng: &mut Rng) {
                 .copied()
                 .filter(|_| rng.below(4) == 0)
                 .collect();
+            let t = s.clock + HOUR;
+            s.observe_time(t);
             let p = everyone_but(s, &down);
             s.end_epoch(&p, Amount::ZERO)
                 .expect("a boundary never fails");
@@ -233,15 +244,19 @@ fn step(s: &mut Staking, rng: &mut Rng) {
 fn cheap_stake_takeover_random_operations_keep_the_queues_decodable() {
     for seed in 0..64u64 {
         let mut rng = Rng(seed);
+        let hours = [0, 3, 7, 12][usize::try_from(seed % 4).unwrap()];
+        // Seed 0 mod 4 is a devnet: no opening time, so no cap.
         let params = Params {
-            activation_delay_epochs: [0, 3, 7, 12][usize::try_from(seed % 4).unwrap()],
+            min_stake_age_secs: hours * HOUR,
+            opening_time: u64::from(seed % 4 != 0),
             ..Params::DEVNET
         };
         let mut s = Staking::new(params).unwrap();
+        s.observe_time(params.opening_time);
         for i in 1..=5 {
             s.register(account(i), id(i), a(1_000), 0).unwrap();
         }
-        for _ in 0..=params.activation_delay_epochs {
+        for _ in 0..=hours {
             boundary(&mut s, &[], "seating");
         }
         for n in 0..400 {

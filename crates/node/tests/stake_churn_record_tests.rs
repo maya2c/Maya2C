@@ -56,25 +56,33 @@ fn everyone_but(s: &Staking, down: &[[u8; 32]]) -> Participation {
     }
 }
 
+/// One hour of certified time: every boundary here closes a one-hour epoch.
+const HOUR: u64 = 3_600;
+
 fn boundary(s: &mut Staking, down: &[[u8; 32]], at: &str) {
+    let t = s.clock + HOUR;
+    s.observe_time(t);
     let p = everyone_but(s, down);
     s.end_epoch(&p, Amount::ZERO).unwrap();
     round_trips(s, at);
 }
 
-/// The review's trace at the launch rules (delay 7, unbonding 7, downtime
+/// The review's trace at the launch shape (a seven-hour minimum age, the
+/// cap on, unbonding 7, downtime
 /// slash 1%, seven validators of 1,000), through the record encoding.
 #[test]
 fn cheap_stake_takeover_the_slash_and_exit_trace_keeps_a_decodable_record() {
     let launch = Params {
-        activation_delay_epochs: 7,
+        min_stake_age_secs: 7 * HOUR,
+        opening_time: 1,
         ..Params::DEVNET
     };
     let mut s = Staking::new(launch).unwrap();
+    s.observe_time(launch.opening_time);
     for i in 1..=7 {
         s.register(account(i), id(i), a(1_000), 0).unwrap();
     }
-    for _ in 0..=launch.activation_delay_epochs {
+    for _ in 0..=7 {
         boundary(&mut s, &[], "seating");
     }
     let v = id(1);
@@ -158,6 +166,8 @@ fn step(s: &mut Staking, rng: &mut Rng) {
                 .copied()
                 .filter(|_| rng.below(4) == 0)
                 .collect();
+            let t = s.clock + HOUR;
+            s.observe_time(t);
             let p = everyone_but(s, &down);
             s.end_epoch(&p, Amount::ZERO)
                 .expect("a boundary never fails");
@@ -173,15 +183,19 @@ fn step(s: &mut Staking, rng: &mut Rng) {
 fn cheap_stake_takeover_random_operations_always_round_trip_the_record() {
     for seed in 0..32u64 {
         let mut rng = Rng(seed);
+        let hours = [0, 3, 7, 12][usize::try_from(seed % 4).unwrap()];
+        // Seed 0 mod 4 is a devnet: no opening time, so no cap.
         let params = Params {
-            activation_delay_epochs: [0, 3, 7, 12][usize::try_from(seed % 4).unwrap()],
+            min_stake_age_secs: hours * HOUR,
+            opening_time: u64::from(seed % 4 != 0),
             ..Params::DEVNET
         };
         let mut s = Staking::new(params).unwrap();
+        s.observe_time(params.opening_time);
         for i in 1..=5 {
             s.register(account(i), id(i), a(1_000), 0).unwrap();
         }
-        for _ in 0..=params.activation_delay_epochs {
+        for _ in 0..=hours {
             boundary(&mut s, &[], "seating");
         }
         for n in 0..300 {

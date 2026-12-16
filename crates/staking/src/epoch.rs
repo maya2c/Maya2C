@@ -62,9 +62,11 @@ impl Staking {
         participation: &Participation,
         reward_pool: Amount,
     ) -> Result<EpochOutcome, StakeError> {
-        // The ending committee's stake, before this boundary changes it: the
-        // churn cap for both directions (ADR-185).
+        // The ending committee's stake over the certified time since the last
+        // boundary, before this boundary changes either: the churn cap for
+        // both directions (ADR-185). The next span starts here.
         let budget = self.churn_budget();
+        self.epoch_start = self.clock;
         let mut out = EpochOutcome::default();
         let unpaid = self.punish_downtime(participation, &mut out)?;
         self.pay_rewards(&unpaid, reward_pool, &mut out)?;
@@ -92,8 +94,8 @@ impl Staking {
         });
         // Unconditionally, not inside the budgeted walk below (ADR-185).
         self.drop_orphaned_queue_items();
-        // After the epoch number moved, so stake bonded `activation_delay_epochs`
-        // ago is ready; before selection, so what enters ranks now.
+        // Stake whose minimum age has passed by this block's certified time
+        // is ready; before selection, so what enters ranks now.
         self.activate(budget);
         self.active = self.next_committee();
         out.active.clone_from(&self.active);

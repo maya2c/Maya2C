@@ -1,14 +1,18 @@
-//! The churn cap and the activation delay (ADR-185): how fast stake may
-//! enter the committee, and how fast it may leave it by withdrawal.
+//! The bootstrap committee, the churn cap and the minimum stake age
+//! (ADR-185, amended 2026-12-16): when stake may start to enter the
+//! committee, how fast it may then enter, and how fast it may leave it by
+//! withdrawal.
 //!
 //! Without them, registration is permissionless and new stake counted from
 //! the next boundary: a party that bought twice the bonded stake held two
 //! thirds of the committee one epoch later, and could then refuse every
-//! upgrade that would add a limit. With them, new stake waits
-//! `activation_delay_epochs`, and then enters at most `1 / CHURN_DIVISOR` of
-//! the committee's stake per epoch, oldest first. Withdrawals from the
+//! upgrade that would add a limit. With them, registration waits for the
+//! genesis opening time; new stake then waits `min_stake_age_secs` of
+//! certified time, and enters at most `1 / CHURN_DIVISOR` of the committee's
+//! stake per `CHURN_PERIOD_SECS`, oldest first. Withdrawals from the
 //! committee are capped the same way, separately, so honest stake cannot be
-//! drained out from under the same party either.
+//! drained out from under the same party either. Every window is certified
+//! time (the header's median vertex time), never a block count.
 //!
 //! Penalties are not capped: a jail, a slash or a tombstone takes effect at
 //! once, because a cap on them would protect the offender.
@@ -18,7 +22,7 @@ use alloc::vec::Vec;
 
 use maya_amount::Amount;
 
-use crate::params::CHURN_DIVISOR;
+use crate::params::{CHURN_DIVISOR, CHURN_PERIOD_SECS, MAX_CHURN_ELAPSED_SECS};
 use crate::types::{Address, Entry, Leave, StakeError, Staking, Status, ValidatorId};
 
 impl Staking {
@@ -62,35 +66,78 @@ impl Staking {
             .fold(Amount::ZERO, Amount::saturating_add)
     }
 
-    /// How much may enter, and separately leave, per epoch:
-    /// `committee_stake / CHURN_DIVISOR` rounded down, at least one unit.
-    /// `None` (no cap) while the committee holds no stake: there is nothing
-    /// to take over, and a cap of zero would keep the first validators of a
-    /// chain without genesis bonds out for ever.
+    /// How much may enter, and separately leave, in the epoch so far:
+    /// `committee_stake × elapsed ÷ (CHURN_DIVISOR × CHURN_PERIOD_SECS)`,
+    /// rounded down, at least one unit, where `elapsed` is the certified time
+    /// since the last boundary, at most [`MAX_CHURN_ELAPSED_SECS`]. A rate
+    /// over certified time rather than a share per epoch, so neither a faster
+    /// block rate nor shorter epochs let stake in faster.
+    ///
+    /// `None` (no cap) on a chain with no bootstrap committee (`opening_time`
+    /// zero, a devnet), and while the committee holds no stake: there is
+    /// nothing to take over, and a cap of zero would keep the first
+    /// validators of a chain without genesis bonds out for ever.
     #[must_use]
     pub fn churn_budget(&self) -> Option<Amount> {
+        if self.params.opening_time == 0 {
+            return None;
+        }
         let stake = self.committee_stake();
         if stake.is_zero() {
             return None;
         }
-        let share = stake
-            .checked_div(Amount::from_u64(CHURN_DIVISOR))
-            .unwrap_or(Amount::ZERO);
+        let elapsed = Amount::from_u64(
+            self.clock
+                .saturating_sub(self.epoch_start)
+                .min(MAX_CHURN_ELAPSED_SECS),
+        );
+        let per = Amount::from_u64(CHURN_DIVISOR * CHURN_PERIOD_SECS);
+        // Product first, for precision. A stake near 2^256, which no supply
+        // reaches, divides first instead of overflowing.
+        let share = stake.checked_mul(elapsed).map_or_else(
+            || {
+                stake
+                    .checked_div(per)
+                    .and_then(|s| s.checked_mul(elapsed))
+                    .unwrap_or(Amount::MAX)
+            },
+            |p| p.checked_div(per).unwrap_or(Amount::ZERO),
+        );
         Some(share.max(Amount::from_u64(1)))
     }
 
-    /// The epoch stake bonded now may first count in. Checked at every bond,
-    /// so no boundary computes it.
-    pub(crate) fn ready_epoch(&self) -> Result<u64, StakeError> {
-        self.epoch
-            .checked_add(self.params.activation_delay_epochs)
+    /// Moves the clock to `now`, the certified time of the block being
+    /// applied (its header timestamp, the median of certified vertex times).
+    /// Never backwards. The first time seen also starts the first epoch's
+    /// span, so a chain's first budget is not counted from 1970.
+    pub fn observe_time(&mut self, now: u64) {
+        self.clock = self.clock.max(now);
+        if self.epoch_start == 0 {
+            self.epoch_start = self.clock;
+        }
+    }
+
+    /// The certified time stake bonded now may first count at: the clock
+    /// plus `min_stake_age_secs`, rounded up to a whole [`CHURN_PERIOD_SECS`].
+    /// Rounding up never shortens the age, and it keeps the queue bounded by
+    /// stake positions times the age in hours: without it a position could
+    /// add one entry per block by topping up one unit at a time.
+    /// With no minimum age (a devnet) everything is ready at once, at time 0.
+    pub(crate) fn ready_time(&self) -> Result<u64, StakeError> {
+        if self.params.min_stake_age_secs == 0 {
+            return Ok(0);
+        }
+        self.clock
+            .checked_add(self.params.min_stake_age_secs)
+            .and_then(|t| t.div_ceil(CHURN_PERIOD_SECS).checked_mul(CHURN_PERIOD_SECS))
             .ok_or(StakeError::Overflow)
     }
 
     /// Queues `amount` just bonded by `owner` to `validator`, folded into an
-    /// entry with the same owner, validator, kind and ready epoch: those are
+    /// entry with the same owner, validator, kind and ready time: those are
     /// indistinguishable, so the queue is bounded by stake positions times
-    /// the delay, as the unbonding queue is.
+    /// the age in hours, as the unbonding queue is by positions times the
+    /// delay.
     pub(crate) fn queue_entry(
         &mut self,
         owner: Address,
@@ -101,12 +148,12 @@ impl Staking {
         if amount.is_zero() {
             return Ok(());
         }
-        let ready_epoch = self.ready_epoch()?;
+        let ready_time = self.ready_time()?;
         if let Some(e) = self.entering.iter_mut().find(|e| {
             e.owner == owner
                 && e.validator == validator
                 && e.delegation == delegation
-                && e.ready_epoch == ready_epoch
+                && e.ready_time == ready_time
         }) {
             e.amount = e.amount.checked_add(amount).ok_or(StakeError::Overflow)?;
         } else {
@@ -114,7 +161,7 @@ impl Staking {
                 owner,
                 validator,
                 amount,
-                ready_epoch,
+                ready_time,
                 delegation,
             });
         }
@@ -161,7 +208,7 @@ impl Staking {
     /// At a boundary, after the epoch number advanced: lets waiting stake
     /// count, oldest first, until `budget` is spent; the entry at the limit
     /// enters in part and keeps its place. An entry not yet ready stops the
-    /// queue (ready epochs never fall along it). One whose validator cannot
+    /// queue (ready times never fall along it). One whose validator cannot
     /// sit now (jailed, tombstoned, below the minimum bond) is passed over
     /// and keeps its place, so stake a validator brings back from jail is
     /// only stake that already entered once.
@@ -169,7 +216,7 @@ impl Staking {
         let mut room = budget;
         for i in 0..self.entering.len() {
             let e = self.entering[i];
-            if e.ready_epoch > self.epoch {
+            if e.ready_time > self.clock {
                 break;
             }
             match self.validators.get(&e.validator) {
