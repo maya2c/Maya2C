@@ -392,15 +392,22 @@ fn a_genesis_schedule_obeys_the_next_version_and_horizon_rules() {
 }
 
 #[test]
-fn zkml_cannot_be_scheduled_through_admission() {
-    // M3: a version that switches zkML on is refused until its verifier is real.
+fn zkml_is_admitted_but_halts_this_binary_at_its_activation() {
+    // M3: this binary cannot verify zkML proofs, so an entry switching it on
+    // halts it rather than running unverified proofs. Admission does not
+    // refuse it: a later binary with a real verifier writes the same entry,
+    // and a refusal here would fork at the vote.
+    let activation = NOW + MIN_UPGRADE_LEAD_BLOCKS;
     let request = ScheduleRequest {
         features: FeatureSet(FeatureSet::ZKML),
-        ..version_at(NOW + MIN_UPGRADE_LEAD_BLOCKS)
+        ..version_at(activation)
     };
-    assert!(
-        empty()
-            .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT)
-            .is_err()
-    );
+    empty()
+        .admit(&request, NOW, MIN_UPGRADE_LEAD_BLOCKS, DEFAULT)
+        .expect("admitted");
+    let (entry, _) = EffectiveSchedule::entry_for(&request);
+    let schedule = UpgradeSchedule::new(entry.into_iter().collect()).unwrap();
+    assert!(schedule.check(activation - 1).is_ok());
+    assert!(schedule.check(activation).is_err());
+    assert_eq!(schedule.features().zkml, u64::MAX);
 }
