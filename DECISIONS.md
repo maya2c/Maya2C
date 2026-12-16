@@ -1191,6 +1191,20 @@ Review of PR #745 found that its design, a compiled 1/8 churn cap plus an activa
 ## 2026-12-01 — the launch phase ends at a genesis format-freeze height, and the operator floor binds there (CON-22, STK-25)
 
 Owner decisions 2026-11-30 #1 and #3. `GenesisConfig.format_freeze_height` is a genesis value. It is folded into the id when non-zero, required on a value-bearing chain, and read through `ChainConfig::format_freeze_height`. Zero means no launch phase, so no existing genesis or id changes. The five-operator floor (STK-17) now binds from that height. Before it, a value-bearing genesis may bond exactly one operator, provided `bft.staking.single_operator` names it. The disclosure is part of the id and the commitment sheet, and it must match every bond. Inventing four operator addresses to pass the floor would have made the genesis misstate who runs the chain. Two to four operators stay refused, and the seven-seat floor is unchanged. The node, `genesis-ceremony` (`--format-freeze-height`, `--single-operator`) and `xtask genesis-check` apply the same rule. Built: the genesis-time check, judged at height 0, plus a height-parameterised `launch_phase::check_operator_floor`. Not built, and left for a decision: what a running node does at the freeze height if fewer than five operators are bonded, and whether the freeze height has an upper bound. ADR-082 and ADR-070 amendments 2026-12-01.
+## 2026-12-01 — Keyless protocol addresses never send (ADR-157)
+
+The mining reserve, the fee collector, the fee sink and a new promise-bond
+reserve address are on one compiled list, and a transaction whose derived
+sender is on it is invalid before every other rule, its signatures included
+(spec/03 STF-11). It was already true that nobody holds a key for them, but
+only as a consequence of how addresses are derived; a future suite or policy
+format could break that silently. Now it is a rule with vectors, checked at
+apply, at mempool admission and preflight, and by the stateless verifier the
+light client uses, so a light client cannot accept a block full nodes refuse. Paying these addresses is unaffected. The
+promise-bond address follows the other reserves' ASCII-tag form; whether
+genesis funds it is a separate decision (owner decision 2026-11-30, hook
+X14).
+
 ## 2026-12-05 — Governance and migration windows are sized for one-second blocks before genesis (Eric)
 
 Eric decided on 2026-12-05 that the block-counted windows are fixed before genesis, not after it. The chain makes about one block a second (`docs/block-time.md`), and these compiled windows were sized at the 15 s proof-of-work spacing, so each lasted a fifteenth of what its comment promised: an 8-minute vote, a 16-minute exit window, a 4.8-hour emergency migration. A short window gives a captured majority less time to be noticed and dissenters less time to leave, which is the risk this closes. The values (consensus constants, a re-freeze change):
