@@ -14,9 +14,10 @@ A second client need not copy these; they are one node's resource limits
 64 MiB of wire bytes in all, at most 8 under one parent; a block over the
 block byte cap, or whose body does not match its `tx_root`, is refused before
 it is buffered. When the pool is full, a block a buffered orphan waits on
-displaces the newest orphan nothing waits on. The block-sync request table and the RPC per-address
-rate table evict their oldest entry at their ceiling rather than refusing a
-newcomer or growing. Block-sync serving sends one peer at most 48 MiB and all
+displaces the newest orphan nothing waits on. The block-sync request table evicts its oldest entry at
+its ceiling, and the RPC per-address rate table, at its ceiling of 65,536
+buckets, evicts the 4,096 buckets touched least recently; neither refuses a
+newcomer or grows. Block-sync serving sends one peer at most 48 MiB and all
 peers 256 MiB and 1,024 requests per 10 s window, a quarter of each kept for
 peers the node dialed, over at most 8 streams per connection. The market HTTP server serves at most 256 live connections, closes
 one whose request head takes longer than 10 s or that lives past 60 s, and

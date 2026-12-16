@@ -60,7 +60,10 @@ metadata:
     app.kubernetes.io/component: market
   annotations:
     # Generous next to RPC. The response is cached on the node until the tip
-    # moves, so the cost of a request is a serialisation rather than a scan.
+    # moves, and one request per new tip runs the scan while the rest wait on
+    # it, so most requests cost a serialisation. This is the only per-client
+    # limit on this path: the node sees every request from this controller's
+    # private pod address and does not limit private sources (ADR-147).
     nginx.ingress.kubernetes.io/limit-rps: "50"
     nginx.ingress.kubernetes.io/limit-burst-multiplier: "4"
     nginx.ingress.kubernetes.io/proxy-body-size: 1k
