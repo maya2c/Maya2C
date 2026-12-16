@@ -27,6 +27,7 @@ use super::auth::MlDsaAuthenticator;
 use super::builder::{build_block, unseal};
 use super::remote::ValidatorKey;
 use super::store::SafetyStore;
+use super::tripwire::TRIPWIRE_FRAME;
 use super::wire::{BROADCAST, Envelope};
 use crate::consensus::{BlockId, Chain, InsertOutcome};
 use crate::core::{ChainTag, Transaction};
@@ -36,6 +37,7 @@ use crate::error::{NodeError, Result};
 #[cfg(test)]
 mod attest_tests;
 mod check;
+mod halt;
 mod listen;
 
 /// Everything a node needs to run one epoch of DAG-BFT.
@@ -296,9 +298,14 @@ pub struct BftDriver {
     /// engine commits again (see `overtaken`).
     overtaken_since: Option<(u64, u64)>,
     /// The chain's next height is governed by a protocol version this binary
-    /// does not implement (ADR-082). Sticky: the chain cannot pass the halt on
-    /// this binary, so the engine is never fed again and signs nothing more.
+    /// does not implement (ADR-082), or the node-local halt flag is set
+    /// (ADR-184: conflicting quorums seen). Sticky: the engine is never fed
+    /// again and signs nothing more. The flag outlives a restart; see
+    /// `driver/halt.rs`.
     halted: bool,
+    /// The evidence a halted node gossips again now and then (ADR-184); see
+    /// `driver/halt.rs`.
+    regossip: halt::Regossip,
     /// Listening for another instance of this validator before signing
     /// (ADR-182, `listen`). The engine is an observer until it ends.
     listening: Option<listen::Listening>,
@@ -467,9 +474,13 @@ impl BftDriver {
             closing: None,
             overtaken_since: None,
             halted: false,
+            regossip: halt::Regossip::default(),
             listening: None,
             live_watch: None,
         };
+        // Before any replay: a halted node rebuilds its engine but lets
+        // nothing it produces out (ADR-184).
+        driver.resume_halt(step)?;
         // Own proposals and votes first: they set the round, so replaying
         // certificates cannot make the engine sign a slot it already signed.
         for envelope in recovered.safety {
@@ -579,11 +590,23 @@ impl BftDriver {
             self.on_attestation(chain, bytes, &mut step);
             return Ok(step);
         }
+        if bytes.first() == Some(&TRIPWIRE_FRAME) {
+            self.on_evidence(bytes, &mut step);
+            return Ok(step);
+        }
         let Ok(envelope) = Envelope::decode(bytes) else {
             return Ok(step);
         };
         let addressed = envelope.to == BROADCAST || Some(envelope.to) == self.id;
         if envelope.epoch != self.epoch || !addressed || Some(envelope.from) == self.id {
+            return Ok(step);
+        }
+        // Before the engine, which drops a certificate for a held slot unread:
+        // a second quorum for that slot is the one thing it must not drop.
+        if let Message::Cert(c) = &envelope.message
+            && let Some(evidence) = self.conflicting_certificate(c)
+        {
+            self.trip(&evidence, &mut step);
             return Ok(step);
         }
         // Not logged here: a frame's certificate is unverified until the
@@ -665,6 +688,7 @@ impl BftDriver {
             validator: self.id,
             committee: u16::try_from(self.committee.len()).unwrap_or(u16::MAX),
             follower: self.follower,
+            halted: self.halted,
         }
     }
 
@@ -775,6 +799,9 @@ impl BftDriver {
     fn collect(&mut self, attestation: Attestation, tag: &ChainTag, step: &mut Step) {
         // Counted, ignored, a new checkpoint, or a forged attestation refused
         // before it counted: only an equivocation is for the node to act on.
+        // A checkpoint naming another block than this node's own is not a
+        // tripwire trigger (ADR-184): one quorum and one local history that
+        // differ is a resync, not proof of a captured committee.
         if let Ok(Collected::Equivocation(pair)) =
             self.attestations
                 .add(attestation, tag, &self.committee, self.weights.as_deref())
@@ -786,7 +813,8 @@ impl BftDriver {
         }
     }
 
-    /// Periodic work: re-broadcasts and anchor timeouts.
+    /// Periodic work: re-broadcasts and anchor timeouts. On a node halted by
+    /// the tripwire, only its evidence, again every `EVIDENCE_REGOSSIP_MS`.
     ///
     /// # Errors
     ///
@@ -794,6 +822,7 @@ impl BftDriver {
     pub fn on_tick(&mut self, chain: &mut Chain, now_ms: u64) -> Result<Step> {
         let mut step = Step::default();
         if self.halted {
+            self.regossip(now_ms, &mut step);
             return Ok(step);
         }
         if let Some(booted) = self.listen_tick(chain, now_ms)? {
@@ -977,11 +1006,7 @@ impl BftDriver {
         if self.halted {
             return Ok(true);
         }
-        match chain
-            .state()
-            .effective_schedule()?
-            .check_halt(chain.height() + 1)
-        {
+        match chain.check_upgrade_halt(chain.height() + 1) {
             Ok(()) => Ok(false),
             Err(halt @ NodeError::UpgradeRequired { .. }) => {
                 self.halted = true;
@@ -1029,6 +1054,9 @@ impl BftDriver {
             weights: self.weights.clone(),
             attestations: std::mem::take(&mut self.attestations),
         };
+        // A halt survives the switch even if its flag never reached the disk
+        // (ADR-184): the new engine boots from the flag alone.
+        let halted = self.halted;
         // A listen in progress carries over: the new engine is booted
         // without the key too, and the listen moves to the new epoch's log.
         // A live watch carries over too, and moves now: the new engine
@@ -1036,6 +1064,7 @@ impl BftDriver {
         let listening = self.listening.take();
         let live_watch = self.live_watch.take();
         *self = next;
+        self.halted |= halted;
         self.closing = Some(closing);
         self.listening = listening;
         self.live_watch = live_watch;
