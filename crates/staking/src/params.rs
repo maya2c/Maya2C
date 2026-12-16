@@ -44,6 +44,12 @@ pub const MIN_CONTROL_NOTICE_SECS: u64 = 72 * 3_600;
 /// two thirds: longer than the 30-day upgrade lead
 /// (`MIN_UPGRADE_LEAD_BLOCKS`), so the upgrade that answers a visible flood
 /// can activate before the flood holds two thirds.
+///
+/// These are shares of stake among distinct accounts, not of vote weight. They
+/// do not hold for weight in a one-operator launch: once five operators are
+/// bonded, the operator cap (`crates/node/src/state/weight_cap.rs`) holds the
+/// launch operator to 20% of the weight, so entrants under new operator
+/// addresses can pass a third of the weight well before a third of the stake.
 pub const CHURN_DIVISOR: u64 = 833;
 
 /// The certified time [`CHURN_DIVISOR`] is a rate over: one hour.

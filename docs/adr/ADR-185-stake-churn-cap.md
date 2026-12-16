@@ -195,7 +195,12 @@ The review's recommended design (items 1 to 4 under "What this does not close") 
    counts at most one day. Compounding on a committee the entrant is joining, an entrant
    starting from nothing needs about 338 hours (14 days) to hold a third and about 916 hours
    (38 days) to hold two thirds, longer than the 30-day upgrade lead, so the upgrade that
-   answers a visible flood can bind first. `CHURN_DIVISOR = 833`, `CHURN_PERIOD_SECS = 3,600`
+   answers a visible flood can bind first. These are shares of stake among distinct accounts,
+   not of vote weight, and they do not hold for weight in a one-operator launch: once five
+   operators are bonded the operator cap (`crates/node/src/state/weight_cap.rs`) holds the
+   launch operator to 20% of the weight, so entrants under four or more new operator addresses
+   can pass a third of the weight long before they hold a third of the stake.
+   `CHURN_DIVISOR = 833`, `CHURN_PERIOD_SECS = 3,600`
    and `MAX_CHURN_ELAPSED_SECS = 86,400` are compiled for the reason item 4 of the decision
    gives.
 3. **Minimum stake age.** `activation_delay_epochs` becomes `min_stake_age_secs`, a written
@@ -208,7 +213,9 @@ The review's recommended design (items 1 to 4 under "What this does not close") 
    seat as its own group. Where the operator cap holds, every seat is already within it; the
    seat pass binds where the operator cap cannot, five or more seats under fewer than five
    operators, which is the one-operator launch. A seat cannot be split off for free the way a
-   payout address can: each is a bonded validator that entered under the cap.
+   payout address can: each is a bonded validator that entered under the cap. Halt runbook:
+   with the 20% per-seat cap in force, at least 4 seats must be online for the chain to
+   finalise, since three seats hold at most 60%, short of the two thirds finality needs.
 
 Pinned by `crates/staking/tests/stake_churn.rs` (seven honest seats, a flood of fourteen
 times their stake at the opening, hourly boundaries), which asserts that a third takes at least
