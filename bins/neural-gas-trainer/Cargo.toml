@@ -18,7 +18,7 @@ path = "src/main.rs"
 # Floats live here and only here. The node depends on neither this crate nor
 # `neural-fee`, the integer model it writes its weight file into (ADR-029
 # amendment, 2026-11-14), so nothing computed here reaches a consensus rule —
-# the arrangement `zkml-prover` has with `zkml` (invariant 20).
+# the arrangement `zkml-prover` had with `zkml` (the float rule, now invariant 36).
 [dependencies]
 maya-fee-market = { path = "../../crates/fee-market" }
 maya-neural-fee = { path = "../../crates/neural-fee" }
