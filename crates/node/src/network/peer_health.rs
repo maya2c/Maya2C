@@ -196,6 +196,7 @@ pub fn classify_import(error: &NodeError) -> Option<Offence> {
         | NodeError::MissingSignature
         | NodeError::MalformedPublicKey
         | NodeError::InvalidNonce { .. }
+        | NodeError::KeylessSender { .. }
         | NodeError::InsufficientBalance { .. }
         | NodeError::FeeTooLow { .. }
         | NodeError::BalanceOverflow

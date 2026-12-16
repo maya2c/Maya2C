@@ -130,7 +130,7 @@ manifest edit, never a `cargo update`.
 
 | Crate | Pinned | Where | Line |
 |---|---|---|---|
-| `fips204` | `=0.4.6` | root `Cargo.toml` | pre-1.0 |
+| `fips204` | `=0.5.1` | root `Cargo.toml` | pre-1.0; 0.5.1 fixes RUSTSEC-2026-0682 (inverse-NTT overflow on a crafted key and signature) |
 | `ml-dsa` | `=0.1.2` | `crates/crypto-pq/Cargo.toml` | pre-1.0 |
 | `slh-dsa` | `=0.2.0-rc.5` | `crates/crypto-pq/Cargo.toml` | release candidate |
 | `ml-kem` | `=0.3.4` | `crates/crypto-pq/Cargo.toml` | pre-1.0, transport only |

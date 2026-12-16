@@ -105,20 +105,20 @@ impl StateDB {
     /// is not an error: it is a record.
     pub(crate) fn check_anomalies(&self, overlay: &mut Overlay, height: u64) -> Result<()> {
         if self.pool_value_fell(overlay)? {
-            StateDB::trip_breaker(
+            self.trip_breaker(
                 overlay,
                 super::Module::Dex,
                 Invariant::PoolValuePerShare,
                 height,
-            );
+            )?;
         }
         if self.shielded_drained_too_fast(overlay)? {
-            StateDB::trip_breaker(
+            self.trip_breaker(
                 overlay,
                 super::Module::Shielded,
                 Invariant::ShieldedDrainRate,
                 height,
-            );
+            )?;
         }
         Ok(())
     }

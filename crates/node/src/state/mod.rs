@@ -34,12 +34,14 @@ pub mod identity_exec;
 pub mod invariant_guard;
 pub mod iot;
 pub mod iot_exec;
+pub mod keyless;
 pub mod merkle;
 pub mod mining;
 pub mod mining_exec;
 pub mod oracle_exec;
 pub(crate) mod preview;
 pub mod proof;
+pub(crate) mod root_cache;
 pub mod rwa;
 pub mod rwa_exec;
 pub mod sealed_exec;
@@ -74,6 +76,7 @@ pub use dex::{OrderRecord, PoolRecord, canonical_pair, derive_lp_asset, derive_p
 pub use invariant_guard::{BreakerRecord, Invariant, MODULES, Module};
 pub use merkle::{PathStep, account_leaf, merkle_path, merkle_root, verify_path};
 pub use proof::{AccountProof, LayerDigest, StateLayer};
+pub use root_cache::RootCacheStats;
 pub use shielded::{MAX_SHIELDED_PER_BLOCK, ShieldedPool};
 pub use stateless::{
     STATELESS_ACTIVATION_HEIGHT, StateWitness, StatelessError, verify_block, verify_block_under,

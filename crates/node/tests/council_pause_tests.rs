@@ -129,7 +129,7 @@ fn a_council_quorum_pauses_one_module_transfers_continue_and_the_pause_ends() {
     // One member alone is not a quorum.
     let lone = council(
         CouncilKind::Pause {
-            module: Module::Governance.tag(),
+            module: Module::Locks.tag(),
             blocks: 10,
         },
         0,
@@ -147,7 +147,7 @@ fn a_council_quorum_pauses_one_module_transfers_continue_and_the_pause_ends() {
         &mut c,
         vec![council(
             CouncilKind::Pause {
-                module: Module::Governance.tag(),
+                module: Module::Locks.tag(),
                 blocks: 10,
             },
             0,
@@ -157,11 +157,7 @@ fn a_council_quorum_pauses_one_module_transfers_continue_and_the_pause_ends() {
     )
     .unwrap();
     nonce += 1;
-    let record = c
-        .state()
-        .stored_breaker(Module::Governance)
-        .unwrap()
-        .unwrap();
+    let record = c.state().stored_breaker(Module::Locks).unwrap().unwrap();
     assert_eq!((record.tripped_at, record.until), (decided, decided + 10));
 
     // The module is closed; transfers are not.
@@ -173,7 +169,7 @@ fn a_council_quorum_pauses_one_module_transfers_continue_and_the_pause_ends() {
     // A replayed approval (old nonce) does nothing.
     let replay = council(
         CouncilKind::Resume {
-            module: Module::Governance.tag(),
+            module: Module::Locks.tag(),
         },
         0,
         &[0, 2],
@@ -202,7 +198,7 @@ fn a_council_quorum_pauses_one_module_transfers_continue_and_the_pause_ends() {
         &mut c,
         vec![council(
             CouncilKind::Resume {
-                module: Module::Governance.tag(),
+                module: Module::Locks.tag(),
             },
             1,
             &[1, 2],
@@ -228,7 +224,7 @@ fn a_pause_expires_without_anyone_acting() {
         &mut c,
         vec![council(
             CouncilKind::Pause {
-                module: Module::Governance.tag(),
+                module: Module::Locks.tag(),
                 blocks: 3,
             },
             0,
@@ -251,7 +247,7 @@ fn approvals_signed_for_another_chain_are_refused() {
     let dir = TempDir::new().unwrap();
     let mut c = chain(&dir);
     let kind = CouncilKind::Pause {
-        module: Module::Governance.tag(),
+        module: Module::Locks.tag(),
         blocks: 3,
     };
     let mut action = CouncilAction {
@@ -355,4 +351,33 @@ fn a_council_sunset_has_no_emergency_window_so_no_path_exits_a_frozen_vault_earl
             .next()
             .is_none()
     );
+}
+
+/// F-4: pausing the vote leaves stake locks open (and mining, pinned in
+/// `invariant_guard`): a governance pause traps no coin.
+#[test]
+fn a_governance_pause_leaves_stake_locks_open() {
+    let dir = TempDir::new().unwrap();
+    let mut c = chain(&dir);
+    mine(
+        &mut c,
+        vec![council(
+            CouncilKind::Pause {
+                module: Module::Governance.tag(),
+                blocks: 10,
+            },
+            0,
+            &[0, 1],
+            0,
+        )],
+    )
+    .unwrap();
+    assert!(
+        c.state()
+            .stored_breaker(Module::Governance)
+            .unwrap()
+            .unwrap()
+            .holds_at(c.height() + 1)
+    );
+    mine(&mut c, vec![lock(1)]).expect("a governance pause halted a stake lock");
 }

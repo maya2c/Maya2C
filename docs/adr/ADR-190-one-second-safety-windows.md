@@ -105,3 +105,59 @@ networks with 20- or 60-block epochs must still see an unbond finish.
   without a trusted block; the block-height trigger is unchanged.
 - A validator keeps `unbonding_epochs + 1` committee records; 505 at mainnet
   values, each at most `max_validators` × 32 bytes.
+
+## Amendment 2026-12-15: the breaker split, and a pause stops its module's clock
+
+Two flaws in how a pause interacts with the rest of the chain, both cheapest
+to fix before genesis because the module tags and the breaker record are
+state-root bytes.
+
+**Mining shared the governance breaker.** `ClaimWork`, `MiningShare`,
+`LockStake` and `UnlockStake` mapped to `Module::Governance`, so a pause of the
+vote also stopped miners' pay and trapped locked coin. Two new modules take
+them: `Mining` (tag 13: shares and work claims) and `Locks` (tag 14: lock and
+unlock). `Governance` (tag 4) keeps `Propose`, `CastVote` and
+`CancelProposal`. Block production and the epoch's committee reward were never
+gated and still are not. Spec rule WIN-5.
+
+**A pause stopped defenders but not clocks.** `settle_governance` had no pause
+check, so a proposal could close, queue and execute on votes cast before a
+pause while the votes and cancels that might have stopped it were refused.
+A channel dispute window kept running while the victim's penalty claim was
+refused. Now a pause extends the deadlines in its own module by its length
+(spec rule WIN-6):
+
+- **Governance.** At the end of each block the module is halted, every
+  unsettled proposal's `voting_closes`, `executable_from` and `expires_after`
+  move one block later, and nothing closes, executes or expires. Stored
+  heights stay chain heights; the voting pass already visits every proposal
+  each block, so the shift costs one write per open proposal per halted block.
+- **Channels.** A dispute deadline is kept on the channels clock
+  (`StateDB::module_clock`): the height less every block, the current one
+  included, on which the module is halted. It equals the height until the
+  module is first halted, so existing records and vectors are unchanged.
+
+So the clock survives an overwrite, the breaker record gains `paused_before`
+(the halted blocks of every earlier window), 18 to 26 bytes. Every write goes
+through `StateDB::write_breaker`, which folds the replaced window in: a re-trip
+while halted and an early council resume both keep the blocks already halted.
+
+Considered and left alone, each because the module's defender is never gated:
+HTLC claims and refunds and vault cancels (no module), staking and evidence
+(no module). A `Mining` pause stops share credit for its length, which is what
+pausing mining means; epochs keep the chain's height. Sealed reveal heights,
+vault delays and DEX order expiries are unchanged; whether a `Sealed` pause
+needs the same rule is open.
+
+Known limit: a voter's lock must reach `executable_from` when the vote is cast.
+A later pause moves `executable_from`, and the lock is not moved with it, so
+such a voter can unlock before the extended execution height. The vote stays
+counted. The register's stronger alternative (a proposal whose window
+overlapped a pause re-runs) is not adopted here.
+
+Tests: `invariant_guard::tests::mining_and_stake_locks_are_off_the_governance_breaker`,
+`breaker::tests::the_module_clock_stops_for_every_halted_block_across_overwrites`,
+`governance_tests::a_governance_pause_extends_the_vote_the_timelock_and_the_grace_by_its_length`,
+`governance_tests::a_governance_pause_halts_neither_mining_nor_stake_locks`,
+`settlement_tests::a_channels_pause_extends_the_dispute_window_by_its_length`,
+`council_pause_tests::a_governance_pause_leaves_stake_locks_open`.

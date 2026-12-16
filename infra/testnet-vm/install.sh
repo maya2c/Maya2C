@@ -154,6 +154,9 @@ sealed_key() {
     key="$dir/validator.key"; pass="$dir/validator.pass"
     if [ -f "$key" ]; then
         [ -f "$pass" ] || die "$key exists but $pass is missing. Restore that file from your backup: a new passphrase cannot open this key"
+        # A restored backup can arrive at 0755 (FAT/exFAT media), and the node
+        # refuses a passphrase file group or others can read.
+        chown maya:maya "$pass"; chmod 0600 "$pass"
         return 0
     fi
     (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$pass")

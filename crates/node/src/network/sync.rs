@@ -79,9 +79,13 @@ pub const GLOBAL_RESPONSE_BYTES_PER_WINDOW: usize = 256 * 1024 * 1024;
 
 /// Of [`GLOBAL_REQUESTS_PER_WINDOW`], how many only peers this node dialed
 /// may use. Why: identities are free, so inbound peers alone can spend a
-/// first-come budget every window; a quarter is kept for the peers the node
-/// chose (its bootnodes and the peers it dialed), which a flood of inbound
-/// identities cannot become.
+/// first-come budget every window; a quarter is kept for peers the node
+/// holds an outbound connection to, which inbound connections alone cannot
+/// make a peer. This is weaker than "the peers it chose": Kademlia queries
+/// dial identities found in the DHT, so a Sybil advertised there can be
+/// dialed and share this reserve while that dial stays open
+/// (`LinkBook::dialed`). Only the PoW import loop issues block-sync
+/// requests, so the reserve matters to PoW-mode nodes.
 pub const DIALED_REQUESTS_PER_WINDOW: u32 = GLOBAL_REQUESTS_PER_WINDOW / 4;
 
 /// Of [`GLOBAL_RESPONSE_BYTES_PER_WINDOW`], how many only peers this node

@@ -159,15 +159,34 @@ phase that did it.
     never from `state_root()`, which is the *pre*-block root. Before this, one
     block id could carry two transaction lists (`crates/node/tests/chaos_simulator.rs`
     replays that attack). Do not add an unchecked apply path to `Chain`.
+    Since ADR-062a the comparison is `StateDB::check_declared_root`: a sparse
+    accounts root may come from the local root cache, and a declaration the
+    cache does not give is re-checked against the full rebuild before it is
+    refused. The full rebuild (`state_root()`, `RootSource::Full`) is the
+    reference, but a declaration equal to the cache's root is accepted with
+    no reference check. The cache is checked against the full rebuild at
+    `Chain::open` (`verify_root_cache`) and once every `CONFIRM_EVERY` (256)
+    heights on preview and on apply; a wrong cache between two checks goes
+    undetected, and a node that committed its roots in that window stops at
+    the next check with a re-sync required (ADR-062a "When the cache is
+    wrong"; `a_damaged_cache_is_caught_at_a_confirm_height_before_a_header_carries_it`,
+    `a_follower_that_never_previews_refuses_a_block_declaring_a_damaged_cache_root`,
+    `a_node_whose_own_blocks_carry_a_wrong_cache_root_stops_at_the_confirm_height`,
+    `chain_open_rebuilds_a_damaged_cache_before_the_first_block`).
 25. **Every persisted consensus record is under the state root; everything
     else is on an explicit local-only list.** `state::commitments` holds the
     lists:
     - `RECORD_LAYERS`, the one source for the generic-record prefixes;
     - `committed_prefixes()`;
-    - `LOCAL_ONLY_PREFIXES` (`undo:`, `blk:`, `bdelta:`). `bdelta:` is the Mesh
+    - `LOCAL_ONLY_PREFIXES` (`undo:`, `blk:`, `bdelta:`, `smt:`). `bdelta:` is the Mesh
       balance-change record (`state::balance_changes`): derived from the block's
       own before/after pair, so it is not consensus state, and it is deleted with
-      the undo journal on reorg.
+      the undo journal on reorg. `smt:` is the sparse accounts root cache
+      (`state::root_cache`, ADR-062a): derived from `acct:`, rebuilt locally
+      whenever it cannot be vouched for, and never in a snapshot, so two nodes
+      with different caches still compute the same root. Pinned by
+      `the_cache_prefix_is_local_only_and_outside_the_root` and
+      `a_snapshot_carries_no_root_cache_and_the_importer_builds_its_own`.
     - The upgrade schedule (`up:`, ADR-082) is a committed layer, not local-only.
       Its writes are overlay records, so `capture_undo` records their prior values
       and a reorg restores them.
@@ -183,7 +202,13 @@ phase that did it.
     store (`state/blocks.rs`) lives in the state's RocksDB:
     - `apply_canonical` writes the canonical-index entry and the tip pointer
       in the same `WriteBatch` as the block's state;
-    - `revert_canonical` does the same for a revert.
+    - `revert_canonical` does the same for a revert;
+    - on all four commit paths (`apply_block`, `apply_block_checked`,
+      `apply_journaled_with`, `revert_block_with`) the sparse root cache's
+      branch writes and its `smt:` marker go in the block's own batch, staged
+      under the write guard, so a crash leaves cache and accounts both old or
+      both new (ADR-062a; `incremental_root_equals_full_rebuild_over_random_histories`,
+      `blocks_a_reorg_and_a_restart_keep_the_cache_equal_to_the_full_rebuild`).
 
     `Chain::open` rebuilds from it and adopts a heavier stored branch, which is
     how a crash mid-reorg recovers. `seed_state` runs on a **fresh** database
@@ -283,10 +308,44 @@ phase that did it.
     Pinned by `crates/node/tests/upgrade_schedule_tests.rs`
     (`the_council_sunset_lead_is_the_vault_delay_plus_the_thirty_day_window`,
     `a_schedule_upgrade_one_block_short_of_the_lead_is_refused_at_proposal`,
-    `a_new_entry_must_lie_after_every_entry_already_written`) and
+    `a_new_entry_must_lie_after_every_entry_already_written`,
+    `a_proposal_with_an_unknown_feature_bit_is_accepted_and_its_entry_written`,
+    `an_unknown_bit_on_a_supported_version_halts_at_its_activation_and_not_before`,
+    `a_sunset_only_entry_with_unknown_bits_is_still_refused`) and
     `crates/node/tests/council_pause_tests.rs`
     (`a_council_sunset_is_scheduled_only_at_the_council_lead_and_never_as_a_version`)
     — ADR-082.
+    **Unknown feature bits (ADR-082 amendment).** A version entry may carry
+    feature bits this binary does not define (or zkML, which it defines but
+    cannot verify): it is admitted, stored and decoded like any other, and this
+    binary treats it as unsupported, halting with `UpgradeRequired` at its
+    activation height and not one block before. Whether an entry's feature bits
+    are valid never depends on the binary checking them: refusing them at
+    admission would make every older binary reject the block that schedules a
+    later binary's feature, a stall or fork at the vote instead of a halt at
+    activation. Parameter tags and the suite bytes of a sunset are the exception
+    and stay strict (`ParameterKey::from_tag`, `SuiteId::try_from` and the
+    genesis suite policy in `admit`): a later binary may accept a new one only
+    after its own version has activated (ADR-082 amendment).
+    `FeatureSet::is_known` says which bits this binary defines;
+    `FeatureSet::unimplemented` (everything outside `FeatureSet::IMPLEMENTED`)
+    says which it cannot execute, and only that decides support. Governance
+    gains no power by this: it could already schedule a version this binary
+    does not implement, which halts it the same way. A sunset-only entry still
+    cannot switch any feature on, known or not. The halt through the import
+    path and the BFT driver is pinned by `crates/node/tests/unknown_bit_halt_tests.rs`
+    and `crates/node/tests/bft_node_tests.rs`.
+    A version entry is exactly the last scheduled version plus one (2 on an
+    empty schedule), at genesis and on chain, and no entry's heights lie past
+    `MAX_SCHEDULE_HORIZON_BLOCKS` from the earliest height it can be written
+    at, so one entry can neither close the schedule (`u32::MAX`) nor skip to a
+    version no binary implements (CON-28, CON-29; ADR-082 amendment 2026-12-07).
+    Pinned by `upgrade_schedule_tests.rs`
+    (`a_version_that_skips_one_is_refused_at_proposal_and_writes_nothing`,
+    `an_activation_past_the_horizon_from_the_first_execution_height_is_refused_at_proposal`),
+    `upgrade_rehearsal.rs`
+    (`a_genesis_that_skips_a_version_or_passes_the_horizon_is_refused`) and
+    the `schedule_entry` vectors in `spec/tests/consensus.json`.
     A passed change to a block-validity `ParameterKey` (`is_validity_rule`,
     tags 2-8, 17, 18) is held under `g:pending:` and binds `VALIDITY_RULE_LEAD_BLOCKS`
     (= `MIN_UPGRADE_LEAD_BLOCKS`) after its proposal executes, so a per-block

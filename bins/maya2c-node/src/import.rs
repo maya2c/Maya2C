@@ -35,6 +35,12 @@ const MAX_ORPHANS: usize = 512;
 /// size check before buffering, this bounds the memory held for unattached
 /// blocks whatever the gossip volume. Twelve maximum-size blocks fit.
 ///
+/// The bound is on memory only because orphans are held as their wire bytes
+/// and decoded when their parent lands: a decoded block can be about thirty
+/// times its wire size (every v7/v8 transaction decodes with a boxed default
+/// hybrid key that its wire form does not carry), so a pool of decoded
+/// blocks under this budget could hold gigabytes.
+///
 /// Both this assertion and the pre-buffer `check_size` use the compile-time
 /// cap, as `insert_block` does. If the cap becomes a scheduled parameter
 /// (ADR-147), both must follow the scheduled maximum.
@@ -67,10 +73,11 @@ pub(super) struct Orphans {
     next_seq: u64,
 }
 
-/// One buffered block, with its id and wire size so lookups and removal need
-/// neither to be recomputed.
+/// One buffered block, held as its wire bytes (see [`MAX_ORPHAN_BYTES`]),
+/// with its id and charged size so lookups and removal need neither to be
+/// recomputed.
 struct Orphan {
-    block: Block,
+    wire: Vec<u8>,
     id: [u8; 32],
     source: Option<PeerId>,
     bytes: u64,
@@ -93,11 +100,15 @@ impl Orphans {
         pool_fits(self.blocks, self.bytes, bytes)
     }
 
-    /// Buffers `block` under `parent`. Returns `false` only when the pool has
-    /// no room; a block already held there is not added twice, so repeats from
-    /// backfill or an ancestor walk do not use up the parent's share. The id
-    /// alone identifies a block here because `import_block` checks `tx_root`
-    /// before buffering.
+    /// Buffers `block` under `parent`, charging at least its wire length.
+    /// Returns `false` only when the pool has no room; a block already held
+    /// there is not added twice, so repeats from backfill or an ancestor walk
+    /// do not use up the parent's share.
+    ///
+    /// "Already held" compares wire bytes, not ids: the header id does not
+    /// commit to a v8 transaction's approvals (they are outside its txid, so
+    /// outside `tx_root`), so a copy with corrupted approvals has the genuine
+    /// block's id, and an id match would drop the genuine block in its favour.
     fn buffer(
         &mut self,
         parent: [u8; 32],
@@ -106,10 +117,14 @@ impl Orphans {
         bytes: u64,
     ) -> bool {
         let id = block.header.id();
+        let mut wire = block.to_bytes();
+        drop(block);
+        wire.shrink_to_fit();
+        let bytes = bytes.max(wire.len() as u64);
         let held = self
             .by_parent
             .get(&parent)
-            .is_some_and(|siblings| siblings.iter().any(|o| o.id == id));
+            .is_some_and(|siblings| siblings.iter().any(|o| o.wire == wire));
         if held {
             return true;
         }
@@ -120,7 +135,7 @@ impl Orphans {
         self.bytes += bytes;
         self.next_seq += 1;
         self.by_parent.entry(parent).or_default().push(Orphan {
-            block,
+            wire,
             id,
             source,
             bytes,
@@ -170,18 +185,20 @@ impl Orphans {
         if !pool_fits(blocks, held, bytes) {
             return false;
         }
-        for (_, parent, child, _) in &leaves[..victims] {
-            self.remove(parent, child);
+        for (seq, parent, _, _) in &leaves[..victims] {
+            self.remove(parent, *seq);
         }
         true
     }
 
-    /// Drops the orphan `child` buffered under `parent`, releasing its share.
-    fn remove(&mut self, parent: &[u8; 32], child: &[u8; 32]) {
+    /// Drops the orphan buffered under `parent` with arrival number `seq`,
+    /// releasing its share. By `seq`, not id: two different bodies may share
+    /// an id (see [`Self::buffer`]).
+    fn remove(&mut self, parent: &[u8; 32], seq: u64) {
         let Some(siblings) = self.by_parent.get_mut(parent) else {
             return;
         };
-        if let Some(index) = siblings.iter().position(|o| o.id == *child) {
+        if let Some(index) = siblings.iter().position(|o| o.seq == seq) {
             let gone = siblings.swap_remove(index);
             self.blocks -= 1;
             self.bytes -= gone.bytes;
@@ -191,13 +208,24 @@ impl Orphans {
         }
     }
 
-    /// Removes and returns the blocks waiting on `parent`, releasing their
-    /// share of both pool totals.
+    /// Removes and returns the blocks waiting on `parent`, decoded, releasing
+    /// their share of both pool totals.
     fn take_children(&mut self, parent: &[u8; 32]) -> Vec<(Block, Option<PeerId>)> {
         let children = self.by_parent.remove(parent).unwrap_or_default();
         self.blocks -= children.len();
         self.bytes -= children.iter().map(|o| o.bytes).sum::<u64>();
-        children.into_iter().map(|o| (o.block, o.source)).collect()
+        children
+            .into_iter()
+            .filter_map(|o| match Block::from_bytes(&o.wire) {
+                Ok(block) => Some((block, o.source)),
+                // These bytes are this node's own encoding of a block it
+                // decoded, so this is an encoder bug, not a peer's offence.
+                Err(error) => {
+                    eprintln!("orphan pool: a held block did not decode: {error}");
+                    None
+                }
+            })
+            .collect()
     }
 }
 
@@ -246,8 +274,9 @@ pub(super) fn import_block(
         if !known_parent {
             // Both checks are stateless, so a bad block is refused here, in
             // `insert_block`'s order, rather than waiting in the pool. The
-            // `tx_root` check makes the header id commit to the body, so a copy
-            // with another body cannot take the genuine block's place.
+            // `tx_root` check refuses a copy with other transactions; a copy
+            // that differs only in what `tx_root` leaves out (v8 approvals) is
+            // held beside the genuine block, not in its place (`buffer`).
             let checked = block.check_tx_root().and_then(|()| block.check_size());
             let bytes = match checked {
                 Ok(bytes) => bytes,
@@ -690,6 +719,52 @@ mod tests {
         assert_eq!(held, vec![genuine], "the genuine block was lost");
     }
 
+    /// The header id does not commit to everything in a body: a v8
+    /// transaction's approvals are outside its txid, so outside `tx_root`. A
+    /// copy differing only there must not take the genuine block's place, so
+    /// the duplicate check compares whole blocks. Modelled here by buffering
+    /// two different bodies under one header directly, past `import_block`'s
+    /// `tx_root` check.
+    #[test]
+    fn a_copy_with_the_same_id_but_another_body_does_not_shadow_the_genuine() {
+        let mut orphans = Orphans::default();
+        let parent = [7u8; 32];
+        let genuine = orphan(parent, 0, OUTPUT_WIRE_BYTES);
+        let copy = Block {
+            header: genuine.header.clone(),
+            transactions: vec![],
+        };
+        assert_eq!(copy.header.id(), genuine.header.id());
+        assert!(orphans.buffer(parent, copy.clone(), None, 0));
+        assert!(orphans.buffer(parent, genuine.clone(), None, 0));
+        assert_eq!(orphans.blocks, 2, "the genuine block was dropped as held");
+        let held: Vec<Block> = orphans
+            .take_children(&parent)
+            .into_iter()
+            .map(|(block, _)| block)
+            .collect();
+        assert!(held.contains(&genuine), "the genuine block was lost");
+    }
+
+    /// The byte budget is charged with what the pool actually holds, its wire
+    /// bytes, not with a caller's figure: a decoded block can take many times
+    /// its wire size in heap (a v7/v8 transaction decodes with a boxed
+    /// default hybrid key the wire form does not carry).
+    #[test]
+    fn the_pool_charges_at_least_the_wire_bytes_it_holds() {
+        let mut orphans = Orphans::default();
+        let parent = [7u8; 32];
+        let block = orphan(parent, 0, 100 * OUTPUT_WIRE_BYTES);
+        let wire = block.to_bytes().len() as u64;
+        // Undercharged on purpose: a caller passing 1 must not shrink the charge.
+        assert!(orphans.buffer(parent, block.clone(), None, 1));
+        assert_eq!(orphans.bytes, wire, "the pool undercounts what it holds");
+        let held = orphans.take_children(&parent);
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].0, block, "a held block did not round-trip");
+        assert_eq!(orphans.bytes, 0);
+    }
+
     /// Extends `source` by one empty block and returns it, as a peer ahead of
     /// the local node would serve it.
     fn next_block(source: &Mutex<Chain>, timestamp: u64) -> Block {
@@ -758,12 +833,20 @@ mod tests {
         let mut orphans = Orphans::default();
         let ancestor = orphan([1u8; 32], 0, 0);
         let awaited = ancestor.header.id();
+        // The pool charges at least a block's wire length, so the figures are
+        // built on it.
+        let wire = ancestor.to_bytes().len() as u64;
         // Its own child fills most of the budget and is never a victim; the one
         // other orphan is too small to make room.
-        assert!(orphans.buffer(awaited, orphan(awaited, 1, 0), None, MAX_ORPHAN_BYTES - 20));
-        assert!(orphans.buffer([2u8; 32], orphan([2u8; 32], 2, 0), None, 10));
+        assert!(orphans.buffer(
+            awaited,
+            orphan(awaited, 1, 0),
+            None,
+            MAX_ORPHAN_BYTES - wire - 5
+        ));
+        assert!(orphans.buffer([2u8; 32], orphan([2u8; 32], 2, 0), None, wire));
 
-        assert!(!orphans.buffer([1u8; 32], ancestor, None, 100));
+        assert!(!orphans.buffer([1u8; 32], ancestor, None, 2 * wire + 100));
         assert_eq!(orphans.blocks, 2, "an orphan was dropped for nothing");
     }
 

@@ -611,6 +611,51 @@ fn a_dispute_cannot_be_finalized_before_its_window_closes() {
     ));
 }
 
+/// F-4: a channels pause refuses the victim's penalty claim, so the dispute
+/// window must not run down while it holds. Ten halted blocks push the
+/// earliest finalize ten blocks later (ADR-190 amendment 2026-12-15).
+#[test]
+fn a_channels_pause_extends_the_dispute_window_by_its_length() {
+    use custom_l1_node::state::invariant_guard::{BreakerRecord, Invariant, Module, guard_key};
+    let alice = generate_signing_key().expect("keygen");
+    let bob = generate_signing_key().expect("keygen");
+    let f = fixture(&[(address_of(&alice), 10_000)]);
+
+    let id = open_channel(&f, &alice, address_of(&bob), 4_000, 50, 0);
+    let closure = signed_closure(id, 2, 4_000, 0, [1u8; 32], &alice, &bob);
+    f.db.apply_block(
+        &block_of(vec![signed_tx(TxKind::DisputeClose(closure), 1, &alice)]),
+        BlockContext::at_height(10),
+    )
+    .expect("dispute");
+
+    let pause = BreakerRecord {
+        module: Module::Channels,
+        invariant: Invariant::CouncilPause,
+        tripped_at: 20,
+        until: 30,
+        paused_before: 0,
+    };
+    f.db.raw_put_for_test(&guard_key(Module::Channels), &pause.encode())
+        .expect("plant pause");
+
+    let finalize = |height| {
+        f.db.apply_block(
+            &block_of(vec![signed_tx(TxKind::FinalizeDispute(id), 2, &alice)]),
+            BlockContext::at_height(height),
+        )
+    };
+    assert!(matches!(finalize(25), Err(NodeError::ModuleHalted { .. })));
+    // The unpaused deadline, and the last block before the extended one.
+    for height in [60, 69] {
+        assert!(
+            matches!(finalize(height), Err(NodeError::DisputeWindowOpen { .. })),
+            "finalized at {height} inside the extended window"
+        );
+    }
+    finalize(70).expect("finalize once the window has run its full length");
+}
+
 #[test]
 fn an_unchallenged_dispute_finalizes_at_its_claimed_balances() {
     let alice = generate_signing_key().expect("keygen");

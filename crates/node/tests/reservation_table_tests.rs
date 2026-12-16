@@ -31,6 +31,8 @@ use custom_l1_node::state::proof::{LAYER_ORDER, StateLayer};
 use custom_l1_node::state::upgrades::UPGRADE_PREFIX;
 use custom_l1_node::state::{ACCOUNT_LEN, Account, StateDB};
 use custom_l1_node::upgrade::FeatureSet;
+use maya_crypto_pq::kem_suite::KemId;
+use maya_crypto_pq::suite::SuiteId;
 use tempfile::TempDir;
 
 const STATUSES: &[&str] = &[
@@ -92,11 +94,15 @@ fn table(name: &str) -> Vec<Vec<String>> {
 }
 
 /// `"54"` or `"55-68"` as an inclusive range.
+/// R14 writes its bytes in hex (`0x31`), the other tables in decimal.
 fn range(cell: &str) -> (u32, u32) {
     let parse = |s: &str| {
-        s.trim()
-            .parse::<u32>()
-            .unwrap_or_else(|_| panic!("not a number or range: {cell:?}"))
+        let s = s.trim();
+        match s.strip_prefix("0x") {
+            Some(hex) => u32::from_str_radix(hex, 16),
+            None => s.parse::<u32>(),
+        }
+        .unwrap_or_else(|_| panic!("not a number or range: {cell:?}"))
     };
     match cell.split_once('-') {
         Some((lo, hi)) => {
@@ -151,6 +157,8 @@ fn every_numeric_table_covers_its_space_once() {
         ("voicekey", 255),
         ("hashid", 15),
         ("annex", 255),
+        ("suite", 255),
+        ("kem", 255),
     ] {
         statuses(name, max);
     }
@@ -287,6 +295,71 @@ fn auth_kinds_decode_exactly_when_live() {
     }
 }
 
+#[test]
+fn suite_bytes_decode_exactly_when_live() {
+    for (byte, status, row) in statuses("suite", 255) {
+        let byte = u8::try_from(byte).unwrap();
+        match SuiteId::try_from(byte) {
+            Ok(suite) => {
+                assert_eq!(
+                    status, "live",
+                    "suite 0x{byte:02x} decodes but is `{status}` in R14"
+                );
+                assert_eq!(suite.to_byte(), byte, "suite 0x{byte:02x} round trip");
+            }
+            Err(_) => assert_ne!(
+                status, "live",
+                "suite 0x{byte:02x} ({}) is live in R14 but does not decode",
+                row[1]
+            ),
+        }
+    }
+}
+
+/// Every `KemId`.
+const EVERY_KEM: [KemId; 7] = [
+    KemId::MlKem768,
+    KemId::MlKem1024,
+    KemId::Hqc128,
+    KemId::Hqc256,
+    KemId::XWing,
+    KemId::DualKem768Hqc128,
+    KemId::DualKem1024Hqc256,
+];
+
+/// No wildcard: a new `KemId` variant stops this file compiling until it is
+/// added here, beside [`EVERY_KEM`].
+const _: fn(KemId) = |id| match id {
+    KemId::MlKem768
+    | KemId::MlKem1024
+    | KemId::Hqc128
+    | KemId::Hqc256
+    | KemId::XWing
+    | KemId::DualKem768Hqc128
+    | KemId::DualKem1024Hqc256 => {}
+};
+
+#[test]
+fn kem_ids_are_exactly_the_live_rows() {
+    // There is no byte decoder for `KemId` in crypto-pq; its variants are the
+    // whole space, so the set of their bytes must equal the live rows.
+    let compiled: BTreeSet<u8> = EVERY_KEM.iter().map(|id| id.to_byte()).collect();
+    assert_eq!(
+        compiled.len(),
+        EVERY_KEM.len(),
+        "two KemId variants share a byte"
+    );
+    let live: BTreeSet<u8> = statuses("kem", 255)
+        .into_iter()
+        .filter(|(_, status, _)| status == "live")
+        .map(|(byte, _, _)| u8::try_from(byte).unwrap())
+        .collect();
+    assert_eq!(
+        compiled, live,
+        "KemId variants and R14's live KEM rows differ"
+    );
+}
+
 /// Probes the schedule reader with one record under `up:<kind>` for every
 /// kind byte, on one database, and returns the bytes it refuses as an
 /// unknown kind (REG-5).
@@ -354,8 +427,26 @@ fn upgrade_record_kinds_are_read_exactly_when_live() {
     }
 }
 
-/// Source trees whose domain literals R11 lists, relative to `crates/`.
-const DOMAIN_SOURCE_TREES: &[&str] = &["node/src", "crypto-pq/src", "signer/src", "dag-bft/src"];
+/// Source trees whose domain literals R11 lists, relative to `crates/`. The
+/// SDKs and wallets are in it because they are where a key signs anything
+/// that is not a transaction, such as a message or a successor claim.
+const DOMAIN_SOURCE_TREES: &[&str] = &[
+    "node/src",
+    "crypto-pq/src",
+    "signer/src",
+    "dag-bft/src",
+    "../sdks/sdk-ffi/src",
+    "../sdks/sdk-wasm/src",
+    "../sdks/rust/src",
+    "../bins/l1-wallet/src",
+    "../apps/wallet-gui/src-tauri/src",
+];
+
+/// A literal's domain: itself, less a trailing `\0` escape that some
+/// signers append as a terminator and R11 does not list.
+fn domain_of(literal: &str) -> &str {
+    literal.strip_suffix("\\0").unwrap_or(literal)
+}
 
 /// Whether `s` has the shape of a domain string: it begins `maya` or
 /// `custom-l1-node` and ends in a version `v<n>` after a space, dot, slash or
@@ -399,7 +490,7 @@ fn domains_in_code() -> BTreeMap<String, PathBuf> {
         let text = std::fs::read_to_string(&file).unwrap();
         for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
             // The odd pieces of a split on `"` are the string literals.
-            for literal in line.split('"').skip(1).step_by(2) {
+            for literal in line.split('"').skip(1).step_by(2).map(domain_of) {
                 if is_domain_literal(literal) {
                     found
                         .entry(literal.to_string())
@@ -421,6 +512,13 @@ fn the_domain_scan_recognises_domain_shapes() {
     ] {
         assert!(is_domain_literal(yes), "{yes}");
     }
+    assert_eq!(
+        domain_of("maya2c.sdk-ffi.signed-message.v1\\0"),
+        "maya2c.sdk-ffi.signed-message.v1"
+    );
+    assert!(is_domain_literal(domain_of(
+        "maya2c.sdk-ffi.signed-message.v1\\0"
+    )));
     for no in [
         "maya2c",
         "maya2c v",

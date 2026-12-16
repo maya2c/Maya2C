@@ -209,6 +209,70 @@ fn a_different_message_gets_the_same_verdict() {
     }
 }
 
+/// RUSTSEC-2026-0682: `fips204` < 0.5.1 could overflow a 32-bit sum in the
+/// inverse NTT on a crafted key and signature (a panic in this debug build,
+/// where overflow checks are on). No such input is published, so this drives
+/// the worst magnitudes that still get past decoding: every `t1` coefficient at
+/// its 10-bit maximum, and every `z` coefficient one inside the norm bound, so
+/// the verifier reaches the NTT instead of rejecting early. Both verifiers must
+/// return `false`, and neither may panic.
+#[test]
+fn extreme_coefficient_key_and_signature_are_rejected_without_panic() {
+    // ML-DSA-65 (FIPS 204 Table 1): gamma1 = 2^19, beta = tau * eta = 49 * 4.
+    const GAMMA1: i32 = 1 << 19;
+    const Z_MAX: i32 = GAMMA1 - 49 * 4 - 1;
+    const C_TILDE_LEN: usize = 48;
+    const Z_LEN: usize = 5 * 256 * 20 / 8;
+    const RHO_LEN: usize = 32;
+
+    let key = key();
+    let pk = encode_public(&key);
+    let message = b"extreme coefficients";
+    let honest = key.sign(message).expect("sign");
+    assert_eq!(honest.lattice.len(), C_TILDE_LEN + Z_LEN + HINT_REGION_LEN);
+
+    let mut extreme_pk = pk.clone();
+    extreme_pk[RHO_LEN..honest_lattice_pk_len(&key)].fill(0xFF);
+
+    let patterns: [fn(usize) -> i32; 3] = [
+        |_| Z_MAX,
+        |_| -Z_MAX,
+        |i| if i % 2 == 0 { Z_MAX } else { -Z_MAX },
+    ];
+    for (p, z_at) in patterns.iter().enumerate() {
+        let mut sig = honest.clone();
+        // BitPack(z, gamma1 - 1, gamma1): each coefficient stored as gamma1 - z
+        // in 20 bits, least significant bit first.
+        let packed = &mut sig.lattice[C_TILDE_LEN..C_TILDE_LEN + Z_LEN];
+        packed.fill(0);
+        for i in 0..5 * 256 {
+            let stored = u32::try_from(GAMMA1 - z_at(i)).expect("in range");
+            for bit in 0..20 {
+                if stored >> bit & 1 == 1 {
+                    let at = i * 20 + bit;
+                    packed[at / 8] |= 1 << (at % 8);
+                }
+            }
+        }
+        // An empty hint: the one encoding every decoder must accept.
+        let hint_start = C_TILDE_LEN + Z_LEN;
+        sig.lattice[hint_start..].fill(0);
+
+        for (which, key_bytes) in [("honest", &pk), ("extreme", &extreme_pk)] {
+            let accepted = assert_agree(
+                key_bytes,
+                message,
+                &sig,
+                &format!("z pattern {p} under the {which} key"),
+            );
+            assert!(
+                !accepted,
+                "z pattern {p} under the {which} key was accepted"
+            );
+        }
+    }
+}
+
 fn honest_lattice_pk_len(key: &HybridSigningKey) -> usize {
     key.public_key().lattice.len()
 }
