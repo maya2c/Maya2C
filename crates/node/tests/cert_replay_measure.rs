@@ -82,6 +82,7 @@ fn genesis_config(n: usize) -> GenesisConfig {
             mining: None,
             staking: Some(StakingGenesis {
                 single_operator: None,
+                opening_time: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: (0..n)
                     .map(|_| GenesisBond {

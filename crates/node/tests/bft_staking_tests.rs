@@ -30,8 +30,8 @@ use custom_l1_node::core::transaction::Transaction;
 use custom_l1_node::crypto::hybrid::{HybridSigningKey, signing_key_from_seed};
 use custom_l1_node::crypto::validator_keys::{self as keys, SigningKey, VerifyingKey};
 use custom_l1_node::genesis::{
-    Allocation, BftGenesis, GenesisBond, GenesisConfig, MIN_VALUE_BEARING_VALIDATORS,
-    StakingGenesis, StakingRules,
+    Allocation, BftGenesis, GenesisBond, GenesisConfig, MIN_CONTROL_NOTICE_SECS,
+    MIN_VALUE_BEARING_VALIDATORS, StakingGenesis, StakingRules,
 };
 use custom_l1_node::state::db::StateDB;
 use custom_l1_node::state::staking::validator_id;
@@ -87,6 +87,7 @@ fn genesis_with(stake_weighted: bool) -> GenesisConfig {
             mining: None,
             staking: Some(StakingGenesis {
                 single_operator: None,
+                opening_time: None,
                 epoch_blocks: EPOCH_BLOCKS,
                 bonds: (0..GENESIS_VALIDATORS)
                     .map(|_| GenesisBond {
@@ -124,8 +125,12 @@ impl Mesh {
     }
 
     fn with(stake_weighted: bool) -> Self {
+        Self::of(&genesis_with(stake_weighted), 0)
+    }
+
+    /// A mesh on `config` whose engine clock starts at `now` milliseconds.
+    fn of(config: &GenesisConfig, now: u64) -> Self {
         let root = TempDir::new().unwrap();
-        let config = genesis_with(stake_weighted);
         let committee: Arc<[VerifyingKey]> = config
             .bft
             .as_ref()
@@ -157,9 +162,13 @@ impl Mesh {
                     ..Params::default()
                 },
             };
-            let (driver, step) =
-                BftDriver::open(&setup, &root.path().join(format!("bft-{i}")), &mut chain, 0)
-                    .unwrap();
+            let (driver, step) = BftDriver::open(
+                &setup,
+                &root.path().join(format!("bft-{i}")),
+                &mut chain,
+                now,
+            )
+            .unwrap();
             opening.push((i, step));
             members.push(Member { driver, chain });
         }
@@ -167,7 +176,7 @@ impl Mesh {
             root,
             members,
             queue: VecDeque::new(),
-            now: 0,
+            now,
             equivocations: Vec::new(),
         };
         for (i, step) in opening {
@@ -396,10 +405,13 @@ fn a_registration_joins_the_committee_and_evidence_removes_an_equivocator() {
     let genesis_committee = mesh.committee(0);
     assert_eq!(genesis_committee.len(), GENESIS_VALIDATORS);
 
-    // A newcomer registers with twice the genesis bond.
+    // A newcomer registers with twice the genesis bond. The churn cap
+    // (ADR-185) lets 1/8 of the committee's stake in per boundary, so it
+    // is seated with 5,000 at the first and leads from the second
+    // (5,000 + 45,000 / 8 = 10,625 > 10,000).
     mesh.submit(&register(4, 20_000, 0));
-    mesh.run_until(|m| m.all_in_epoch(1));
-    assert!(mesh.all_in_epoch(1), "no epoch boundary reached");
+    mesh.run_until(|m| m.all_in_epoch(2));
+    assert!(mesh.all_in_epoch(2), "no epoch boundary reached");
     mesh.agree();
     let committee = mesh.committee(0);
     let newcomer = validator_id(&validator_key(4).verifying_key().to_bytes());
@@ -416,7 +428,7 @@ fn a_registration_joins_the_committee_and_evidence_removes_an_equivocator() {
         );
     }
 
-    // Epoch 1 runs with the new committee: blocks keep coming.
+    // Epoch 2 runs with the new committee: blocks keep coming.
     let h = mesh.members[0].chain.height();
     mesh.run_until(|m| m.members.iter().all(|x| x.chain.height() >= h + 3));
     mesh.agree();
@@ -425,15 +437,15 @@ fn a_registration_joins_the_committee_and_evidence_removes_an_equivocator() {
     let keys0: Arc<[VerifyingKey]> = genesis().bft.unwrap().verifying_keys().unwrap().into();
     let tag = ChainTag::from_genesis(mesh.members[0].chain.genesis());
     mesh.submit(&staking_tx(double_proposal(3, &keys0, tag), 1));
-    mesh.run_until(|m| m.all_in_epoch(2));
-    assert!(mesh.all_in_epoch(2));
+    mesh.run_until(|m| m.all_in_epoch(3));
+    assert!(mesh.all_in_epoch(3));
     mesh.agree();
-    // Entering epoch 2 removed epoch 0's logs and kept epoch 1's: on disk, a
+    // Entering epoch 3 removed epoch 1's logs and kept epoch 2's: on disk, a
     // validator holds this epoch and the previous one, never the whole past.
     for i in 0..NODES {
         let logs = mesh.root.path().join(format!("bft-{i}"));
-        assert!(!logs.join("epoch-0").exists(), "node {i} kept epoch 0");
-        assert!(logs.join("epoch-1").exists() && logs.join("epoch-2").exists());
+        assert!(!logs.join("epoch-1").exists(), "node {i} kept epoch 1");
+        assert!(logs.join("epoch-2").exists() && logs.join("epoch-3").exists());
     }
     let offender = validator_id(&validator_key(3).verifying_key().to_bytes());
     let record = mesh.members[0]
@@ -592,9 +604,11 @@ fn absent_cheap_seats_halt_a_one_seat_one_vote_chain() {
 #[test]
 fn absent_cheap_seats_cannot_halt_a_stake_weighted_chain() {
     // ADR-040 part 2: the same attack against a genesis with stake_weighted.
-    // The four online validators hold 40,000 of 43,000 stake, a quorum by
-    // weight, so the chain goes on; the cheap seats only cost anchor
-    // timeouts until the epoch boundary jails them.
+    // The four online validators hold 40,000 of 43,000 stake. The per-seat
+    // cap (ADR-185, STK-16) cuts each to 3,000, a fifth of the 15,000 left,
+    // so they hold 12,000 of 15,000 weight, still a quorum: the chain goes on
+    // and the cheap seats only cost anchor timeouts until the boundary jails
+    // them.
     let mut mesh = Mesh::with(true);
     register_absent_seats(&mut mesh);
     mesh.run_until(|m| m.all_in_epoch(1));
@@ -608,10 +622,7 @@ fn absent_cheap_seats_cannot_halt_a_stake_weighted_chain() {
         .expect("a stake-weighted chain records each epoch's weights");
     let mut sorted = weights.clone();
     sorted.sort_unstable();
-    assert_eq!(
-        sorted,
-        [1_000, 1_000, 1_000, 10_000, 10_000, 10_000, 10_000]
-    );
+    assert_eq!(sorted, [1_000, 1_000, 1_000, 3_000, 3_000, 3_000, 3_000]);
     let h = mesh.members[0].chain.height();
     mesh.run_until(|m| m.members.iter().all(|x| x.chain.height() >= h + 3));
     assert!(
@@ -655,6 +666,11 @@ fn the_staking_rules_are_part_of_the_genesis_id_and_are_the_rules_run() {
         params.min_self_bond,
         maya_ledger_math::Amount::from_u64(1_000)
     );
+}
+
+/// The staking section of a genesis that has one.
+fn staking_of(g: &mut GenesisConfig) -> &mut StakingGenesis {
+    g.bft.as_mut().unwrap().staking.as_mut().unwrap()
 }
 
 /// C4 and C5 (Eric 2026-11-24): the node refuses a genesis with more
@@ -705,6 +721,28 @@ fn the_loader_refuses_a_committee_outside_its_bounds() {
         .as_mut()
         .unwrap()
         .rules = Some(StakingRules::DEVNET);
+    // ADR-185: the devnet's zero minimum stake age lets bought stake vote at
+    // the next boundary; a value-bearing chain makes it wait 72 hours.
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("min_stake_age_secs is 0"), "{err}");
+    staking_of(&mut mainnet).rules = Some(StakingRules {
+        min_stake_age_secs: MIN_CONTROL_NOTICE_SECS,
+        ..StakingRules::DEVNET
+    });
+    // And it names when registration opens, at least 72 hours out.
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("bft.staking.opening_time"), "{err}");
+    let earliest = mainnet.timestamp + MIN_CONTROL_NOTICE_SECS;
+    staking_of(&mut mainnet).opening_time = Some(earliest - 1);
+    let err = mainnet.validate().unwrap_err().to_string();
+    assert!(err.contains("less than 259200 s"), "{err}");
+    let before = mainnet.chain_id_commitment();
+    staking_of(&mut mainnet).opening_time = Some(earliest);
+    assert_ne!(
+        mainnet.chain_id_commitment(),
+        before,
+        "the opening time is part of the genesis id"
+    );
     // Seven seats under one operator: the CON-06 cap returns weights
     // unchanged below five operators, so the genesis must name five, or name
     // the one operator before the freeze height (STK-25).
@@ -942,4 +980,167 @@ fn get_supply_counts_what_staking_holds() {
     );
     assert_eq!(report.total, expected);
     assert_eq!(report.circulating, expected);
+}
+
+/// STK-26 and STK-21 through running nodes, so the node wiring of the
+/// bootstrap rules is pinned and not only the staking crate: the genesis
+/// loader writes the opening time and the minimum stake age into the record
+/// and starts the clock at the genesis timestamp; every block moves the clock
+/// to its header time; a `Register` before the opening is refused; one after
+/// it waits in `entering` and stays out of the committee until its age has
+/// passed. Losing either line of the wiring would launch a chain with
+/// registration open and no churn cap, or with registration never opening.
+#[test]
+fn registration_waits_for_the_opening_and_new_stake_for_its_age() {
+    const HOUR: u64 = 3_600;
+    let mut config = genesis();
+    let t0 = config.timestamp;
+    let opening = t0 + HOUR;
+    staking_of(&mut config).opening_time = Some(opening);
+    staking_of(&mut config).rules = Some(StakingRules {
+        min_stake_age_secs: HOUR,
+        ..StakingRules::DEVNET
+    });
+    config.validate().unwrap();
+    // A minute after genesis, so a block's certified time is above `t0`.
+    let mut mesh = Mesh::of(&config, (t0 + 60) * 1_000);
+
+    // (a) The genesis record carries both values, clock at the genesis time.
+    let genesis_record = record(&mesh);
+    assert_eq!(genesis_record.staking.params.opening_time, opening);
+    assert_eq!(genesis_record.staking.params.min_stake_age_secs, HOUR);
+    assert_eq!(
+        genesis_record.staking.clock, t0,
+        "the clock starts at genesis"
+    );
+    assert_eq!(
+        genesis_record.encode()[0],
+        5,
+        "a record with churn state is v5"
+    );
+
+    a_first_block_delegation_waits_its_age(&mut mesh, t0 + HOUR);
+
+    // (b) + (c) Before the opening: every node ordered the Register and
+    // dropped it, and the clock follows the tip's certified time.
+    let newcomer = validator_id(&validator_key(4).verifying_key().to_bytes());
+    let early = register(4, 20_000, 1);
+    mesh.submit(&early);
+    mesh.run_until(|m| {
+        m.members
+            .iter()
+            .all(|x| x.chain.height() >= 3 && !x.driver.is_queued(&early.txid()))
+    });
+    mesh.agree();
+    assert!(mesh.members.iter().all(|x| x.chain.height() >= 3));
+    let chain = &mesh.members[0].chain;
+    let tip_time = chain.get(&chain.tip()).unwrap().header.timestamp;
+    let now = record(&mesh);
+    assert!(tip_time > t0 && tip_time < opening, "tip time {tip_time}");
+    assert_eq!(now.staking.clock, tip_time, "the clock is the tip's time");
+    assert_eq!(now.encode()[0], 5);
+    assert!(
+        !now.staking.validators.contains_key(&newcomer),
+        "Register before the opening time was accepted"
+    );
+
+    // (d) Past the opening a Register (nonce 1 again: the first consumed
+    // nothing) is accepted, once a block whose certified time is past it has
+    // moved the clock, and waits in `entering`.
+    mesh.now = (opening + 60) * 1_000;
+    mesh.run_until(|m| {
+        m.members.iter().all(|x| {
+            x.chain
+                .state()
+                .committed_staking()
+                .unwrap()
+                .unwrap()
+                .staking
+                .clock
+                >= opening
+        })
+    });
+    mesh.submit(&register(4, 15_000, 1));
+    mesh.run_until(|m| record(m).staking.validators.contains_key(&newcomer));
+    let now = record(&mesh);
+    assert!(
+        now.staking.validators.contains_key(&newcomer),
+        "never registered"
+    );
+    assert!(now.staking.clock >= opening);
+    let entry = now
+        .staking
+        .entering
+        .iter()
+        .find(|e| e.validator == newcomer)
+        .copied()
+        .expect("a new bond waits in entering");
+    assert_eq!(entry.amount, maya_ledger_math::Amount::from_u64(15_000));
+    assert!(entry.ready_time >= now.staking.clock + HOUR);
+
+    // Two boundaries inside its age: still out of the committee.
+    let epoch = mesh.members[0].driver.epoch();
+    mesh.run_until(|m| m.all_in_epoch(epoch + 2));
+    assert!(mesh.all_in_epoch(epoch + 2), "no epoch boundary reached");
+    mesh.agree();
+    assert!(record(&mesh).staking.clock < entry.ready_time);
+    assert!(
+        !mesh.committee(0).contains(&newcomer),
+        "stake younger than min_stake_age_secs was seated"
+    );
+
+    // Once its age has passed it enters, within the churn budget, at the
+    // next boundary, and every node seats it. A day on, so the budget is a
+    // full day's share (40,000 x 24 / 833 = 1,152): the 500 delegation ahead
+    // of it in the queue takes 500 and the rest is the newcomer's.
+    mesh.now = (entry.ready_time + 86_400) * 1_000;
+    let epoch = mesh.members[0].driver.epoch();
+    mesh.run_until(|m| m.all_in_epoch(epoch + 2));
+    assert!(mesh.all_in_epoch(epoch + 2), "no epoch boundary reached");
+    mesh.agree();
+    let committee = mesh.committee(0);
+    assert!(committee.contains(&newcomer), "aged stake never entered");
+    for i in 0..NODES {
+        assert_eq!(
+            mesh.committee(i),
+            committee,
+            "node {i} chose another committee"
+        );
+    }
+}
+
+/// Node 0's committed staking record.
+fn record(mesh: &Mesh) -> custom_l1_node::state::staking::StakingRecord {
+    mesh.members[0]
+        .chain
+        .state()
+        .committed_staking()
+        .unwrap()
+        .unwrap()
+}
+
+/// D6 at the node: a delegation in the first blocks waits its whole age from
+/// the genesis time, so at the first boundary the validator still votes its
+/// genesis bond. With the clock left at 0 its ready time would be 1970 plus
+/// the age, and part of it would vote at once.
+fn a_first_block_delegation_waits_its_age(mesh: &mut Mesh, earliest_ready: u64) {
+    let first = validator_id(&validator_key(0).verifying_key().to_bytes());
+    mesh.submit(&staking_tx(
+        StakingAction::Delegate {
+            validator: first,
+            amount: primitive_types::U256::from(500),
+        },
+        0,
+    ));
+    mesh.run_until(|m| m.all_in_epoch(1) && !record(m).staking.entering.is_empty());
+    assert!(mesh.all_in_epoch(1), "no epoch boundary reached");
+    let now = record(mesh);
+    assert_eq!(now.staking.epoch, 1);
+    assert_eq!(
+        now.staking.voting_stake(&first),
+        maya_ledger_math::Amount::from_u64(10_000),
+        "a block-1 delegation voted before min_stake_age_secs"
+    );
+    assert_eq!(now.staking.entering.len(), 1);
+    assert!(now.staking.entering[0].ready_time >= earliest_ready);
 }

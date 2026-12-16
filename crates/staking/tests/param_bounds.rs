@@ -115,6 +115,11 @@ fn the_largest_valid_delays_survive_a_jail_and_a_deferred_exit() {
     s.unbond(account(4), id(4), a(10_000)).unwrap();
     assert!(s.exits.contains(&id(4)));
     s.register(account(6), id(6), a(10_000), 0).unwrap();
+    // The replacement counts once its stake has entered (ADR-185): at this
+    // boundary, so the exit starts at the next.
+    s.end_epoch(&Participation::default(), Amount::ZERO)
+        .unwrap();
+    assert!(s.exits.contains(&id(4)));
     s.end_epoch(&Participation::default(), Amount::ZERO)
         .unwrap();
     assert!(s.exits.is_empty());

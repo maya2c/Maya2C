@@ -18,6 +18,48 @@ pub const MAX_UNBONDING_EPOCHS: u64 = 1 << 32;
 /// there refuses every block at that height. The mainnet jail is 24.
 pub const MAX_JAIL_EPOCHS: u64 = 1 << 32;
 
+/// Longest minimum stake age a parameter set may name, for the same reason:
+/// `clock + min_stake_age_secs` is computed at every bond. 2⁴⁰ s is over
+/// 34,000 years.
+pub const MAX_STAKE_AGE_SECS: u64 = 1 << 40;
+
+/// The least notice a value-bearing genesis may give before control of the
+/// committee can change hands (ADR-185 amendment 2026-12-16): 72 hours of
+/// certified time. It bounds the minimum stake age and how far after genesis
+/// the opening time must lie, so nobody can bond in the first hours and vote
+/// before anyone outside has seen it.
+pub const MIN_CONTROL_NOTICE_SECS: u64 = 72 * 3_600;
+
+/// The churn cap (ADR-185), compiled, not a parameter: per
+/// [`CHURN_PERIOD_SECS`] of certified time, at most `1 / CHURN_DIVISOR` of
+/// the committee's stake may enter, and separately at most that much may
+/// leave by withdrawal. A parameter could be raised by whoever already holds
+/// the committee; a constant needs every node's operator to install a new
+/// binary.
+///
+/// 1/833 per hour is about 0.12%. It compounds on a committee the entrant is
+/// joining, so a party that starts with nothing needs
+/// `ln 1.5 ÷ ln(1 + 1/833)` ≈ 338 hours (about 14 days) to hold a third of
+/// the weight and `ln 3 ÷ ln(1 + 1/833)` ≈ 916 hours (about 38 days) to hold
+/// two thirds: longer than the 30-day upgrade lead
+/// (`MIN_UPGRADE_LEAD_BLOCKS`), so the upgrade that answers a visible flood
+/// can activate before the flood holds two thirds.
+///
+/// These are shares of stake among distinct accounts, not of vote weight. They
+/// do not hold for weight in a one-operator launch: once five operators are
+/// bonded, the operator cap (`crates/node/src/state/weight_cap.rs`) holds the
+/// launch operator to 20% of the weight, so entrants under new operator
+/// addresses can pass a third of the weight well before a third of the stake.
+pub const CHURN_DIVISOR: u64 = 833;
+
+/// The certified time [`CHURN_DIVISOR`] is a rate over: one hour.
+pub const CHURN_PERIOD_SECS: u64 = 3_600;
+
+/// Most certified time one boundary's budget counts: one day. A chain that
+/// stalled for a week and restarts does not let a week of stake in at once;
+/// a header clock pushed forward lets in one day's share at most.
+pub const MAX_CHURN_ELAPSED_SECS: u64 = 86_400;
+
 /// Blocks in a day on mainnet: 86,400 s ÷ 1 s per block. Blocks are measured
 /// at about one second (`docs/block-time.md`), and every window below is
 /// stated in wall time first and converted at that rate, because a window
@@ -84,6 +126,18 @@ pub struct Params {
     pub jail_epochs: u64,
     /// Highest commission a validator may set.
     pub max_commission_bps: u16,
+    /// Seconds of certified time new stake waits before it may count toward
+    /// the committee (ADR-185): the minimum stake age. Certified time, not
+    /// blocks, so a faster block rate cannot shorten it. A value-bearing
+    /// genesis sets at least [`MIN_CONTROL_NOTICE_SECS`].
+    pub min_stake_age_secs: u64,
+    /// Certified time (Unix seconds) at which registration opens (ADR-185
+    /// amendment 2026-12-16). Before it the genesis committee is the
+    /// bootstrap committee: `Register` is refused, and only its own seats
+    /// bond, top up and leave. Zero is no bootstrap committee and no churn
+    /// cap, which only a devnet may run; a value-bearing genesis names one at
+    /// least [`MIN_CONTROL_NOTICE_SECS`] after its own timestamp.
+    pub opening_time: u64,
 }
 
 impl Params {
@@ -100,6 +154,8 @@ impl Params {
         downtime_threshold_bps: 5_000,
         jail_epochs: 2,
         max_commission_bps: 2_000,
+        min_stake_age_secs: 0,
+        opening_time: 0,
     };
 
     /// These parameters with the mainnet unbonding and jail windows, in
@@ -124,8 +180,9 @@ impl Params {
     }
 
     /// Whether every basis-point field is at most 100%, the unbonding delay
-    /// is at least one epoch, and neither delay passes its maximum
-    /// ([`MAX_UNBONDING_EPOCHS`], [`MAX_JAIL_EPOCHS`]). At zero, funds would
+    /// is at least one epoch, and no delay passes its maximum
+    /// ([`MAX_UNBONDING_EPOCHS`], [`MAX_JAIL_EPOCHS`],
+    /// [`MAX_STAKE_AGE_SECS`]). At zero, funds would
     /// leave at the next boundary and the window in which evidence can still
     /// slash them would be empty.
     #[must_use]
@@ -138,6 +195,7 @@ impl Params {
             && self.unbonding_epochs > 0
             && self.unbonding_epochs <= MAX_UNBONDING_EPOCHS
             && self.jail_epochs <= MAX_JAIL_EPOCHS
+            && self.min_stake_age_secs <= MAX_STAKE_AGE_SECS
             && !self.min_self_bond.is_zero()
     }
 }

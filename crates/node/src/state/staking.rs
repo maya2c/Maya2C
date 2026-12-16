@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use maya_staking::{Amount, Params, Staking, Status, Unbonding, ValidatorRecord};
+use maya_staking::{Amount, Entry, Leave, Params, Staking, Status, Unbonding, ValidatorRecord};
 
 /// Staking record format. 2 since ADR-046 widened every amount to 256 bits; 3
 /// adds the stake added this epoch (earns from the next). A version-1 or -2
@@ -29,6 +29,13 @@ const RECORD_VERSION: u8 = 3;
 /// only while one waits, so a record with none keeps its version-3 bytes and
 /// every state root that never held a waiting exit is unchanged.
 const RECORD_VERSION_EXITS: u8 = 4;
+
+/// Version 4's layout, its exits possibly empty, plus the churn section
+/// (ADR-185): the activation delay, stake waiting to enter, withdrawals
+/// waiting to leave, and what left this epoch. Written only while any of
+/// them differs from zero or empty, so a record without churn state keeps
+/// its version-3 or -4 bytes.
+const RECORD_VERSION_CHURN: u8 = 5;
 
 use crate::core::codec::ByteReader;
 use crate::error::{NodeError, Result};
@@ -133,8 +140,9 @@ pub fn decode_weights(bytes: &[u8]) -> Result<Vec<u64>> {
     Ok(weights)
 }
 
-/// Each member's total stake (self bond plus delegations), committee order:
-/// the weights an epoch votes with.
+/// Each member's voting stake (self bond plus delegations, less what has not
+/// entered under the churn cap, ADR-185), committee order: the weights an
+/// epoch votes with.
 ///
 /// The DAG-BFT engine weighs votes in `u64` (summed in `u128`). Stakes are
 /// 256-bit (ADR-046), so when the largest stake does not fit a `u64`, every
@@ -148,25 +156,34 @@ pub fn decode_weights(bytes: &[u8]) -> Result<Vec<u64>> {
 /// of the committee's weight, whatever stake it gathers
 /// ([`cap_operator_weights`](crate::state::weight_cap::cap_operator_weights)). Stake above the cap still earns: rewards
 /// are paid on stake (`maya-staking`), never on these weights.
+///
+/// Then the same cap per seat (ADR-185 amendment 2026-12-16). The operator
+/// cap groups seats by payout address, which costs nothing to multiply, and
+/// returns the weights uncapped below five operators. The seat cap cannot be
+/// evaded that way: each seat is capped whatever address it pays, and a seat
+/// is a bonded validator that entered under the churn cap. Where the
+/// operator cap holds, every seat is already within it (a seat is part of an
+/// operator), so this pass moves a weight by at most the operator cap's
+/// rounding unit; it binds where the operator cap cannot, with five or more
+/// seats under fewer than five operators.
 #[must_use]
 pub fn stake_weights(staking: &maya_staking::Staking, active: &[[u8; 32]]) -> Vec<u64> {
     let operators: Vec<[u8; 32]> = active
         .iter()
         .map(|id| staking.validators.get(id).map_or(*id, |v| v.operator))
         .collect();
-    crate::state::weight_cap::cap_operator_weights(&uncapped_weights(staking, active), &operators)
+    let by_operator = crate::state::weight_cap::cap_operator_weights(
+        &uncapped_weights(staking, active),
+        &operators,
+    );
+    crate::state::weight_cap::cap_operator_weights(&by_operator, active)
 }
 
 fn uncapped_weights(staking: &maya_staking::Staking, active: &[[u8; 32]]) -> Vec<u64> {
-    let stakes: Vec<maya_staking::Amount> = active
-        .iter()
-        .map(|id| {
-            staking.validators.get(id).map_or(
-                maya_staking::Amount::ZERO,
-                maya_staking::ValidatorRecord::total,
-            )
-        })
-        .collect();
+    // Voting stake, not total: stake still waiting to enter (ADR-185) is
+    // bonded but must not vote.
+    let stakes: Vec<maya_staking::Amount> =
+        active.iter().map(|id| staking.voting_stake(id)).collect();
     let largest = stakes
         .iter()
         .copied()
@@ -253,6 +270,10 @@ fn read_params(r: &mut ByteReader<'_>) -> Result<Params> {
         downtime_threshold_bps: read_u16(r)?,
         jail_epochs: r.read_u64()?,
         max_commission_bps: read_u16(r)?,
+        // Not in the parameter block, so records without churn state keep
+        // their bytes: a version-5 record's churn section sets them (ADR-185).
+        min_stake_age_secs: 0,
+        opening_time: 0,
     })
 }
 
@@ -334,10 +355,10 @@ fn decode_pending(r: &mut ByteReader<'_>, staking: &mut Staking) -> Result<()> {
 /// The waiting exits of a version-4 record: at least one (an empty set is
 /// written as version 3), ids ascending, each a bonded, untombstoned
 /// validator, so one state has one encoding.
-fn decode_exits(r: &mut ByteReader<'_>, staking: &mut Staking) -> Result<()> {
+fn decode_exits(r: &mut ByteReader<'_>, staking: &mut Staking, may_be_empty: bool) -> Result<()> {
     let refused = || NodeError::Decode("staking exits empty, out of order or unknown".into());
     let n = r.read_record_len(32)?;
-    if n == 0 {
+    if n == 0 && !may_be_empty {
         return Err(refused());
     }
     let mut prev: Option<[u8; 32]> = None;
@@ -356,13 +377,110 @@ fn decode_exits(r: &mut ByteReader<'_>, staking: &mut Staking) -> Result<()> {
     Ok(())
 }
 
+/// Whether `s` holds any churn state (ADR-185), and so needs version 5.
+fn has_churn(s: &Staking) -> bool {
+    s.params.min_stake_age_secs != 0
+        || s.params.opening_time != 0
+        || s.clock != 0
+        || s.epoch_start != 0
+        || !s.entering.is_empty()
+        || !s.leaving.is_empty()
+        || !s.left.is_zero()
+}
+
+fn put_churn(out: &mut Vec<u8>, s: &Staking) {
+    put_u64(out, s.params.min_stake_age_secs);
+    put_u64(out, s.params.opening_time);
+    put_u64(out, s.clock);
+    put_u64(out, s.epoch_start);
+    put_u64(out, s.entering.len() as u64);
+    for e in &s.entering {
+        out.extend_from_slice(&e.owner);
+        out.extend_from_slice(&e.validator);
+        put_amount(out, e.amount);
+        put_u64(out, e.ready_time);
+        out.push(u8::from(e.delegation));
+    }
+    put_u64(out, s.leaving.len() as u64);
+    for l in &s.leaving {
+        out.extend_from_slice(&l.owner);
+        out.extend_from_slice(&l.validator);
+        put_amount(out, l.amount);
+        out.push(u8::from(l.delegation));
+    }
+    put_amount(out, s.left);
+}
+
+fn read_kind(r: &mut ByteReader<'_>) -> Result<bool> {
+    match r.read_u8()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        t => Err(NodeError::Decode(format!("staking churn kind {t}"))),
+    }
+}
+
+/// The churn section of a version-5 record. Every entry non-zero and bonded
+/// to a known validator, ready times never falling along the queue (the
+/// order `activate` relies on), and the section not all default, so one
+/// state has one encoding.
+fn decode_churn(r: &mut ByteReader<'_>, staking: &mut Staking) -> Result<()> {
+    let refused = || NodeError::Decode("staking churn section out of order or range".into());
+    staking.params.min_stake_age_secs = r.read_u64()?;
+    staking.params.opening_time = r.read_u64()?;
+    staking.clock = r.read_u64()?;
+    staking.epoch_start = r.read_u64()?;
+    // The span start is a boundary the clock has already passed.
+    if !staking.params.is_valid() || staking.epoch_start > staking.clock {
+        return Err(refused());
+    }
+    let n = r.read_record_len(32 + 32 + 32 + 8 + 1)?;
+    for _ in 0..n {
+        let e = Entry {
+            owner: r.read_array()?,
+            validator: r.read_array()?,
+            amount: read_amount(r)?,
+            ready_time: r.read_u64()?,
+            delegation: read_kind(r)?,
+        };
+        let falls = staking
+            .entering
+            .last()
+            .is_some_and(|prev| prev.ready_time > e.ready_time);
+        if e.amount.is_zero() || falls || !staking.validators.contains_key(&e.validator) {
+            return Err(refused());
+        }
+        staking.entering.push(e);
+    }
+    let n = r.read_record_len(32 + 32 + 32 + 1)?;
+    for _ in 0..n {
+        let l = Leave {
+            owner: r.read_array()?,
+            validator: r.read_array()?,
+            amount: read_amount(r)?,
+            delegation: read_kind(r)?,
+        };
+        if l.amount.is_zero() || !staking.validators.contains_key(&l.validator) {
+            return Err(refused());
+        }
+        staking.leaving.push(l);
+    }
+    staking.left = read_amount(r)?;
+    if !has_churn(staking) {
+        return Err(refused());
+    }
+    Ok(())
+}
+
 impl StakingRecord {
     /// Encodes the record. Canonical: every map is written in key order.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let s = &self.staking;
         // Record version 2: every amount is 256-bit (ADR-046).
-        let version = if s.exits.is_empty() {
+        let churn = has_churn(s);
+        let version = if churn {
+            RECORD_VERSION_CHURN
+        } else if s.exits.is_empty() {
             RECORD_VERSION
         } else {
             RECORD_VERSION_EXITS
@@ -408,11 +526,14 @@ impl StakingRecord {
             out.extend_from_slice(v);
             put_amount(&mut out, *amount);
         }
-        if !s.exits.is_empty() {
+        if churn || !s.exits.is_empty() {
             put_u64(&mut out, s.exits.len() as u64);
             for id in &s.exits {
                 out.extend_from_slice(id);
             }
+        }
+        if churn {
+            put_churn(&mut out, s);
         }
         put_u64(&mut out, self.epoch_blocks);
         put_u64(&mut out, self.last_round);
@@ -430,7 +551,7 @@ impl StakingRecord {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut r = ByteReader::new(bytes);
         let version = r.read_u8()?;
-        if version != RECORD_VERSION && version != RECORD_VERSION_EXITS {
+        if ![RECORD_VERSION, RECORD_VERSION_EXITS, RECORD_VERSION_CHURN].contains(&version) {
             return Err(NodeError::Decode("staking record version".to_string()));
         }
         let params = read_params(&mut r)?;
@@ -472,7 +593,12 @@ impl StakingRecord {
             .collect::<Result<BTreeSet<_>>>()?;
         decode_pending(&mut r, &mut staking)?;
         if version == RECORD_VERSION_EXITS {
-            decode_exits(&mut r, &mut staking)?;
+            decode_exits(&mut r, &mut staking, false)?;
+        }
+        if version == RECORD_VERSION_CHURN {
+            // Version 5 writes the exits section even when it is empty.
+            decode_exits(&mut r, &mut staking, true)?;
+            decode_churn(&mut r, &mut staking)?;
         }
         let record = Self {
             staking,
@@ -548,6 +674,9 @@ mod tests {
                 .register([n; 32], [n; 32], Amount::from_u64(5_000), 0)
                 .unwrap();
         }
+        // Settled into the committee, as genesis leaves its bonds, so the
+        // record has no churn section (ADR-185) and the floor counts all four.
+        staking.entering.clear();
         let record = |staking: Staking| StakingRecord {
             staking,
             epoch_blocks: 600,
@@ -582,6 +711,114 @@ mod tests {
         );
     }
 
+    /// ADR-185: waiting stake, waiting withdrawals, the minimum stake age, the
+    /// opening time and the certified clock are state. They round-trip in a
+    /// version-5 record, an all-default section is refused as a second
+    /// encoding, and a queue whose ready times fall is refused.
+    #[test]
+    fn cheap_stake_takeover_churn_state_round_trips_in_a_version_5_record() {
+        let params = Params {
+            min_stake_age_secs: 7_200,
+            opening_time: 1_000,
+            ..Params::DEVNET
+        };
+        let mut staking = Staking::new(params).unwrap();
+        staking.observe_time(1_000);
+        for n in 1..=8u8 {
+            staking
+                .register([n; 32], [n; 32], Amount::from_u64(1_000), 0)
+                .unwrap();
+        }
+        staking.entering.clear();
+        staking.active = (1..=8u8).map(|n| [n; 32]).collect();
+        staking
+            .register([9; 32], [9; 32], Amount::from_u64(1_000), 0)
+            .unwrap();
+        staking
+            .delegate([10; 32], [1; 32], Amount::from_u64(50))
+            .unwrap();
+        // The first whole exit of an epoch always starts; the second is over
+        // the cap and waits.
+        staking
+            .unbond([1; 32], [1; 32], Amount::from_u64(1_000))
+            .unwrap();
+        staking
+            .unbond([2; 32], [2; 32], Amount::from_u64(1_000))
+            .unwrap();
+        assert_eq!(staking.leaving.len(), 1);
+        let record = |staking: Staking| StakingRecord {
+            staking,
+            epoch_blocks: 600,
+            last_round: 0,
+            expected: BTreeMap::new(),
+            authored: BTreeMap::new(),
+        };
+        let churned = record(staking.clone());
+        let bytes = churned.encode();
+        assert_eq!(bytes[0], RECORD_VERSION_CHURN);
+        let back = StakingRecord::decode(&bytes).unwrap();
+        assert_eq!(back, churned);
+        assert_eq!(back.encode(), bytes);
+
+        // The minimum age alone is churn state.
+        let quiet = record(Staking::new(params).unwrap());
+        assert_eq!(quiet.encode()[0], RECORD_VERSION_CHURN);
+        assert_eq!(StakingRecord::decode(&quiet.encode()).unwrap(), quiet);
+        // An all-default section is a second encoding of a version-3 state.
+        let mut plain = record(Staking::new(Params::DEVNET).unwrap()).encode();
+        assert_eq!(plain[0], RECORD_VERSION);
+        plain[0] = RECORD_VERSION_CHURN;
+        let at = plain.len() - 32;
+        let mut section = 0u64.to_le_bytes().to_vec(); // exits
+        for _ in 0..4 {
+            section.extend_from_slice(&0u64.to_le_bytes()); // age, opening, clock, span start
+        }
+        section.extend_from_slice(&0u64.to_le_bytes()); // entering
+        section.extend_from_slice(&0u64.to_le_bytes()); // leaving
+        section.extend_from_slice(&[0; 32]); // left
+        plain.splice(at..at, section);
+        assert!(StakingRecord::decode(&plain).is_err());
+
+        // Ready times never fall along the queue.
+        let mut falling = staking;
+        falling.entering.push(maya_staking::Entry {
+            owner: [3; 32],
+            validator: [3; 32],
+            amount: Amount::from_u64(1),
+            ready_time: 0,
+            delegation: false,
+        });
+        assert!(StakingRecord::decode(&record(falling).encode()).is_err());
+    }
+
+    /// ADR-185 amendment 2026-12-16: one operator running six seats is below
+    /// the five operators the operator cap needs, so that cap leaves the
+    /// weights alone; the seat cap still holds the heavy seat to a fifth.
+    #[test]
+    fn cheap_stake_takeover_one_seat_is_capped_at_a_fifth_even_under_one_operator() {
+        let mut staking = Staking::new(Params::DEVNET).unwrap();
+        for n in 1..=6u8 {
+            let bond = if n == 1 { 10_000 } else { 1_000 };
+            staking
+                .register([0xEE; 32], [n; 32], Amount::from_u64(bond), 0)
+                .unwrap();
+        }
+        staking.entering.clear();
+        let active: Vec<[u8; 32]> = (1..=6u8).map(|n| [n; 32]).collect();
+        let operators = vec![[0xEE; 32]; 6];
+        let uncapped = uncapped_weights(&staking, &active);
+        assert_eq!(
+            crate::state::weight_cap::cap_operator_weights(&uncapped, &operators),
+            uncapped,
+            "one operator: the operator cap cannot bind"
+        );
+        // Water-filling: c = 2,000 × 5,000 ÷ 8,000 = 1,250, a fifth of 6,250.
+        assert_eq!(
+            stake_weights(&staking, &active),
+            vec![1_250, 1_000, 1_000, 1_000, 1_000, 1_000]
+        );
+    }
+
     #[test]
     fn a_validator_id_is_the_hash_of_its_key_not_the_key() {
         assert_ne!(validator_id(&[1; 1952]), validator_id(&[2; 1952]));
@@ -609,6 +846,8 @@ mod pending_tests {
             .unwrap();
         staking.pending_self.clear();
         staking.pending_delegations.clear();
+        // Settled, as genesis leaves its bonds: no churn section (ADR-185).
+        staking.entering.clear();
         let record = StakingRecord {
             staking,
             epoch_blocks: 600,

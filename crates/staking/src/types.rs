@@ -97,6 +97,9 @@ pub enum StakeError {
     Tombstoned,
     /// The validator's whole bond is already waiting to leave (CON-07).
     Leaving,
+    /// Registration has not opened: the genesis committee is still the
+    /// bootstrap committee (ADR-185 amendment 2026-12-16).
+    NotOpen,
     /// Arithmetic would overflow.
     Overflow,
 }
@@ -128,6 +131,51 @@ pub struct Staking {
     /// bonded, seated and slashable, and its bond starts unbonding at the
     /// first epoch boundary where the set keeps `MIN_COMMITTEE` without it.
     pub exits: BTreeSet<ValidatorId>,
+    /// Stake bonded but not yet counted toward the committee (ADR-185), in
+    /// queue order. It is in the records above, held and slashable; it only
+    /// does not vote.
+    pub entering: Vec<Entry>,
+    /// Withdrawals waiting for room under the leave cap (ADR-185), in queue
+    /// order. Their funds stay bonded, seated and slashable until admitted.
+    pub leaving: Vec<Leave>,
+    /// Committee stake withdrawn this epoch, against the leave cap.
+    pub left: Amount,
+    /// Certified time (Unix seconds) of the newest block this state has
+    /// seen ([`Self::observe_time`]): what the opening time, the minimum
+    /// stake age and the churn budget are measured against. Never falls.
+    pub clock: u64,
+    /// Certified time of the last epoch boundary: the start of the span the
+    /// churn budget is a rate over. Zero until the first time is observed.
+    pub epoch_start: u64,
+}
+
+/// Stake waiting to count toward the committee (ADR-185).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Who bonded it: the operator for a self bond, else the delegator.
+    pub owner: Address,
+    /// The validator it is bonded to.
+    pub validator: ValidatorId,
+    /// How much still waits.
+    pub amount: Amount,
+    /// First certified time it may count at: the clock when it was bonded
+    /// plus `min_stake_age_secs`.
+    pub ready_time: u64,
+    /// A delegation, not the operator's self bond.
+    pub delegation: bool,
+}
+
+/// A withdrawal waiting for room under the leave cap (ADR-185).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Leave {
+    /// Who withdraws: the operator for a self bond, else the delegator.
+    pub owner: Address,
+    /// The validator it leaves.
+    pub validator: ValidatorId,
+    /// How much.
+    pub amount: Amount,
+    /// A delegation, not the operator's self bond.
+    pub delegation: bool,
 }
 
 /// One validator's stake as seen by selection and metrics.
@@ -160,6 +208,11 @@ impl Staking {
             pending_self: BTreeMap::new(),
             pending_delegations: BTreeMap::new(),
             exits: BTreeSet::new(),
+            entering: Vec::new(),
+            leaving: Vec::new(),
+            left: Amount::ZERO,
+            clock: 0,
+            epoch_start: 0,
         })
     }
 
@@ -179,17 +232,24 @@ impl Staking {
             .try_fold(Amount::ZERO, Amount::checked_add)
     }
 
-    /// Every eligible validator's total stake, largest first, ties by id.
+    /// Every eligible validator's voting stake ([`Self::voting_stake`]),
+    /// largest first, ties by id. A validator none of whose stake has entered
+    /// yet is not ranked: it is not a member, and the committee floor must not
+    /// count it as a replacement (ADR-185).
     #[must_use]
     pub fn ranked(&self) -> Vec<Stake> {
+        let queued = self.queued_by_validator();
         let mut ranked: Vec<Stake> = self
             .validators
             .iter()
             .filter(|(_, v)| self.is_eligible(v))
             .map(|(id, v)| Stake {
                 id: *id,
-                amount: v.total(),
+                amount: v
+                    .total()
+                    .saturating_sub(queued.get(id).copied().unwrap_or(Amount::ZERO)),
             })
+            .filter(|s| !s.amount.is_zero())
             .collect();
         ranked.sort_by(|a, b| b.amount.cmp(&a.amount).then(a.id.cmp(&b.id)));
         ranked

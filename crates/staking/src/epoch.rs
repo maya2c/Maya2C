@@ -62,6 +62,11 @@ impl Staking {
         participation: &Participation,
         reward_pool: Amount,
     ) -> Result<EpochOutcome, StakeError> {
+        // The ending committee's stake over the certified time since the last
+        // boundary, before this boundary changes either: the churn cap for
+        // both directions (ADR-185). The next span starts here.
+        let budget = self.churn_budget();
+        self.epoch_start = self.clock;
         let mut out = EpochOutcome::default();
         let unpaid = self.punish_downtime(participation, &mut out)?;
         self.pay_rewards(&unpaid, reward_pool, &mut out)?;
@@ -70,6 +75,8 @@ impl Staking {
         // Before the epoch moves on, so an exit that waited releases
         // `unbonding_epochs` after this boundary, like an unbond sent now.
         self.process_exits()?;
+        self.process_leaves(budget)?;
+        self.left = Amount::ZERO;
         self.epoch = self.epoch.checked_add(1).ok_or(StakeError::Overflow)?;
         self.release(&mut out);
         // A record with funds still unbonding stays, even at zero stake: evidence
@@ -85,6 +92,11 @@ impl Staking {
         self.validators.retain(|id, v| {
             v.status == Status::Tombstoned || !v.total().is_zero() || unbonding.contains(id)
         });
+        // Unconditionally, not inside the budgeted walk below (ADR-185).
+        self.drop_orphaned_queue_items();
+        // Stake whose minimum age has passed by this block's certified time
+        // is ready; before selection, so what enters ranks now.
+        self.activate(budget);
         self.active = self.next_committee();
         out.active.clone_from(&self.active);
         Ok(out)
@@ -97,7 +109,8 @@ impl Staking {
         if self.exits.is_empty() {
             return Ok(());
         }
-        let mut eligible = self.ranked().len();
+        let ranked: BTreeSet<ValidatorId> = self.ranked().iter().map(|s| s.id).collect();
+        let mut eligible = ranked.len();
         for id in core::mem::take(&mut self.exits) {
             let Some(v) = self.validators.get(&id) else {
                 continue;
@@ -107,7 +120,9 @@ impl Staking {
                 continue;
             }
             let (operator, bond) = (v.operator, v.self_bond);
-            if self.is_eligible(v) {
+            // Counted as the floor counts: only validators whose stake has
+            // entered hold a seat (ADR-185).
+            if ranked.contains(&id) {
                 if eligible <= MIN_COMMITTEE {
                     self.exits.insert(id);
                     continue;

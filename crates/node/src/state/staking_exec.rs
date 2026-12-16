@@ -321,6 +321,12 @@ impl StateDB {
         let Some(mut record) = self.staking_record(overlay)? else {
             return Ok(());
         };
+        // The block's certified time (the header timestamp, the median of its
+        // certified vertex times) moves the staking clock: the opening time,
+        // the minimum stake age and the churn budget are measured on it
+        // (ADR-185). After the block's transactions, so they ran on the
+        // previous block's time, which every node agrees on.
+        record.staking.observe_time(header.timestamp);
         // The epoch's committee as the engine ran it, not `active`: a
         // mid-epoch tombstone leaves `active` but not the leader schedule.
         // Where no record was written the engine runs `active` as committed
