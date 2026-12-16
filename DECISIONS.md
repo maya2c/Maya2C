@@ -1183,6 +1183,19 @@ curve25519-dalek's AVX-512 IFMA backend returns wrong scalar multiplications for
 - **`flags` must be 0.** Bit 0 is reserved for the claim window (hook X5). Any value decodes; a set bit is refused at every height until a binary that implements it activates it.
 - **Checked before any signature and past the verified-signature cache.** The cache key has no height, so the check runs on every call. The mempool refuses an expired transaction at tip + 1 and, on a DAG-BFT node, evicts expired entries each committed round (the proof-of-work devnet miner settles no rounds; there an expired entry holds pool room until displaced, and building and staging still refuse it).
 - **Domains unchanged.** `tx.v5`, `tx.suite.v3` and `tx.multisig.v3` arrived in the same unmerged PR (#573), and no signature under the layout without the terms was ever persisted.
+## 2026-12-01 — Keyless protocol addresses never send (ADR-157)
+
+The mining reserve, the fee collector, the fee sink and a new promise-bond
+reserve address are on one compiled list, and a transaction whose derived
+sender is on it is invalid before every other rule, its signatures included
+(spec/03 STF-11). It was already true that nobody holds a key for them, but
+only as a consequence of how addresses are derived; a future suite or policy
+format could break that silently. Now it is a rule with vectors, checked at
+apply, at mempool admission and preflight, and by the stateless verifier the
+light client uses, so a light client cannot accept a block full nodes refuse. Paying these addresses is unaffected. The
+promise-bond address follows the other reserves' ASCII-tag form; whether
+genesis funds it is a separate decision (owner decision 2026-11-30, hook
+X14).
 
 ## 2026-12-05 — Governance and migration windows are sized for one-second blocks before genesis (Eric)
 

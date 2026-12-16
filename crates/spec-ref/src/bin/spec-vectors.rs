@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use maya_spec_ref::balance::Balance;
 use maya_spec_ref::fees::MAX_BASE_FEE_PER_BYTE;
-use maya_spec_ref::stf::{Account, ExpiryRule, Transfer, apply_block, check_expiry};
+use maya_spec_ref::stf::{Account, ExpiryRule, KEYLESS, Transfer, apply_block, check_expiry};
 use maya_spec_ref::wire::{self, Frame};
 use maya_spec_ref::{Address, consensus, fees, header, mining, root, signing};
 use serde_json::{Value, json};
@@ -302,6 +302,7 @@ fn state_transitions(k: &BTreeMap<String, Address>) -> Value {
     ];
     let cases: Vec<Value> = cases
         .into_iter()
+        .chain(keyless_cases(k))
         .chain(declared_root_cases(k))
         .chain(expiry_cases())
         .chain(tx_terms_cases())
@@ -428,6 +429,52 @@ fn tx_terms_cases() -> Vec<Value> {
             json!({"id": id, "rules": ["TX-7"], "fn": "tx_terms", "valid_until": valid_until.to_string(), "flags": flags, "height": height.to_string(), "expect": expect})
         })
         .collect()
+}
+
+/// STF-11: each keyless protocol address, funded and carrying a transfer
+/// whose signatures are marked valid, is refused; so is a block in which one
+/// follows a good transfer (STF-8); paying them stays valid. No key exists for
+/// these addresses, so a signature marked valid here stands for a broken
+/// scheme: the case the rule is for.
+fn keyless_cases(k: &BTreeMap<String, Address>) -> Vec<Value> {
+    let names = [
+        "mining-reserve",
+        "fee-collector",
+        "fee-sink",
+        "promise-bond",
+    ];
+    let mut cases: Vec<Value> = names
+        .iter()
+        .zip(KEYLESS)
+        .map(|(name, address)| {
+            let from = hex(&address);
+            stf_case(
+                k,
+                &format!("keyless-{name}-never-sends"),
+                &["STF-11"],
+                &json!([acct(&from, 1000, 0)]),
+                &json!([tx(&from, 0, &[("k1", 1)])]),
+            )
+        })
+        .collect();
+    let collector = hex(&KEYLESS[1]);
+    cases.push(stf_case(
+        k,
+        "keyless-sender-voids-block",
+        &["STF-11", "STF-8"],
+        &json!([acct("k0", 100, 0), acct(&collector, 100, 0)]),
+        &json!([tx("k0", 0, &[("k1", 10)]), tx(&collector, 0, &[("k1", 10)])]),
+    ));
+    let paid: Vec<String> = KEYLESS.iter().map(|a| hex(a)).collect();
+    let outputs: Vec<(&str, u64)> = paid.iter().map(|a| (a.as_str(), 5)).collect();
+    cases.push(stf_case(
+        k,
+        "keyless-recipients-are-credited",
+        &["STF-11", "STF-5"],
+        &json!([acct("k0", 100, 0)]),
+        &json!([tx("k0", 0, &outputs)]),
+    ));
+    cases
 }
 
 fn fee_vectors() -> Value {
@@ -723,6 +770,165 @@ fn prune_cases() -> Vec<Value> {
             };
             json!({"id": id, "rules": ["CON-8"], "fn": "prune_horizon", "height": height.to_string(), "horizon": horizon.to_string(), "expect": expect})
         })
+        .collect()
+}
+
+/// CON-28 and CON-29: a protocol-version schedule entry. `(id, last_version,
+/// last_height, earliest, latest, version, activation)`; heights are chosen
+/// around the compiled lead and horizon so each case sits on a boundary.
+fn schedule_cases() -> Vec<Value> {
+    let lead = consensus::MIN_UPGRADE_LEAD_BLOCKS;
+    let horizon = consensus::MAX_SCHEDULE_HORIZON_BLOCKS;
+    let now = 1_000u64;
+    let pending = now + lead;
+    let cases: [(&str, u32, u64, u64, u64, u32, u64); 13] = [
+        (
+            "schedule-first-version-is-two",
+            1,
+            0,
+            now,
+            now,
+            2,
+            now + lead,
+        ),
+        (
+            "schedule-first-version-three-is-refused",
+            1,
+            0,
+            now,
+            now,
+            3,
+            now + lead,
+        ),
+        (
+            "schedule-first-version-one-is-refused",
+            1,
+            0,
+            now,
+            now,
+            1,
+            now + lead,
+        ),
+        (
+            "schedule-version-max-is-refused",
+            1,
+            0,
+            now,
+            now,
+            u32::MAX,
+            now + lead,
+        ),
+        (
+            "schedule-next-after-three-is-four",
+            3,
+            pending,
+            now,
+            now,
+            4,
+            pending + 1,
+        ),
+        (
+            "schedule-five-after-three-is-refused",
+            3,
+            pending,
+            now,
+            now,
+            5,
+            pending + 1,
+        ),
+        (
+            "schedule-same-version-is-refused",
+            3,
+            pending,
+            now,
+            now,
+            3,
+            pending + 1,
+        ),
+        (
+            "schedule-next-version-at-the-last-height-is-refused",
+            3,
+            pending,
+            now,
+            now,
+            4,
+            pending,
+        ),
+        ("schedule-at-the-horizon", 1, 0, now, now, 2, now + horizon),
+        (
+            "schedule-one-past-the-horizon-is-refused",
+            1,
+            0,
+            now,
+            now,
+            2,
+            now + horizon + 1,
+        ),
+        (
+            "schedule-one-short-of-the-lead-is-refused",
+            1,
+            0,
+            now,
+            now,
+            2,
+            now + lead - 1,
+        ),
+        (
+            "schedule-window-horizon-from-the-earliest",
+            1,
+            0,
+            now,
+            now + 100_000,
+            2,
+            now + horizon,
+        ),
+        (
+            "schedule-window-past-the-horizon-from-the-earliest-is-refused",
+            1,
+            0,
+            now,
+            now + 100_000,
+            2,
+            now + horizon + 1,
+        ),
+    ];
+    cases
+        .iter()
+        .map(
+            |&(id, last_version, last_height, earliest, latest, version, activation)| {
+                let entry = consensus::ScheduleEntry {
+                    last_version,
+                    last_height,
+                    earliest,
+                    latest,
+                    version,
+                    activation,
+                };
+                let expect = match consensus::schedule_entry(&entry) {
+                    Ok(()) => json!({"result": "ok"}),
+                    Err(e) => json!({"result": "error", "error": e}),
+                };
+                let rule = if id.contains("horizon") || id.contains("lead") {
+                    "CON-29"
+                } else {
+                    "CON-28"
+                };
+                json!({
+                    "id": id,
+                    "rules": [rule],
+                    "fn": "schedule_entry",
+                    "lead": lead.to_string(),
+                    "horizon": horizon.to_string(),
+                    "last_version": last_version,
+                    "last_height": last_height.to_string(),
+                    "earliest": earliest.to_string(),
+                    "latest": latest.to_string(),
+                    "version": version,
+                    "activation": activation.to_string(),
+                    "expect": expect
+                })
+            },
+        )
         .collect()
 }
 
@@ -1023,6 +1229,7 @@ fn consensus_vectors() -> Value {
         pow_cases(),
         fork_choice_cases(),
         prune_cases(),
+        schedule_cases(),
         header_version_cases(),
         median_time_cases(),
         verification_cases(),
