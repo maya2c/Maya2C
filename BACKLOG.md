@@ -90,6 +90,25 @@ for Eric; the other two are engineering.
   timing tests are `#[ignore]`d, so only the shape bounds guard compile time
   in CI.
 
+## P1 — key derivation follow-ups (ADR-159 review, 2026-12-05)
+
+Both must be settled before any genesis key is made under CRY-12 (build-map
+item L8.3); after that, changing either moves accounts.
+
+- **KD1 — passphrase normalisation.** `hd::seed_from_mnemonic` hashes the
+  passphrase bytes as given (CRY-12). A non-ASCII passphrase typed as NFC on
+  one device and NFD on another gives two different seeds and no error.
+  Decide: NFKD-normalise (BIP-39's rule; moves any existing account whose
+  passphrase is not already NFKD), or refuse a passphrase that is not already
+  NFKD (keeps CRY-12 as written and every ASCII passphrase). `unicode-normalization`
+  is already a dependency of `maya-wallet-core`. Spec, vectors and wallet
+  change together. Eric's decision.
+- **KD2 — genesis keys from a kept seed.** The ceremony's root, treasury and
+  council keys and `l1-wallet generate` keep only the expanded key (ADR-159,
+  "What it records that was implicit"). L8.3 derives each genesis key from a
+  mnemonic or a retained chain key (CRY-10/CRY-12) or a retained `ξ`, and
+  records which; council keys need a written rule first.
+
 ## P1 — frozen-node findings (CATALOG §M research, 2026-11-10)
 
 Both are in the frozen node binary (bb4e0940), so they are recorded, not fixed.
