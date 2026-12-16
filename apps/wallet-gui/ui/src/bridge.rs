@@ -127,6 +127,9 @@ pub struct Confirmation {
     pub sender: String,
     /// Nonce.
     pub nonce: u64,
+    /// The signed expiry (TX-7): `Block N` or `No expiry`.
+    #[serde(default)]
+    pub valid_until: String,
     /// Recipient, grouped Bech32m (transfers only).
     pub recipient: Option<String>,
     /// Amount in display units (transfers only).

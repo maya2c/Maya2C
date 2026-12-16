@@ -201,7 +201,8 @@ fn hostile_frames_are_refused_before_any_signature_is_read() {
     trailing.push(0);
     assert!(Transaction::from_bytes(&trailing).is_err());
 
-    // Locate the approval count: after version, io, policy and nonce.
+    // Locate the approval count: after version, io, policy, nonce and the
+    // signed terms (`valid_until_u64 ‖ flags_u8`, TX-7).
     // One input, one output; an output is a 32-byte amount (ADR-046) and an address.
     let io = 8 + 36 + 8 + 64;
     let policy_len = tx
@@ -211,7 +212,7 @@ fn hostile_frames_are_refused_before_any_signature_is_read() {
         .policy()
         .encode()
         .len();
-    let count_at = 1 + io + policy_len + 8;
+    let count_at = 1 + io + policy_len + 8 + 9;
     assert_eq!(bytes[count_at], 3);
 
     let mut too_many = bytes.clone();

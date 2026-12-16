@@ -21,7 +21,9 @@
 //! the suite is admissible — runs on every call, before the cache is
 //! consulted; what is cached is the signature check alone. Multisig
 //! (v8) frames are verified every time: their threshold rules read policy in
-//! more than one place. Only *successes* are stored.
+//! more than one place. Only *successes* are stored. A frame's signed terms
+//! (`valid_until` and flags, TX-7) are height-dependent too, and are checked on
+//! every call before the cache is consulted.
 //!
 //! Bounded FIFO: at capacity the oldest entry goes. An evicted entry costs one
 //! re-verification, never a wrong answer.
@@ -75,6 +77,10 @@ impl VerifiedCache {
             self.verifications.fetch_add(1, Ordering::Relaxed);
             return tx.verify_at(height, policy, chain);
         }
+        // The signed terms (TX-7) depend on the height, which the key does
+        // not cover: a frame cached while valid must still expire. Run on
+        // every call, like the suite's admissibility below.
+        tx.check_signed_terms(height)?;
         // Admissibility depends on height and policy, so it runs on every call
         // and before the cache: a hit may stand in for the signature check,
         // never for the rule. An untagged frame is the hybrid 0x30, exactly as

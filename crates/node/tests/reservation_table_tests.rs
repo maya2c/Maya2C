@@ -10,7 +10,7 @@
 //!
 //! A PR that makes a value live flips its row in the same commit; one that
 //! takes a number without touching the registry fails here. Spaces whose
-//! decoder is not on master yet (single-voice key kinds, hash ids) are
+//! decoder is not on master yet (single-voice key kinds) are
 //! checked for coverage only, and the PR that lands each decoder adds its
 //! check below.
 //!
@@ -23,6 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use custom_l1_node::core::block::HashId;
 use custom_l1_node::core::codec::ByteReader;
 use custom_l1_node::core::staking_payload::StakingAction;
 use custom_l1_node::core::{Transaction, TxKind};
@@ -156,6 +157,7 @@ fn every_numeric_table_covers_its_space_once() {
         ("evidence", 255),
         ("voicekey", 255),
         ("hashid", 15),
+        ("txflag", 7),
         ("annex", 255),
         ("suite", 255),
         ("kem", 255),
@@ -621,5 +623,39 @@ fn reserved_prefixes_clear_every_live_and_claimed_prefix() {
                 "reserved prefix {r:?} collides with {p:?}"
             );
         }
+    }
+}
+
+#[test]
+fn hash_ids_decode_exactly_when_live() {
+    for (id, status, _) in statuses("hashid", 15) {
+        let byte = u8::try_from(id).unwrap();
+        let decoded = HashId::from_byte(byte);
+        assert_eq!(
+            decoded.is_ok(),
+            status == "live",
+            "hash id {id} is `{status}` but from_byte gave {decoded:?}"
+        );
+        if let Ok(hash) = decoded {
+            assert_eq!(hash.to_byte(), byte, "hash id {id} round trip");
+        }
+    }
+}
+
+#[test]
+fn transaction_flag_bits_are_accepted_exactly_when_live() {
+    for (bit, status, _) in statuses("txflag", 7) {
+        let mut tx = Transaction::new(Vec::new(), Vec::new(), 0);
+        tx.flags = 1 << bit;
+        // Height 1 with no expiry: only the flag can refuse it (TX-7).
+        let message = match tx.check_signed_terms(1) {
+            Ok(()) => String::new(),
+            Err(e) => format!("{e}"),
+        };
+        assert_eq!(
+            message.is_empty(),
+            status == "live",
+            "flag bit {bit} is `{status}`; check_signed_terms said {message:?}"
+        );
     }
 }

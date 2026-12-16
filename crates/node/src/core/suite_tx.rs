@@ -19,17 +19,16 @@ use maya_crypto_pq::suite::{self as pq_suite, SignatureSuite, SuiteId};
 
 use crate::core::codec::ByteReader;
 use crate::core::payload::TxKind;
-use crate::core::transaction::{ChainTag, Transaction};
+use crate::core::transaction::{ChainTag, Transaction, signed_message};
 use crate::crypto::suites;
 use crate::error::{NodeError, Result};
 
 /// The wire version byte of a suite-tagged transaction.
 pub const WIRE_VERSION_SUITE: u8 = 7;
 
-/// Signing domain for suite-tagged transactions; bumped to v2 with chain-bound
-/// signatures (ADR-036). Suite-tagged transactions now commit to the chain's
-/// genesis block id to prevent cross-chain replay.
-const TX_DOMAIN_SUITE: &[u8] = b"custom-l1-node.tx.suite.v2";
+/// Signing domain for suite-tagged transactions; v2 with chain-bound
+/// signatures (ADR-036), v3 with the signed header (ADR-143).
+const TX_DOMAIN_SUITE: &[u8] = b"custom-l1-node.tx.suite.v3";
 
 /// One suite's key and signature, as a v7 transaction carries them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +60,8 @@ fn read_exact_len(reader: &mut ByteReader<'_>, expected: usize, what: &str) -> R
     }
 }
 
-/// The bytes a v7 transaction encodes without domain or chain tag.
+/// The bytes a v7 transaction encodes without domain or chain tag: io, suite,
+/// key, `nonce ‖ valid_until ‖ flags` (TX-7), kind.
 pub(crate) fn body_bytes(tx: &Transaction, auth: &SuiteAuth) -> Vec<u8> {
     let mut buf = Vec::with_capacity(32 + auth.public_key.len());
     tx.encode_io_into(&mut buf);
@@ -69,22 +69,24 @@ pub(crate) fn body_bytes(tx: &Transaction, auth: &SuiteAuth) -> Vec<u8> {
     write_len(&mut buf, auth.public_key.len());
     buf.extend_from_slice(&auth.public_key);
     buf.extend_from_slice(&tx.nonce.to_le_bytes());
+    tx.encode_terms_into(&mut buf);
     tx.kind.encode_into(&mut buf);
     buf
 }
 
 /// The bytes a v7 signature covers.
 ///
-/// Structure: `TX_DOMAIN_SUITE || chain_tag || body_bytes()`
+/// Structure: `TX_DOMAIN_SUITE || chain_tag || 7 || suite || body_bytes()`
 /// Includes the chain tag (ADR-036) to bind the signature to a specific chain,
-/// preventing cross-chain replay attacks.
+/// and the signed header (ADR-143) to bind it to this version's reading.
 pub(crate) fn signing_bytes(tx: &Transaction, auth: &SuiteAuth, chain: &ChainTag) -> Vec<u8> {
-    let body = body_bytes(tx, auth);
-    let mut buf = Vec::with_capacity(TX_DOMAIN_SUITE.len() + 32 + body.len());
-    buf.extend_from_slice(TX_DOMAIN_SUITE);
-    buf.extend_from_slice(&chain.0);
-    buf.extend_from_slice(&body);
-    buf
+    signed_message(
+        TX_DOMAIN_SUITE,
+        chain,
+        WIRE_VERSION_SUITE,
+        auth.suite.to_byte(),
+        &body_bytes(tx, auth),
+    )
 }
 
 /// The v7 wire encoding.
@@ -95,6 +97,7 @@ pub(crate) fn encode(tx: &Transaction, auth: &SuiteAuth) -> Vec<u8> {
     write_len(&mut buf, auth.public_key.len());
     buf.extend_from_slice(&auth.public_key);
     buf.extend_from_slice(&tx.nonce.to_le_bytes());
+    tx.encode_terms_into(&mut buf);
     match &auth.signature {
         Some(signature) => {
             buf.push(1);
@@ -117,6 +120,7 @@ pub(crate) fn decode(reader: &mut ByteReader<'_>) -> Result<Transaction> {
     read_exact_len(reader, info.public_key_len, "public key")?;
     let public_key = reader.read_slice(info.public_key_len)?.to_vec();
     let nonce = reader.read_u64()?;
+    let (valid_until, flags) = Transaction::decode_terms(reader)?;
     let signature = match reader.read_u8()? {
         0 => None,
         1 => {
@@ -150,6 +154,8 @@ pub(crate) fn decode(reader: &mut ByteReader<'_>) -> Result<Transaction> {
         )));
     }
     let mut tx = Transaction::with_kind(kind, nonce);
+    tx.valid_until = valid_until;
+    tx.flags = flags;
     tx.inputs = inputs;
     tx.outputs = outputs;
     tx.suite_auth = Some(Box::new(SuiteAuth {
@@ -198,9 +204,13 @@ impl Transaction {
     ///
     /// # Errors
     ///
-    /// As [`Transaction::verify`] for hybrid transactions;
+    /// [`Transaction::check_signed_terms`]'s refusals for every version; then
+    /// as [`Transaction::verify`] for hybrid transactions;
     /// [`NodeError::SignatureSuite`] or [`NodeError::MissingSignature`] for v7.
     pub fn verify_at(&self, height: u64, policy: &SuitePolicy, chain: &ChainTag) -> Result<()> {
+        // TX-7 first, for every version: it is two comparisons, and an
+        // expired or flagged frame is refused before any signature work.
+        self.check_signed_terms(height)?;
         if let Some(multisig) = &self.multisig {
             // One authorization per transaction: a frame carrying two would
             // let the signed bytes and the checked authority disagree.

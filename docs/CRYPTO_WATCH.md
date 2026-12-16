@@ -106,6 +106,13 @@ this is a rehearsed procedure, RESEARCH.
 Block ids (`CON-2`) move the same way: a header past E is identified under the
 new hash, and the bridge block is identified under both.
 
+A header says which hash it is under: the high nibble of its version byte is
+a hash id (`CON-16`, ADR-143). 0 is BLAKE3, and any other value is refused
+until a build defines it, so a migration gives the new hash an id and
+schedules it, and no header is ever read under the wrong one. Txids and
+addresses need no id of their own, because the signed wire version (`TX-6`)
+and the suite already choose their hash.
+
 ## 5. Domain separation rule for signing keys
 
 The hybrid suite signs with an empty FIPS 204 / FIPS 205 context string,
@@ -114,7 +121,8 @@ string does not separate one use of a key from another. The message bytes do:
 
 - Every signed message must start with a domain prefix unique to its purpose,
   and no prefix may be a prefix of another (`Transaction::signing_bytes` is the
-  model: `TX_DOMAIN ‖ chain_tag ‖ body`, with both public keys inside the body).
+  model: `TX_DOMAIN ‖ chain_tag ‖ wire_version ‖ suite ‖ body`, TX-6, with both
+  public keys inside the body).
 - A key is used under one suite only. A wallet or app must never sign with an
   account's lattice key under a different suite id, and a new message format
   (chat, wallet messages, attestations) gets its own domain prefix, not a raw
