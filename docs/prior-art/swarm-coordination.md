@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-10 (web search; sources below). The ROS 2 and MAVLink specifications were not fetched this session; their use is cited from the repo.
 
-Feature: CATALOG §I row `swarm-coordination`, from `hal/swarm`.
+Feature: `features.toml` `robot-swarm-coordination` (`hal/swarm`, RESEARCH working).
 
 ## Who else does something similar
 

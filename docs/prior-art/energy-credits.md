@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-10 (web search and page fetches; sources below). Current regulation by country was not surveyed.
 
-Feature: CATALOG §I row `energy-credits`, from `hal/energy` and `iot-anchor`.
+Feature: `features.toml` `energy-protocols-markets` (`hal/energy`, RESEARCH working), with `hal/iot-anchor`.
 
 ## Who else does something similar
 

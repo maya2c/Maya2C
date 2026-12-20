@@ -98,7 +98,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let check = check_flag(flags)?;
             let catalog =
                 fs::read_to_string(root.join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?;
-            let text = render_roadmap(&catalog_rows(&catalog));
+            let text = render_roadmap(&catalog_rows(&catalog)?);
             write_or_check(&root, ROADMAP, CATALOG, "roadmap", &text, check)
         }
         [cmd, flags @ ..] if cmd == "counts" => {
@@ -363,48 +363,187 @@ struct Row {
     wave: String,
 }
 
-/// Rows of the lettered sections (`## A. ...`) that carry a wave cell.
-fn catalog_rows(catalog: &str) -> Vec<Row> {
+/// Column names, matched exactly. Sections differ in order and width (J, L, M
+/// and N put Rung before Wave; L calls Size "Effort"), so a column is found by
+/// its header, never by its position relative to another column.
+const WAVE_HEADER: &str = "Wave";
+const SIZE_HEADERS: [&str; 2] = ["Size", "Effort"];
+const WHAT_HEADERS: [&str; 2] = ["What, for whom", "Need"];
+const SIZES: [&str; 3] = ["S", "M", "L"];
+
+fn cells_of(line: &str) -> Vec<&str> {
+    let body = line.trim();
+    let body = body.strip_prefix('|').unwrap_or(body);
+    let body = body.strip_suffix('|').unwrap_or(body);
+    body.split('|').map(str::trim).collect()
+}
+
+fn is_separator(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with('|')
+        && line.contains('-')
+        && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
+fn is_wave(cell: &str) -> bool {
+    WAVES.iter().any(|(w, _)| *w == cell)
+}
+
+fn column(header: &[&str], names: &[&str]) -> Option<usize> {
+    header.iter().position(|h| names.contains(h))
+}
+
+/// Every row of every table with a Wave column under a lettered heading
+/// (`## A. ...`), in document order.
+///
+/// Strict on purpose. Until 2026-11-29 this skipped any row whose Wave cell was
+/// not a bare id and took Size from the cell left of Wave: 11 rows (a phased
+/// "W1 / W2", a "W0 (before genesis)") were missing from ROADMAP.md and 34 had
+/// no size, while `--check` passed because it compared against the same lossy
+/// render. A cell this cannot read is now an error naming the line, so the
+/// required check goes red instead of the page going quiet.
+fn catalog_rows(catalog: &str) -> Result<Vec<Row>, String> {
+    let lines: Vec<&str> = catalog.lines().collect();
     let mut rows = Vec::new();
-    let mut section: Option<String> = None;
-    for line in catalog.lines() {
+    let mut first_seen: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let mut section: Option<&str> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
         if let Some(h) = line.strip_prefix("## ") {
             let lettered = h.chars().next().is_some_and(|c| c.is_ascii_uppercase())
                 && h.get(1..3) == Some(". ");
-            section = lettered.then(|| h.to_string());
+            section = lettered.then_some(h);
+            i += 1;
             continue;
         }
-        let (Some(sec), Some(body)) = (&section, line.strip_prefix('|')) else {
+        let Some(sec) = section.filter(|_| line.starts_with('|')) else {
+            i += 1;
             continue;
         };
-        let cells: Vec<&str> = body
-            .trim_end_matches('|')
-            .split('|')
-            .map(str::trim)
-            .collect();
-        let Some(w) = cells
+        let letter = &sec[..1];
+        let header = cells_of(line);
+        let header_line = i + 1;
+        let body_start = i + 2;
+        let mut end = i + 1;
+        while end < lines.len() && lines[end].starts_with('|') {
+            end += 1;
+        }
+        i = end;
+        let Some(wave_col) = column(&header, &[WAVE_HEADER]) else {
+            // A table without a Wave column (G, H, I, M's findings) holds no
+            // schedule. A bare wave id in one means the header was renamed.
+            for (n, row) in lines[header_line..end].iter().enumerate() {
+                if cells_of(row).iter().any(|c| is_wave(c)) {
+                    return Err(format!(
+                        "{CATALOG}:{}: section {letter}: a cell holds a wave id but the table \
+                         header at line {header_line} has no `{WAVE_HEADER}` column",
+                        header_line + 1 + n
+                    ));
+                }
+            }
+            continue;
+        };
+        let table = format!("{CATALOG}:{header_line}: section {letter}");
+        if header.first() != Some(&"id") {
+            return Err(format!("{table}: first column is not `id`"));
+        }
+        let size_col = column(&header, &SIZE_HEADERS)
+            .ok_or_else(|| format!("{table}: has a Wave column but no Size or Effort column"))?;
+        let what_col = column(&header, &WHAT_HEADERS).ok_or_else(|| {
+            format!("{table}: has a Wave column but no `What, for whom` or `Need` column")
+        })?;
+        if !lines.get(header_line).is_some_and(|l| is_separator(l)) {
+            return Err(format!(
+                "{CATALOG}:{}: section {letter}: no |---| separator row after the header",
+                header_line + 1
+            ));
+        }
+        let cols = Columns {
+            header: &header,
+            wave: wave_col,
+            size: size_col,
+            what: what_col,
+        };
+        for (n, row) in lines
+            .get(body_start..end)
+            .unwrap_or_default()
             .iter()
-            .position(|c| c.len() == 2 && c.starts_with('W') && c.as_bytes()[1].is_ascii_digit())
-        else {
-            continue;
-        };
-        if w < 2 {
-            continue;
+            .enumerate()
+        {
+            let line_no = body_start + 1 + n;
+            let parsed = wave_row(
+                row,
+                &cols,
+                sec,
+                &format!("{CATALOG}:{line_no}: section {letter}"),
+            )?;
+            if let Some(first) = first_seen.insert(parsed.id.clone(), line_no) {
+                return Err(format!(
+                    "{CATALOG}:{line_no}: section {letter}, row {}: duplicate id, first used at line {first}",
+                    parsed.id
+                ));
+            }
+            rows.push(parsed);
         }
-        let size = cells[w - 1];
-        rows.push(Row {
-            section: sec.clone(),
-            id: cells[0].trim_matches('`').to_string(),
-            what: cells[1].to_string(),
-            size: if ["S", "M", "L"].contains(&size) {
-                size.to_string()
-            } else {
-                String::new()
-            },
-            wave: cells[w].to_string(),
-        });
     }
-    rows
+    Ok(rows)
+}
+
+/// Where the cells a roadmap row needs sit in one table.
+struct Columns<'a> {
+    header: &'a [&'a str],
+    wave: usize,
+    size: usize,
+    what: usize,
+}
+
+/// One body row of a wave table, refused unless every cell it reads is exact.
+fn wave_row(line: &str, cols: &Columns<'_>, section: &str, table: &str) -> Result<Row, String> {
+    let cells = cells_of(line);
+    let id = cells[0].trim_matches('`');
+    let at = format!("{table}, row {id}");
+    if cells.len() != cols.header.len() {
+        return Err(format!(
+            "{at}: {} cells, expected {} ({}); a literal | inside a cell splits it",
+            cells.len(),
+            cols.header.len(),
+            cols.header.join(" | ")
+        ));
+    }
+    let slug = id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.');
+    if !slug {
+        return Err(format!(
+            "{at}: id is not a lower-case slug (a-z, 0-9, `.`, `-`)"
+        ));
+    }
+    let wave = cells[cols.wave];
+    if !is_wave(wave) {
+        return Err(format!(
+            "{at}: Wave cell is \"{wave}\", expected exactly one of W0, W1, W2, W3, W4 \
+             (the earliest phase's wave; a phase plan or status note goes in the \
+             \"{}\" cell, per \"Cell format\" in CATALOG.md)",
+            cols.header[cols.what]
+        ));
+    }
+    let size = cells[cols.size];
+    if !SIZES.contains(&size) {
+        return Err(format!(
+            "{at}: {} cell is \"{size}\", expected exactly one of S, M, L",
+            cols.header[cols.size]
+        ));
+    }
+    Ok(Row {
+        section: section.to_string(),
+        id: id.to_string(),
+        what: cells[cols.what].to_string(),
+        size: size.to_string(),
+        wave: wave.to_string(),
+    })
 }
 
 fn render_roadmap(rows: &[Row]) -> String {
@@ -427,12 +566,7 @@ fn render_roadmap(rows: &[Row]) -> String {
                 section = &r.section;
                 let _ = write!(out, "\n**{section}**\n\n");
             }
-            let size = if r.size.is_empty() {
-                String::new()
-            } else {
-                format!(" ({})", r.size)
-            };
-            let _ = writeln!(out, "- `{}`{size}: {}", r.id, r.what);
+            let _ = writeln!(out, "- `{}` ({}): {}", r.id, r.size, r.what);
         }
     }
     out
@@ -513,25 +647,115 @@ mod tests {
         assert!(text.contains("### Fixed (1)") && text.contains("### Other changes (1)"));
     }
 
+    /// Section A in the A-F shape, J with Rung before Wave and Size after it,
+    /// L with Effort for Size, H without a Wave column, then the Waves table.
+    const SAMPLE: &str = "# C\n\n## A. Apps\n\n\
+        | id | What, for whom | Builds on | Gate | Size | Wave |\n|---|---|---|---|---|---|\n\
+        | wallet | A wallet | x | none | S | W0 |\n\
+        | shield | Guard | x | none | M | W1 |\n\n\
+        ## H. Vision\n\n| id | Direction | Builds on | Gate |\n|---|---|---|---|\n| os | An OS | x | y |\n\n\
+        ## J. Trust\n\n\
+        | id | Need | How | Rung | Wave | Size | Consensus |\n|---|---|---|---|---|---|---|\n\
+        | rebuild | Rebuild it | x | R0 | W1 | L | none |\n\n\
+        ## L. Crypto\n\n\
+        | id | Need | Mechanism | Rung | Wave | Effort | Consensus |\n|---|---|---|---|---|---|---|\n\
+        | canary | Watch it | x | R1 | W2 | M | none |\n\n\
+        ## Waves\n\n| Wave | When | Rule |\n|---|---|---|\n| W0 | Now | rule |\n";
+
+    /// SAMPLE with the first occurrence of `from` replaced; panics if absent.
+    fn sample_with(from: &str, to: &str) -> String {
+        assert!(SAMPLE.contains(from), "{from:?} not in SAMPLE");
+        SAMPLE.replacen(from, to, 1)
+    }
+
+    fn line_of(text: &str, prefix: &str) -> usize {
+        text.lines().position(|l| l.starts_with(prefix)).unwrap() + 1
+    }
+
     #[test]
-    fn roadmap_reads_lettered_sections_and_skips_the_waves_table() {
-        let catalog = "# C\n\n## A. Apps\n\n| id | What | Builds on | Gate | Size | Wave |\n|---|---|---|---|---|---|\n\
-                       | wallet | A wallet | x | none | S | W0 |\n| shield | Guard | x | none | M | W1 | R0 |\n\
-                       ## H. Vision\n\n| id | Direction | Builds on | Gate |\n| os | An OS | x | y |\n\
-                       ## Waves\n\n| Wave | When | Rule |\n| W0 | Now | rule |\n";
-        let rows = catalog_rows(catalog);
-        assert_eq!(rows.len(), 2);
+    fn roadmap_finds_wave_and_size_by_header_in_every_lettered_table() {
+        let rows = catalog_rows(SAMPLE).unwrap();
+        let got: Vec<(&str, &str, &str, &str)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.id.as_str(),
+                    r.what.as_str(),
+                    r.size.as_str(),
+                    r.wave.as_str(),
+                )
+            })
+            .collect();
         assert_eq!(
-            (
-                rows[1].id.as_str(),
-                rows[1].size.as_str(),
-                rows[1].wave.as_str()
-            ),
-            ("shield", "M", "W1")
+            got,
+            [
+                ("wallet", "A wallet", "S", "W0"),
+                ("shield", "Guard", "M", "W1"),
+                ("rebuild", "Rebuild it", "L", "W1"),
+                ("canary", "Watch it", "M", "W2"),
+            ]
         );
         let text = render_roadmap(&rows);
         assert!(text.contains("## W0 (1 entries)") && text.contains("- `wallet` (S): A wallet"));
+        assert!(text.contains("## W1 (2 entries)") && text.contains("- `rebuild` (L): Rebuild it"));
         assert!(text.contains("## W4 (0 entries)"));
+    }
+
+    #[test]
+    fn a_note_in_the_wave_cell_is_an_error_naming_the_line_not_a_skipped_row() {
+        let md = sample_with("| R0 | W1 | L |", "| R0 | W1 / W2 | L |");
+        let err = catalog_rows(&md).err().unwrap();
+        let line = line_of(&md, "| rebuild |");
+        assert!(
+            err.starts_with(&format!(
+                "docs/ecosystem/CATALOG.md:{line}: section J, row rebuild: Wave cell is \"W1 / W2\""
+            )),
+            "{err}"
+        );
+        assert!(err.contains("\"Need\" cell"), "{err}");
+        let md = sample_with("| S | W0 |", "| S | W0 (before genesis) |");
+        assert!(catalog_rows(&md).is_err());
+    }
+
+    #[test]
+    fn a_size_or_effort_cell_outside_s_m_l_is_an_error() {
+        let md = sample_with("| W2 | M |", "| W2 | M / L |");
+        let err = catalog_rows(&md).err().unwrap();
+        assert!(
+            err.contains("section L, row canary: Effort cell is \"M / L\""),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_split_cell_a_duplicate_id_or_a_renamed_header_is_an_error() {
+        let md = sample_with("| Guard |", "| Gu | ard |");
+        let err = catalog_rows(&md).err().unwrap();
+        assert!(err.contains("row shield: 7 cells, expected 6"), "{err}");
+
+        let md = sample_with("| canary |", "| wallet |");
+        let err = catalog_rows(&md).err().unwrap();
+        assert!(
+            err.ends_with(&format!(
+                "duplicate id, first used at line {}",
+                line_of(SAMPLE, "| wallet |")
+            )),
+            "{err}"
+        );
+
+        let md = sample_with("| Rung | Wave | Size |", "| Rung | Waves | Size |");
+        let err = catalog_rows(&md).err().unwrap();
+        assert!(err.contains("section J: a cell holds a wave id"), "{err}");
+    }
+
+    /// The committed catalog parses: every row with a wave is on the roadmap.
+    #[test]
+    fn the_committed_catalog_parses() {
+        let rows = catalog_rows(include_str!("../../docs/ecosystem/CATALOG.md")).unwrap();
+        assert!(
+            rows.iter()
+                .any(|r| r.id == "merchant-checkout" && r.wave == "W1")
+        );
     }
 
     #[test]

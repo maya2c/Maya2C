@@ -2,7 +2,7 @@
 
 **Search status:** searched 2026-11-10 (web search and page fetches; sources below). goTenna's security design and Meshtastic's firmware audits were not checked.
 
-Feature: CATALOG §I row `city-mesh`.
+Feature: `features.toml` `store-and-forward-mesh-relay` (`hal/radio-transport`, RESEARCH working); offline payments not built.
 
 ## Who else does something similar
 
