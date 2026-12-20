@@ -62,6 +62,18 @@ maya-contract-safety = { path = "../contract-safety" }
 # Spectre guards on memory.copy/fill (0639). The component-model and GC ones are
 # compiled out below. Rides the mainnet genesis (a fresh chain); gas golden and
 # tier-differential tests must pass unchanged in CI before this merges.
+# 48.0.11 -> 48.0.12 (2026-12-20, RUSTSEC-2026-0691/0692/0693, all fixed in
+# 48.0.12). None is reachable here: 0691 needs async fibers (the `async`
+# feature is off), 0692 is in Winch (not enabled; Cranelift and Pulley only),
+# 0693 is in the GC (compiled out below). Bumped anyway so the launch build
+# carries no open advisory, as at 48.0.8. Source diff of the registry crates:
+# cranelift-codegen, cranelift-frontend, wasmtime-internal-cranelift and
+# pulley-interpreter are byte-identical between 0.135.11/48.0.11 and
+# 0.135.12/48.0.12; wasmtime changes only its runtime (fiber, func, store GC,
+# trap handlers and backtraces) and wasmtime-environ appends one field
+# (`activation_count`) after `current_thread` in `VMStoreContext`, so
+# `fuel_consumed` keeps its offset. No line mentioning fuel changed. Rides the
+# mainnet genesis (a fresh chain).
 #
 # default-features = false drops gc, component-model, threads, and
 # stack-switching, each of which is a determinism or attack-surface liability
@@ -69,7 +81,7 @@ maya-contract-safety = { path = "../contract-safety" }
 # The module cache key. Already in the tree through `archive`, `identity`
 # and `rwa`; the cache needs a digest, not anything algebraic.
 blake3 = "1"
-wasmtime = { version = "=48.0.11", default-features = false, features = [
+wasmtime = { version = "=48.0.12", default-features = false, features = [
     "cranelift",
     # The Pulley interpreter tier (`src/tier.rs`). Without it wasmtime can
     # compile *to* Pulley but refuses to run the bytecode on a native host.
