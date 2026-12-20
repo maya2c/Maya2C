@@ -76,3 +76,18 @@ exactly how Maya2C differs. A file marked "not searched" authorizes nothing.
 - [Vote delegation and conviction voting (ADR-113)](vote-delegation.md) — searched 2026-11-12
 - [Contract timers and scheduled execution (ADR-114)](contract-timers.md) — partially searched 2026-11-12
 - [Post-quantum verifiable random functions (ADR-115)](post-quantum-vrf.md) — searched 2026-11-12
+
+Genesis hooks X11-X22 (registry `spec/11-registry.md`). Each records what may be said once the hook is built; none authorizes "first", "only" or "unprecedented".
+
+- [Two-part transaction leaf (hook X11)](split-leaf-witness-pruning.md) — searched 2026-12-07
+- [Checkpoints that name their rules (hook X12)](rules-bound-finality.md) — searched 2026-12-07
+- [Behaviour pins and errata ledger (hook X13)](behaviour-pins-and-errata.md) — searched 2026-12-07
+- [Promise bond (hook X14)](promise-bond.md) — searched 2026-12-07
+- [Open evidence frame (hook X15)](open-evidence-frame.md) — searched 2026-12-07
+- [Power map with compulsory expiry (hook X16)](power-map-expiry.md) — searched 2026-12-07
+- [Successor claim and lineage (hook X17)](successor-claim-and-lineage.md) — searched 2026-12-07
+- [Algorithm-split custody (hook X18)](algorithm-split-custody.md) — searched 2026-12-07
+- [Delegation tree and authorization class (hook X19)](delegation-tree-and-auth-class.md) — searched 2026-12-07
+- [Erasable annex (hook X20; display digest in clear-signing.md)](erasable-annex.md) — searched 2026-12-07
+- [Hash-only beacon (hooks X8, X21)](hash-only-beacon.md) — searched 2026-12-07
+- [Coded archive and graveyard (hook X22)](coded-archive-and-graveyard.md) — searched 2026-12-07
