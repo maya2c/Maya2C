@@ -240,3 +240,55 @@ fn yes_prints_the_description_and_signs_for_the_pinned_chain() {
     assert!(out.contains("raw:      "), "{out}");
     assert!(!broadcast_attempted(&calls));
 }
+
+/// The fee `send` printed on its description, in base units.
+fn printed_fee(output: &Output) -> u128 {
+    let out = stdout(output);
+    let line = out
+        .lines()
+        .find_map(|l| l.strip_prefix("fee:      "))
+        .unwrap_or_else(|| panic!("no fee line in {out}"));
+    line.split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no fee figure in {line:?}"))
+}
+
+#[test]
+fn two_sends_of_one_transfer_pay_fees_that_differ_only_in_a_random_tip() {
+    // Hook X6: the quoted fee carries a uniform tip below 2^32, so the low 32
+    // bits of two signings of the same transfer differ (a collision is 2^-32).
+    let (url, _calls) = fake_node(GENESIS, &protocol_collector(), "1");
+    let args = ["--genesis", GENESIS, "--yes", "--no-broadcast"];
+    let first = run_send(&url, "1000000000000000000000000000000", &args);
+    let second = run_send(&url, "1000000000000000000000000000000", &args);
+    assert!(first.status.success(), "{}", stderr(&first));
+    assert!(second.status.success(), "{}", stderr(&second));
+    let (a, b) = (printed_fee(&first), printed_fee(&second));
+    let low = |fee: u128| fee & u128::from(u32::MAX);
+    assert_ne!(low(a), low(b), "fees {a} and {b} share their low 32 bits");
+    assert!(
+        a.abs_diff(b) < 1u128 << 32,
+        "fees {a} and {b} differ by more than a tip"
+    );
+}
+
+#[test]
+fn an_explicit_fee_is_signed_exactly_as_given() {
+    // A person who types --fee gets that fee, with no tip added.
+    let (url, _calls) = fake_node(GENESIS, &protocol_collector(), "1");
+    let output = run_send(
+        &url,
+        "1000000000000000000000000000000",
+        &[
+            "--genesis",
+            GENESIS,
+            "--yes",
+            "--no-broadcast",
+            "--fee",
+            "123456789",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(printed_fee(&output), 123_456_789);
+}

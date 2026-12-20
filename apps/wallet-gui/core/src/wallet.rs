@@ -26,8 +26,8 @@ use crate::error::{Result, WalletError};
 use crate::hd::{self, DerivationPath, SEED_LEN};
 use crate::node_url::check_node_url;
 use crate::payment::{
-    FEE_SINK, SignedTransfer, check_fee_collector, decode_address, finish_transfer, transfer_size,
-    transfer_tx,
+    self, FEE_SINK, FeeTier, SignedTransfer, check_fee_collector, decode_address, finish_transfer,
+    transfer_size, transfer_tx,
 };
 
 /// A derived account.
@@ -370,6 +370,34 @@ pub struct FeeQuote {
     pub base_fee: primitive_types::U256,
     /// Hex address the fee output must pay.
     pub collector: String,
+}
+
+impl FeeQuote {
+    /// The fee for each tier ([`FeeTier::all`] order) that a wallet offers for
+    /// a transfer of `size` bytes under this quote. The desktop wallet's
+    /// `fee_options` shows exactly these, so the rule is pinned here rather
+    /// than in the UI shell.
+    ///
+    /// Where fees are on, each tier is a multiple of `base_fee x size` plus
+    /// one random tip below `2^32` base units shared by the three
+    /// ([`payment::offered_fee_tiers`], hook X6). Where fees are off, nothing
+    /// is required, `size` is not read, and the fixed
+    /// [`FeeTier::suggested_fee`] values stand.
+    ///
+    /// # Errors
+    ///
+    /// As [`payment::offered_fee_tiers`].
+    pub fn offered_fees(&self, size: u64) -> Result<[(FeeTier, primitive_types::U256); 3]> {
+        let tiers = FeeTier::all();
+        let fees = if self.active {
+            payment::offered_fee_tiers(self.base_fee, size)?
+        } else {
+            tiers.map(FeeTier::suggested_fee)
+        };
+        let [a, b, c] = tiers;
+        let [fa, fb, fc] = fees;
+        Ok([(a, fa), (b, fb), (c, fc)])
+    }
 }
 
 /// Reads the node's current fee terms.

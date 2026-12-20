@@ -9,7 +9,7 @@
 //! ```
 
 use maya_wallet_core::hd::{self, DerivationPath, seed_from_mnemonic};
-use maya_wallet_core::payment::{priced_fee_tiers, transfer_size};
+use maya_wallet_core::payment::{offered_fee_tiers, transfer_size};
 use maya_wallet_core::wallet::{
     SignTerms, Wallet, broadcast, chain_info, fee_quote, fetch_account,
 };
@@ -46,7 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // confirmation of these exact terms, so nothing differs between screen and bytes.
     let fee = if quote.active {
         let size = transfer_size(&key, &quote.collector, nonce, &chain)?;
-        let [_, standard, _] = priced_fee_tiers(quote.base_fee, size)?;
+        let [_, standard, _] = offered_fee_tiers(quote.base_fee, size)?;
         println!("size:     {size} bytes -> Standard fee {standard}");
         standard
     } else {

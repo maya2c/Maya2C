@@ -11,6 +11,9 @@ custom-l1-node = { path = "../../crates/node", default-features = false }
 maya-address = { path = "../../crates/address" }
 maya-amount = { path = "../../crates/amount" }
 maya-clear-sign = { path = "../../crates/clear-sign" }
+# The random fee tip a drafted transfer carries (hook X6), from the one
+# definition every launch-wallet fee builder shares.
+maya-entropy = { path = "../../hal/entropy" }
 primitive-types.workspace = true
 serde_json.workspace = true
 hex.workspace = true

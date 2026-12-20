@@ -503,9 +503,11 @@ impl Worker {
     }
 }
 
-/// What a claim will pay in fees on a chain with `fees`: measured on a probe
-/// claim signed with this watcher's key, the same size class as any hybrid
-/// signer's.
+/// What a claim will pay in fees on a chain with `fees`, at most: measured on a
+/// probe claim signed with this watcher's key, the same size class as any
+/// hybrid signer's, and priced with the largest fee tip a wallet adds
+/// (`2^FEE_TIP_BITS - 1`, hook X6). The counterparty's claim draws its own
+/// tip, so an allowance priced on a smaller one could leave it short.
 fn claim_fee(key: &HybridSigningKey, fees: crate::chain::Fees) -> Result<primitive_types::U256> {
     let probe = TxKind::HtlcClaim(Box::new(HtlcClaim {
         lock_id: [0; 32],
@@ -515,7 +517,17 @@ fn claim_fee(key: &HybridSigningKey, fees: crate::chain::Fees) -> Result<primiti
     // the size the fee is priced on. This probe is measured and dropped, and
     // must never be broadcast — it is valid on no chain.
     let size_probe_tag = ChainTag::from_genesis([0; 32]);
-    let tx = crate::submit::sign_with_fee(&probe, Vec::new(), 0, key, &size_probe_tag, Some(fees))?;
+    let max_tip = (primitive_types::U256::one() << l1_wallet::guard::FEE_TIP_BITS)
+        - primitive_types::U256::one();
+    let tx = crate::submit::sign_with_fee_tip(
+        &probe,
+        Vec::new(),
+        0,
+        key,
+        &size_probe_tag,
+        Some(fees),
+        max_tip,
+    )?;
     Ok(tx
         .outputs
         .last()

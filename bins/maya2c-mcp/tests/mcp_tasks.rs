@@ -442,7 +442,12 @@ fn draft_transfer_returns_an_unsigned_transaction_that_a_wallet_can_finish() {
     );
     assert_eq!(v["signed"], false);
     assert_eq!(v["amount_base_units"], "1500000000000000000000000");
-    assert_eq!(v["fee_base_units"], (BASE_FEE * size as u64).to_string());
+    let fee = drafted_fee(&v);
+    let tip = fee - U256::from(BASE_FEE * size as u64);
+    assert!(
+        tip < U256::one() << 32u8,
+        "the overpay is a tip below 2^32, got {tip}"
+    );
     assert_eq!(v["sufficient_balance"], true);
     assert_eq!(v["chain_tag"], hex::encode(GENESIS));
     let summary = v["summary"].as_str().unwrap();
@@ -461,6 +466,11 @@ fn draft_transfer_returns_an_unsigned_transaction_that_a_wallet_can_finish() {
         tx.outputs[0].amount.to_string(),
         "1500000000000000000000000"
     );
+    assert_eq!(
+        (tx.outputs[1].amount, tx.outputs[1].recipient),
+        (fee, COLLECTOR),
+        "the fee output pays the fee the summary shows"
+    );
     tx.sign(
         &generate_signing_key().unwrap(),
         &ChainTag::from_genesis(GENESIS),
@@ -468,6 +478,29 @@ fn draft_transfer_returns_an_unsigned_transaction_that_a_wallet_can_finish() {
     .unwrap();
     tx.verify(&ChainTag::from_genesis(GENESIS))
         .expect("the wallet's signature over the draft verifies");
+}
+
+/// `fee_base_units` of a draft, as a number.
+fn drafted_fee(v: &Value) -> U256 {
+    U256::from_dec_str(v["fee_base_units"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn two_drafts_of_one_transfer_differ_in_the_fee_low_32_bits() {
+    // Hook X6: a drafted fee carries the random tip a launch wallet adds, so
+    // the person does not sign a round fee. Two tips collide with probability
+    // 2^-32; a failure here means the draft's fee is not tipped.
+    let (addr, _) = mock_node(None);
+    let draft = json!({"from": maya1([5; 32]), "to": hex::encode([1u8; 32]), "amount": "1"});
+    let replies = session(
+        Some(&addr),
+        &[
+            tool(1, "draft_transfer", &draft),
+            tool(2, "draft_transfer", &draft),
+        ],
+    );
+    let low = |v: &Value| drafted_fee(v).low_u32();
+    assert_ne!(low(&ok_json(&replies[0])), low(&ok_json(&replies[1])));
 }
 
 #[test]
