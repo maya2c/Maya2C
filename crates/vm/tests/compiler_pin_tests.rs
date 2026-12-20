@@ -1,8 +1,8 @@
 //! The whole contract compiler is pinned in `Cargo.lock`, not only wasmtime.
 //!
-//! `wasmtime = "=48.0.11"` pins wasmtime's own `wasmtime-*` and `pulley-*`
+//! `wasmtime = "=48.0.12"` pins wasmtime's own `wasmtime-*` and `pulley-*`
 //! crates, but every edge into Cranelift is a caret requirement
-//! (`cranelift-codegen = "0.135.11"` admits anything below 0.136), and so are
+//! (`cranelift-codegen = "0.135.12"` admits anything below 0.136), and so are
 //! `regalloc2` and `wasmparser`. A `cargo update` or a Dependabot security
 //! update can therefore move the code generator while wasmtime, the manifest
 //! pin and `cargo --locked` all stay green. Frame layout, lowering and NaN

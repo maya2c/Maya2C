@@ -9,6 +9,9 @@
 //! (PR #736, CI run 47543636236: `nextest (core)` on ubuntu-26.04 and
 //! `vm gas (aarch64)` on ubuntu-24.04-arm), which turns Cranelift LICM off
 //! under fuel metering: the native code for loops changed, the fuel did not.
+//! They held unchanged across 48.0.12 too (2026-12-20, `cargo test --locked
+//! -p maya-vm` on Linux x86_64), whose Cranelift and Pulley sources are
+//! byte-identical to 48.0.11's.
 //! If a wasmtime bump changes one, the bump is
 //! a gas schedule change and needs to be treated as one, not re-recorded
 //! quietly. One vector was re-recorded, for a config change rather than a
