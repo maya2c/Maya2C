@@ -1,8 +1,9 @@
 ---
 // Starlight's header, rearranged: emblem and wordmark, one entry per audience
-// (try it, build on it, run a node) and the live services, with the current
-// one lit, then search, GitHub and theme. Testnet and Validators sit under
-// "Run a node" since 2026-11-10: three entries led to the same journey.
+// (try it, build on it, run a node) and the live services when a network
+// runs, with the current one lit, then search, GitHub and theme. Testnet and
+// Validators sit under "Run a node" since 2026-11-10: three entries led to
+// the same journey.
 // Two page-wide controls ride along because every page renders the header:
 // a reading-progress hairline and a back-to-top button.
 import config from "virtual:starlight/user-config";
@@ -10,14 +11,27 @@ import Search from "virtual:starlight/components/Search";
 import SiteTitle from "virtual:starlight/components/SiteTitle";
 import SocialIcons from "virtual:starlight/components/SocialIcons";
 import ThemeSelect from "virtual:starlight/components/ThemeSelect";
+import { TESTNET_PAUSED } from "../data/network";
+
+type NavItem = { label: string; href: string; match?: string[]; external?: boolean };
 
 const path = Astro.url.pathname;
-const nav = [
+// Explorer (explorer.maya2c.dev) and Status (status.maya2c.dev) are out of
+// the bar while no testnet runs: the testnet stopped on 2026-10-28 and both
+// hosts answer 502, so a top-level link would lead every visitor to an error
+// page (decided 2026-11-30). They come back when TESTNET_PAUSED in
+// src/data/network.ts turns false with the next network.
+const services: NavItem[] = TESTNET_PAUSED
+  ? []
+  : [
+      { label: "Explorer", href: "https://explorer.maya2c.dev/", external: true },
+      { label: "Status", href: "https://status.maya2c.dev/", external: true },
+    ];
+const nav: NavItem[] = [
   { label: "Experience", href: "/experience/", match: ["/experience"] },
   { label: "Build", href: "/guides/quickstart/", match: ["/guides/quickstart", "/guides/api", "/guides/wallet", "/guides/contracts"] },
   { label: "Run a node", href: "/guides/help-run/", match: ["/guides/help-run", "/guides/testnet", "/guides/validators", "/guides/mining", "/guides/start-mining"] },
-  { label: "Explorer", href: "https://explorer.maya2c.dev/", external: true },
-  { label: "Status", href: "https://status.maya2c.dev/", external: true },
+  ...services,
   { label: "Built by Eric", href: "https://eric.maya2c.dev/", external: true },
 ];
 const showSearch =
