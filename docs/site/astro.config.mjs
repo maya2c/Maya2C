@@ -59,6 +59,14 @@ export default defineConfig({
           // reads one localStorage key, compares tab textContent, toggles hidden/aria/tabindex;
           // no eval, fetch, innerHTML or remote code.
           "sha256-j066YyZLmxi7hThtvu2oKJArg82wWVur6pfnklFFLH0=",
+          // Starlight 0.43.1 ThemeProvider.astro: picks light or dark before first
+          // paint from one localStorage key and prefers-color-scheme. Reviewed
+          // 2026-12-20: no eval, fetch, innerHTML or remote code.
+          "sha256-CucRf0bf0xYD/oKdMuRRn1yhi9AJeUlkP4LSbkp47Ls=",
+          // Starlight 0.43.1 ThemeSelect.astro: sets the theme <select> to the
+          // stored value from the same key. Reviewed 2026-12-20: no eval, fetch,
+          // innerHTML or remote code.
+          "sha256-yiTapURQAzVYqJIJXL03Gepg/022hHZUVvS4f8isCN8=",
         ],
       },
       directives: [
